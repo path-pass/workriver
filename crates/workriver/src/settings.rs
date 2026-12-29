@@ -19,6 +19,30 @@ pub fn command(role: &str, dir: &Path) -> String {
     format!("workriver {role} --data '{}'", dir.to_string_lossy().replace('\'', "'\\''"))
 }
 
+/// The installer's package a program is in: `dir/version`, with its `install.sh`
+/// (packaging/install.sh). The page builds the commands that take it to other machines.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Package {
+    pub dir: String,
+    pub version: String,
+}
+
+/// A folder as install.sh takes it, so that it can go into a command as it is.
+pub(crate) fn plain(dir: &Path) -> Option<&str> {
+    dir.to_str().filter(|d| d.starts_with('/') && d.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)))
+}
+
+/// None for a program that was not installed, as in development, and for a folder the installer
+/// would refuse.
+pub(crate) fn package(program: &Path) -> Option<Package> {
+    let program = program.canonicalize().ok()?;
+    let root = program.parent()?.parent()?;
+    let (dir, version) = (plain(root.parent()?)?, root.file_name()?.to_str()?);
+    (version == env!("CARGO_PKG_VERSION") && root.join("install.sh").is_file())
+        .then(|| Package { dir: dir.into(), version: version.into() })
+}
+
 /// The socket keeps the spelling serve will compare. Only the checked
 /// directory is used to publish the file.
 pub fn init(given: &Path, name: &str, page_port: u16) -> anyhow::Result<PathBuf> {
@@ -183,6 +207,31 @@ pub fn for_serve(data: &Path, socket_dir: &Path) -> anyhow::Result<Settings> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_package_is_a_version_s_folder_with_its_installer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let put = |dir: &str, version: &str| {
+            let build = root.join(dir).join(version).join("linux-arm64");
+            std::fs::create_dir_all(&build).unwrap();
+            std::fs::write(build.join("workriver"), "").unwrap();
+            std::fs::write(build.join("../install.sh"), "").unwrap();
+            build.join("workriver")
+        };
+        let ours = env!("CARGO_PKG_VERSION");
+        let program = put("home", ours);
+        let found = super::Package { dir: root.join("home").to_str().unwrap().into(), version: ours.into() };
+        assert_eq!(super::package(&program), Some(found.clone()));
+        // The link the installer moves.
+        std::os::unix::fs::symlink(program.parent().unwrap(), root.join("bin")).unwrap();
+        assert_eq!(super::package(&root.join("bin/workriver")), Some(found));
+        for (dir, version) in [("home", "0.0.0-other"), ("a b", ours), ("a'b", ours), ("a$b", ours)] {
+            assert_eq!(super::package(&put(dir, version)), None, "{dir}/{version}");
+        }
+        std::fs::remove_file(root.join("home").join(ours).join("install.sh")).unwrap();
+        assert_eq!(super::package(&program), None);
+    }
+
     #[test]
     fn only_a_named_object_with_one_of_each_setting() {
         let id = "01939f5a-0000-7000-8000-00000000c0de";

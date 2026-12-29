@@ -1362,7 +1362,7 @@ fn each_part_by_its_row_for_four_callers() {
             assert_eq!(m.get("socket").is_some(), token == user, "{who}");
             let mut expected = BTreeSet::from(["harnesses", "id", "name", "state", "version", "connected", "ever_connected", "heard_at_ms"].map(String::from));
             if token == user {
-                expected.insert("sign_in".to_string());
+                expected.extend(["sign_in", "data"].map(String::from));
             }
             assert_eq!(keys(&this), expected, "{who}");
             // The harnesses recorded by X13, as the store holds them.

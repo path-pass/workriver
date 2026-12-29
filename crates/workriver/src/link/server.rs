@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -235,6 +235,8 @@ pub struct Server {
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
     command_refused: Mutex<HashMap<MachineId, Refusal>>,
+    /// Each machine's own name for this one and its data directory, as its last opening gave them.
+    said: Mutex<HashMap<MachineId, (Option<String>, Option<PathBuf>)>>,
 }
 
 impl Server {
@@ -245,7 +247,7 @@ impl Server {
             next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             gates: Gates::default(),
-            lines: Default::default(), bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default() }
+            lines: Default::default(), bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default(), said: Mutex::default() }
     }
 
     pub(crate) fn connect(&self, parts: Parts, handle: Handle) {
@@ -267,6 +269,10 @@ impl Server {
 
     pub fn command_refused(&self, id: &MachineId) -> Option<Refusal> {
         self.command_refused.lock().unwrap().get(id).cloned()
+    }
+
+    pub(crate) fn said(&self, id: &MachineId) -> (Option<String>, Option<PathBuf>) {
+        self.said.lock().unwrap().get(id).cloned().unwrap_or_default()
     }
 
     fn note(&self, slot: &Mutex<HashMap<MachineId, Refusal>>, id: MachineId, reason: access::Why) {
@@ -384,6 +390,7 @@ impl Server {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
         }
+        self.said.lock().unwrap().insert(id.clone(), (opening.ssh.clone(), opening.data.clone()));
         let mut guard = Binding { server: self, id, opening, armed: true };
         // The commit's notice can precede publication of the new binding.
         self.changed();
@@ -1046,7 +1053,7 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
     let who = super::tests::user(&facts);
     let id = MachineId::parse(&new_id()).unwrap();
     projects::add_machine(facts.b, &who, &id, "desk").unwrap();
-    let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![], lines: false });
+    let opening = Arc::new(Opening { data: None, ssh: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![], lines: false });
     let (down, mut rx) = mpsc::channel(1);
     server.bound.lock().unwrap().insert(id.clone(), Bound {
         given: Default::default(),
@@ -1090,7 +1097,7 @@ fn a_frame_or_a_hang_up_that_a_full_channel_does_not_take_ends_the_link() {
     let facts: &'static _ = Box::leak(Box::new(crate::agents::AccessFacts { b: db.as_ref() }));
     let id = MachineId::parse(&new_id()).unwrap();
     for hang_up in [false, true] {
-        let opening = Arc::new(Opening { data: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![], lines: false });
+        let opening = Arc::new(Opening { data: None, ssh: None, version: None, machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![], lines: false });
         let ((down, mut rx), (end, mut ended)) = (mpsc::channel(1), oneshot::channel());
         // The sidecar's own share has room.
         let sidecar = Sidecar { conn: Conn(7), caller: super::tests::user(facts), room: Arc::new(Semaphore::new(8)), closing: false };

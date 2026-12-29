@@ -232,6 +232,15 @@ fn refusals_are_independent_opening_reasons() {
         ("version",json!("1\u{2028}"),"link.invalid_frame"),
         ("version",json!("1\u{07}"),"link.invalid_frame"),
         ("version",json!("1\u{202e}"),"link.invalid_frame"),
+        // It goes into a command the user pastes: never an option of ssh or a word of a shell.
+        ("ssh",json!(""),"link.invalid_frame"),
+        ("ssh",json!("-oProxyCommand=x"),"link.invalid_frame"),
+        ("ssh",json!("me@-oProxyCommand=x"),"link.invalid_frame"),
+        ("ssh",json!("a;b"),"link.invalid_frame"),
+        ("ssh",json!("a b"),"link.invalid_frame"),
+        ("ssh",json!("$(b)"),"link.invalid_frame"),
+        ("ssh",json!("a'b"),"link.invalid_frame"),
+        ("ssh",json!("a\nb"),"link.invalid_frame"),
         ("machine",json!(B),"link.different_machine"),
         ("start",json!("bad"),"link.invalid_start"),
         ("command_table",json!("bad"),"link.invalid_table"),
@@ -256,6 +265,50 @@ fn refusals_are_independent_opening_reasons() {
     let last = r.server.refused(&mid(B)).unwrap();
     assert_eq!(r.turned_away(B), 410);
     assert_eq!(r.server.refused(&mid(B)).unwrap().reason.code(), last.reason.code());
+}
+
+/// For the command that upgrades that machine. One of before the name says none: no error.
+#[test]
+fn the_ssh_name_is_of_the_last_opening_and_the_users() {
+    let r = Rig::unbound();
+    let without = r.opening();
+    let mut opening = without.clone();
+    opening["ssh"] = json!("me@always-on.example");
+    let first = r.opened(&opening);
+    assert_eq!(r.card(A)["ssh"], "me@always-on.example");
+    let manager = r.cards(&r.w.n.agent_token(&r.w.manager));
+    assert!(manager.get("package").is_none() && !manager.to_string().contains("always-on.example"));
+    drop(first);
+    r.disconnected(A);
+    assert_eq!(r.card(A)["ssh"], "me@always-on.example");
+    let _again = r.opened(&without);
+    assert!(r.card(A).get("ssh").is_none() && r.card(A).get("connection_refused").is_none());
+}
+
+/// For the same command. A folder install.sh would not take keeps nobody out: there is no command.
+#[test]
+fn the_data_folder_is_of_the_last_opening_and_the_users() {
+    let r = Rig::unbound();
+    let mut opening = r.opening();
+    opening["machine"] = json!(B);
+    assert!(r.card(B).get("data").is_none());
+    for (said, card) in [("/srv/other-data", json!("/srv/other-data")), ("/srv/other data", Value::Null), ("/srv/a;b", Value::Null), ("srv/data", Value::Null)] {
+        opening["data"] = json!(said);
+        drop(r.opened(&opening));
+        r.disconnected(B);
+        assert_eq!(r.card(B).get("data"), Some(&card), "{said}");
+        assert!(r.card(B).get("connection_refused").is_none(), "{said}");
+    }
+    opening["data"] = json!("/srv/other-data");
+    let _live = r.opened(&opening);
+    let manager = r.cards(&r.w.n.agent_token(&r.w.manager));
+    assert!(manager["items"].as_array().unwrap().iter().all(|m| m.get("data").is_none()));
+    // This machine's is the data service's own, with no connection.
+    assert_eq!(r.card(A)["data"], json!(r.data.path()));
+    // One of before says none.
+    opening.as_object_mut().unwrap().remove("data");
+    let _again = r.opened(&opening);
+    assert!(r.card(B).get("data").is_none());
 }
 
 #[test]

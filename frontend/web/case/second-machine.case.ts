@@ -117,7 +117,8 @@ test('fix search, delegated from the page, is done in the second machine’s dir
 
   // The second machine: its settings are in the command the page gives. Without ssh here: both run on one computer.
   await page.locator('[data-add-machine]').click()
-  await page.getByRole('dialog').getByLabel('Name').fill('second')
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('second')
+  await page.getByRole('dialog').getByLabel('The name you use there to ssh').fill('always-on')
   await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click()
   await expect(page.locator('[data-made]')).toBeVisible()
   // once: the machine's id, for what follows.

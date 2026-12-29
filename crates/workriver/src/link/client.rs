@@ -67,6 +67,7 @@ impl Client {
         }).await?.map_err(anyhow::Error::msg)?;
         let opening = Opening {
             data: None,
+            ssh: None,
             machine: self.machine.to_string(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             start: self.start.clone(),
@@ -78,9 +79,10 @@ impl Client {
         Ok(opening)
     }
 
-    async fn open(&self, path: &Path, data: Option<&Path>, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<(Link, Frame, String)> {
+    async fn open(&self, path: &Path, machine: Option<&crate::machine::Machine>, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<(Link, Frame, String)> {
         let mut opening = self.opening(remaining).await?;
-        opening.data = data.map(Path::to_owned);
+        opening.data = machine.map(|m| m.data.clone());
+        opening.ssh = machine.and_then(|m| m.ssh.as_ref()).map(|ssh| ssh.name());
         let frame = Frame::encode(&opening)?;
         let socket = time::timeout(SILENCE, connect(path, &self.machine)).await??;
         let link = Link::new(socket);
@@ -175,7 +177,7 @@ impl Client {
         let ssh = machine.and_then(|m| m.ssh.as_ref());
         Self::run_with(|| async move {
             if let Some(ssh) = ssh { ssh.up().await? }
-            let opened = self.open(path, machine.map(|m| m.data.as_path()), remaining).await;
+            let opened = self.open(path, machine, remaining).await;
             // Removed, it is the last try. No answer at all may be ssh's own fault: the next try has another.
             if let (Some(ssh), Err(e)) = (ssh, &opened) && (removed(e) || e.is::<time::error::Elapsed>()) { ssh.end().await }
             opened

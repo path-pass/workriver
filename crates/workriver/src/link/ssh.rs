@@ -112,6 +112,8 @@ impl Ssh {
         Ok(Self { name, there, here, running: Default::default(), greeted: Default::default() })
     }
 
+    pub fn name(&self) -> String { self.name.to_string() }
+
     /// For git's pushes, each over a connection of its own.
     pub fn far(&self) -> std::io::Result<Far> {
         let options: String = options(PUSH).map(|o| format!(" -o '{o}'")).collect();

@@ -6,7 +6,7 @@
 // of its machine: only the user's own act moves what is under it.
 import { hasText } from '@/i18n/next'
 import { reasonText } from '../api/text'
-import type { MachineRefusal } from '../api/wire'
+import type { MachineRefusal, Package } from '../api/wire'
 import { useSince } from '../agents/text'
 import { useMinute } from '../lib/clock'
 import { TONE } from '../app/roles'
@@ -38,10 +38,12 @@ export function Machines({ open }: { open?: string }) {
   const [adding, setAdding] = useState(false)
   const kept = useKept(live.data?.items, m => m.id)
   const list = useRef<HTMLUListElement>(null)
-  const [made, setMade] = useState<{ id: string; name: string } | null>(null)
+  const [made, setMade] = useState<{ id: string; name: string; ssh: string } | null>(null)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
-  const { this: here, socket, items } = live.data
+  const { this: here, socket, items, package: pack } = live.data
+  // The name just typed, until that machine says its own.
+  const command = (id: string) => joinCommand(id, socket, pack, items.find(m => m.id === id)?.ssh ?? (made?.id === id ? made.ssh : undefined))
   // The address's card is open; with none named, this machine's.
   const picked = open ?? here
   return (
@@ -67,14 +69,14 @@ export function Machines({ open }: { open?: string }) {
         {made && items.find(m => m.id === made.id)?.state !== 'removed' && (
           <div role="status" className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3 text-sm" data-made={made.id}>
             <p>{t('made', { name: visible(made.name) })}</p>
-            <p className="text-xs text-ink-2">{t('madeHint')}</p>
-            <code className="break-all font-mono text-xs">{visible(joinCommand(made.id, socket))}</code>
-            <Join id={made.id} socket={socket} />
+            <p className="text-xs text-ink-2">{t(pack ? 'installHint' : 'madeHint')}</p>
+            <code className="break-all font-mono text-xs">{visible(command(made.id))}</code>
+            <Join command={command(made.id)} />
           </div>
         )}
         <ul ref={list} tabIndex={-1} aria-label={t('list')} className="flex flex-col gap-2 outline-none">
           {kept.shown.map(({ row: m }) => (
-            <MachineCard socket={socket} key={m.id} machine={m} here={m.id === here} open={m.id === picked} />
+            <MachineCard command={m.id === here ? reached(m.id, socket) : command(m.id)} pack={pack} key={m.id} machine={m} here={m.id === here} open={m.id === picked} />
           ))}
         </ul>
       </div>
@@ -94,17 +96,41 @@ export function Machines({ open }: { open?: string }) {
 
 const reached = (id: string, socket: string) => JSON.stringify({ machine_id: id, socket })
 
-/** What the user runs on another machine to join it, with their own ssh name in place of `always-on` (machines.md 4). */
-export const joinCommand = (id: string, socket: string) =>
-  `workriver init --data ~/workriver-data --ssh always-on --join '${reached(id, socket).replaceAll("'", '\\u0027')}'`
+/** What install.sh's `--ssh` and the service (link/ssh.rs) take: never an option of ssh or a word of a shell. */
+export const sshName = (name: string) => /^[\w.][\w.-]*(@[\w.][\w.-]*)*$/.test(name)
 
-function Join({ id, socket, here = false }: { id: string; socket: string; here?: boolean }) {
+/** Takes the package from the always-on machine, by the name it has there, and runs its installer (services.md 10). */
+const install = (p: Package, ssh: string) =>
+  `mkdir -p -m 700 ~/workriver && ssh ${ssh} 'tar cz -C ${p.dir} ${p.version}' | tar xz -C ~/workriver && ~/workriver/${p.version}/install.sh`
+
+/** What the user pastes on another machine to join it (machines.md 4). `always-on` stands for a name not known here. */
+export function joinCommand(id: string, socket: string, pack?: Package, ssh = '') {
+  const name = sshName(ssh) ? ssh : 'always-on'
+  const join = `--ssh ${name} --join '${reached(id, socket).replaceAll("'", '\\u0027')}'`
+  return pack ? `${install(pack, name)} ${join}` : `workriver init --data ~/workriver-data ${join}`
+}
+
+const otherVersion = (m: Machine, pack?: Package) => m.state !== 'removed' && m.version !== null && pack !== undefined && m.version !== pack.version
+
+/**
+ * What brings a machine to the data service's version. None at that version, when it has not said
+ * its ssh name, or when its data is in a folder install.sh does not take. One that says no folder
+ * is of before: install.sh finds it.
+ */
+export function upgradeCommand(m: Machine, here: boolean, pack?: Package): string | undefined {
+  if (!pack || !otherVersion(m, pack) || (m.data !== undefined && !/^\/[\w./-]*$/.test(m.data ?? ''))) return
+  const data = m.data === undefined ? '' : ` --data ${m.data}`
+  if (here) return `${pack.dir}/${pack.version}/install.sh${data}`
+  return m.ssh !== undefined && sshName(m.ssh) ? install(pack, m.ssh) + data : undefined
+}
+
+function Join({ command, here = false }: { command: string; here?: boolean }) {
   const { t } = useMachinesText()
-  return <CopyButton className="w-fit max-w-full whitespace-normal" text={here ? reached(id, socket) : joinCommand(id, socket)} label={t(here ? 'copyId' : 'copyJoin')} />
+  return <CopyButton className="w-fit max-w-full whitespace-normal" text={command} label={t(here ? 'copyId' : 'copyJoin')} />
 }
 
 /** What a machine's card says of its connection, whole, in the order read: its refusals, the newest first, then the connection. */
-function useSaid(m: Machine): Fact[] {
+function useSaid(m: Machine, pack?: Package): Fact[] {
   const { t, lang } = useMachinesText()
   const since = useSince()
   const at = m.heard_at_ms
@@ -124,17 +150,19 @@ function useSaid(m: Machine): Fact[] {
     const why = known ? reasonText(reason) : `${reason.message} (${reason.code})`
     return { id: `${key}:${at_ms}`, at_ms, text: t(key, { time: time(at_ms), reason: visible(why) }), tone: TONE.hold }
   }
+  const service = m.version && t(otherVersion(m, pack) ? 'otherService' : 'service', { version: visible(m.version), data: pack?.version })
   return [
     ...[m.connection_refused && refusal('connectionRefused', m.connection_refused), m.command_refused && refusal('commandRefused', m.command_refused)].filter(r => !!r).sort((a, b) => b.at_ms - a.at_ms),
-    { id: 'connection', text: m.version ? `${t('service', { version: visible(m.version) })} · ${status}` : status, tone: cut ? TONE.hold : 'text-ink-2' },
+    { id: 'connection', text: service ? `${service} · ${status}` : status, tone: cut ? TONE.hold : 'text-ink-2' },
   ]
 }
 
 /** One machine's card. Its head has one height: its name, and one line of what is said of it, cut, with how much more there is. */
-function MachineCard({ machine: m, here, open, socket }: { socket: string; machine: Machine; here: boolean; open: boolean }) {
+function MachineCard({ machine: m, here, open, command, pack }: { command: string; pack?: Package; machine: Machine; here: boolean; open: boolean }) {
   const { t } = useMachinesText()
   const [removing, setRemoving] = useState(false)
-  const said = useSaid(m)
+  const said = useSaid(m, pack)
+  const upgrade = upgradeCommand(m, here, pack)
   const [first, ...more] = said
   const id = useId()
   const announce = useAnnounce()
@@ -173,7 +201,7 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
               items={
                 m.state === 'removed' ? null : (
                   <>
-                    <Join id={m.id} socket={socket} here={here} />
+                    <Join command={command} here={here} />
                     {!here && <ActionItem onAct={() => setRemoving(true)}>{t('remove')}</ActionItem>}
                   </>
                 )
@@ -184,6 +212,8 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
         <div className="mt-0.5 flex h-4 items-baseline gap-2 text-xs">
           <p className={cn('min-w-0 flex-1 truncate', first!.tone)}>{first!.text}</p>
           {more.length > 0 && <span className="flex-none text-ink-2" data-more="">{t('more', { count: more.length })}</span>}
+          {/* On the line of text, where nothing else is pressed: it can come and go. */}
+          {upgrade !== undefined && <CopyButton className="h-4 flex-none self-center px-1" text={upgrade} label={t('copyUpgrade')} aria={t('upgradeHint', { name: visible(m.name), version: pack?.version })} />}
         </div>
         <p id={id} hidden>{said.map(f => f.text).join('. ')}</p>
       </div>
@@ -196,24 +226,29 @@ function MachineCard({ machine: m, here, open, socket }: { socket: string; machi
 }
 
 /** W7: a machine registered under its name; the page makes its id and shows the command that joins it. */
-function AddMachine({ onClose, onMade }: { onClose: () => void; onMade: (m: { id: string; name: string }) => void }) {
+function AddMachine({ onClose, onMade }: { onClose: () => void; onMade: (m: { id: string; name: string; ssh: string }) => void }) {
   const { t } = useMachinesText()
   const [name, setName] = useState('')
+  const [typed, setTyped] = useState('')
   const [id] = useState(() => crypto.randomUUID())
+  const ssh = typed.trim()
   return (
     <ActDialog
       open
       onOpenChange={o => !o && onClose()}
       title={t('addTitle')}
       submit={t('addSubmit')}
-      disabled={!name.trim()}
+      disabled={!name.trim() || !sshName(ssh)}
+      // A user typed as far as its @ is not wrong yet.
+      invalid={ssh && !sshName(ssh.replace(/(?<=.)@$/, '')) ? t('sshWrong') : null}
       onSubmit={async () => {
         const r = await calls.addMachine({ id, name: name.trim() })
-        onMade({ id: notRead(r) ? id : r.machine.id, name: name.trim() })
+        onMade({ id: notRead(r) ? id : r.machine.id, name: name.trim(), ssh })
       }}
     >
       <p className="text-sm">{t('trust')}</p>
       <Field label={t('name')} value={name} onChange={setName} required />
+      <Field label={t('ssh')} value={typed} onChange={setTyped} required placeholder="always-on" />
     </ActDialog>
   )
 }

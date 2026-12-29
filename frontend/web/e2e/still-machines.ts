@@ -31,7 +31,7 @@ export async function machinesScene(page: Page, d: Daemon) {
   let gate: Promise<void> | null = null
   await page.route('**/api/machines', r =>
     r.request().method() === 'GET'
-      ? rewrite(r, body => void (body.items = [...body.items.filter((m: Machine) => m.id === body.this), ...cards, made({ name: `zz-witness ${reading}.`, id: id('zz-witness') })]))
+      ? rewrite(r, body => void (body.package = { dir: '/srv/workriver', version: '1.2' }, body.items = [...body.items.filter((m: Machine) => m.id === body.this), ...cards, made({ name: `zz-witness ${reading}.`, id: id('zz-witness') })]))
       : r.fallback(),
   )
   await page.route(`**/api/machines/${id(OPEN)}/processes`, async r => {
