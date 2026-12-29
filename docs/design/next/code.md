@@ -644,3 +644,26 @@ Reading a run with `gh`:
   attachments: `gh run download <id> -n pages-report -D <dir>`, then
   `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
   `-n rust-output`, `macos-output` (or `macos-again-output`), `product-output`.
+
+## 7. A release
+
+A release is made only on the user's word, and is public only when the user presses Publish.
+
+1. In a pull request, set `version` in the root `Cargo.toml` (`0.2.0`; to try one, `0.2.0-rc.1`)
+   and run `cargo check`, which writes it to `Cargo.lock`: the builds are `--locked`.
+2. When it is merged and `whole-suite` is green on that commit, tag it and push the tag:
+   `git tag v0.2.0 <commit>`, `git push origin v0.2.0`. A tag that is not `v` and that version is
+   refused.
+3. `.github/workflows/release.yml` builds the page and the three programs, checks them, and leaves
+   a draft with `workriver-0.2.0.tar.gz` and the text of the release: the command that installs it,
+   and whether the sidecar's protocol differs from that of the release published last.
+4. The user reads the draft and presses Publish. Until then the command in it does not work.
+
+A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
+ready, and makes no release; the package is the artifact `package` of its run. When a tag's run
+failed, nothing is public: cure it, then delete the tag and push it again on the new commit. A
+published version is never used again.
+
+`packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
+package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not
+linked statically with musl: there the allocator was 15 to 20 times slower under four threads.
