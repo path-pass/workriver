@@ -203,22 +203,23 @@ the design only in Chinese, or not at all, is marked [O8].
     The consumer runs X1, X17 and X3.
 11. **Teamlead** · rule L1 · `i1`'s flow: nodes `i1#1` "Add the second line" and `i1#2`
     "Read notes.txt" (a double frame), an edge between them, the gate and the edge each in
-    its colours of before or after the delivery of step 12; the line key `feat/second-line`,
-    `notes`, open (page.md 5.1); in the channel the card "i1#1 implement: Add the second
-    line", "assigned to w-impl" (page.md 8.1) · 60 s · C2 slices 2 to 4 on L3.
+    its colours of before or after the delivery of step 12, and so the line key:
+    `feat/second-line`, `notes`, working or already waiting (page.md 5.1); in the channel the
+    card "i1#1 implement: Add the second line", "assigned to w-impl" (page.md 8.1) · 60 s ·
+    C2 slices 2 to 4 on L3.
 12. **Worker** · rule W1 · the card "i1#1 delivered by w-impl" with its note; `i1#1` in
     water (page.md 8.1, 5.1) · 60 s · C2 slice 4.
 13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1 on
-    `Case notes` on level one (page.md 4); `i1#2` violet; "needs you" lists the gate
-    (page.md 7.2; opened before its own read has the row it says "1 new", which the user
+    `Case notes` on level one (page.md 4); `i1#2` violet, its line waiting; "needs you" lists
+    the gate (page.md 7.2; opened before its own read has the row it says "1 new", which the user
     presses; so also in step 20) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
 15. **User** · `i1#2`'s card: "pass" (page.md 8.2) · "answered: pass" (page.md 9); the
     numbers gone · 10 s · page W26.
-16. **Teamlead** · rule L3 · the line key: closed, "requested"; the project's "merges": one
-    request, `notes`, `feat/second-line`, its commit, "no review of this commit" (page.md
-    5.1, 6.1) · 60 s · C2 slice 4.
+16. **Teamlead** · rule L3 · the project's "merges": one request, `notes`,
+    `feat/second-line`, its commit, "no review of this commit"; then `i1`'s flow, opened
+    again, the line key: closed, "requested" (page.md 6.1, 5.1) · 60 s · C2 slice 4.
 17. **Manager** · rule M1 · in `i1`'s channel the manager's "merge now" to the teamlead
     (page.md 7.1) · 60 s · C2 slices 3 and 5.
 18. **Teamlead** · rule L4 · "merges": "merged <commit> (fast-forward)" (page.md 6.1; the

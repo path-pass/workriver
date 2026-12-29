@@ -392,10 +392,131 @@ fn t3_a_line_closes_with_a_handoff_to_the_manager_and_t4_reopens_it() {
     let l = w.n.b.read(|v| work::lines(w.n.b, v, &w.user, &t.intent)).unwrap().remove(0);
     assert_eq!((l.title.as_str(), l.base.as_deref(), l.state, l.handoff.as_ref()), ("renamed", Some("main"), LineState::Closed, Some(&msg)));
     invalid(w.work().close_line(&t.tl, &line, "again"), "not open");
-    invalid(w.work().drop_line(&t.tl, &line), "not open");
+    invalid(w.work().drop_line(&t.tl, &line, "not needed"), "not open");
     w.work().reopen_line(&t.tl, &line).unwrap();
-    w.work().drop_line(&t.tl, &line).unwrap();
+    w.work().drop_line(&t.tl, &line, "not needed").unwrap();
     not_allowed(w.work().reopen_line(&w.mc, &line));
+}
+
+fn line_of(w: &World, t: &node::world::Team, id: &workriver::ids::LineId) -> Line {
+    w.n.b.read(|v| work::lines(w.n.b, v, &w.user, &t.intent)).unwrap().into_iter().find(|l| l.id == *id).unwrap()
+}
+
+#[test]
+fn t2_a_line_says_what_it_is_for() {
+    let w = World::new();
+    let t = w.team("one");
+    let new = NewLine { title: "sign in".into(), purpose: Some("People sign in with a code.".into()), ..NewLine::default() };
+    let line = w.work().add_line(&t.tl, &t.intent, &new).unwrap();
+    assert_eq!(line_of(&w, &t, &line).purpose.as_deref(), Some("People sign in with a code."));
+    let edit = |purpose: Option<&str>| w.work().edit_line(&t.tl, &line, &LineEdit { purpose: purpose.map(str::to_string), ..LineEdit::default() });
+    edit(None).unwrap();
+    assert_eq!(line_of(&w, &t, &line).purpose.as_deref(), Some("People sign in with a code."), "left out, it stays");
+    edit(Some("People sign in with a passkey.")).unwrap();
+    assert_eq!(line_of(&w, &t, &line).purpose.as_deref(), Some("People sign in with a passkey."));
+    edit(Some(" ")).unwrap();
+    assert_eq!(line_of(&w, &t, &line).purpose, None, "a blank one takes it away");
+}
+
+/// T3, W41: who ended a line, when and why, until it is opened again; the user's own beside the
+/// teamlead's, nobody else's, and the teamlead told of it.
+#[test]
+fn a_line_says_who_ended_it_when_and_why_until_it_is_opened_again() {
+    let w = World::new();
+    let t = w.team("one");
+    let (_, wc) = w.worker(&t, &model("codex", None));
+    let [closed, dropped, users] = [(); 3].map(|()| w.line(&t, Some(&w.remote)));
+    let ended = |id| line_of(&w, &t, id).ended;
+    assert_eq!(ended(&closed), None);
+    let _ = w.work().close_line(&t.tl, &closed, "the handoff").unwrap();
+    let e = ended(&closed).unwrap();
+    assert_eq!((e.by, e.why, e.at.is_empty()), (By::Agent(t.lead.id.clone()), None, false), "why is its handoff");
+    w.work().reopen_line(&t.tl, &closed).unwrap();
+    assert_eq!((ended(&closed), line_of(&w, &t, &closed).handoff), (None, None), "neither its end nor what it was closed with is now's");
+    w.work().drop_line(&t.tl, &closed, "not after all").unwrap();
+    let l = line_of(&w, &t, &closed);
+    assert_eq!((l.ended.unwrap().why.as_deref(), l.handoff), (Some("not after all"), None), "the reason stands alone");
+    assert_eq!(w.n.posted("line_closed").iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["the handoff"], "the message stays in the channel");
+    w.work().drop_line(&t.tl, &dropped, " done in the other line\n").unwrap();
+    let e = ended(&dropped).unwrap();
+    assert_eq!((e.by, e.why.as_deref()), (By::Agent(t.lead.id.clone()), Some("done in the other line")));
+    assert_eq!(w.n.posted("intent_ended").len(), 0, "the teamlead's own is told to nobody");
+
+    for c in [&wc, &w.mc] {
+        not_allowed(w.work().drop_line(c, &users, "mine"));
+    }
+    for c in [&t.tl, &w.user] {
+        invalid(w.work().drop_line(c, &users, " \u{200b}\n"), "ending a line needs a reason");
+    }
+    assert_eq!((ended(&users), w.n.posted("intent_ended").len()), (None, 0), "a refused one writes and tells nothing");
+    not_allowed(w.work().close_line(&w.user, &users, "a handoff is the teamlead's"));
+    let task = w.task(&t, Kind::Implement, Some(&users));
+    w.work().drop_line(&w.user, &users, "we buy it instead").unwrap();
+    let e = ended(&users).unwrap();
+    assert_eq!((e.by, e.why.as_deref(), line_of(&w, &t, &users).state), (By::Human, Some("we buy it instead"), LineState::Dropped));
+    let told = w.n.posted("intent_ended");
+    assert_eq!(told.iter().map(|m| (m.author.as_str(), m.recipient.as_deref(), m.intent.as_ref(), m.root.as_ref(), m.record.as_deref())).collect::<Vec<_>>(),
+        [("system", Some("teamlead"), Some(&t.intent), None, Some(t.intent.as_str()))]);
+    // The branch is the teamlead's words, so workriver's own do not say it; nor whether it is merged now. The user's are named as theirs.
+    assert_eq!(told[0].text, format!("The user ended line {users} at {}. This does not merge its branch. Its tasks stay as they are: drop those no longer needed. The user's reason:\n\nwe buy it instead", e.at));
+    assert_eq!(task_of(&w, &w.user, &task).unwrap().task.state, TaskState::Todo, "its tasks stay");
+    // Sent again after an answer that did not arrive: done already, told once. Another reason, or another's: refused.
+    w.work().drop_line(&w.user, &users, "we buy it instead ").unwrap();
+    invalid(w.work().drop_line(&w.user, &users, "no, another"), "not open");
+    invalid(w.work().drop_line(&t.tl, &users, "we buy it instead"), "not open");
+    invalid(w.work().drop_line(&w.user, &dropped, "done in the other line"), "not open");
+    assert_eq!((w.n.posted("intent_ended").len(), ended(&users).unwrap().at), (1, e.at));
+}
+
+/// Where an open line stands (the present version's rule): what waits for someone comes before work
+/// going on; what is put off, rejected or dropped holds nothing up.
+#[test]
+fn an_open_line_is_in_progress_waiting_or_ready() {
+    use Standing::*;
+    let w = World::new();
+    let t = w.team("one");
+    let (line, other, closed) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let _ = w.work().close_line(&t.tl, &closed, "the handoff").unwrap();
+    let stands = || w.n.b.read(|v| work::standings(w.n.b, v, &t.intent)).unwrap();
+    let is = |s: Standing, why: &str| assert_eq!(stands().get(&line), Some(&s), "{why}");
+    is(Working, "no task yet");
+    let made = |new: NewTask| w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..new }).unwrap();
+    let done = |id: &TaskId, d: Delivery| {
+        w.work().start_task(&t.tl, id).unwrap();
+        w.work().deliver(&t.tl, id, &d).unwrap()
+    };
+    let task = made(new_task(Kind::Implement, "build"));
+    is(Working, "a task to do");
+    w.work().start_task(&t.tl, &task).unwrap();
+    is(Working, "a task under way");
+    w.work().deliver(&t.tl, &task, &note("done")).unwrap();
+    is(Ready, "everything delivered");
+
+    let tests = made(new_task(Kind::Tests, "try"));
+    let f = done(&tests, Delivery { findings: ["a", "b", "c"].map(|x| finding(Level::P2, x)).to_vec(), ..note("ran them") });
+    let going = made(new_task(Kind::Implement, "something else"));
+    is(Waiting, "an open finding comes before work going on");
+    w.work().decide(&t.tl, &f[0], FindingState::Rejected, Some("not so")).unwrap();
+    w.work().decide(&t.tl, &f[1], FindingState::Deferred, Some("later")).unwrap();
+    is(Waiting, "one is open still");
+    w.work().decide(&t.tl, &f[2], FindingState::Accepted, Some("right")).unwrap();
+    is(Waiting, "accepted, and no task for it");
+    let fix = made(NewTask { causes: vec![f[2].clone()], ..new_task(Kind::Implement, "fix") });
+    is(Working, "its task is made");
+    w.work().drop_task(&t.tl, &fix, "not this way").unwrap();
+    is(Waiting, "dropped work answers nothing");
+    let fix = made(NewTask { causes: vec![f[2].clone()], ..new_task(Kind::Implement, "fix again") });
+    let _ = done(&fix, note("fixed"));
+    is(Working, "the other task is still to do");
+    w.work().drop_task(&t.tl, &going, "not needed").unwrap();
+    is(Ready, "delivered, decided or dropped");
+
+    let gate = made(new_task(Kind::Gate, "try it"));
+    w.pass();
+    is(Waiting, "a gate waits");
+    w.n.b.write(|u| w.work().answer_gate(u, &gate, &Verdict::Done(None), &InputId::new())).unwrap().unwrap();
+    is(Ready, "the gate is answered");
+    assert_eq!((stands().get(&other), stands().get(&closed)), (Some(&Working), None), "each line its own; one that ended stands nowhere");
 }
 
 // --- tasks (T5-T11) ---
@@ -1589,7 +1710,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // An open line.
     let line = w.line(&t, None);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "is open");
-    w.work().drop_line(&t.tl, &line).unwrap();
+    w.work().drop_line(&t.tl, &line, "not needed").unwrap();
     // Two pending requests of the teamlead: the finish waits until neither needs the user's answer.
     w.n.ask(&t.lead.id, 1);
     w.n.ask(&t.lead.id, 2);
@@ -2347,7 +2468,7 @@ fn a_machines_copied_lines_are_its_open_ones_and_those_ended_since_with_a_reposi
     for l in [&recent, &old] {
         w.work().close_line(&t.tl, l, "the handoff").unwrap();
     }
-    w.work().drop_line(&t.tl, &dropped).unwrap();
+    w.work().drop_line(&t.tl, &dropped, "not needed").unwrap();
     ended(&w, &recent, HOUR);
     ended(&w, &old, 25 * HOUR);
     ended(&w, &dropped, 23 * HOUR);
@@ -2373,7 +2494,7 @@ fn a_lines_end_is_when_it_was_closed_or_dropped_until_it_is_reopened() {
     // The store writes milliseconds.
     let before = std::time::SystemTime::now() - std::time::Duration::from_millis(1);
     w.work().close_line(&t.tl, &closed, "the handoff").unwrap();
-    w.work().drop_line(&t.tl, &dropped).unwrap();
+    w.work().drop_line(&t.tl, &dropped, "not needed").unwrap();
     for id in [&closed, &dropped] {
         assert!(end(id).is_some_and(|at| at >= before && at <= std::time::SystemTime::now()));
     }

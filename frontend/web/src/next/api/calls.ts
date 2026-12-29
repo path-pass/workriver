@@ -6,9 +6,9 @@ import { shown, shownOne, shownPage, type ChatPage, type Message, type Needs } f
 import type * as Sent from './wire'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, CommitLinked, CommitNow, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
-  IntentRankIn, Items, LineCode, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
+  IntentRankIn, Items, LineCode, LineNow, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
   DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
-  Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, UnlinkIn, WaitingItem, WholeFile,
+  Sweep, SweepIn, SweepNow, TaskDropIn, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, UnlinkIn, WaitingItem, WholeFile,
 } from './wire'
 
 const enc = encodeURIComponent
@@ -187,6 +187,8 @@ export const setLead = (id: string, m: ModelIn): Promise<IntentReceipt> => http(
 export const rankIntent = (id: string, r: IntentRankIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/rank`, r)
 export const delegate = (id: string, d: DelegateIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/delegate`, d)
 export const startTeamAgain = (id: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/start-again`)
+/** W41: ends a line, with why; its branch is not merged. */
+export const dropLine = (line: string, reason: string): Promise<Receipt<LineNow>> => http().post(`/api/lines/${enc(line)}/drop`, { reason } satisfies TaskDropIn)
 export const abandon = (id: string, n: IntentNoteIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/abandon`, n)
 export const supersede = (id: string, i: IntentIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/supersede`, i)
 export const split = (id: string, i: IntentIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)

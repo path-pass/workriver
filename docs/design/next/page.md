@@ -441,9 +441,9 @@ everywhere (section 3.4).
   more": its message is to the manager and so folded in the conversation (7.1).
 - **The line key**, under the goal (the user, 2026-12-02, after asking «unit过多颜色不够怎么办»:
   «行»). One entry per line, in the order the lines were made: its branch
-  (`feat/offline-ui`; a line with no repository, its title: as built; decided 2026-12-10: every line names a repository and a branch ([data.md](data.md) `line`; not built yet)), its repository, its state
-  (open, closed, dropped), and its merge requests' results ("merged a91e3b4", "failed",
-  "withdrawn", "requested"; each links to the project's merges). It is the one place of a
+  (`feat/offline-ui`; a line with no repository, its title: as built; decided 2026-12-10: every line names a repository and a branch ([data.md](data.md) `line`; not built yet)), its repository, where it stands
+  (open: in progress, waiting, ready to merge, or ready to close for a spike, which is never merged; else closed, dropped: [data.md](data.md) `line`), and its merge requests' results ("merged a91e3b4", "failed",
+  "withdrawn", "requested"; each links to the project's merges; one asked for while the key is drawn shows once the reader draws it again). It is the one place of a
   line's facts. **Lines have no colour**: no swatch in the key, no stripe on a node, no set
   of colours; on the page a colour says a state only, as on the left column (section 4).
   - **To see one line**, click its entry: that line's nodes are marked and the rest are
@@ -459,12 +459,17 @@ everywhere (section 3.4).
     across visits and for every intent) until the user opens it. A picked line stays
     picked while the key is folded, and the folded key says so: "▸ 8 条线 · 只看
     feat/pdf-fonts".
-  - **A picked line that is closed** has its handoff in a strip under the key, cut, with "Show
-    more"; it is read when the line is picked.
+  - **A picked line has a strip** under the key: its title, its branch and base, what it is for; of one that has ended, who, when and
+    why, and under that a closed one's handoff, cut, with "Show more", read when the line is picked. At its right end the user ends an open line
+    (W41), while the intent is under way and its team works.
+  - **They move nothing** (10): an entry keeps the room of the longest word it can say, of its state and of each request's result. In the strip an end that comes while the
+    line is picked is one cut line in the button's place; what it is for, the end whole and the handoff are drawn when the line is picked again.
+    Of one opened again meanwhile the room of its end and its handoff stays, empty.
+  - **Too narrow for an entry**: its branch and repository are cut, never where it stands; a hint has each whole, and in the strip the branch with its base.
 - **A spike** (decision 131): a line whose branch is `spike/…`. Its entry says so in words,
   "实验 · 不合并", in place of merge results; it never has a merge request and never appears
   in the project's merges. When it is closed its entry shows the start of its handoff
-  ("学到的："). Its nodes are drawn as any line's. A line's kind is its branch prefix and
+  ("学到的："): of one closed while the key is drawn, once the reader folds it, opens it or comes back, so that the entries beside it stay. Its nodes are drawn as any line's. A line's kind is its branch prefix and
   nothing else: `feat/`, `fix/`, `chore/`, `spike/`; an intent has no kind.
 - **The product's refusals are shown as it gives them.** `line add` and `line edit` (a
   branch that is its base, or one without `feat/`, `fix/`, `chore/` or `spike/` and a
@@ -1977,6 +1982,7 @@ all the same and refused in place.
 | W38 | Drop a task: "No longer needed…" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
 | W40 | Link a commit to a task, or let it go | The panel of a commit of no task: the choice of the task; the task's Output: "Unlink" beside a commit linked by hand (5.1b) | — | In place: drawn once the tasks are read again; a refusal under it |
+| W41 | End a line, with why | The strip of a picked line (5.1): "End this line…", a dialog that says its branch is not merged and the teamlead is told why | "End", with a reason | The line's entry says "dropped", the strip who, when and why; a line that ended meanwhile, or a team that stopped, is said in the dialog, the reason kept |
 | W37 | Have findings that were put off done together, or drop them | The project's to-dos, their last group (6.1) | to drop: a reason | In place: the rows; "Sent to …'s teamlead as one message", or that they were scheduled already and nothing was sent |
 | W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |

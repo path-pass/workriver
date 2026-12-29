@@ -90,7 +90,7 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
         Ok(axum::Json(IntentOne {
             intent: (&parts.intent).into(),
             team,
-            lines: parts.lines.as_ref().map(|l| l.iter().map(Line::from).collect()),
+            lines: parts.lines.as_ref().map(|l| l.iter().map(|l| Line { standing: parts.standings.get(&l.id).copied(), ..Line::from(l) }).collect()),
             merge_requests: parts.merges.as_ref().map(|m| m.iter().map(MergeRequest::from).collect()),
             task_counts: parts.task_counts.as_deref().map(task_counts),
         }))

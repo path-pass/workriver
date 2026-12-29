@@ -319,16 +319,19 @@ has code is seen afterwards from its branch's commits, and a line with none has 
 merge and is closed. **Not built yet**: the schema still allows the three empty. **Not
 decided**: whether a project may have no repository at all, and what a line is there.
 Its other columns:
-`state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only),
-`ended_at?` (when the data service recorded the close or the drop; emptied by a reopening. Not
+`state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only, emptied by a reopening: the message stays in the channel),
+`purpose?` (one or two sentences on what it is for),
+`ended_by?` (`human` or an agent's id), `ended_why?` (a drop's reason; a closed line's is its handoff),
+`ended_at?` (when the data service recorded the close or the drop. Not
 `updated_at`, which an edit after the close moves: a line is still copied for 24 hours after it
-ended, [machines.md](machines.md) 5.2),
+ended, [machines.md](machines.md) 5.2); a reopening empties the three,
 `left_behind` (set on the ended lines of a repository by the unit that changes its source, and
 emptied by a reopening: their last commits are not where the row now points, so they are copied
 no more. **The unit orders the two, not a clock**).
 A `branch` is checked when it is written (README section 5.3): never its `base`, and
 `feat/`, `fix/`, `chore/` or `spike/` and a name. That prefix is the kind of the work; a
-line whose branch is `spike/…` is a spike. No column says either.
+line whose branch is `spike/…` is a spike. No column says either. Nor where an open line stands:
+it is worked out from its tasks and findings in the read ([task-panel.md](task-panel.md) 2.16).
 
 **`task`** `+u`
 

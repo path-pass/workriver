@@ -1116,6 +1116,37 @@ test('a_change_of_the_open_intent_redraws_no_node', async ({ page, d }) => {
   expect(await w.places()).toEqual(w.before)
 })
 
+for (const lang of ['en', 'zh-CN', 'ja'])
+  test(`at 375 px one line with a long branch says where it stands, and its branch and base can be read whole (${lang})`, async ({ page, d }) => {
+    const i = await busiest(d)
+    const [branch, base] = [`feat/${'a'.repeat(64)}`, `release/${'b'.repeat(64)}`]
+    await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => {
+      const line = b.lines.find((l: { repository: string | null; state: string }) => l.repository && l.state === 'open')
+      b.lines = [{ ...line, title: 'Embed the fonts', branch, base, standing: 'ready' }]
+      // Three requests' results stand beside it.
+      b.merge_requests = ['x', 'y', 'z'].map(id => ({ id, line: line.id, intent: i.id, repository: line.repository, branch, head_sha: 'a'.repeat(40), state: 'withdrawn', result: null, shows: null }))
+    }))
+    await page.route(`**/api/projects/${i.project}`, r => rewrite(r, b => b.repositories.forEach((x: { name: string }) => (x.name = 'workriver'))))
+    await page.addInitScript(l => localStorage.setItem('workriver.lang', l), lang)
+    await page.setViewportSize({ width: 375, height: 800 })
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=flow`)
+    await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+    const key = page.locator('[data-line-key]')
+    await expect(key).toContainText('workriver')
+    // Drawn whole, by what the browser clips; so is what folds the key.
+    const stands = key.locator('[data-stands] > :not(.invisible)')
+    await expect(stands).toBeInViewport({ ratio: 1 })
+    await expect(key.locator('[data-fold]')).toBeInViewport({ ratio: 1 })
+    await expect(key.getByTitle(branch, { exact: true })).toBeInViewport()
+    await stands.click()
+    const strip = page.locator('[data-picked-line]')
+    await expect(strip.locator('[data-end-line]')).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => strip.getByTitle('Embed the fonts').evaluate(e => e.scrollWidth - e.clientWidth), 'its name whole').toBe(0)
+    await expect(strip.getByTitle(`${branch} ← ${base}`, { exact: true })).toBeInViewport()
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
 test('the_key_folds_and_is_remembered', async ({ page, d }) => {
   const i = await busiest(d)
   await openFlow(page, d, i.project, i.id)

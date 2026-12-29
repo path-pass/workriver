@@ -3,6 +3,7 @@
 // before and after a change of data, without any input; and a control pressed while the data
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
+import { basename } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { codeLine } from './code'
 import type { Agent } from '../src/next/api/wire'
@@ -768,6 +769,145 @@ for (const kind of ['implement', 'review'] as const)
       await expect(came).toHaveCount(0)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
+
+for (const lang of LANGS)
+  for (const width of [1440, 970])
+    test(`where the lines stand changes, and the picked one ends elsewhere (${lang}, ${width} px): the key, its strip and the graph stay`, async ({ page, d, net }) => {
+      const c = codeLine(d.data)
+      const AT = ['working', 'waiting', 'ready']
+      let later = false
+      await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
+        b.lines.filter((l: { state: string }) => l.state === 'open').forEach((l: { id: string }, n: number) => {
+          if (!later) Object.assign(l, { standing: AT[n % 3], purpose: 'What it is for.' })
+          else if (l.id !== c.line) Object.assign(l, { standing: AT[(n + 1) % 3] })
+          else Object.assign(l, { state: 'closed', standing: undefined, purpose: long.repeat(4), handoff: b.team.lead, ended: { by: b.team.lead, at: '2026-12-29T01:00:00Z', why: long.repeat(3) } })
+        })
+      }))
+      // The repositories' names come after the lines and make the entries wider: how many fit is worked out again then.
+      let named = () => {}
+      const names = new Promise<void>(ok => (named = ok))
+      await page.route(`**/api/projects/${c.project}`, async r => {
+        await names
+        await r.continue()
+      })
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 900 })
+      await signIn(page, d, { port: net.port })
+      await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=flow`)
+      const flow = page.locator('[data-flow]')
+      const entry = flow.locator(`[data-line="${c.line}"]`)
+      await expect(entry).toBeVisible()
+      named()
+      await expect(entry).toContainText(basename(c.dir))
+      await entry.getByRole('button').first().click()
+      await expect(flow.locator('[data-end-line]')).toBeVisible()
+      await settled(page)
+      const before = await places(flow)
+      later = true
+      net.cut()
+      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+      net.restore()
+      await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', 'closed')
+      await expect(flow.locator('[data-ended]')).toBeVisible()
+      await expect.poll(() => moved(flow, before)).toEqual([])
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+for (const lang of LANGS)
+  test(`a merge is asked for and gets each result elsewhere (${lang}): the line beside it stays, and the request is said once the key is drawn again`, async ({ page, d, net }) => {
+    const c = codeLine(d.data)
+    let now: object | null = null
+    await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
+      const line = b.lines.find((l: { id: string }) => l.id === c.line)
+      b.lines = [{ ...line, no: 1 }, { ...line, id: 'beside', no: 2, branch: 'feat/beside' }]
+      b.merge_requests = now ? [{ id: 'asked', line: c.line, intent: c.intent, repository: line.repository, branch: line.branch, head_sha: 'a'.repeat(40), state: 'requested', result: null, shows: null, ...now }] : []
+    }))
+    const outcome = (outcome: object) => ({ result: { repository: 'r', request_sha: 'a'.repeat(40), outcome } })
+    await speak(page, lang)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await signIn(page, d, { port: net.port })
+    await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=flow`)
+    const key = page.locator('[data-flow] [data-line-key]')
+    const beside = key.locator('[data-line="beside"]')
+    await expect(beside).toContainText(basename(c.dir))
+    await settled(page)
+    /** The intent as it is with `next`, read again without the reader's doing. */
+    const elsewhere = async (next: object) => {
+      now = next
+      const read = page.waitForResponse(r => new URL(r.url()).pathname === `/api/intents/${c.intent}` && r.ok())
+      net.cut()
+      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+      net.restore()
+      await (await read).finished()
+      await settled(page)
+    }
+    const left = () => beside.evaluate(e => e.getBoundingClientRect().left)
+    const asked = key.locator('[data-result]')
+    let [before, at] = [await places(key), await left()]
+    await elsewhere({})
+    // once: the places at one instant, after the request was read.
+    expect([await moved(key, before), await left()]).toEqual([[], at])
+    await expect(asked).toHaveCount(0)
+    await key.locator('[data-fold]').click()
+    await key.getByRole('button').click()
+    await expect(asked).toBeVisible()
+    ;[before, at] = [await places(key), await left()]
+    // The widest and the narrowest letters a commit's id can have, then the others.
+    for (const [next, says] of [[outcome({ merged: { sha: 'd'.repeat(40), how: 'other' } }), 'ddddddd'], [outcome({ merged: { sha: 'f1'.repeat(20), how: 'other' } }), 'f1f1f1f'], [outcome({ failed: { note: 'a conflict' } }), null], [{ state: 'withdrawn' }, null]] as const) {
+      const was = await asked.locator(':scope > :not(.invisible)').innerText()
+      await elsewhere(next)
+      await expect(asked.locator(':scope > :not(.invisible)')).not.toHaveText(was)
+      if (says) await expect(asked.locator(':scope > :not(.invisible)')).toContainText(says)
+      // once: the places at one instant, after the word changed.
+      expect([await moved(key, before), await left()]).toEqual([[], at])
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
+for (const width of [1440, 970])
+  live(`a spike is closed and opened again elsewhere (${width} px): the line beside it stays, and what it taught is said once the key is drawn again`, async ({ page, d }) => {
+    const { project, intent } = await idleTeamlead(d)
+    await workersStopped(d, { project, id: intent })
+    const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+    type Of = { id: string; branch: string | null; repository: string | null; state: string }
+    const lines = async () => (await d.api.get<{ lines: Of[] }>(`/api/intents/${intent}`)).lines
+    const spike = async () => (await lines()).find(l => l.branch === 'spike/a')
+    const beside = (await lines()).find(l => l.repository && l.state === 'open')!
+    await lead(`/api/intents/${intent}/lines`, { title: 'try it', repository: beside.repository, branch: 'spike/a' })
+    await expect.poll(async () => (await spike()) !== undefined).toBe(true)
+    const { id } = (await spike())!
+    // The two alone, the spike first.
+    await page.route(`**/api/intents/${intent}`, r => rewrite(r, b => {
+      b.lines = [id, beside.id].map((x, n) => ({ ...b.lines.find((l: Of) => l.id === x), no: n + 1 }))
+    }))
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?view=flow`)
+    const flow = page.locator('[data-flow]')
+    const entry = flow.locator(`[data-line="${id}"]`)
+    const learned = entry.getByText('Learned: a queue is enough')
+    await expect(entry).toBeVisible()
+    await settled(page)
+    const key = flow.locator('[data-line-key]')
+    let before = await places(key)
+    const read = page.waitForResponse(r => /\/api\/messages\?ids=/.test(r.url()) && r.ok())
+    await lead(`/api/lines/${id}/close`, { handoff: 'a queue is enough\nNothing else was tried.' })
+    await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', 'closed')
+    await (await read).finished()
+    await settled(page)
+    // once: the places at one instant, after the summary was read.
+    expect(await moved(key, before)).toEqual([])
+    await expect(learned).toHaveCount(0)
+    await key.locator('[data-fold]').click()
+    await key.getByRole('button').click()
+    await expect(learned).toBeVisible()
+    before = await places(key)
+    await lead(`/api/lines/${id}/reopen`, {})
+    await expect(entry).toHaveAttribute('data-line-state', 'open')
+    await expect(learned).toBeHidden()
+    await expect.poll(() => moved(key, before)).toEqual([])
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 
 // 970 px: the panel is narrower than the width at which input and output stand side by side.
 for (const [width, height] of [[1440, 900], [1440, 640], [970, 900]] as const)
