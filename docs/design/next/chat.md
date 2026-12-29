@@ -359,9 +359,11 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   `unread_messages`) and in `beginnings`: the count of its thread's replies, and beside it
   (`shown`; `replies_shown` on the wire) the count of those that are not between agents
   (section 3.4). A reply has none, and `full` gives none.
-  **Not built** (the user, 2026-12-10): tell the user whether each root has
-  unread replies, by the thread's read position. The reply counts alone cannot
-  say this. The channel shows no preview of the latest reply (page.md 7.1).
+  **The user is also told whether one of those replies is unread** (the user, 2026-12-10;
+  `unread`; `replies_unread` on the wire, there only when so): one to the user after the
+  thread's read position, the rule of section 3.3, so a message between agents never is.
+  An agent is not told it: only the user has a read position. All three are one read for
+  the page. The channel shows no preview of the latest reply (page.md 7.1).
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
 - **`beginnings`** returns the messages named, each as `read` gives it in a page (a long

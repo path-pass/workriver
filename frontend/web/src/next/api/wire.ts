@@ -929,7 +929,11 @@ recipient: string | null, created_at: string, pos: number,
 /**
  * A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
  */
-replies: number | null, replies_shown: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
+replies: number | null, replies_shown: number | null, 
+/**
+ * Whether the user has unread replies there (chat.md 3.3): said to the user alone, when so.
+ */
+replies_unread?: boolean, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
 
 /**
  * A list of messages with the names its texts use.

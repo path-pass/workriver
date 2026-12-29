@@ -42,6 +42,7 @@ const ja: OneForm<typeof en> = {
   showAll: 'すべて表示',
   reply: 'スレッドで返信',
   replies_other: '返信 {{count}} 件',
+  unread: ' · 未読あり',
   answerWaits: '送信中…',
   word: {
     not_delivered: '未配信',

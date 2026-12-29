@@ -1706,18 +1706,20 @@ fn a_head_that_does_not_come_is_not_waited_for() {
 
 // --- A3a: chat's reads ---
 
-/// The first team's teamlead writes `n` messages to the user in its intent's channel, before
-/// the records are copied.
+/// The first team's teamlead writes `n` messages to the user in its intent's channel, and a
+/// reply to the user in the last one's thread, before the records are copied.
 fn to_the_user(n: usize) -> Fx {
     Fx::with(move |w, team, _| {
         w.n.b
             .write(|u| -> Result<(), workriver::access::Error> {
                 let v = <workriver::store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
-                let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+                let channel = workriver_chat::Channel::Intent(team.intent.clone());
+                let mut last = None;
                 for k in 1..=n {
-                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None, None)?;
+                    last = Some(w.n.chat.post_quiet(u, &scope, workriver_chat::Place::main(channel.clone()), &format!("for the user {k}"), workriver_chat::Quiet::Human, None, None)?);
                 }
+                w.n.chat.post_quiet(u, &scope, workriver_chat::Place::thread(channel, last.unwrap()), "to the user in a thread", workriver_chat::Quiet::Human, None, None)?;
                 Ok(())
             })
             .unwrap();
@@ -1813,6 +1815,13 @@ fn the_unread_rows_are_read_through_the_entry() {
     assert_eq!(get(s.port, &format!("/api/unread?place=intent:{i}&project={p}"), &user).code(), "http.two_scopes");
 }
 
+/// `alone`, a message read on its own, with what `m`, the same one in a page, says of its replies.
+fn as_in_a_page(alone: &mut Value, m: &Value) {
+    for (k, v) in m.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("replies")) {
+        alone[k] = v.clone();
+    }
+}
+
 /// Rule 1 for A3a's pages: around a card and forward from it, the same object read as the
 /// user, a worker of the intent, a worker of another intent and a blind reviewer; each
 /// message's parts as `messages/{id}` gives them to that caller. The unread rows are the
@@ -1833,10 +1842,8 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
         let after = ok(get(s.port, &format!("/api/chat?place=intent:{i}&after={}", page["newer"].as_str().unwrap()), token));
         for m in messages.iter().chain(after["messages"].as_array().unwrap()) {
             let mut alone = one(token, m["id"].as_str().unwrap());
-            // The counts of replies are a page's, never one message's (chat.md 4).
-            for count in ["replies", "replies_shown"] {
-                alone[count] = m[count].clone();
-            }
+            // What a root says of its replies is a page's, never one message's (chat.md 4).
+            as_in_a_page(&mut alone, m);
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
@@ -1861,6 +1868,16 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     }
     assert_eq!(gates, 1, "the page holds the gate's card");
     assert_eq!(users, workers, "the same parts for the user and the intent's worker");
+    // Only the user is told that a thread has unread replies (chat.md 3.3), until they are read.
+    let unread = |token: &str| -> Vec<(String, Value)> {
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{i}&limit=200"), token));
+        page["messages"].as_array().unwrap().iter().filter_map(|m| Some((m["text"].as_str()?.to_string(), m.get("replies_unread")?.clone()))).collect()
+    };
+    assert_eq!(unread(&user), [("for the user 3".to_string(), json!(true))]);
+    assert!(unread(&fx.worker).is_empty());
+    let reply = ok(get(s.port, "/api/unread", &user))["items"].as_array().unwrap().iter().find(|m| m["text"] == json!("to the user in a thread")).unwrap().clone();
+    ok(post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "root": reply["place"]["root"], "upto": reply["pos"]})));
+    assert!(unread(&user).is_empty());
     for token in [&fx.other_worker, &fx.blind] {
         let a = get(s.port, &around, token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
@@ -1868,9 +1885,7 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     let rows = ok(get(s.port, &format!("/api/unread?place=intent:{i}"), &user));
     for m in rows["items"].as_array().unwrap() {
         let mut alone = one(&user, m["id"].as_str().unwrap());
-        for count in ["replies", "replies_shown"] {
-            alone[count] = m[count].clone();
-        }
+        as_in_a_page(&mut alone, m);
         assert_eq!(m, &alone);
     }
     for token in [&fx.worker, &fx.other_worker, &fx.blind] {

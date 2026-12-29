@@ -355,3 +355,44 @@ fn a_root_counts_apart_the_replies_that_are_not_between_agents() {
     assert_eq!(thread.iter().filter(|m| m.place.root.is_some() && !m.between_agents()).count() as u32, shown);
     assert_eq!(count(&folded), (9, 0));
 }
+
+/// A root tells the user whether its thread has replies to the user after the user's read
+/// position there (chat.md 3.3), by a page and by `beginnings`; what is between agents, or to
+/// nobody, is never unread. No agent is told it.
+#[test]
+fn a_root_tells_the_user_alone_that_its_thread_has_unread_replies() {
+    let n = node(X);
+    let folded = say(&n, intent_main(), "only agents wrote here");
+    let asked = say(&n, intent_main(), "the user is asked here");
+    let by = |scope: &Scope, id: &MessageId| {
+        let paged = n.read(|v| n.chat.read(v, scope, intent_main(), None, 50)).unwrap().messages.into_iter().find(|m| &m.id == id).unwrap().replies.unwrap().unread;
+        assert_eq!(n.read(|v| n.chat.beginnings(v, scope, std::slice::from_ref(id))).unwrap()[0].replies.unwrap().unread, paged);
+        paged
+    };
+    let unread = || (by(&user(), &folded), by(&user(), &asked));
+    for whom in [to(WORKER), to_lead(), Routing::default()] {
+        n.post(&worker(), in_thread(&folded), "not to the user", whom.clone()).unwrap();
+        n.post(&worker(), in_thread(&asked), "not to the user", whom).unwrap();
+    }
+    // One to the user on the main line is that line's, no thread's.
+    n.post(&lead(), intent_main(), "to the user, in the channel", to_user()).unwrap();
+    assert_eq!(unread(), (false, false));
+    let first = n.post(&worker(), in_thread(&asked), "a question", to_user()).unwrap();
+    n.post(&worker(), in_thread(&asked), "another", to_user()).unwrap();
+    assert_eq!(unread(), (false, true));
+    for agent in [&worker(), &lead(), &manager()] {
+        assert!(!by(agent, &asked), "an agent has no read position");
+    }
+    // Read up to the first of them, one is left; read to the end, none; a new one is unread.
+    let read_to = |id: &MessageId| {
+        let upto = n.full(id).pos;
+        n.write(|u| n.chat.mark_read(u, &user(), in_thread(&asked), upto)).unwrap();
+    };
+    read_to(&first);
+    assert_eq!(unread(), (false, true));
+    let last = n.post(&worker(), in_thread(&asked), "the last", to_user()).unwrap();
+    read_to(&last);
+    assert_eq!(unread(), (false, false));
+    n.post(&system(), in_thread(&asked), "one more", to_user()).unwrap();
+    assert_eq!(unread(), (false, true));
+}

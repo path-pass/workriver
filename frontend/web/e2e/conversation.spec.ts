@@ -423,6 +423,31 @@ test('a new channel post opens its thread and Esc goes back', async ({ page, d }
   await expect(page).toHaveURL(new RegExp(`thread=${id}`))
 })
 
+test('a root says its thread has unread replies until they are read, with no reload', async ({ page, d }) => {
+  // The threads of one intent with an unread reply: what the user reads below, and one read elsewhere.
+  const unread = (await d.api.get<{ items: Message[] }>('/api/unread')).items.filter(m => m.place.root !== null)
+  const { id: intent } = unread[0]!.place.channel
+  const here = unread.filter(m => m.place.channel.id === intent)
+  const [mine, elsewhere] = [...new Set(here.map(m => m.place.root!))]
+  expect(elsewhere, 'two such threads').toBeDefined()
+  const { id: harbor } = await project(d, 'harbor')
+  await open(page, d, `/p/${harbor}/i/${intent}`)
+  const reply = (root: string) => page.locator(`[data-message="${root}"] [data-reply]`)
+  await expect(reply(mine!)).toHaveText(/^\d+ repl(y|ies) · unread$/)
+  await expect(reply(elsewhere!)).toHaveText(/ · unread$/)
+  // Read in another window: the mark goes from the channel that is on screen.
+  const last = Math.max(...here.filter(m => m.place.root === elsewhere).map(m => m.pos))
+  expect((await d.api.post('/api/chat/read', { place: `intent:${intent}`, root: elsewhere, upto: last })).status).toBe(200)
+  await expect(reply(elsewhere!)).toHaveText(/^\d+ repl(y|ies)$/)
+  await expect(reply(mine!)).toHaveText(/ · unread$/)
+  // Opened and read here, then back to the channel.
+  await reply(mine!).click()
+  await expect(page.locator('[data-back]')).toBeVisible()
+  await expect.poll(async () => (await d.api.get<{ items: Message[] }>(`/api/unread?place=intent:${intent}&root=${mine}`)).items.length).toBe(0)
+  await page.locator('[data-back]').click()
+  await expect(reply(mine!)).toHaveText(/^\d+ repl(y|ies)$/)
+})
+
 /** A first message sent from the channel's box, its post held: `jump` lets it go and waits for its thread. */
 async function sentAndHeld(page: Page, d: Daemon) {
   const b = await idleTeamlead(d)
