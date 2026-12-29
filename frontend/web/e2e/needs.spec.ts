@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page } from '@playwright/test'
-import { expect, idleManager, idleTeamlead, managersRestarted, rewrite, settled, test } from './fixtures'
+import { expect, fixedTest, idleManager, idleTeamlead, managersRestarted, rewrite, settled, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -248,6 +248,40 @@ test('a request or a message of what the middle shows changes the right alone; a
       await expect(page.locator('[data-needs]')).toBeVisible()
       await expect(middle).toBeVisible()
     })
+})
+
+fixedTest("a request asked in its task's thread, beside the code: the thread has the task's head and takes a message to its blind worker, as it does after a reload, from another intent and from the channel", async ({ page, d }) => {
+  const row = (await d.api.get<{ approvals: { approval: { id: string }; agent: string; task: { id: string } | null }[] }>('/api/needs')).approvals.find(a => a.task !== null)!
+  const { card } = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${row.approval.id}`)).approval
+  const { task } = await d.api.get<{ task: { thread_root: string; intent: string } }>(`/api/tasks/${row.task!.id}`)
+  const { intent } = await d.api.get<{ intent: { project: string } }>(`/api/intents/${task.intent}`)
+  const others = await d.api.get<{ items: { id: string }[] }>(`/api/projects/${intent.project}/intents?state=ended`)
+  // The data's worker is closed and sees all: here it runs, blind.
+  await page.route('**/api/agents?*', r => rewrite(r, b => void b.items.filter((a: { id: string }) => a.id === row.agent).forEach((a: object) => Object.assign(a, { state: 'blocked', blind: row.task!.id }))))
+  await signIn(page, d)
+  const talk = page.locator('aside').last()
+  const taken = async () => {
+    await expect(page.locator(`[data-message="${card}"]`)).toBeVisible()
+    await expect(talk.locator('[data-task-head]')).toHaveAttribute('data-task-head', row.task!.id)
+    await talk.locator('[data-recipient-chip]').click()
+    await expect(page.locator(`[data-pick="agent:${row.agent}"]`)).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-picker]')).toHaveCount(0)
+  }
+  const at = `${d.origin}/p/${intent.project}/i/${task.intent}`
+  const open = () => page.locator(`[data-row="approval"][data-id="${row.approval.id}"]`).getByRole('button').click()
+  await page.goto(`${at}?view=code&right=needs`)
+  await open()
+  await taken()
+  await expect(page).toHaveURL(/[?&]view=code/)
+  await page.reload()
+  await taken()
+  await page.goto(`${d.origin}/p/${intent.project}/i/${others.items[0]!.id}?view=code&right=needs`)
+  await open()
+  await taken()
+  await page.goto(`${at}?view=code&thread=${task.thread_root}#m-${card}`)
+  await taken()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test("a request's notification, clicked with the conversation folded, opens it at the card; the middle stays", async ({ page, d }) => {

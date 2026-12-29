@@ -1006,9 +1006,10 @@ the message's own place are how it shows.
   polled). **When the agent has started again since** (its start number is another than when the
   list was asked for), the list stays as it was read, says "previous start" beside its count, and
   cannot be ended, nor confirmed in a question already open, until "read again" draws the present
-  start's (the user, 2026-12-29): other rows would move the output under them. The mark comes and
-  goes in the head's own room at every width; meanwhile a row does not say "its run", whose room stays. A failure for this agent puts the amber note that the list is incomplete
-  here, even with no process listed. Another agent starting or closing does not (the user,
+  start's (the user, 2026-12-29): other rows would move the output under them. The mark's room is
+  in the head at every width, on a row of its own where it is narrow, and empty on a list of the
+  present start; meanwhile a process does not say "its run", whose room stays. A failure for this
+  agent puts the amber note that the list is incomplete here, even with no process listed. Another agent starting or closing does not (the user,
   2026-12-21). A failure whose owner cannot be known puts the note on every agent's list.
   Its text stays with the machine's leftovers (the manager, 2026-12-22).
   While that machine is cut off, "the machine is cut off" in their place ([services.md](services.md) 6.4).
@@ -1327,7 +1328,9 @@ conversation stays the one that was open.
   the task was made (chat.md section 1), and only a task's thread has a head: the task's name
   and title in one line, whose facts are in its panel (5.1a), a gate's too. A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
-  of it. Then the
+  of it. The thread's own root says which task it is, however it was opened (the task, the channel,
+  a row of "needs you", an address) and whatever the middle has picked; so its blind worker can be
+  written to there. Then the
   replies: the worker's questions, the delivery card, the findings' cards and the gate's (one line each),
   the approvals' cards. **The delivery note is whole by default** (the user, 2026-12-13,
   «a», and perf.md 3.4), in its task's panel. A long note reads its own message whole (R14)

@@ -128,7 +128,7 @@ describe("an agent's processes", () => {
     const old = [proc(1), proc(2)]
     svc.reads = [{ items: old, complete: true }, { items: [proc(3)], complete: true }]
     await show()
-    const previous = () => host.querySelector('[data-previous]')
+    const previous = () => host.querySelector('[data-previous]:not(.invisible)')
     const end = () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!
     expect([previous(), end().disabled]).toEqual([null, false])
     await show({ ...agent, generation: 3 })
@@ -171,7 +171,7 @@ describe("an agent's processes", () => {
     await show()
     await show({ ...agent, generation: 3 })
     await act(async () => answer({ items: [proc(1)], complete: true }))
-    expect(host.querySelector('[data-previous]')).not.toBeNull()
+    expect(host.querySelector('[data-previous]:not(.invisible)')).not.toBeNull()
   })
 
   it("says why the sweep's receipt could not be read, and reads it again when asked", async () => {

@@ -377,6 +377,18 @@ test('a stop whose turn had ended by itself: named whole beside "may be stuck", 
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+/** The right column dragged to 550 px: at 960 px the output beside the agents is at its narrowest. */
+async function wideRight(page: Page) {
+  const right = page.locator('aside').last()
+  const width = async () => (await right.boundingBox())!.width
+  const { x, y } = await aim(page, right.getByRole('separator').first())
+  const by = 550 - (await width())
+  await page.mouse.down()
+  await page.mouse.move(x - by, y, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(width).toBe(550)
+}
+
 /** Its processes are read, it starts again, they are read again: `again` draws the new start. */
 async function startsAgain(page: Page, agent: { id: string; machine: string | null }, open: () => Promise<void>, again: () => Promise<void>) {
   await page.route(`**/api/agents/${agent.id}/processes`, r => r.fulfill({ json: { items: [process(4711), process(4712)].map(p => ({ ...p, machine: agent.machine, agent: agent.id })), complete: true } }))
@@ -393,20 +405,21 @@ async function startsAgain(page: Page, agent: { id: string; machine: string | nu
   const [before, at] = [await places(output), await room()]
   await again()
   await expect(previous).toBeVisible()
+  await expect(previous).toBeInViewport({ ratio: 1 })
   await expect(end).toBeDisabled()
   await expect(processes.locator('[data-listed]:visible'), 'no row says "its run"').toHaveCount(0)
   await expect.poll(() => previous.evaluate(e => e.scrollWidth <= e.clientWidth), 'its words are whole').toBe(true)
   await expect.poll(() => moved(output, before)).toEqual([])
   await expect.poll(room).toEqual(at)
   await processes.locator('[data-read-again]').click()
-  await expect(previous).toHaveCount(0)
+  await expect(previous).toBeHidden()
   await expect(end).toBeEnabled()
   await expect.poll(room).toEqual(at)
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 }
 
 for (const lang of LANGS) {
-  for (const [width, toWork] of [...WIDTHS, [1000, async () => {}]] as const)
+  for (const [width, toWork] of [...WIDTHS, [1000, async () => {}], [960, wideRight]] as const)
     test(`an agent starts again while its processes are shown (${lang}, ${width} px): they are said to be of the start before, and nothing moves`, async ({ page, d }) => {
       await speak(page, lang)
       await page.setViewportSize({ width, height: 1000 })

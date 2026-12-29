@@ -107,11 +107,11 @@ function AgentProcesses({ agent }: { agent: Agent }) {
       <Placeholder rows={1} />
     ) : list.items.length === 0 && list.complete && sweep === null ? null : (
       <div className="flex-none border-b border-line px-4 py-1.5 text-xs" data-processes="">
-        {/* Its rows are by its width alone, never by whether the list is of the start before: nothing under it moves. */}
+        {/* The mark has its room in every list and is seen on one of the start before: nothing moves, and no width hides it. */}
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <p className="flex min-w-0 flex-[1_1_11rem] gap-2">
-            <span className="flex-none text-ink-2">{t('proc.title', { count: list.items.length })}</span>
-            {previous && <span className="truncate font-[600]" data-previous="">{t('proc.previous')}</span>}
+          <p className="mr-auto flex min-w-0 flex-wrap gap-x-2 wrap-anywhere">
+            <span className="text-ink-2">{t('proc.title', { count: list.items.length })}</span>
+            <span className={cn('font-[600]', !previous && 'invisible')} data-previous="">{t('proc.previous')}</span>
           </p>
           <div className="flex flex-wrap items-baseline gap-x-2">
             <button type="button" className="text-ink-2 underline underline-offset-2" onClick={read} data-read-again="">
