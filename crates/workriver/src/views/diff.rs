@@ -26,7 +26,7 @@
 //! anyway: no git call more), so the page's tree is whole from the start up to that bound; a
 //! page read on from a position gives its files alone, and lists no commits.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use workriver_scan::mirror::{self, Definition, Held, Holds, Pair, Reason};
 use workriver_scan::{self as scan, Diffed, FilePatch, Named};
@@ -36,7 +36,7 @@ use workriver_unit::Backend;
 use super::View;
 use crate::access::{Action, Caller, Error, Target, Who, Why, authorize};
 use crate::code::Disk;
-use crate::ids::{LineId, MachineId, RepositoryId};
+use crate::ids::{LineId, MachineId, RepositoryId, TaskId};
 use crate::projects;
 use crate::work;
 
@@ -48,6 +48,9 @@ pub const PAGE_BYTES: u64 = 4 << 20;
 /// How many of the line's commits an answer lists, the newest; any of the line's commits can
 /// be asked for.
 pub const COMMITS_LISTED: usize = 200;
+/// How many paths of its commits' files an answer of [`commits`] gives in all, the newest
+/// commits' first.
+pub const COMMIT_PATHS: usize = 2000;
 /// How many rows of the tree of changed files the first page's paths make at most: a file and
 /// each folder it opens are a row each. The page draws the tree whole (page.md 5.2): 1,000
 /// rows took 31 ms to build and lay out in Chromium and 100 ms in WebKit (10 cores, load 158);
@@ -99,46 +102,88 @@ pub struct Diff {
 /// [`FILES_PER_PAGE`]) within [`PAGE_BYTES`].
 pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId, commit: Option<&str>, at: Option<&DiffAt>, limit: u32) -> Result<Diff, Error> {
     let code = b.read(|v| code(b, v, c, id))?;
-    let unreadable = |e: scan::Error| code.unreadable(e);
-    let (from, to, pair) = match at {
-        Some(a) => (a.from.clone(), a.to.clone(), None),
+    let (pair, from, to) = match at {
+        Some(a) => (None, a.from.clone(), a.to.clone()),
         None => {
-            let Held { id: name, pair } = match code.holds(mirrors) {
-                Ok(Holds::Pair(held)) => held,
-                Ok(Holds::Nothing) => return Err(Error::Invalid(Why::new("diff.not_arrived", format!("no code of line {id} has arrived yet from the machine it is on")).with("line", id))),
-                Ok(Holds::Unreadable { .. }) => return Err(unreadable(scan::Error::Git("what the copy holds for it is no pair of commits".into()))),
-                Err(why) => return Err(unreadable(why.into())),
-            };
-            let Pair { head, base, of } = pair;
-            let from = base.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", of.branch, of.base.as_deref().unwrap_or("HEAD"))).with("line", id)))?;
-            (from, head, Some(name))
+            let (pair, from, to) = code.ends(mirrors)?;
+            (Some(pair), from, to)
         }
     };
-    let repo = &mirrors.disk.copy(&code.repository).map_err(|why| unreadable(why.into()))?;
+    let repo = &code.copy(mirrors)?;
     let entries = changed(repo, &code, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
     entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
     let of = diffed(&from, &to, commit);
-    let items = scan::patches(repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    let items = scan::patches(repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(|e| code.unreadable(e))?;
     let reached = given + items.len();
     let total = entries.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
     let listed = match pair {
         None => None,
         Some(pair) => {
-            let mut commits = scan::newest(repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
-            let cuts = mirror::cuts(repo, &to).map_err(|why| unreadable(why.into()))?;
-            let found = commits.len();
-            commits.truncate(COMMITS_LISTED);
-            commits.retain(|c| !cuts.contains(&c.hash));
-            let more_commits = commits.len() < found;
+            let (commits, more_commits) = code.newest(repo, &from, &to)?;
             let paths = listed(entries);
             let more_paths = total - paths.len();
             Some(Listed { pair, commits, more_commits, paths, more_paths })
         }
     };
     Ok(Diff { from, to, commit: commit.map(str::to_string), listed, files: items, next })
+}
+
+/// What one commit changed: its files and lines counted, and the files' paths, as many as the
+/// answer has room for; none of a merge's, which are what it brought in.
+pub struct Changed {
+    pub files: usize,
+    pub add: u64,
+    pub del: u64,
+    pub paths: Vec<String>,
+}
+
+/// The line's commits with what each changed, and no patch (R17): what a task made is read from
+/// them. `at` is where this reading is, as [`line`]'s.
+pub struct Commits {
+    pub at: DiffAt,
+    pub commits: Vec<(Named, Changed)>,
+    pub more_commits: bool,
+}
+
+pub fn commits(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId) -> Result<Commits, Error> {
+    let code = b.read(|v| code(b, v, c, id))?;
+    let (_, from, to) = code.ends(mirrors)?;
+    let repo = &code.copy(mirrors)?;
+    let (commits, more_commits) = code.newest(repo, &from, &to)?;
+    let each = scan::what_each_changed(repo, &commits).map_err(|e| code.unreadable(e))?;
+    let mut room = COMMIT_PATHS;
+    let commits = commits.into_iter().zip(each).map(|(n, files)| {
+        let (add, del) = files.iter().fold((0, 0), |(a, d), f| (a + u64::from(f.add), d + u64::from(f.del)));
+        let count = files.len();
+        let paths: Vec<String> = files.into_iter().take(if n.merge { 0 } else { room }).map(|f| f.path).collect();
+        room -= paths.len();
+        (n, Changed { files: count, add, del, paths })
+    });
+    Ok(Commits { commits: commits.collect(), at: DiffAt { from, to, given: 0 }, more_commits })
+}
+
+/// The full id of the commit of `task`'s line whose id begins with `begins`, for its link (T21,
+/// W40): an id's digits alone, looked for among the line's commits, never a name git would follow.
+pub fn commit_of(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, task: &TaskId, begins: &str) -> Result<String, Error> {
+    let code = b.read(|v| code(b, v, c, &work::line_to_link(b, v, c, task)?))?;
+    let which = || Error::Invalid(Why::new("commit.which", "which commit? give its id, or its first 4 digits or more, in lowercase"));
+    if !(4..=64).contains(&begins.len()) || !begins.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(which());
+    }
+    let (_, from, to) = code.ends(mirrors)?;
+    let mut found = scan::begin_with(&code.copy(mirrors)?, &from, &to, begins).map_err(|e| code.unreadable(e))?;
+    match found.len() {
+        0 => Err(not_in_line(&code.line, begins, " that have arrived: one made in this turn arrives once the turn has ended")),
+        1 => Ok(found.remove(0)),
+        _ => Err(which()),
+    }
+}
+
+fn not_in_line(id: &LineId, commit: &str, which: &str) -> Error {
+    Error::Missing(Why::new("diff.not_in_line", format!("{commit} is not one of line {id}'s commits{which}")).with("line", id).with("commit", &commit))
 }
 
 /// One changed file of a reading (`at`: its two commits, its files given ignored), with git's
@@ -148,7 +193,7 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineI
 /// side over the size limit of a text makes it `omitted` (`scan::whole`).
 pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
     let code = b.read(|v| code(b, v, c, id))?;
-    let repo = &mirrors.disk.copy(&code.repository).map_err(|why| code.unreadable(why.into()))?;
+    let repo = &code.copy(mirrors)?;
     let entries = changed(repo, &code, &at.from, &at.to, commit)?;
     // Among the names as they are: a name that is not UTF-8 may read, its bytes replaced, as another's.
     let k = entries.iter().position(|e| e.exact && e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
@@ -208,7 +253,7 @@ fn changed(repo: &Path, code: &Code, from: &str, to: &str, commit: Option<&str>)
         None => scan::changed(repo, from, to),
         Some(h) => {
             if !scan::in_range(repo, from, to, h).map_err(|e| code.unreadable(e))? {
-                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
+                return Err(not_in_line(id, h, ""));
             }
             // git would answer with every file there is, as one the commit added.
             if mirror::cuts(repo, h).map_err(|why| code.unreadable(why.into()))?.iter().any(|cut| cut == h) {
@@ -254,6 +299,37 @@ impl Code {
             }
             holds => holds,
         }
+    }
+
+    fn copy(&self, mirrors: &Copies<'_>) -> Result<PathBuf, Error> {
+        mirrors.disk.copy(&self.repository).map_err(|why| self.unreadable(why.into()))
+    }
+
+    /// The pair the copy holds for the line: its id, where the branch meets its base, the
+    /// branch's tip. Of a line merged since, the last with a change to show.
+    fn ends(&self, mirrors: &Copies<'_>) -> Result<(String, String, String), Error> {
+        let id = &self.line;
+        let Held { id: name, pair } = match self.holds(mirrors) {
+            Ok(Holds::Pair(held)) => held,
+            Ok(Holds::Nothing) => return Err(Error::Invalid(Why::new("diff.not_arrived", format!("no code of line {id} has arrived yet from the machine it is on")).with("line", id))),
+            Ok(Holds::Unreadable { .. }) => return Err(self.unreadable(scan::Error::Git("what the copy holds for it is no pair of commits".into()))),
+            Err(why) => return Err(self.unreadable(why.into())),
+        };
+        let Pair { head, base, of } = pair;
+        let from = base.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", of.branch, of.base.as_deref().unwrap_or("HEAD"))).with("line", id)))?;
+        Ok((name, from, head))
+    }
+
+    /// The commits of a reading, at most [`COMMITS_LISTED`] and none at the cut of a shallow
+    /// clone, and whether older ones are not listed.
+    fn newest(&self, repo: &Path, from: &str, to: &str) -> Result<(Vec<Named>, bool), Error> {
+        let mut commits = scan::newest(repo, from, to, COMMITS_LISTED + 1).map_err(|e| self.unreadable(e))?;
+        let cuts = mirror::cuts(repo, to).map_err(|why| self.unreadable(why.into()))?;
+        let found = commits.len();
+        commits.truncate(COMMITS_LISTED);
+        commits.retain(|c| !cuts.contains(&c.hash));
+        let more = commits.len() < found;
+        Ok((commits, more))
     }
 
     /// The refusal of the line's code when its copy could not be read. What was wrong goes to

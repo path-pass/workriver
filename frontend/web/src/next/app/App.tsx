@@ -150,7 +150,7 @@ export function App() {
       if (n < 0) return
       if (address.kind === 'intent') {
         const v = (['flow', 'code', 'agents'] as const)[n]!
-        if (v !== intentView(address)) go({ ...address, view: v, task: undefined, agent: undefined })
+        if (v !== intentView(address)) go({ ...address, view: v, task: undefined, commit: undefined, agent: undefined })
       } else if (address.kind === 'project') {
         go({ ...address, view: (['merges', 'todos', 'manager'] as const)[n] })
       }

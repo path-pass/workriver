@@ -1,8 +1,7 @@
 //! The SQLite adapter of `work`'s port, in the store (code.md 4.1 rule 2): what of `work`
 //! names SQL, a table or a column. It creates and registers `intent`, `team`, `line`, `task`, `task_dep`,
-//! `evidence`, `finding` and `note` (data.md 6). A team's machine is its intent's
+//! `evidence`, `finding`, `note` and `commit_link` (data.md 6). A team's machine is its intent's
 //! `machine_id` (data.md 2; services.md 11.3 step 1).
-//! `commit_link` is not in N1.
 
 use std::time::SystemTime;
 
@@ -102,9 +101,12 @@ const FINDING: Table = Table {
     key: &["id"],
 };
 const NOTE: Table = Table { name: "note", columns: &["id", "created_at", "intent_id", "task_id", "finding_id", "agent_id", "text"], key: &["id"] };
+/// The task a commit of the intent is linked to by hand: one, the later link in place of the one before.
+/// One taken back ends; `by`: who wrote it last.
+const COMMIT_LINK: Table = Table { name: "commit_link", columns: &["intent_id", "hash", "created_at", "task_id", "by", "ended_at"], key: &["intent_id", "hash"] };
 
 /// The tables `work` registers at schema version 1.
-pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, TASK_CAUSE, OUTPUT, INPUT, EVIDENCE, FINDING, NOTE];
+pub const V1: &[Table] = &[INTENT, TEAM, LINE, TASK, TASK_DEP, TASK_CAUSE, OUTPUT, INPUT, EVIDENCE, FINDING, NOTE, COMMIT_LINK];
 
 /// Schema version 1 of `work`'s tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -175,7 +177,10 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE note(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, task_id TEXT, finding_id TEXT, agent_id TEXT, text TEXT NOT NULL);
-         CREATE INDEX note_task ON note(task_id, id);",
+         CREATE INDEX note_task ON note(task_id, id);
+         CREATE TABLE commit_link(
+            intent_id TEXT NOT NULL, hash TEXT NOT NULL, created_at TEXT NOT NULL, task_id TEXT NOT NULL, \"by\" TEXT NOT NULL, ended_at TEXT,
+            PRIMARY KEY (intent_id, hash));",
     )
 }
 
@@ -568,6 +573,8 @@ const VERSIONS_OF: &str = outputs_where!("(o.intent_id, o.doc) IN (SELECT n.inte
 const ASKED_ABOUT: &str = "SELECT EXISTS (SELECT 1 FROM task t JOIN task_output o ON o.task_id = t.id JOIN task_input i ON i.output_id = o.message_id AND i.ended_at IS NULL
      JOIN task g ON g.id = i.task_id WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND g.kind = 'gate' AND g.state IN ('todo', 'waiting'))";
 const GIVEN_TO: &str = "SELECT task_id, output_id, use FROM task_input WHERE task_id IN (SELECT value FROM json_each(?1)) AND ended_at IS NULL";
+/// An intent's commits linked by hand, by their ids.
+const COMMIT_LINKS: &str = "SELECT hash, task_id FROM commit_link WHERE intent_id = ?1 AND ended_at IS NULL ORDER BY hash";
 
 fn output_row(r: &Row<'_>) -> SqlResult<OutputRow> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get::<_, Option<i64>>(9)?.zip(r.get(10)?)))
@@ -1206,6 +1213,22 @@ impl Port for Sqlite {
         all(view, GIVEN_TO, [json(tasks)], row, |(task, output, used)| Ok((id(T, &task, TaskId::parse)?, id(T, &output, MessageId::parse)?, from_text(T, "a use", USES, &used)?)))
     }
 
+    fn link_commit(&self, _: Own, unit: &mut Unit<'_>, task: &Task, hash: &str, by: &By) -> Result<(), Fault> {
+        let sql = format!("INSERT INTO commit_link(intent_id, hash, created_at, task_id, \"by\") VALUES (?1, ?2, {NOW}, ?3, ?4)
+                           ON CONFLICT(intent_id, hash) DO UPDATE SET created_at = excluded.created_at, task_id = excluded.task_id, \"by\" = excluded.\"by\", ended_at = NULL");
+        unit.conn().execute(&sql, params![task.intent.as_str(), hash, task.id.as_str(), by_text(by)]).map_err(fault)?;
+        Ok(())
+    }
+
+    fn unlink_commit(&self, _: Own, unit: &mut Unit<'_>, intent: &IntentId, hash: &str, by: &By) -> Result<(), Fault> {
+        let sql = format!("UPDATE commit_link SET ended_at = {NOW}, \"by\" = ?3 WHERE intent_id = ?1 AND hash = ?2 AND ended_at IS NULL");
+        one(unit.conn().execute(&sql, params![intent.as_str(), hash, by_text(by)]).map_err(fault)?, "commit_link")
+    }
+
+    fn commit_links(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<(String, TaskId)>, Fault> {
+        all(view, COMMIT_LINKS, [intent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)), |(hash, task)| Ok((hash, id("commit_link", &task, TaskId::parse)?)))
+    }
+
     fn insert_evidence(&self, _: Own, unit: &mut Unit<'_>, e: &Evidence) -> Result<(), Fault> {
         unit.conn()
             .execute(
@@ -1404,6 +1427,7 @@ mod tests {
             ("outputs_of", OUTPUTS_OF, vec![&one], false),
             ("versions_of", VERSIONS_OF, vec![&one], false),
             ("given_to", GIVEN_TO, vec![&one], false),
+            ("commit_links", COMMIT_LINKS, vec![&"i"], true),
             ("asked_about", ASKED_ABOUT, vec![&"a"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),

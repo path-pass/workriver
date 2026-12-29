@@ -4,9 +4,9 @@
 //! lists the line's commits and the changed files' paths and states (as many as the tree
 //! draws, and how many more), and names the reading; a
 //! page after it does not. `lines/{id}/whole`: one changed file of a reading with every line
-//! as context (page.md 5.2: show between hunks, whole file). `lines/{id}/code`: what the copy
-//! they are read from holds, what kept newer code from it, and where the line's machine is
-//! (machines.md 5.6).
+//! as context (page.md 5.2: show between hunks, whole file). `?patches=no`: the line's commits
+//! with what each changed, and no file's patch. `lines/{id}/code`: what the copy they are read
+//! from holds, what kept newer code from it, and where the line's machine is (machines.md 5.6).
 
 use std::sync::Arc;
 
@@ -19,17 +19,17 @@ use workriver_scan::mirror::Holds;
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::{Params, limit};
-use super::wire::code::{CodeCopy, CodeMachine, CodeReason, Commit, FilePatch, LineCode, LineDiff, MachineLink, PathChanged, WholeFile};
+use super::wire::code::{CodeCopy, CodeMachine, CodeReason, Commit, CommitChanged, FilePatch, LineCode, LineDiff, MachineLink, PathChanged, WholeFile};
 use super::wire::{self, Page, id};
 use crate::ids::LineId;
 use crate::link::server::Server;
 use crate::views::diff::{self, Copies, DiffAt};
 
 /// The machines' links; none where the machine is this service itself.
-type Link = Option<axum::Extension<Arc<Server>>>;
+pub(super) type Link = Option<axum::Extension<Arc<Server>>>;
 
 /// Runs `read` on the copies. One it finds missing is told to the machines' links.
-fn on_copies<T>(e: &Entry, link: &Link, read: impl FnOnce(&Copies<'_>) -> T) -> T {
+pub(super) fn on_copies<T>(e: &Entry, link: &Link, read: impl FnOnce(&Copies<'_>) -> T) -> T {
     read(&Copies { disk: &e.mirrors, missing: &|repository| if let Some(link) = link { link.mirror_lost(repository) } })
 }
 
@@ -63,9 +63,26 @@ fn commit_id(s: &str) -> Result<String, Refusal> {
     }
 }
 
-/// `GET /api/lines/{id}/diff?commit=&after=&limit=` (R17).
+/// `?patches=no` (R17).
+async fn commits(e: Arc<Entry>, called: Called, link: Link, line: LineId) -> Answer<LineDiff> {
+    blocking(move || {
+        let d = on_copies(&e, &link, |copies| diff::commits(e.parts.b, &called.caller, copies, &line))?;
+        let reading = wire::position("diff", &place(&line, None), at(&d.at));
+        let commits = d.commits.iter().map(|(n, did)| Commit { changed: Some(CommitChanged { merge: n.merge, files: did.files, add: did.add, del: did.del, paths: did.paths.clone() }), ..Commit::from(n) }).collect();
+        Ok(axum::Json(LineDiff { line, from: d.at.from, to: d.at.to, reading, files: Page { items: Vec::new(), next: None }, pair: None, commits: Some(commits), more_commits: Some(d.more_commits), paths: None, more_paths: None, commit: None }))
+    })
+    .await
+}
+
+/// `GET /api/lines/{id}/diff?commit=&after=&limit=`, or `?patches=no` (R17).
 async fn line(State(e): State<Arc<Entry>>, called: Called, link: Link, Path(line): Path<String>, Query(q): Params) -> Answer<LineDiff> {
     let line = id(&line, LineId::parse, "line id")?;
+    if let Some(patches) = q.get("patches") {
+        if patches != "no" || q.len() > 1 {
+            return Err(Refusal::invalid("http.bad_patches", "`patches=no`, alone, is the line's commits with what each changed"));
+        }
+        return commits(e, called, link, line).await;
+    }
     let commit = q.get("commit").map(|c| commit_id(c)).transpose()?;
     let place = place(&line, commit.as_deref());
     let after = q.get("after").map(|a| at_of(a, &place)).transpose()?;

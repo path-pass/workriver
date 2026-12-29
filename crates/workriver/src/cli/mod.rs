@@ -58,6 +58,8 @@ pub enum Command {
     #[command(subcommand)]
     Finding(finish::Finding),
     #[command(subcommand)]
+    Commit(finish::Commit),
+    #[command(subcommand)]
     Merge(finish::Merge),
     #[command(subcommand)]
     Team(finish::Team),
@@ -83,6 +85,7 @@ impl Command {
             Self::Line(command) => records::print(command.run()?, &mut out),
             Self::Agent(command) => records::print(command.run()?, &mut out),
             Self::Finding(command) => records::print(command.run()?, &mut out),
+            Self::Commit(command) => records::print(command.run()?, &mut out),
             Self::Merge(command) => records::print(command.run()?, &mut out),
             Self::Team(command) => records::print(command.run()?, &mut out),
             Self::Kept { n } => kept(n, &mut out),

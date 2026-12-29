@@ -86,6 +86,14 @@ const en = {
     impact: 'If left alone',
     evidence: 'Where',
     sep: ', ',
+    linked: 'linked by hand',
+    unlink: 'Unlink',
+    noChanges: 'No changes yet',
+    unknownInput: 'The commit names no task, so its input is unknown.',
+    linkTo: 'It belongs to task',
+    notRead: 'The commits could not be read.',
+    files_one: '{{count, number}} file',
+    files_other: '{{count, number}} files',
   },
   gate: {
     asks: 'What this asks about',
@@ -181,6 +189,7 @@ const en = {
   },
   graph: {
     label: 'Flow',
+    unregistered: 'Unregistered',
     empty: 'No tasks yet.',
     blind: 'blind',
     waits: 'waiting for you',

@@ -42,6 +42,7 @@ All require the state "page machine, serving". Agents here are managers.
 | W37 | findings put off, on the page: done together, or dropped | finding.put_off · the findings, their intent | user | — | done together: deferred, of one intent under way; dropped: deferred or scheduled, with a reason |
 | W38 | a task dropped, on the page | task.drop · the task | user | — | intent under way; not done; with a reason |
 | W39 | an addition, on the page, to what a task asks or to a finding | task.note · the task | user | — | a task not done; a finding at any time |
+| W40 | a commit linked to a task by hand, or taken back, on the page | task.commit · the task | user | — | the commit is one of the task's line |
 
 ## 4. Local entries of the user, on any machine
 
@@ -83,6 +84,7 @@ agents or turns is fenced by it.**
 | T18 | `chat post` | chat.post · the place; the one recipient | teamlead; worker | its intent's channel and its threads | the recipient is the user, the manager, the teamlead or an agent of that intent. With no place given: as W23 |
 | T19 | `chat post` | chat.post · the place; the one recipient | blind worker | **its thread only**, before its delivery and after | the recipient is the teamlead, or none |
 | T20 | attach a file to a post | attachment.add · the message being posted | teamlead; worker; blind worker | as T18, T19 | in the post's transaction |
+| T21 | `commit link`, `commit unlink` | task.commit · the task | worker: its task. teamlead: any task of its intent | as said | the commit is one of the task's line |
 
 ## 6. Reads
 

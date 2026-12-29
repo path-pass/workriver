@@ -1595,6 +1595,50 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
+    /// T21, W40: the commit `hash` is this task's by hand, whatever its message names and in
+    /// place of an earlier link. That it is one of the line's is read by the caller
+    /// (`views::diff::commit_of`): this port knows no git.
+    pub fn link_commit(&self, c: &Caller<'_, B>, id: &TaskId, hash: &str) -> Result<String, Error> {
+        self.task_unit(c, id, Action::TaskCommit, Self::plain, |unit, by, _, _, task| {
+            require_commit("the commit", hash)?;
+            linkable(&task)?;
+            self.b.link_commit(O, unit, &task, hash, &by.by())?;
+            Ok(hash.to_string())
+        })
+    }
+
+    /// The link of the commit whose id begins with `begins` taken back, and that id: one of
+    /// `task`'s, or of the caller's own intent. The task it is linked to decides who may.
+    pub fn unlink_commit(&self, c: &Caller<'_, B>, begins: &str, task: Option<&TaskId>) -> Result<String, Error> {
+        c.write(self.b, |unit| {
+            let view = B::view(unit);
+            let p = c.principal(view)?;
+            let begins = begins.trim();
+            let intent = match task {
+                Some(id) => self.allowed(view, &p, id, Action::TaskCommit, Self::plain)?.1,
+                None => {
+                    let id = p.intent().ok_or_else(|| Error::Invalid(Why::new("commit.whose", "which task is it linked to?")))?;
+                    let intent = self.intent(view, id)?;
+                    authorize(&p, Action::ReadTasks, &Target::intent(&intent.project, id))?;
+                    intent
+                }
+            };
+            if begins.is_empty() {
+                return Err(Error::Invalid(Why::new("commit.which", "which commit? give its id, or the beginning of it")));
+            }
+            let mut links = self.b.commit_links(O, view, &intent.id)?;
+            links.retain(|(hash, of)| hash.starts_with(begins) && task.is_none_or(|t| t == of));
+            if links.len() > 1 {
+                return Err(Error::Invalid(Why::new("commit.several", format!("{} linked commits begin with {begins}: give more of its id", links.len())).with("commit", &begins)));
+            }
+            let (hash, of) = links.pop().ok_or_else(|| Error::Missing(Why::new("commit.not_linked", format!("no commit {begins} is linked to {}", if task.is_some() { "this task" } else { "a task" })).with("commit", &begins)))?;
+            self.allowed(view, &p, &of, Action::TaskCommit, Self::plain)?;
+            let by = acting(&p)?.by();
+            self.b.unlink_commit(O, unit, &intent.id, &hash, &by)?;
+            Ok(hash)
+        })
+    }
+
     /// The task a note is written on, and its finding when it is on one.
     fn note_place<'n>(&self, view: &B::View<'_>, on: &NoteOn<'n>) -> Result<(TaskId, Option<&'n FindingId>), Error> {
         Ok(match on {
@@ -2331,6 +2375,8 @@ pub struct TaskRow {
     pub after: Vec<TaskId>,
     /// An implement task delivered with no check run; not said to a blind worker.
     pub untested: bool,
+    /// The commits linked to it by hand (T21, W40), by their ids; not said to a blind worker.
+    pub linked: Vec<String>,
 }
 
 /// What a delivery with these checks and findings counts.
@@ -2479,6 +2525,7 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     let unchecked: HashSet<TaskId> = if blind { HashSet::new() } else { b.unchecked_in(O, view, intent)?.into_iter().collect() };
     let ids: Vec<TaskId> = rows.iter().map(|t| t.id.clone()).collect();
     let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
+    let mut linked = by_task(if blind { Vec::new() } else { b.commit_links(O, view, intent)? }, |(_, task)| Some(task));
     Ok(rows
         .into_iter()
         .map(|mut task| {
@@ -2492,7 +2539,8 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
                 task.blocks = None;
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
-            TaskRow { untested: unchecked.contains(&task.id), task, after }
+            let linked = linked.remove(&task.id).unwrap_or_default().into_iter().map(|(hash, _)| hash).collect();
+            TaskRow { untested: unchecked.contains(&task.id), linked, task, after }
         })
         .collect())
 }
@@ -2512,6 +2560,20 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
     let p = c.principal(view)?;
     let task = readable(b, view, &p, id)?;
     Ok(details(b, view, others, &p, vec![task])?.remove(0))
+}
+
+/// The line whose commits can be linked to a task: its own, when it is no gate.
+fn linkable(task: &Task) -> Result<&LineId, Error> {
+    let line = task.line.as_ref().filter(|_| task.kind != Kind::Gate);
+    line.ok_or_else(|| Error::Invalid(Why::new("commit.no_line", "a commit is linked to a task of its line, and to no gate")))
+}
+
+/// T21, W40: the line whose commits the caller may link to the task.
+pub fn line_to_link<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &TaskId) -> Result<LineId, Error> {
+    let task = found("task", id, b.task(O, view, id)?)?;
+    let intent = found("intent", &task.intent, b.intent(O, view, &task.intent)?)?;
+    authorize(&c.principal(view)?, Action::TaskCommit, &task_target(&intent, &task))?;
+    linkable(&task).cloned()
 }
 
 /// The tasks each finding of `t` led to, by number, for a reader [`show_task`] gave it to: they

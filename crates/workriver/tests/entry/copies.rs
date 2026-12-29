@@ -133,6 +133,8 @@ fn a_line_is_read_from_its_copy_whatever_machine_it_is_on() {
         let d = ok(read(&s, &user, line, "diff"));
         assert_eq!((&d["from"], &d["to"], &d["pair"]), (&json!(r.fork), &json!(r.c2), &json!(pair)));
         assert_eq!((paths(&d["files"]), hashes(&d)), (vec!["a.txt".into(), "b.txt".into()], vec![r.c2.clone(), r.c1.clone()]));
+        // As the panel of a task on it reads them.
+        assert_eq!(hashes(&ok(read(&s, &user, line, "diff?patches=no"))), hashes(&d));
         let w = ok(read(&s, &user, line, &format!("whole?reading={}&path=a.txt", d["reading"].as_str().unwrap())));
         assert!(patch(&w["file"]).ends_with("@@ -1 +1,2 @@\n 1\n+2\n"), "{w}");
         assert_eq!(code(&s, &user, line)["copy"], json!({"state": "held", "pair": pair, "current": true}));
@@ -206,8 +208,10 @@ fn a_line_with_no_code_yet_says_so() {
     let (fx, mut s, user) = served();
     cut(&mut s, &user, &fx.line);
     let none = |what: &str| {
-        let a = read(&s, &user, &fx.line, "diff");
-        assert_eq!(refusal(&a), (422, "diff.not_arrived".into()), "{what}: {}", a.body);
+        let link = post(s.port, &format!("/api/tasks/{}/commits", fx.implement), &user, &json!({"commit": "abcd"}));
+        for a in [read(&s, &user, &fx.line, "diff"), read(&s, &user, &fx.line, "diff?patches=no"), link] {
+            assert_eq!(refusal(&a), (422, "diff.not_arrived".into()), "{what}: {}", a.body);
+        }
         let c = code(&s, &user, &fx.line);
         assert_eq!((&c["line"], &c["copy"], c.get("failed")), (&json!(fx.line.as_str()), &json!({"state": "none"}), None), "{what}");
         assert!(c["machine"]["link"]["since_ms"].as_u64().unwrap() > 0, "{c}");

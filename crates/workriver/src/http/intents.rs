@@ -116,6 +116,10 @@ async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
 #[ts(export_to = "wire.ts")]
 pub(super) struct TaskOne {
     task: TaskDetail,
+    /// `i14#9`, which its commits' messages name; absent for a blind worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     names: Option<Names>,
@@ -125,8 +129,13 @@ async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = id_task(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let (t, names) = b.read(|v| views::task_alone(b, v, e.parts.work.others, e.parts.chat, &called.caller, &id))?;
-        Ok(axum::Json(TaskOne { task: (&t).into(), names: names.as_ref().map(Names::from) }))
+        let (t, names, intent) = b.read(|v| {
+            let (t, names) = views::task_alone(b, v, e.parts.work.others, e.parts.chat, &called.caller, &id)?;
+            let intent = if names.is_some() { work::intent(b, v, &t.detail.task.intent)? } else { None };
+            Ok::<_, crate::access::Error>((t, names, intent))
+        })?;
+        let name = intent.map(|i| views::names::task_name(i.no, t.detail.task.no));
+        Ok(axum::Json(TaskOne { task: (&t).into(), name, names: names.as_ref().map(Names::from) }))
     })
     .await
 }

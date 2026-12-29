@@ -549,6 +549,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/tasks/{t}/deliver")),
         ("POST", format!("/api/tasks/{t}/evidence")),
         ("POST", format!("/api/tasks/{t}/notes")),
+        ("POST", format!("/api/tasks/{t}/commits")),
+        ("POST", "/api/commits/unlink".into()),
         ("POST", format!("/api/findings/{}/decide", workriver::ids::FindingId::new())),
         ("POST", format!("/api/lines/{line}/merge-requests")),
         ("POST", format!("/api/merge-requests/{merge}/withdraw")),
@@ -2190,7 +2192,7 @@ fn copied_of(fx: &Fx, root: &Path, dir: &Path, line: &LineId) -> String {
         let made = mirror::make(root, id, look.format);
         let held = mirror::pair(&copy, line.as_str());
         let expected = match held {
-            Ok(Holds::Pair(held)) if held.pair == *pair => return held.id,
+            Ok(Holds::Pair(held)) if !pair.replaces(Some(&held.pair)) => return held.id,
             Ok(Holds::Pair(ref held)) => Some(held.id.as_str()),
             _ => None,
         };
@@ -2264,6 +2266,111 @@ fn one_commits_diff() {
         let a = get(s.port, &format!("{path}?commit={bad}"), &user);
         assert_eq!((a.status, a.code().as_str()), (422, "http.bad_commit"), "{bad:?}: {}", a.body);
     }
+}
+
+/// `?patches=no`: the line's commits with what each changed, and no patch; a merge by how much it
+/// brought in, its paths left out. It is of the whole line, in one answer.
+#[test]
+fn the_commits_of_a_line_say_what_each_changed() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    git(&r.dir, &["merge", "-q", "--no-ff", "-m", "main again", "main"]);
+    let merge = git(&r.dir, &["rev-parse", "HEAD"]);
+    git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
+    let path = format!("/api/lines/{}/diff?patches=no", fx.line.as_str());
+    for token in [&user, &fx.teamlead, &fx.worker] {
+        let d = ok(get(s.port, &path, token));
+        assert_eq!((&d["files"]["items"], d.get("paths"), d.get("reading").is_some(), &d["more_commits"]), (&json!([]), None, true, &json!(false)), "{d}");
+        assert_eq!(hashes(&d), [merge.as_str(), &r.c2, &r.c1]);
+        let did: Vec<_> = d["commits"].as_array().unwrap().iter().map(|c| c["changed"].clone()).collect();
+        assert_eq!(did, [
+            json!({"merge": true, "files": 1, "add": 1, "del": 0, "paths": []}),
+            json!({"merge": false, "files": 1, "add": 1, "del": 0, "paths": ["b.txt"]}),
+            json!({"merge": false, "files": 1, "add": 1, "del": 0, "paths": ["a.txt"]})]);
+        assert_eq!((&d["commits"][2]["task"], &d["commits"][1]["task"]), (&json!("u1#3"), &json!(null)));
+    }
+    assert_eq!(ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user))["commits"][0].get("changed"), None, "the diff itself does not count them");
+    for token in [&fx.manager, &fx.blind, &fx.other_teamlead] {
+        assert_eq!(get(s.port, &path, token).status, 403);
+    }
+    for bad in [path.replace("=no", "=yes"), format!("{path}&commit={}", r.c1), format!("{path}&limit=1")] {
+        let a = get(s.port, &bad, &user);
+        assert_eq!((a.status, a.code().as_str()), (422, "http.bad_patches"), "{bad}: {}", a.body);
+    }
+}
+
+/// A line that was merged keeps the commits its tasks made: they are read from the last pair the
+/// copy got that had a change to show, and one of them is linked by hand as before.
+#[test]
+fn a_merged_line_keeps_its_commits() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["merge", "-q", "--no-ff", "-m", "the line is merged", "feat/x"]);
+    copied(&fx, &r.dir);
+    let d = ok(get(s.port, &format!("/api/lines/{}/diff?patches=no", fx.line.as_str()), &user));
+    assert_eq!(hashes(&d), [r.c2.as_str(), &r.c1]);
+    assert_eq!(d["commits"][0]["changed"]["paths"], json!(["b.txt"]));
+    let linked = post(s.port, &format!("/api/tasks/{}/commits", fx.implement), &user, &json!({"commit": &r.c1[..9]}));
+    assert_eq!(ok(linked), json!({"commit": r.c1}));
+}
+
+/// T21, W40: a commit is linked to a task of its line by its id or the beginning of it, the later
+/// link in place of the one before, and taken back; the rows of the intent's tasks say so.
+#[test]
+fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
+    let made = std::cell::RefCell::new(None);
+    let (fx, s, user) = serve_fx(Fx::with(|w, team, (worker, _)| {
+        let line = w.n.b.read(|v| workriver::work::lines(w.n.b, v, &w.user, &team.intent)).unwrap()[0].id.clone();
+        w.work().reopen_line(&team.tl, &line).unwrap();
+        let mine = w.task(team, Kind::Implement, Some(&line));
+        let _ = w.work().assign(&team.tl, &mine, &worker.id).unwrap();
+        *made.borrow_mut() = Some((mine, w.task(team, Kind::Implement, None)));
+    }));
+    let r = repo(&fx);
+    let (mine, lineless) = made.into_inner().unwrap();
+    let rows = format!("/api/intents/{}/tasks", fx.team.intent.as_str());
+    let linked = || {
+        let of = |r: &Value| r.get("linked").map(|l| (r["id"].as_str().unwrap().to_owned(), l.clone()));
+        ok(get(s.port, &rows, &user))["items"].as_array().unwrap().iter().filter_map(of).collect::<Vec<_>>()
+    };
+    let link = |token: &str, task: &TaskId, commit: &str| post(s.port, &format!("/api/tasks/{task}/commits"), token, &json!({"commit": commit}));
+    let unlink = |token: &str, body: Value| post(s.port, "/api/commits/unlink", token, &body);
+
+    // One that names another task in its message too, by the beginning of its id.
+    assert_eq!(ok(link(&fx.worker, &mine, &r.c1[..9])), json!({"commit": r.c1}));
+    assert_eq!(ok(link(&fx.teamlead, &mine, &r.c2)), json!({"commit": r.c2}));
+    let mut both = [r.c1.clone(), r.c2.clone()];
+    both.sort();
+    assert_eq!(linked(), [(mine.to_string(), json!(both))]);
+    assert_eq!(ok(link(&user, &fx.implement, &r.c2)), json!({"commit": r.c2}));
+    assert_eq!(linked().len(), 2);
+
+    for (token, task) in [(&fx.worker, &fx.implement), (&fx.manager, &mine), (&fx.blind, &mine), (&fx.other_teamlead, &mine)] {
+        assert_eq!(link(token, task, &r.c1).status, 403);
+    }
+    // A name that git would follow is no id, and neither is a commit of another branch the line's.
+    git(&r.dir, &["branch", "beef", &r.c1]);
+    for bad in ["", " ", "HEAD", "feat/x", "--all", &r.c1[..3], &r.c1.to_uppercase()] {
+        let a = link(&user, &mine, bad);
+        assert_eq!((a.status, a.code().as_str()), (422, "commit.which"), "{bad:?}: {}", a.body);
+    }
+    for other in ["beef", r.on_main.as_str(), &r.fork, &"0".repeat(40)] {
+        let a = link(&user, &mine, other);
+        assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
+        assert!(a.body.contains("one made in this turn arrives once the turn has ended"), "{}", a.body);
+    }
+    for task in [&lineless, &fx.gate] {
+        let a = link(&user, task, &r.c1);
+        assert_eq!((a.status, a.code().as_str()), (422, "commit.no_line"), "{}", a.body);
+    }
+
+    assert_eq!(unlink(&fx.worker, json!({"commit": &r.c2[..9]})).status, 403, "another task's now");
+    assert_eq!(ok(unlink(&fx.worker, json!({"commit": &r.c1[..9]}))), json!({"commit": r.c1}));
+    assert_eq!(unlink(&user, json!({"commit": r.c2, "task": mine.as_str()})).status, 404, "linked to another since");
+    assert_eq!(ok(unlink(&user, json!({"commit": r.c2, "task": fx.implement.as_str()}))), json!({"commit": r.c2}));
+    assert_eq!(linked(), []);
 }
 
 /// A line with no repository produces no code, so it has no diff (the page lists no such

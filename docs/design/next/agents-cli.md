@@ -54,11 +54,15 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
 | `task note TASK [TEXT] [--attach PATH]…` (a text, files or both; neither, or a blank text alone: "a requirement needs its text", naming --text and --attach) | `POST /api/tasks/{id}/notes` | T10; files T20 |
 | `finding note FINDING [TEXT] [--attach PATH]…` (the same; "a note needs its text") | `POST /api/findings/{id}/notes` | T10; files T20 |
+| `commit link HASH TASK` (its id, or its first 4 digits or more), `commit unlink HASH` | `POST /api/tasks/{id}/commits`, `POST /api/commits/unlink` | T21 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
+- `task show` of a task under way says the line its commits' messages end with, `Task: i14#9`: an agent is told a
+  task by its full id, and the trailer names it as the page does (task-panel.md 2.14). A commit made without it is linked by
+  `commit link`; the line printed has the commit's full id.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
@@ -609,7 +613,7 @@ Questions can still go in a thread.
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
 | `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 360 |
+| `task` | Worker, teamlead | Show, start, the Task line in each commit, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 385 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 480 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |

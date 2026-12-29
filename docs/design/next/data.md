@@ -400,7 +400,11 @@ attachments, not in N1; no column is kept for it now.
 **`note`** — `intent_id`, `task_id?`, `finding_id?` (what it was added to when that is a finding, whose
 review `task_id` then is), `agent_id?` (empty: the user), `text`.
 
-**`commit_link`** — not in N1.
+**`commit_link`** — key: `intent_id`, `hash` (a commit's full id); `task_id`, `by` (`user` or an agent's id: who wrote it last),
+`created_at`, `ended_at?`. The task a commit is **linked to by hand** ([task-panel.md](task-panel.md) 2.14): it stands before what
+the commit's message names. One a commit in an intent: a later link takes its place, and one taken back is ended, not deleted
+(section 1). That the commit is one of the task's line is checked when it is linked and not after: a branch rewritten leaves the
+row, which then names a commit no line has. A commit's own trailer is no row: it is read from git each time.
 
 **`finding`** `+u` — `task_id`, `no`, `level`, `text` (the problem),
 `impact` (what happens if it is left), `places` (file paths, a JSON list, at least one; text, never

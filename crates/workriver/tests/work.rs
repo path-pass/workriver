@@ -695,6 +695,58 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     invalid(w.work().drop_task(&t.tl, &task, "not needed"), "Dropped");
 }
 
+/// T21, W40: a commit whose message names no task is linked to one by hand, by the task's agent,
+/// the teamlead or the user; the later link stands, and it is taken back by the beginning of its id.
+#[test]
+fn t21_a_commit_is_linked_to_a_task_by_hand_and_the_later_one_stands() {
+    let w = World::new();
+    let t = w.team("one");
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let (_, other) = w.worker(&t, &model("codex", None));
+    let line = w.line(&t, None);
+    let (mine, theirs, gate) = (w.task(&t, Kind::Implement, Some(&line)), w.task(&t, Kind::Implement, Some(&line)), w.task(&t, Kind::Gate, Some(&line)));
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let (_, bc) = w.blind_worker(&t, &blind, &model("codex", None));
+    let _ = w.work().assign(&t.tl, &mine, &worker.id).unwrap();
+    let elsewhere = w.team("two");
+    let (c1, c2) = ("ab".repeat(20), format!("ab{}", "0".repeat(38)));
+    let linked = |c: &Calling| w.n.b.read(|v| work::tasks(w.n.b, v, c, &t.intent)).unwrap().into_iter().filter(|r| !r.linked.is_empty()).map(|r| (r.task.id, r.linked)).collect::<Vec<_>>();
+
+    for c in [&other, &bc, &w.mc, &elsewhere.tl] {
+        not_allowed(w.work().link_commit(c, &mine, &c1));
+        not_allowed(w.work().unlink_commit(c, &c1, Some(&mine)));
+    }
+    not_allowed(w.work().link_commit(&wc, &theirs, &c1));
+    invalid(w.work().link_commit(&t.tl, &mine, "abab"), "must be a full id");
+    for task in [&gate, &w.task(&t, Kind::Implement, None)] {
+        invalid(w.work().link_commit(&t.tl, task, &c1), "is linked to a task of its line");
+    }
+    assert_eq!(linked(&w.user), []);
+
+    w.work().link_commit(&wc, &mine, &c1).unwrap();
+    w.work().link_commit(&wc, &mine, &c2).unwrap();
+    w.work().link_commit(&wc, &mine, &c1).unwrap();
+    assert_eq!(linked(&t.tl), [(mine.clone(), vec![c2.clone(), c1.clone()])], "each once, by its id");
+    assert_eq!(linked(&bc), [], "a blind worker is told of none");
+    w.work().link_commit(&t.tl, &theirs, &c1).unwrap();
+    assert_eq!(linked(&w.user), [(mine.clone(), vec![c2.clone()]), (theirs.clone(), vec![c1.clone()])], "the later one stands");
+
+    // Taken back: of the caller's intent, by the beginning of its id, and what it is linked to now.
+    not_allowed(w.work().unlink_commit(&wc, &c1, None));
+    not_allowed(w.work().unlink_commit(&bc, &c1, None));
+    invalid(w.work().unlink_commit(&t.tl, "ab", None), "2 linked commits begin with ab");
+    invalid(w.work().unlink_commit(&t.tl, " ", None), "which commit");
+    for missing in [w.work().unlink_commit(&t.tl, "cd", None), w.work().unlink_commit(&elsewhere.tl, &c1, None), w.work().unlink_commit(&w.user, &c1, Some(&mine))] {
+        assert!(matches!(&missing, Err(Error::Missing(why)) if why.contains("is linked to")), "{missing:?}");
+    }
+    invalid(w.work().unlink_commit(&w.user, &c1, None), "which task");
+    assert_eq!(w.work().unlink_commit(&t.tl, "abab", None).unwrap(), c1);
+    assert_eq!(w.work().unlink_commit(&w.user, &c2, Some(&mine)).unwrap(), c2);
+    assert_eq!(linked(&w.user), []);
+    w.work().link_commit(&w.user, &theirs, &c2).unwrap();
+    assert_eq!(linked(&wc), [(theirs, vec![c2])]);
+}
+
 /// T10 on a finding, whatever was decided of it: its reviewer and the teamlead add to it, each
 /// told of what the other's work needs; the finding itself stays as it was reported.
 #[test]

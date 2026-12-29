@@ -4,6 +4,7 @@
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
 import type { Locator, Page } from '@playwright/test'
+import { codeLine } from './code'
 import { signIn, type Daemon, type Forward } from './daemon'
 import { enter, expect, fixedTest as test, idleTeamlead, rewrite, settled, test as live, workersStopped } from './fixtures'
 import { aim, moved, places } from './still'
@@ -649,6 +650,39 @@ for (const position of ['fixed', 'absolute'])
 
 /** Where the panel's input and output stand: text moves with them, pressable or not. */
 const parts = (panel: Locator) => panel.locator('[data-io]').evaluateAll(es => es.map(e => Math.round(e.getBoundingClientRect().top)))
+
+// Of the task that made it and of the review of that task; the seed's code is on no machine, so the test gives its commits.
+for (const kind of ['implement', 'review'] as const)
+  for (const width of [1440, 970])
+    test(`a commit that comes while a panel is read (${kind}, ${width} px) waits behind "list changed", and moves nothing`, async ({ page, d, net }) => {
+      const c = codeLine(d.data)
+      const rows = (await d.api.get<{ items: { id: string; line: string; no: number; kind: string; state: string; after: string[] }[] }>(`/api/intents/${c.intent}/tasks`)).items
+      const review = rows.find(r => r.kind === 'review' && r.state === 'delivered' && r.line === c.line)!
+      const made = rows.find(r => r.id === review.after[0])!
+      const no = (await d.api.get<{ intent: { no: number } }>(`/api/intents/${c.intent}`)).intent.no
+      const commit = (n: number) => ({ hash: `${n}`.repeat(40), subject: `the change ${n}`, author: 'someone', date: '2026-12-01T10:00:00Z', task: `i${no}#${made.no}`, changed: { merge: false, files: 1, add: n, del: 0, paths: [`src/${n}.ts`] } })
+      let commits = [commit(1)]
+      await page.route('**/api/lines/*/diff?patches=no', r => r.fulfill({ json: { line: c.line, from: '', to: '', reading: '', files: { items: [], next: null }, commits, more_commits: false } }))
+      await page.setViewportSize({ width, height: 900 })
+      await signIn(page, d, { port: net.port })
+      const t = kind === 'review' ? review : made
+      await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?task=${t.id}`)
+      const panel = page.locator(`[data-task-panel="${t.id}"]`)
+      await expect(panel).toContainText(kind === 'review' ? 'src/1.ts' : 'the change 1')
+      await settled(page)
+      const before = await places(panel)
+      commits = [commit(2), commit(1)]
+      net.cut()
+      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+      net.restore()
+      const came = panel.locator('[data-act="redraw"]')
+      await expect(came).toBeVisible()
+      await expect.poll(() => moved(panel, before)).toEqual([])
+      await came.click()
+      await expect(panel).toContainText(kind === 'review' ? 'src/1.ts, src/2.ts' : 'the change 2')
+      await expect(came).toHaveCount(0)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
 
 // 970 px: the panel is narrower than the width at which input and output stand side by side.
 for (const [width, height] of [[1440, 900], [1440, 640], [970, 900]] as const)

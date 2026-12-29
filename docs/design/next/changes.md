@@ -379,7 +379,7 @@ the product records and shows and enforces nothing).
 | R7, R8 | "Delivery note"; a blind task's `cause` unsaid | The note's text; the causing finding's id is returned | permissions.md R7, R8 |
 
 The follow-up review clarified launch and close recovery, the intent row, blind reviews and
-queue ties, and added seven N1 acceptance cases. The `commit_link` table is not in N1.
+queue ties, and added seven N1 acceptance cases. The `commit_link` table was not in N1 and came with a task's commits (task-panel.md 2.14).
 
 **Were open, for the user; both answered on 2026-12-02** (below):
 
