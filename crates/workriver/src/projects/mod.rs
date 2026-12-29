@@ -844,7 +844,7 @@ pub fn machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> R
 
 /// The machine this service is on, for a module that has authorized its own row (a line's code
 /// is read here, and a refusal of it names where).
-pub fn here<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Option<Machine>, Fault> {
+pub(crate) fn here<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Option<Machine>, Fault> {
     Ok(b.machines(O, view)?.into_iter().find(|m| m.local))
 }
 
