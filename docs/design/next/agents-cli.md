@@ -742,8 +742,10 @@ pushes, and the manager replies in the original thread with the commit id. See
 [accept-ec2.md](accept-ec2.md) section 7 for the rehearsals and the settings.
 For the Codex run, report how many workriver commands the agents issued and how many
 the automatic review denied (the user, 2026-12-13). Reconsider way B only if the
-observed fraction is too high. **Not built**: the rig records tool errors, which
-do not count automatic review denials. This uses the one run above.
+observed fraction is too high. Run `reviews.py` on that round's archive
+([accept-ec2.md](accept-ec2.md) 4.2). The counts use command items and
+automatic-review cards as described in [accept.md](accept.md). A command
+that ran and returned an error adds only to the number issued.
 
 ## 10. Open points and decisions
 
