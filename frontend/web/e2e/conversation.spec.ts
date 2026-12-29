@@ -469,6 +469,55 @@ async function sentAndHeld(page: Page, d: Daemon) {
   return { ...b, jump }
 }
 
+test('a thread read elsewhere while its root is on a page beside the view: the root has no mark when it comes into the view', async ({ page, d }) => {
+  const unread = (await d.api.get<{ items: Message[] }>('/api/unread')).items.filter(m => m.place.root !== null)
+  const { root, channel: { id: intent } } = unread[0]!.place
+  const upto = Math.max(...unread.filter(m => m.place.root === root).map(m => m.pos))
+  const { id: harbor } = await project(d, 'harbor')
+  // Small pages, so that the list keeps some that the view does not meet.
+  const pages: string[][] = []
+  await page.route(u => u.pathname === '/api/chat', async route => {
+    const url = new URL(route.request().url())
+    url.searchParams.set('limit', '5')
+    const response = await route.fetch({ url: url.toString() })
+    const body = (await response.json()) as { messages: Message[] }
+    pages.push(body.messages.map(m => m.id))
+    await route.fulfill({ response, json: body })
+  })
+  await open(page, d, `/p/${harbor}/i/${intent}`)
+  const list = page.locator('[data-conversation-list]')
+  const above = async (id: string) => {
+    const b = await boxes(list, id)
+    return b !== undefined && b.t.y + b.t.height <= b.l.y
+  }
+  const inView = async (id: string) => {
+    const b = await boxes(list, id)
+    return b !== undefined && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height
+  }
+  const wheelUntil = async (dy: number, done: () => Promise<boolean>) => {
+    await list.hover()
+    await expect(async () => {
+      if (await done()) return
+      await page.mouse.wheel(0, dy)
+      expect(await done()).toBe(true)
+    }).toPass({ intervals: [50] })
+  }
+  const reply = page.locator(`[data-message="${root}"] [data-reply]`)
+  await wheelUntil(-200, () => inView(root!))
+  await expect(reply).toHaveText(/ · unread$/)
+  // Down, until the last row of its page has just left the view.
+  const last = pages.find(p => p.includes(root!))!.at(-1)!
+  await wheelUntil(40, () => above(last))
+  // The notice's read is of the rows in the view, which the root is not.
+  const again = page.waitForResponse(r => new URL(r.url()).pathname === '/api/messages')
+  expect((await d.api.post('/api/chat/read', { place: `intent:${intent}`, root, upto })).status).toBe(200)
+  // once: the address of the one request.
+  expect(new URL((await again).url()).searchParams.get('ids')!.split(',')).not.toContain(root)
+  await wheelUntil(-40, () => inView(root!))
+  await expect(reply).toHaveText(/^\d+ repl(y|ies)$/)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('what is typed on after a channel post goes into the thread that opens, and is sent there', async ({ page, d }) => {
   const b = await sentAndHeld(page, d)
   await b.jump()

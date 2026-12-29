@@ -569,6 +569,66 @@ describe('a notice of chat, deliveries or agents (page.md 21.2 rule 4)', () => {
   })
 })
 
+describe('a page kept beside the view comes into it (page.md 7.1)', () => {
+  const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => m(`m${from + k}`, from + k))
+  const names = (from: number, to: number) => span(from, to).map(x => x.id)
+  /** A list of two pages, 1 to 50 and 51 to 100, and the reader on the first alone. */
+  async function two() {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer({ messages: span(51, 100).map(x => ({ ...x, replies: 1, replies_unread: true })), older: 'o51', upto: 'u' })
+    void c.r.older(c.last().held!)
+    await s.answer({ messages: span(1, 50), upto: 'u51' })
+    c.r.drawn(names(1, 50))
+    expect(s.waiting, 'both pages are read as they came').toBe(0)
+    /** A notice of chat, and the read it brings, of the rows drawn. */
+    const notice = async () => {
+      c.r.chat()
+      void c.r.read(ALWAYS)
+      await s.answer({ messages: [], upto: 'u' })
+      await s.answer(span(1, 50))
+    }
+    return { s, c, notice, row: (n: number) => c.last().held!.items.find(x => x.id === `m${n}`)! }
+  }
+
+  it('a notice came since it was read: its rows are read again, once, with no other notice', async () => {
+    const { s, c, notice, row } = await two()
+    // Read in another window: the notice reads what is drawn alone.
+    await notice()
+    expect(s.byIds).toEqual([names(1, 50)])
+    expect(row(51)).toMatchObject({ replies: 1, replies_unread: true })
+    c.r.drawn(names(1, 100))
+    c.r.drawn(names(1, 100))
+    await s.answer({ messages: [], upto: 'u' })
+    expect(s.byIds.slice(1)).toEqual([names(1, 100)])
+    // One is no longer given: it was asked for all the same.
+    await s.answer(span(1, 99).map(x => (x.pos > 50 ? { ...x, replies: 2, replies_unread: false } : x)))
+    expect(row(51)).toMatchObject({ replies: 2, replies_unread: false })
+    // Up and down again: nothing is asked until the next notice.
+    c.r.drawn(names(1, 50))
+    c.r.drawn(names(51, 100))
+    expect(s.waiting).toBe(0)
+  })
+
+  it('it comes into the view, or the notice comes, while a read is on its way: read after it', async () => {
+    const { s, c, notice } = await two()
+    await notice()
+    void c.r.read(ALWAYS)
+    await s.answer({ messages: [], upto: 'u' })
+    c.r.drawn(names(51, 100))
+    expect(s.waiting, 'the one on its way').toBe(1)
+    c.r.chat()
+    await s.answer(span(1, 50))
+    await s.answer({ messages: [], upto: 'u' })
+    expect(s.byIds[s.byIds.length - 1]).toEqual(names(51, 100))
+    await s.answer(span(51, 100))
+    expect(s.waiting).toBe(0)
+    c.r.drawn(names(1, 50))
+    expect(s.waiting, 'what the notice made old, though it was asked before it').toBe(1)
+  })
+})
+
 describe('no answer (page.md 11): the list stays, and the read is owed (live.ts)', () => {
   it('catching up, and the rows read again by id, tell the reader', async () => {
     const s = service()

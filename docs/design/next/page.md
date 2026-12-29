@@ -1404,7 +1404,9 @@ conversation stays the one that was open.
   200 (`GET /api/messages?ids=`). The read includes folded channel roots on the pages
   kept, since a first reply that is shown brings its root back. A delivery's word, a place in the line
   and a root's count of replies can change without a new row in the list. A held message is replaced whole by a later reading
-  of it, whichever read it came by. A notice that comes while a read is in flight makes that
+  of it, whichever read it came by. **A row of a page kept beside the view that comes into it**
+  and was not read since the last notice of chat has this read made once more, so its count and
+  its unread mark are right with no other notice. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
 - **The list's scrolling is shadcn's message scroller's** (`@shadcn/react`, its wrapper
   `ui/primitives/message-scroller.tsx`; the user's decision of 2026-12-13): it opens at the
