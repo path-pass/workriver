@@ -324,8 +324,19 @@ fn password_works_on_both_builds() {
         }
     }
 
+    // The same program as the installer leaves it, run through its link.
+    let home = TempDir::new().unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let build = home.path().join(version).join("linux-arm64");
+    std::fs::create_dir_all(&build).unwrap();
+    std::fs::copy(BUILDS[0], build.join("workriver")).unwrap();
+    std::fs::write(build.join("../install.sh"), "").unwrap();
+    std::os::unix::fs::symlink(&build, home.path().join("bin")).unwrap();
+    let installed = home.path().join("bin/workriver").display().to_string();
+    let package = json!({"dir": home.path().canonicalize().unwrap(), "version": version});
+
     let line = format!("{PASSWORD}\n");
-    for exe in BUILDS {
+    for (exe, package) in [(BUILDS[0], None), (BUILDS[1], None), (&installed, Some(&package))] {
         let dir = TempDir::new().unwrap();
         let data = dir.path().join("data");
         empty(&data);
@@ -340,7 +351,9 @@ fn password_works_on_both_builds() {
         let login = request(port, "POST", "/api/sign-in", &[], Some(&body()));
         assert_eq!(login.status, 200);
         assert_eq!(keys(&login.json()), BTreeSet::from(["token".to_owned()]));
-        let me = ok(get(port, "/api/session", login.json()["token"].as_str().unwrap()));
+        let token = login.json()["token"].as_str().unwrap().to_owned();
+        assert_eq!(ok(get(port, "/api/machines", &token)).get("package"), package, "{exe}");
+        let me = ok(get(port, "/api/session", &token));
         assert_eq!(me["name"], "case");
         assert_eq!(me["user"], true);
         assert!(me["machine"]["id"].is_string() && me["version"].is_string());

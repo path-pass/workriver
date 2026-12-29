@@ -35,7 +35,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U14 | «页面服务和数据服务先放在一起，机器服务独立出去» | The page service and the data service are two modules of one process for now. The machine service is a process of its own on every machine, the always-on one and a machine used alone included |
 | U15 | «现在的方式先不改。… 机器服务重启的时候和sidecar一起重启»; «第三点理解对。 main切换以后再考虑之前的通过api链接»; of who ends the sidecars of before «b» | **Changed by decision 170 (2026-12-07) in what travels**: the connection and how it is made stay; (the designer's:) a delivery goes down as `give` and comes back as `entry` ([delivery.md](delivery.md) section 6). It was: How a sidecar and its machine service talk stays as built. When the machine service restarts, for any reason, its sidecars restart with it and resume their sessions: the restarted machine service ends the sidecars of before itself. Any other sidecar that holds its lock is still ended by the user's sweep alone. Turning that connection into an API is considered after the cutover to main |
 | U16 | On the read of a dead sidecar's file and on "generation" (the user repeated both points and went on) | **Changed by decisions 170 and 172 (2026-12-07)**: the next start of the agent reads the entries of the agent's file and states what a dead start left of them; a message waiting is the agent's and goes on; nothing is ended at the death. The data service and the machine service still read nothing of that file for a delivery, leftover processes are still found by the marker, and "generation" has no rules of its own. It was: Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Asked whether the sweep before a spawn still reads a dead start's tool rows: «b», it does not. A sidecar that died is replaced by a new one that resumes the session; messages still waiting are handed to it as usual; the one message that was being handed at the death ends `unknown` and its sender is told. "Generation" is no concept with rules of its own; only the number of each start remains |
-| U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7). workriver installs nothing by itself: the user pastes the command that runs the package's script, without sudo and into their own directories (section 10; confirmed 2026-12-29) |
+| U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7). workriver installs nothing by itself: the user pastes the command that runs the package's script (the page gives it for every other machine), without sudo and into their own directories (section 10; confirmed 2026-12-29) |
 | U18 | «workriver使用的文件目录的path需要能自定义»; «够了» | One data directory is the default for everything; two places can be set on their own, the database and the repositories with their worktrees; in a configuration file |
 | U19 | «备份先不做» | No backup and no restore in this version |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
@@ -868,6 +868,22 @@ output of every agent of every machine.
 - **Directories (after the cutover).** One data directory is the default for everything. Two
   places will be set on their own: where the database is, and where repositories and their
   worktrees are. The user put this off until after the cutover (2026-12-28).
+- **The commands the page gives** ([page.md](page.md) 6.2; the user, 2026-12-29). At its start the
+  data service looks at its own program's path, links resolved: `DIR/VERSION/<build>/workriver`,
+  with `install.sh` in `DIR/VERSION`, `VERSION` its own version and `DIR` of the characters the
+  script takes. Then it gives the user's page `DIR` and `VERSION`, and the page builds, to join
+  another machine:
+
+  ```sh
+  mkdir -p -m 700 ~/workriver && ssh NAME 'tar cz -C DIR VERSION' | tar xz -C ~/workriver && ~/workriver/VERSION/install.sh --ssh NAME --join JSON
+  ```
+
+  To upgrade one it is the same with `--data` and that machine's data directory in place of the two
+  options: the settings are there. For the machine of the data service it is
+  `DIR/VERSION/install.sh --data DATA`, DATA as `serve` was given it, since `serve` compares the
+  spelling. A machine whose directory the script would not take gets no command; an older one that
+  reports none gets it without `--data`. A program started from anywhere else, as in
+  development, gives neither, and the page gives `workriver init` as below.
 - **Registering another machine (L4).** The user copies the command that joins it, with
   `machine_id` and `socket` as JSON in it, using the socket path as configured. These are
   two settings, not a credential. Nothing starts on the other machine when the user

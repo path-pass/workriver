@@ -56,6 +56,8 @@ pub struct Parts {
     pub me: &'static MachineId,
     pub data: &'static Path,
     pub socket: &'static Path,
+    /// As this process started: the installer moves its link before the service starts again.
+    pub package: Option<&'static crate::settings::Package>,
     pub here: &'static Here,
     pub chat: &'static Chat<Sqlite>,
     pub agents: Agents<'static, Sqlite>,
@@ -313,7 +315,8 @@ impl Node {
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
         let socket = leak(socket_dir.join("api.sock"));
-        let parts = Parts { b, output, me, data, socket, here, chat, agents, deliveries, facts, work, merges };
+        let package = std::env::current_exe().ok().and_then(|p| crate::settings::package(&p)).map(|p| &*leak(p));
+        let parts = Parts { b, output, me, data, socket, package, here, chat, agents, deliveries, facts, work, merges };
         match &service {
             Service::Data(server) => server.connect(parts, handle.clone()),
             #[cfg(feature = "stand-in")]

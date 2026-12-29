@@ -610,9 +610,9 @@ green. The Rust tests are not run again. The product path is run once more in th
 `macos` (or `macos-again`)**, on a green run too.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
-checks the development symbols as a control, checks the product's dependency tree
-and builds `workriver` in its own empty target with no default features. It checks
-the unstripped file's symbols and strings and runs that file by absolute path.
+builds `workriver` in its own empty target with no default features. `no-dev-code.sh` beside it
+then checks the development symbols as a control, the product's dependency tree and
+the unstripped file's symbols and strings. `product.sh` runs that file by absolute path.
 The internal restart case supplies a scripted Claude program and a worker
 claim through the owners' functions. It sets the password on a pseudo-terminal
 and uses the page API for sign-in, project creation, delegation and the agents'
@@ -651,3 +651,35 @@ Reading a run with `gh`:
   attachments: `gh run download <id> -n pages-report -D <dir>`, then
   `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
   `-n rust-output`, `macos-output` (or `macos-again-output`), `product-output`.
+
+## 7. A release
+
+**Before the first release** the user turns on Enable release immutability, in the repository's
+settings under Releases: it holds for later releases only, and without it a published package can be
+exchanged. `gh api repos/OWNER/REPO/immutable-releases` must say `"enabled":true`.
+
+A release is made only on the user's word. Its page, and the address in the command that installs
+it, are there only when the user presses Publish. The package itself can be had before: anyone
+signed in to GitHub can download a run's artifacts for the one day they are kept.
+
+1. In a pull request, set `version` in the root `Cargo.toml` (`0.2.0`; to try one, `0.2.0-rc.1`)
+   and run `cargo check`, which writes it to `Cargo.lock`: the builds are `--locked`.
+2. When it is merged and `whole-suite` is green on that commit, tag it and push the tag:
+   `git tag v0.2.0 <commit>`, `git push origin v0.2.0`. A tag that is not `v` and that version is
+   refused.
+3. `.github/workflows/release.yml` builds the page and the three programs, checks them, and leaves
+   a draft with `workriver-0.2.0.tar.gz` and the text of the release: the command that installs it,
+   and whether the sidecar's protocol differs from that of the release published last.
+4. The user reads the draft and presses Publish. Until then the command in it does not work.
+
+A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
+ready, and makes no release; the package is the artifact `package` of its run.
+
+When a tag's run failed, or its draft is not to be published, cure it and make the tag again: first
+delete the draft, if there is one (an upload that failed leaves one without its package), then the
+tag, then push the tag on the new commit. The run makes no draft when the tag is another commit by
+then, or has a draft or a release already. A published version is never used again.
+
+`packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
+package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not
+linked statically with musl: there the allocator was 15 to 20 times slower under four threads.

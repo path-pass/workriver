@@ -314,6 +314,9 @@ fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
     ssh.start();
     bound(&s);
     until("the terminal says so", || ssh.read("machine.out") == format!("connected to {NAME}\n"));
+    // For the command that upgrades it. This machine's own service has no such name.
+    let said = ok(get(s.port, "/api/machines", &user))["items"].as_array().unwrap().iter().map(|m| (m["id"] == B, m["ssh"].clone(), m["data"].clone())).collect::<Vec<_>>();
+    assert!(said.contains(&(true, json!(NAME), json!(ssh.remote.data))) && said.contains(&(false, Value::Null, json!(s.data))), "{said:?}");
     assert_eq!(fs::metadata(ssh.remote.data.join("link.sock")).unwrap().permissions().mode() & 0o777, 0o600);
     let (i, id) = delegate(&s, &user, fx.w.project.as_str());
     let (pb, token) = ssh.remote.launch(&s, &user, &id, &projects::project_dir(&ssh.remote.data, &fx.w.project));
