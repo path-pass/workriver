@@ -72,6 +72,22 @@ export const LONG = { lines: 600, changed: [3, 500] }
 export const MID = { lines: 2_300, changed: [10, 2_200], pad: 54 }
 export const BIG = { lines: 9_400, changed: [10, 9_300], pad: 54 }
 
+/** Git in the line's repository, as someone, by no configuration of the account's. */
+const gitIn = (c: CodeLine) => {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'someone', GIT_AUTHOR_EMAIL: 's@example.invalid', GIT_COMMITTER_NAME: 'someone', GIT_COMMITTER_EMAIL: 's@example.invalid', GIT_AUTHOR_DATE: '2026-12-01T10:00:00Z', GIT_COMMITTER_DATE: '2026-12-01T10:00:00Z' }
+  return (...args: string[]) => execFileSync('git', args, { cwd: c.dir, env, stdio: 'ignore' })
+}
+
+/** One more commit on the line's branch: the file `name`, new, with `text`. Its machine sees it when it next looks. */
+export function commitMore(c: CodeLine, name: string, text: string) {
+  const git = gitIn(c)
+  git('switch', '-q', c.branch)
+  writeFileSync(join(c.dir, name), text)
+  git('add', '-A')
+  git('commit', '-q', '-m', `${name} added`)
+  git('switch', '-q', 'main')
+}
+
 /**
  * The line's repository: `main` with six files, and the line's branch on it with two commits:
  * a file changed through (a line of 400 characters in it); three changed at two lines each
@@ -83,8 +99,7 @@ export function makeRepository(data: string) {
   const c = codeLine(data)
   if (existsSync(c.dir)) return
   mkdirSync(c.dir, { recursive: true })
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'someone', GIT_AUTHOR_EMAIL: 's@example.invalid', GIT_COMMITTER_NAME: 'someone', GIT_COMMITTER_EMAIL: 's@example.invalid', GIT_AUTHOR_DATE: '2026-12-01T10:00:00Z', GIT_COMMITTER_DATE: '2026-12-01T10:00:00Z' }
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: c.dir, env, stdio: 'ignore' })
+  const git = gitIn(c)
   const put = (name: string, text: string | Buffer) => {
     mkdirSync(join(c.dir, name, '..'), { recursive: true })
     writeFileSync(join(c.dir, name), text)

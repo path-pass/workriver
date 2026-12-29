@@ -55,7 +55,7 @@ export function Card({ machine: m, said }: { machine: Machine; said: Fact[] }) {
         <Said machine={m} said={said} drawn={new Set(kept.shown.map(s => s.row.harness))} />
         {had && <LoadPart machine={m.id} connected={m.connected} over={m.state === 'removed'} />}
         <Harnesses machine={m} kept={kept} />
-        {m.state === 'removed' ? <Unanswered sweeps={m.unanswered ?? []} /> : <MachineProcesses machine={m.id} connected={m.connected} />}
+        {m.state === 'removed' ? <Unanswered sweeps={m.unanswered ?? []} /> : <MachineProcesses machine={m.id} name={m.name} connected={m.connected} />}
       </div>
     </div>
   )

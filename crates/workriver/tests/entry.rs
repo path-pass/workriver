@@ -2751,10 +2751,16 @@ exit 1
     for a in answers {
         assert_eq!(a.status, 422, "{}", a.body);
         let why = &a.json()["refused"];
-        assert_eq!(why["params"], json!({"found": version, "required": "2.45"}));
+        assert_eq!(why["params"], json!({"machine": "here", "found": version, "required": "2.45"}));
         let message = why["message"].as_str().unwrap();
         assert!(message.contains(version) && message.contains("2.45"), "{message}");
     }
+
+    // A shell's word for a program that is not there.
+    std::fs::write(&git, "#!/bin/sh\nexit 127\n").unwrap();
+    let a = get(s.port, &format!("{line}/diff"), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.no_git"), "{}", a.body);
+    assert_eq!(a.json()["refused"]["params"], json!({"machine": "here", "required": "2.45"}));
 }
 
 /// "Base" is the base or its upstream, whichever the branch forked from: a local base behind

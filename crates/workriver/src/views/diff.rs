@@ -231,6 +231,8 @@ struct Code {
     repository: RepositoryId,
     of: Definition,
     machine: Option<MachineId>,
+    /// The name of the machine the copies are on, whose git reads them.
+    here: String,
 }
 
 /// The copies as a read sees them.
@@ -257,10 +259,11 @@ impl Code {
     fn unreadable(&self, e: scan::Error) -> Error {
         let id = &self.line;
         tracing::warn!(line = %id, repository = %self.repository, error = %e, "a line's code could not be read");
-        if let scan::Error::GitTooOld { found, required } = &e {
-            return Error::Invalid(Why::new("diff.git_too_old", e.to_string()).with("found", found).with("required", required));
-        }
-        Error::Invalid(Why::new("diff.unreadable", format!("the copy of line {id}'s code could not be read")).with("line", id))
+        Error::Invalid(match &e {
+            scan::Error::NoGit => Why::new("diff.no_git", e.to_string()).with("machine", &self.here).with("required", scan::REQUIRED),
+            scan::Error::GitTooOld { found, required } => Why::new("diff.git_too_old", e.to_string()).with("machine", &self.here).with("found", found).with("required", required),
+            _ => Why::new("diff.unreadable", format!("the copy of line {id}'s code could not be read")).with("line", id),
+        })
     }
 }
 
@@ -274,7 +277,8 @@ fn code(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &LineId) -> Res
     let (Some(repository), Some(branch)) = (line.repository, line.branch) else {
         return Err(Error::Invalid(Why::new("diff.no_code", format!("line {id} produces no code: it names no repository and branch")).with("line", id)));
     };
-    Ok(Code { line: line.id, repository, of: Definition { branch, base: line.base }, machine: intent.machine })
+    let here = projects::here(b, view)?.map(|m| m.name).unwrap_or_default();
+    Ok(Code { line: line.id, repository, of: Definition { branch, base: line.base }, machine: intent.machine, here })
 }
 
 pub(super) fn not_found(what: &str, id: &impl std::fmt::Display) -> Error {

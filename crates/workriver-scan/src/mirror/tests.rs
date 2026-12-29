@@ -1212,8 +1212,12 @@ fn which_git_there_is_is_asked_of_it_and_a_name_alone_is_none() {
     alone(NAME, &[], |_| (), |dir| {
         let long = Duration::from_secs(20);
         let is = |says: &str| script(&dir.join("bin/git"), &format!("#!/bin/sh\n{says}\n"));
-        is("[ \"$*\" = --version ] && echo 'git version 2.54.0 (Apple Git-157)'");
-        assert_eq!(crate::git_version(long).unwrap().as_deref(), Some("2.54.0"));
+        let found = |version: &str, reads| Some(crate::GitHere { version: version.into(), reads });
+        // Whether it reads code is what it knows, not its number: an option can be brought back to an older one.
+        is("[ \"$*\" = '--no-lazy-fetch --version' ] && echo 'git version 2.39.4 (Apple Git-157)'");
+        assert_eq!(crate::git_version(long).unwrap(), found("2.39.4", true));
+        is("[ \"$*\" = --version ] && echo 'git version 2.39.3' && exit; echo 'unknown option: --no-lazy-fetch' >&2; exit 129");
+        assert_eq!(crate::git_version(long).unwrap(), found("2.39.3", false));
         is("echo 'xcrun: error: invalid active developer path' >&2; exit 1");
         assert_eq!(crate::git_version(long).unwrap(), None);
         is("echo 'something else'");

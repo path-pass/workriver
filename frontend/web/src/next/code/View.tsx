@@ -3,7 +3,8 @@
 // read's (the middle's one read, handed down as to the flow and the agents); a line's code is
 // read when it is shown and on "read again" (reading.ts). **A notice never replaces code that is
 // shown**: what there is of the line's code is read again on one, and the code itself only where
-// none had arrived. The line and the commit picked are the view's, not the address's (3.3 names
+// none had arrived; that newer code waits is said on the one line under the pickers (hint.ts),
+// beside "read again". The line and the commit picked are the view's, not the address's (3.3 names
 // neither).
 //
 // The diff shows every file in one list, or one file alone: a file picked in the tree is shown
@@ -15,16 +16,18 @@ import { ChevronLeft, ChevronRight, PanelLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { recall, remember } from '@/lib/storage'
 import { visible } from '@/content/visible'
+import { Tip } from '@/ui/Tip'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
 import { Refused, Unreachable } from '../api/client'
 import type { Commit, IntentOne, Line } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
-import { FailedRead, Placeholder } from '../app/frames'
+import { FailedRead, Placeholder, useRefusalWords } from '../app/frames'
 import { plainKey } from '../lib/keys'
 import { DiffList, FileHead } from './DiffList'
 import { useExpand } from './expand'
+import { useHint } from './hint'
 import { useReading, type First } from './reading'
 import { useCodeText } from './text'
 import { FileTree } from './FileTree'
@@ -54,14 +57,21 @@ export function CodeView({ address, parts }: { address: IntentAddress; parts: In
 
 function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; names: Map<string, string>; pick: (id: string) => void }) {
   const { t, when, date } = useCodeText()
+  const hint = useHint()
+  const failure = useRefusalWords()
   const [commit, setCommit] = useState<string | undefined>(undefined)
   const [asked, setAsked] = useState(0)
   const state = useReading(line.id, commit, asked)
   const r = state.reading
   // Read once for each answer that there is code: a copy lost since would have it read for ever.
   // A read that got no answer waits as well: the stream's return asks what there is again.
-  const { data: there } = useLive(`code:${line.id}`, ['code'], () => calls.lineCode(line.id))
-  const waits = state.error instanceof Unreachable || (state.error instanceof Refused && state.error.refusal.code === 'diff.not_arrived')
+  // `projects`: its machine cut off, back or removed.
+  const { data: there, error: unknown } = useLive(`code:${line.id}`, ['code', 'projects'], () => calls.lineCode(line.id))
+  const notArrived = state.error instanceof Refused && state.error.refusal.code === 'diff.not_arrived'
+  // Said over the code, or, where none has arrived, in its place.
+  const said = there ? hint(line, notArrived ? { ...there, copy: { state: 'none' } } : there, r?.first.pair) : null
+  const words = notArrived ? null : said
+  const waits = state.error instanceof Unreachable || notArrived
   const used = useRef<typeof there>(undefined)
   useEffect(() => {
     if (!waits || there?.copy.state !== 'held' || used.current === there) return
@@ -139,7 +149,13 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
           ))}
         </select>
         {commits?.more && <span className="text-ink-2">{t('moreCommits')}</span>}
-        <span className="ml-auto flex items-center gap-2 text-ink-2">
+      </div>
+      {/* One line, always there: what comes to be said of the code moves nothing. */}
+      <div className="flex h-8 flex-none items-center gap-2 border-b border-line px-4 text-xs">
+        <Tip text={words}>
+          <span className="min-w-0 flex-1 truncate" data-code-hint="">{words}</span>
+        </Tip>
+        <span className="flex flex-none items-center gap-2 text-ink-2">
           {r && (
             <>
               <span>{t('files', { count: paths.length + (r.first.more_paths ?? 0) })}</span>
@@ -152,7 +168,11 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
           </Button>
         </span>
       </div>
-      {state.error !== undefined ? (
+      {notArrived && !there && !unknown ? (
+        <Placeholder />
+      ) : notArrived ? (
+        <p className="px-6 py-8 text-sm text-ink-2" data-no-code-yet="">{said ?? failure(state.error)}</p>
+      ) : state.error !== undefined ? (
         <FailedRead error={state.error} retry={() => setAsked(n => n + 1)} />
       ) : !r ? (
         <Placeholder />

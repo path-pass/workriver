@@ -5,8 +5,9 @@
 // says "ended", "still running" or "could not be checked: not signalled" by the sweep's receipt
 // (P5's words). Each agent by its name, in the groups, the files and the dialog. The machine's
 // sweeps not final, each process with its word. Under the list, always, the one sentence
-// (decision 97). Its output files: each agent's, the service's total, a warning when the total
-// is above 10 GiB (sidecar.md). A refusal: its own words, never an empty list.
+// (decision 97). What the copies of the lines' code take, and its git. Its output files: each
+// agent's, the service's total, a warning when the total is above 10 GiB (sidecar.md). A refusal:
+// its own words, never an empty list.
 // The rows are those the user opened or read: a reading that comes by itself, at a reconnection,
 // confirms each by its identity or marks it gone, and what is new waits (lib/kept.ts). Until a
 // reading has answered nothing can be picked or ended, by an open "end" neither.
@@ -15,7 +16,8 @@ import { visible, visibleStrict } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
 import * as calls from '../api/calls'
-import type { Listed, Sweep } from '../api/wire'
+import { useApiText } from '../api/text'
+import type { Listed, MachineProcesses as Processes, Sweep } from '../api/wire'
 import { Placeholder, useRefusalWords } from '../app/frames'
 import { Placed, Redraw } from '../app/Placed'
 import { TONE } from '../app/roles'
@@ -48,7 +50,7 @@ export function groups(items: Listed[], unread: string[] = [], as = (p: Listed) 
   return { agents: [...by], leftovers }
 }
 
-export function MachineProcesses({ machine, connected }: { machine: string; connected?: boolean }) {
+export function MachineProcesses({ machine, name, connected }: { machine: string; name: string; connected?: boolean }) {
   const { t, lang } = useMachinesText()
   const { t: say, when } = useAgentsText()
   // A sweep's own word is a receipt's (section 9), as the conversation says it.
@@ -207,6 +209,7 @@ export function MachineProcesses({ machine, connected }: { machine: string; conn
           </>
         )}
       </section>
+      {last && <CodeHere name={name} copies={last.copies} git={last.git} />}
       {last && (
         <section aria-label={t('files')} className="flex flex-col gap-1 text-xs" data-files="">
           <h3 className="text-ink-2">
@@ -248,6 +251,21 @@ export function MachineProcesses({ machine, connected }: { machine: string; conn
         </ActDialog>
       )}
     </>
+  )
+}
+
+/** What the machine has for the lines' code (machines.md 5.7, 8): what the copies take, where they are, and its git; nothing of what is not known. */
+function CodeHere({ name, copies, git }: { name: string } & Pick<Processes, 'copies' | 'git'>) {
+  const { t, lang } = useMachinesText()
+  const { t: api } = useApiText()
+  if (!copies && !git) return null
+  return (
+    <section className="flex flex-col gap-0.5 text-xs text-ink-2" data-code-here="">
+      {copies && <p>{t(`copies.${copies.state}`, { total: copies.state === 'measured' ? bytes(copies.bytes, lang) : undefined })}</p>}
+      {git?.state === 'found' && <p>{visible(t('git.found', { version: git.version }))}</p>}
+      {git?.state === 'missing' && <p className={TONE.hold}>{t('git.missing')}</p>}
+      {git?.state === 'too_old' && <p className={TONE.hold}>{visible(api('codes.diff_git_too_old', { machine: name, found: git.version, required: git.required }))}</p>}
+    </section>
   )
 }
 

@@ -90,6 +90,8 @@ const en = {
   filesTotal_one: 'Output files: {{count}} agent, {{total}} in all',
   filesTotal_other: 'Output files: {{count}} agents, {{total}} in all',
   large: 'over 10 GiB',
+  copies: { measured: 'Copies of the code: {{total}}', unfinished: 'Copies of the code: not measured in time', unreadable: 'Copies of the code: could not be read' },
+  git: { found: 'Git {{version}}', missing: 'Git not found' },
 }
 
 export default en

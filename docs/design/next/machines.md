@@ -889,22 +889,38 @@ is git reaching a repository, as it reaches the project's remote.
 | **A closed or dropped line** | Leaves the list; its refs stay, so its code is still read. Every push is answered with all refs of the mirror: what that costs after a year is item 3 |
 | **Between working machines** | Not the mirror's: through the project's remote, as today (door 30) |
 
-### 5.6 What the page shows **(decided 2026-12-12, Q5: the four lines)**
+### 5.6 What the page shows **(decided 2026-12-12, Q5; the words confirmed by the user 2026-12-29)**
 
-One quiet line at the top of a line's code view, only when it holds:
+**One quiet line over a line's code, and nothing while all is well.** It has a room of its own
+under the pickers, always there, so that it comes and goes and moves nothing. The first of these
+that holds is the one said (`code/hint.ts`, from the facts of `GET /api/lines/{id}/code`):
 
-| When | The line |
-|---|---|
-| The line's machine is cut off | "desk-mini cut off since 14:02 · the code as it last arrived" |
-| The last push could not be done | "newer code has not arrived: " and git's reason |
-| No ref of the line is in the mirror yet (the first copy is under way, or the branch is not made yet) | "no code has arrived yet" |
+| When | Over code that is there | Where none has arrived |
+|---|---|---|
+| The copy has another pair of commits than the one read | "Newer code has arrived.", beside "read again" | (it is read by itself, page.md 5.2) |
+| The line's machine is cut off | "desk-mini cut off since 14:02 · this may not be the newest code" | "desk-mini cut off since 14:02 · no code has arrived yet" |
+| Its workriver is from before it could send code | "workriver on desk-mini is too old to send code. Update it there." | the same |
+| It was removed | "desk-mini was removed · this may not be the newest code" | "No code of this line arrived." |
+| The last push could not be done | "Newer code has not arrived: " and the reason | "The code has not arrived: " and the reason |
+| The line's branch or base was changed since | "This line’s branch or base was changed. This is the code from before the change." | |
+| The copy cannot be read | "The copy of this line’s code could not be read." | the same, as the read's refusal |
+| Nothing is there yet (the first copy is under way, or the branch is not made yet) | (a copy lost since is brought again by itself, and not said) | "No code has arrived yet."; of an ended line "No code of this line arrived." |
 
-The code view never says "the machine is cut off" in place of the code. How long the
-first copy takes is not measured (item 3); the words promise no time.
+**Where no code has arrived the sentence stands in the code's place**, once, and not on the line
+too. "This may not be the newest code" and not "the code as it last arrived": newer code may have
+come just before the cut while the reader still has the older before them.
 
-A fourth wording goes to the user with these, from section 7.1: a machine that was made
-and has never connected says **"not connected yet"** on its card and wherever its
-connection is shown.
+**The reasons with words of their own**: the base was not found on that machine; its repository
+is a partial clone and lacks files; its git did not finish in time; the folder for the copies is
+not there; its repository uses another git format than the copy; git refused the copy, in git's
+words; git failed there, in git's words; it has no git, or one too old, each with the version
+needed. Every other reason, and one this page does not know, has one sentence that sends the
+user to workriver's log, which has it (5.3). How long the first copy takes is not measured (item
+3); the words promise no time.
+
+From section 7.1: a machine that was made and has never connected says **"not connected yet"**
+on its card and wherever its connection is shown; the code view says of its lines that no code
+has arrived yet.
 
 ### 5.7 Cleaning
 
@@ -927,6 +943,10 @@ laptop with a year of made-up data (12 mirrors of 6,700 loose objects, the most 
 before it packs them, and 3,500 lines: 91,000 files, 359 MB): 0.19 s on its own disk, 0.6 s on
 a disk image, and 1.7 to 2.0 s for the first walk after that image was attached.
 
+Under it, **each machine's card says which git its service runs**: its version, "Git not found",
+or that it is too old and which version is needed. Too old is what that git says itself of the
+option every read has, not its number: an option can be brought back to an older one.
+
 ### 5.8 The place of the copies **(decided 2026-12-12; the form is proposed)**
 
 The user keeps the copies of the code on another disk than the database's, an external
@@ -944,7 +964,7 @@ and for nothing else.**
 | What the data service makes | Only `<repository id>.git` inside the place, never the place or a directory above it. A disk that is not attached is then a directory that is not there, and nothing is written where the disk would be. **A stated limit**: a place that is a mount point itself still exists, empty, when its disk is away on Linux, and mirrors would be made on the disk under it. The line names a folder on the disk, not the disk; said where the line is documented |
 | The data service's start | **Does not look at the place.** A place that is not there stops nothing and is no error of the start |
 | A push to a place that is not there | Git's own failure, by the path or over ssh alike (the repository is not found): the line's `{line, why}` with git's last line (5.3). Nothing of workriver's answers in git's stead |
-| What the page shows | The line of 5.6, **"newer code has not arrived: " and the reason**. A read of the code from a place that is not there fails with the same line and the read's reason, and no code is under it: here, and only here, there is none to show. **No fifth line is added** (the user: the existing line covers a place that is not there) |
+| What the page shows | The line of 5.6, **"newer code has not arrived: " and the reason**, the folder for the copies being away. A read of the code from a place that is not there is refused, "the copy of this line's code could not be read", and the line over it says the push's reason. **No line is added for it** (the user: the existing line covers a place that is not there) |
 | When the place is back | Nothing announces it and nothing watches for it. Mirrors that are in it are read at the next read. A line's next look (a turn's end, or the five minutes of 5.2) pushes again, since a failed push is not a push. A mirror that is not in the place (never made, or the place came back as another disk) is made when a failed push to it is reported **or when the code is next read**; the data service then sends the list again (5.2), and its arrival pushes every listed line |
 | What depends on the place | **The mirrors, and so the code view and the mirrors' size on the machine's card. Nothing else**: no start, no order, no delivery, no record, no other read. A rule that would make anything else wait for it is refused in review |
 

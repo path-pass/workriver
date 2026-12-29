@@ -187,6 +187,8 @@ fn a_missing_git_is_said_at_the_start_and_a_silent_one_leaves_the_card_whole() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(card(&s, &user)["git"], json!({"state": "missing"}));
+    is("[ \"$1\" = --version ] && echo 'git version 2.39.3' && exit; echo 'unknown option: --no-lazy-fetch' >&2; exit 129");
+    assert_eq!(card(&s, &user)["git"], json!({"state": "too_old", "version": "2.39.3", "required": "2.45"}));
     is("exec sleep 40");
     for _ in 0..2 {
         let c = card(&s, &user);

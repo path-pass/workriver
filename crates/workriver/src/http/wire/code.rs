@@ -151,7 +151,9 @@ pub struct CodeReason {
 
 impl CodeReason {
     pub fn of(why: Reason, user: bool) -> CodeReason {
+        let required = (why == Reason::NoGit).then(|| workriver_scan::REQUIRED.to_string());
         let mut of: CodeReason = serde_json::to_value(why).and_then(serde_json::from_value).expect("a reason is a kind and texts");
+        of.required = of.required.or(required);
         of.detail = of.detail.filter(|_| user);
         of
     }
@@ -225,6 +227,7 @@ mod tests {
         assert_eq!(of(refused, false), serde_json::json!({"kind": "refused"}));
         let old = Reason::GitTooOld { found: "2.40.1".into(), required: "2.45".into() };
         assert_eq!(of(old, false), serde_json::json!({"kind": "git_too_old", "found": "2.40.1", "required": "2.45"}));
+        assert_eq!(of(Reason::NoGit, false), serde_json::json!({"kind": "no_git", "required": "2.45"}));
         assert_eq!(of(Reason::NotOurs, false), serde_json::json!({"kind": "not_ours"}));
     }
 }

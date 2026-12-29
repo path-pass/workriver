@@ -1,12 +1,14 @@
 // An intent's code (page.md 5.2, 21.7's P4), on `small` with a git repository made for one of
-// its lines (code.ts): the line is read once when shown and again only on "read again"; the
-// tree and the diff; a long line scrolls the diff sideways; a commit picked; a file alone;
-// lines between hunks and a file whole from one read; word marks; picked lines
-// into the conversation's box, by the pointer and by the keyboard.
+// its lines (code.ts): the line is read once when shown and again only on "read again", newer
+// code that arrives being said and moving nothing; the tree and the diff; a long line scrolls
+// the diff sideways; a commit picked; a file alone; lines between hunks and a file whole from
+// one read; word marks; picked lines into the conversation's box, by the pointer and by the
+// keyboard.
 import type { Page } from '@playwright/test'
 import { signIn, type Daemon } from './daemon'
-import { codeLine, copied, makeRepository, type CodeLine } from './code'
+import { codeLine, commitMore, copied, makeRepository, type CodeLine } from './code'
 import { expect, settled, test } from './fixtures'
+import { moved, places } from './still'
 
 test.use({ seeded: { profile: 'small', options: { before: makeRepository } } })
 
@@ -54,12 +56,39 @@ test.describe('a line whose code has not arrived', () => {
     const c = codeLine(d.data)
     await signIn(page, d)
     await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
-    await expect(page.locator(`[data-code="${c.line}"] [data-failed]`)).toBeVisible()
+    await expect(page.locator(`[data-code="${c.line}"] [data-no-code-yet]`)).toHaveText('No code has arrived yet.')
     makeRepository(d.data)
     // Its machine is given its lines again, and looks.
     await d.bounce()
     await expect(page.locator(`[data-code="${c.line}"] [data-diff-file]`).first()).toBeVisible({ timeout: 30_000 })
   })
+})
+
+test('newer code that arrives while the reader is in it moves nothing, and is shown on "read again"', async ({ page, d }) => {
+  const { c, reads } = await openCode(page, d)
+  await settled(page)
+  const view = page.locator(`[data-code="${c.line}"]`)
+  const hint = view.locator('[data-code-hint]')
+  // In the middle of the list, with a line picked.
+  await view.locator('[data-diff-list] [data-virtuoso-scroller]').evaluate(s => s.scrollTo({ top: 1_000 }))
+  const line = view.locator('[data-line] [data-gutter]').nth(12)
+  await line.click()
+  await expect(view.locator('[data-picked]')).toHaveCount(1)
+  const picked = await view.locator('[data-picked]').textContent()
+  await expect(hint).toHaveText('')
+  const before = await places(view)
+  // Its machine is given its lines again, and looks.
+  await d.bounce(() => commitMore(c, 'later.ts', 'export const later = 1\n'))
+  await expect(hint).toHaveText('Newer code has arrived.', { timeout: 30_000 })
+  await settled(page)
+  expect(await moved(view, before)).toEqual([])
+  await expect(view.locator('[data-picked]')).toHaveText(picked!)
+  expect(reads).toHaveLength(1)
+  await expect(view.locator('[data-file-row="later.ts"]')).toHaveCount(0)
+  await view.locator('[data-read-again]').click()
+  await expect(view.locator('[data-file-row="later.ts"]')).toBeVisible()
+  await expect(hint).toHaveText('')
+  expect(reads).toHaveLength(2)
 })
 
 test('a commit picked shows its own change; the tree shows a file alone, "all files" the list back at it', async ({ page, d }) => {

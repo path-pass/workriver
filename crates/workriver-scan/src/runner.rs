@@ -39,35 +39,59 @@ pub(crate) fn command(dir: &Path, args: &[&str]) -> Command {
 }
 
 /// The oldest git with every option [`GIT`] names.
-pub(crate) const REQUIRED: &str = "2.45";
+pub const REQUIRED: &str = "2.45";
 
-/// The version of a git too old to read with, from what it said. Asked only when git rejects the
-/// first fixed option (in the C locale): this also lets a git with the option backported read
-/// without an extra call.
-pub(crate) fn too_old(err: &str) -> Option<String> {
-    if !err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch")) {
-        return None;
-    }
-    git_version(Duration::from_secs(5)).ok()?
+/// Whether git, from what it said, rejects the first fixed option (in the C locale). This and not
+/// its number says that it is too old: an option can be brought back to an older one.
+fn rejects(err: &str) -> bool {
+    err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch"))
 }
 
-/// The version of the git that every read and push of this process runs, asked of it now. None:
-/// there is none. A program of that name that only fails is none either: Apple's is there without
-/// its developer tools. An error: it is not known, for one after `limit`.
-pub fn git_version(limit: Duration) -> std::io::Result<Option<String>> {
-    use std::io::{Error, ErrorKind};
-    let mut version = Command::new("git");
-    version.arg("--version");
-    isolate(&mut version);
-    let out = match run_within(version, b"", limit) {
-        Ok(out) => out.ok_or(ErrorKind::TimedOut)?,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
+/// The version of a git too old to read with, from what it said: no extra call for another.
+pub(crate) fn too_old(err: &str) -> Option<String> {
+    if !rejects(err) { return None }
+    version(&said(&["--version"], Duration::from_secs(5)).ok()??).ok()?
+}
+
+/// The git that every read and push of this process runs.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GitHere {
+    pub version: String,
+    /// It has what a read needs ([`REQUIRED`]).
+    pub reads: bool,
+}
+
+/// It, asked now. None: there is none. A program of that name that only fails is none either:
+/// Apple's is there without its developer tools. An error: it is not known, for one after `limit`.
+pub fn git_version(limit: Duration) -> std::io::Result<Option<GitHere>> {
+    let Some(mut out) = said(&["--no-lazy-fetch", "--version"], limit)? else { return Ok(None) };
+    let reads = !rejects(&String::from_utf8_lossy(&out.stderr));
+    if !reads {
+        let Some(plain) = said(&["--version"], limit)? else { return Ok(None) };
+        out = plain;
+    }
+    Ok(version(&out)?.map(|version| GitHere { version, reads }))
+}
+
+/// What git answers to `args`, in no repository. None: there is no such program.
+fn said(args: &[&str], limit: Duration) -> std::io::Result<Option<Output>> {
+    use std::io::ErrorKind;
+    let mut git = Command::new("git");
+    git.args(args);
+    isolate(&mut git);
+    match run_within(git, b"", limit) {
+        Ok(out) => Ok(Some(out.ok_or(ErrorKind::TimedOut)?)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The version git answered with; none when it only failed.
+fn version(out: &Output) -> std::io::Result<Option<String>> {
     if out.status.code().is_some_and(|code| code != 0) { return Ok(None) }
     let said = String::from_utf8_lossy(&out.stdout);
     let found = said.strip_prefix("git version ").and_then(|v| v.split_whitespace().next());
-    found.map(|v| Some(v.into())).ok_or_else(|| Error::other("git did not say its version"))
+    found.map(|v| Some(v.into())).ok_or_else(|| std::io::Error::other("git did not say its version"))
 }
 
 /// Keeps `cmd`, a git, from every setting but its repository's own: the account's and the

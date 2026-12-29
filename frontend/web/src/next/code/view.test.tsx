@@ -8,9 +8,10 @@ import { VirtuosoMockContext } from 'react-virtuoso'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../api/client'
 import { Live } from '../api/live'
-import type { CodeCopy, IntentOne, Line, LineCode, LineDiff } from '../api/wire'
+import type { CodeCopy, CodeReason, IntentOne, Line, LineCode, LineDiff, MachineLink } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { OpenBox, OpenBoxContext } from '../chat/openBox'
 import { C1, EXPANDING, FIRST, ONE, ROUTE, SECOND, WHOLE, WHOLE_FILES } from './__fixtures__/diff'
@@ -89,7 +90,9 @@ const show = (lines: Line[], rows = 200) =>
       <LiveContext.Provider value={live}>
         <OpenBoxContext.Provider value={box}>
           <VirtuosoMockContext.Provider value={{ viewportHeight: rows * 20, itemHeight: 20 }}>
-            <CodeView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'code' }} parts={parts(lines)} />
+            <TooltipProvider>
+              <CodeView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'code' }} parts={parts(lines)} />
+            </TooltipProvider>
           </VirtuosoMockContext.Provider>
         </OpenBoxContext.Provider>
       </LiveContext.Provider>,
@@ -285,11 +288,14 @@ describe('a reading', () => {
   })
 
   it.each([
-    ['en', 'This machine has Git 2.43.0. Reading code requires Git 2.45 or newer.'],
-    ['zh-CN', '本机的 Git 版本是 2.43.0。读取代码需要 Git 2.45 或更高版本。'],
-    ['ja', 'このマシンの Git は 2.43.0 です。コードを読むには Git 2.45 以上が必要です。'],
-  ])('shows the installed and required Git versions in %s', async (language, words) => {
-    svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.git_too_old', params: { found: '2.43.0', required: '2.45' }, message: 'old git' }))
+    ['en', 'git_too_old', 'desk-mini has Git 2.43.0. Reading code requires Git 2.45 or newer.'],
+    ['zh-CN', 'git_too_old', 'desk-mini 的 Git 版本是 2.43.0。读取代码需要 Git 2.45 或更高版本。'],
+    ['ja', 'git_too_old', 'desk-mini の Git は 2.43.0 です。コードを読むには Git 2.45 以上が必要です。'],
+    ['zh-CN', 'no_git', 'desk-mini 上找不到 Git。读取代码需要 Git 2.45 或更高版本。'],
+    ['zh-CN', 'at_the_cut', '这个提交不能单独看：副本里没有它的上一个提交。'],
+    ['zh-CN', 'unreadable', '这条线的代码副本读不出来。'],
+  ])('says in %s why the code cannot be read: %s', async (language, code, words) => {
+    svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: `diff.${code}`, params: { machine: 'desk-mini', found: '2.43.0', required: '2.45' }, message: 'the service’s own words' }))
     try {
       await i18n.changeLanguage(language)
       await show(LINES)
@@ -304,7 +310,7 @@ describe('a reading', () => {
     svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.unreadable', params: { line: 'l2' }, message: 'cannot be read' }))
     await show(LINES)
     await settle()
-    expect($('[data-failed]')!.textContent).toContain('its repository, its branch or its base is not there')
+    expect($('[data-failed]')!.textContent).toContain('The copy of this line’s code could not be read.')
     svc.answer = answering({ first: WHOLE })
     await act(async () => $<HTMLButtonElement>('[data-failed] button')!.click())
     await settle()
@@ -313,12 +319,15 @@ describe('a reading', () => {
   })
 })
 
+/** A notice of code. The page reads at most once per 0.2 s. */
+const told = async (tell = () => live.notice({ kinds: ['code'] })) => {
+  await act(async () => tell())
+  await act(async () => new Promise(r => setTimeout(r, 250)))
+}
+/** The one quiet line over the code. */
+const hint = () => $('[data-code-hint]')!.textContent
+
 describe('a notice of code', () => {
-  // The page reads at most once per 0.2 s.
-  const told = async (tell = () => live.notice({ kinds: ['code'] })) => {
-    await act(async () => tell())
-    await act(async () => new Promise(r => setTimeout(r, 250)))
-  }
   const notArrived = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.not_arrived', params: { line: 'l2' }, message: 'no code yet' }))
 
   it('no code had come: what there is of it is read at each notice, and the code itself once it has', async () => {
@@ -366,14 +375,117 @@ describe('a notice of code', () => {
     expect(svc.reads.length).toBe(3)
   })
 
-  it('code that is shown stays as it is, whatever comes', async () => {
-    svc.answer = answering({ first: WHOLE })
+  it('newer code than what is shown is said, and what is shown stays until "read again"', async () => {
+    svc.answer = answering({ first: { ...WHOLE, pair: 'p1' } })
     await show([line('l2', {})])
     await settle()
+    expect(hint()).toBe('')
+    const shown = $('[data-diff-file]')
+    holding({ state: 'held', pair: 'p2', current: true })
+    svc.answer = answering({ first: { ...ONE, commit: undefined, pair: 'p2' } })
+    await told()
+    expect(hint()).toBe('Newer code has arrived.')
+    expect([svc.codes.length, svc.reads.length]).toEqual([2, 1])
+    expect($('[data-diff-file]')).toBe(shown)
+    await act(async () => $<HTMLButtonElement>('[data-read-again]')!.click())
+    await settle()
+    expect(hint()).toBe('')
+    expect($$('[data-diff-file]').map(f => f.getAttribute('data-diff-file'))).toEqual(['a.txt'])
+  })
+
+  it('a commit alone has newer code said the same', async () => {
+    svc.answer = answering({ first: { ...WHOLE, pair: 'p1' }, commit: { ...ONE, pair: 'p1' } })
+    await show([line('l2', {})])
+    await settle()
+    await choose($<HTMLSelectElement>('[data-commit-picker]')!, C1)
+    await settle()
+    expect(hint()).toBe('')
     holding({ state: 'held', pair: 'p2', current: true })
     await told()
-    expect([svc.codes.length, svc.reads.length]).toEqual([2, 1])
+    expect(hint()).toBe('Newer code has arrived.')
+  })
+})
+
+describe('what is said of a line’s code (machines.md 5.6), in the words the user confirmed', () => {
+  beforeEach(() => act(async () => void (await i18n.changeLanguage('zh-CN'))))
+  afterEach(() => act(async () => void (await i18n.changeLanguage('en'))))
+  const HELD: CodeCopy = { state: 'held', pair: 'p1', current: true }
+  const NONE: CodeCopy = { state: 'none' }
+  const SINCE = new Date().setHours(14, 2, 0, 0)
+  const CUT: MachineLink = { state: 'cut_off', since_ms: SINCE }
+  type Said = { copy?: CodeCopy; link?: MachineLink; failed?: CodeReason; line?: Partial<Line> }
+  /** The view of a line of which the service says this: its code when the copy holds some, else the refusal. */
+  const said = async ({ copy = HELD, link = { state: 'connected' }, failed, line: more }: Said) => {
+    svc.code = { line: 'l2', copy, failed, machine: { id: 'm', name: 'desk-mini', link } }
+    const refused = (code: string) => () => Promise.reject(new Refused(422, { kind: 'invalid', code, params: { line: 'l2' }, message: 'the service’s own words' }))
+    svc.answer = copy.state === 'held' ? answering({ first: { ...WHOLE, pair: 'p1' } }) : refused(copy.state === 'none' ? 'diff.not_arrived' : 'diff.unreadable')
+    await show([line('l2', more ?? {})])
+    await settle()
+  }
+
+  it.each<[string, Said, string]>([
+    ['all is well', {}, ''],
+    ['cut off', { link: CUT }, 'desk-mini 从 14:02 起断线 · 这可能不是最新的代码'],
+    ['removed', { link: { state: 'removed' } }, 'desk-mini 已移除 · 这可能不是最新的代码'],
+    ['too old', { link: { state: 'too_old' } }, 'desk-mini 上的 workriver 太旧，不会传代码。请在那台机器上更新。'],
+    ['the branch or the base changed', { copy: { ...HELD, current: false } }, '这条线的分支或基线改过。这是改之前的代码。'],
+    ['no base', { failed: { kind: 'no_base' }, line: { base: 'main' } }, '较新的代码没有传来：在 desk-mini 上找不到基线 main'],
+    ['a partial clone', { failed: { kind: 'partial' } }, '较新的代码没有传来：desk-mini 上的仓库是部分克隆，缺少文件'],
+    ['not in time', { failed: { kind: 'timed_out' } }, '较新的代码没有传来：desk-mini 上的 git 没有在限定时间内完成'],
+    ['the folder is away', { failed: { kind: 'no_root' } }, '较新的代码没有传来：存放代码副本的文件夹不在'],
+    ['another format', { failed: { kind: 'other_format' } }, '较新的代码没有传来：desk-mini 上的仓库和副本的 git 格式不同'],
+    ['refused', { failed: { kind: 'refused', detail: 'hook ‮declined' } }, '较新的代码没有传来：git 拒绝了这次复制：hook ⟨U+202E⟩declined'],
+    ['git failed', { failed: { kind: 'other', detail: 'disk full' } }, '较新的代码没有传来：desk-mini 上的 git 出错：disk full'],
+    ['no git there', { failed: { kind: 'no_git', required: '2.45' } }, '较新的代码没有传来：desk-mini 上找不到 Git。读取代码需要 Git 2.45 或更高版本。'],
+    ['an old git there', { failed: { kind: 'git_too_old', found: '2.40.1', required: '2.45' } }, '较新的代码没有传来：desk-mini 的 Git 版本是 2.40.1。读取代码需要 Git 2.45 或更高版本。'],
+    ['a rare reason', { failed: { kind: 'bad_config' } }, '较新的代码没有传来：存取代码时出错，具体原因在 workriver 的日志里'],
+    ['a reason not known here', { failed: { kind: 'of_a_later_version' } }, '较新的代码没有传来：存取代码时出错，具体原因在 workriver 的日志里'],
+  ])('over the code: %s', async (_, what, words) => {
+    await said(what)
+    expect(hint()).toBe(words)
     expect($$('[data-diff-file]').length).toBe(WHOLE.files.items.length)
+  })
+
+  it.each<[string, Said, string]>([
+    ['on its way, or the branch is not made', { copy: NONE }, '还没有代码传来。'],
+    ['the machine never connected', { copy: NONE, link: { state: 'never_connected' } }, '还没有代码传来。'],
+    ['cut off', { copy: NONE, link: CUT }, 'desk-mini 从 14:02 起断线 · 还没有代码传来'],
+    ['too old', { copy: NONE, link: { state: 'too_old' } }, 'desk-mini 上的 workriver 太旧，不会传代码。请在那台机器上更新。'],
+    ['failed', { copy: NONE, failed: { kind: 'no_base' }, line: { base: 'main' } }, '代码没有传来：在 desk-mini 上找不到基线 main'],
+    ['the line is closed', { copy: NONE, line: { state: 'closed' } }, '这条线没有代码传来。'],
+    ['the machine is removed', { copy: NONE, link: { state: 'removed' } }, '这条线没有代码传来。'],
+  ])('in the place of the code, once: %s', async (_, what, words) => {
+    await said(what)
+    expect($('[data-no-code-yet]')!.textContent).toBe(words)
+    expect(hint()).toBe('')
+  })
+
+  it('a machine cut off while its code is shown is said then: that notice is of the machines, not of the code', async () => {
+    await said({})
+    svc.code = { ...svc.code!, machine: { id: 'm', name: 'desk-mini', link: CUT } }
+    await told(() => live.notice({ kinds: ['projects'] }))
+    expect(hint()).toBe('desk-mini 从 14:02 起断线 · 这可能不是最新的代码')
+    expect(svc.reads.length).toBe(1)
+  })
+
+  it('a copy that cannot be read is said in the place of the code; over code that is shown, on the line', async () => {
+    await said({ copy: { state: 'unreadable' } })
+    expect($('[data-failed]')!.textContent).toContain('这条线的代码副本读不出来。')
+    expect(hint()).toBe('')
+    await said({ copy: { state: 'unreadable', reason: { kind: 'no_root' } }, failed: { kind: 'no_root' } })
+    await told()
+    expect(hint()).toBe('代码没有传来：存放代码副本的文件夹不在')
+  })
+
+  it('code that is shown whose copy is lost or broken since: the first is brought again and not said', async () => {
+    await said({})
+    svc.code = { ...svc.code!, copy: NONE }
+    await told()
+    expect(hint()).toBe('')
+    svc.code = { ...svc.code!, copy: { state: 'unreadable' } }
+    await told()
+    expect(hint()).toBe('这条线的代码副本读不出来。')
+    expect(svc.reads.length).toBe(1)
   })
 })
 

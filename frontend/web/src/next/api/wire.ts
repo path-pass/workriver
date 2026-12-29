@@ -547,7 +547,7 @@ export type GateResult = "done" | "problem" | "answered";
 /**
  * The git on the `PATH` of a machine's service.
  */
-export type Git = { "state": "found", version: string, } | { "state": "missing" };
+export type Git = { "state": "found", version: string, } | { "state": "too_old", version: string, required: string, } | { "state": "missing" };
 
 /**
  * A version the teamlead gave a task: what for, which it is, and the newest version of its

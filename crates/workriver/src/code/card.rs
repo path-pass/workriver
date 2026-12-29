@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use workriver_scan::{GitHere, REQUIRED};
 
 use super::Disk;
 use crate::ids::RepositoryId;
@@ -35,7 +36,12 @@ pub enum Taken {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
-pub enum Git { Found { version: String }, Missing }
+pub enum Git {
+    Found { version: String },
+    /// There, and no code is read or copied with it.
+    TooOld { version: String, required: String },
+    Missing,
+}
 
 /// Something found out on a thread of its own, **one at a time**: who asks meanwhile gets what
 /// that one finds and waits no longer than its first asker does. So what never answers holds one
@@ -74,7 +80,11 @@ impl Git {
     pub fn here(within: Duration) -> Option<Git> {
         static ASKED: Asked<Option<Git>> = Asked::new();
         ASKED.get(within, || match workriver_scan::git_version(ENDS_WITHIN) {
-            Ok(found) => Some(found.map_or(Git::Missing, |version| Git::Found { version })),
+            Ok(found) => Some(match found {
+                Some(GitHere { version, reads: true }) => Git::Found { version },
+                Some(GitHere { version, reads: false }) => Git::TooOld { version, required: REQUIRED.into() },
+                None => Git::Missing,
+            }),
             Err(error) => {
                 tracing::warn!(%error, "git did not say which version it is");
                 None
