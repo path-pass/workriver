@@ -66,6 +66,73 @@ it('with nothing shown yet says that it failed, until it is answered', async () 
   expect(host.textContent).toBe('one')
 })
 
+describe('a read the service answered with a failure (page.md 11)', () => {
+  const refuse = (status: number) => () => {
+    throw new Refused(status, { kind: 'broken', code: `http.${status}`, params: {}, message: 'made up' })
+  }
+  /** A view with a field in it, its first read answered. */
+  const Form = () => {
+    const read = useLive('v', ['work'], async () => answer())
+    return read.data === undefined ? <p>{read.error === undefined ? 'nothing yet' : 'failed'}</p> : <label>{read.data}<input /></label>
+  }
+  const open = async (l: Live) => {
+    await act(async () => root.render(<LiveContext.Provider value={l}><Form /></LiveContext.Provider>))
+    await wait(1000)
+  }
+  const notice = async (l: Live) => {
+    l.notice({ kinds: ['work'] })
+    await wait(1000)
+  }
+
+  it('keeps what it shows, what is written in it and its focus, and tells the page; read, it shows the new answer', async () => {
+    const l = live()
+    answer = () => 'one'
+    await open(l)
+    const field = host.querySelector('input')!
+    field.value = 'half a sentence'
+    field.focus()
+    answer = refuse(500)
+    await notice(l)
+    expect([host.textContent, l.failure]).toEqual(['one', expect.any(Refused)])
+    expect([host.querySelector('input') === field, field.value, document.activeElement === field]).toEqual([true, 'half a sentence', true])
+    answer = () => 'two'
+    await act(async () => l.readAgain())
+    expect([host.textContent, l.failure]).toEqual(['two', undefined])
+    expect([host.querySelector('input') === field, field.value]).toEqual([true, 'half a sentence'])
+  })
+
+  it('keeps it too when the view reads other kinds since', async () => {
+    const l = live()
+    const Kinds = ({ kinds }: { kinds: readonly ('work' | 'chat')[] }) => <p>{useLive('v', kinds, async () => answer()).data ?? 'failed'}</p>
+    const draw = (kinds: readonly ('work' | 'chat')[]) => act(async () => root.render(<LiveContext.Provider value={l}><Kinds kinds={kinds} /></LiveContext.Provider>))
+    answer = () => 'one'
+    await draw(['work'])
+    answer = refuse(500)
+    await draw(['chat'])
+    await wait(1000)
+    expect([host.textContent, l.failure]).toEqual(['one', expect.any(Refused)])
+  })
+
+  it.each([403, 404])('is no longer shown once it is not here (%i): the view says so itself', async status => {
+    const l = live()
+    answer = () => 'one'
+    await open(l)
+    // Also after a failure that kept it.
+    answer = refuse(500)
+    await notice(l)
+    answer = refuse(status)
+    await notice(l)
+    expect([host.textContent, l.failure]).toEqual(['failed', undefined])
+  })
+
+  it('with nothing shown yet says itself that it failed', async () => {
+    const l = live()
+    answer = refuse(500)
+    await open(l)
+    expect([host.textContent, l.failure]).toEqual(['failed', undefined])
+  })
+})
+
 describe('a read made of several requests', () => {
   const refusal = new Refused(503, { kind: 'unavailable', code: 'store.busy', params: {}, message: 'busy' })
   const late = <T,>(ms: number, end: () => T) => new Promise<T>((resolve, reject) => setTimeout(() => {

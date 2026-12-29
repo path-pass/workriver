@@ -12,11 +12,12 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import * as calls from '../api/calls'
+import { isNotHere } from '../api/client'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
 import { Button } from '@/ui/primitives/button'
 import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller } from '@/ui/primitives/message-scroller'
-import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
+import { FailedRead, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
 import { unnamed } from '../app/route'
 import type { Agents } from './agents'
@@ -62,7 +63,7 @@ export function Channel({ of, at, head, agents, named, outbox, opened }: { of: C
   useEffect(() => {
     let alive = true
     const r = new Reads(
-      { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke() },
+      { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke(), failed: e => reader.current?.failed(e) },
       at,
       (held, error, made, heard) => alive && setShown({ held, error, made, heard }),
     )

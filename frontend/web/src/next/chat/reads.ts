@@ -30,8 +30,11 @@
 // on under way, the notice it heard. A list read anew is a new generation with none of that
 // set. An answer is checked against the generation shown and used in one step, with nothing
 // awaited between; an answer of another generation is neither used nor clears anything, a
-// failure as much as a page. A failure ends its generation: a position no longer taken
-// (`position.invalid`) has the reader read from the newest again; any other shows its frame, and the next read starts again. A closed view's reads end the same way.
+// failure as much as a page. A position no longer taken (`position.invalid`) ends its generation:
+// the reader reads from the newest again. So does a list that is not here any more, which shows its
+// frame. **Any other failure keeps the list that stands**, with the cards the user writes in, and
+// what it holds: the page is told (page.md 11), and the next read goes on from there; with no list
+// yet it shows its frame, and the next read starts again. A closed view's reads end the same way.
 // An ask made of a list drawn before the last page came (not the list held) reads nothing.
 // **To the newest** reads a list anew from the newest, as a refused position does.
 // **A page's answer is for the edge it was asked from**: it is used, or its refusal handled,
@@ -39,7 +42,7 @@
 // that edge's page the answer is dropped, a page as much as a refusal, and catching up ends
 // there (what it was for is read once a page reaches the newest again, as any notice heard
 // while the list does not).
-import { Refused, SignedOut, Unreachable } from '../api/client'
+import { isNotHere, Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
@@ -51,11 +54,8 @@ export interface Deps {
   byId(ids: string[]): Promise<Message[]>
   /** Asks for the reader's read (once more, after the one in flight). */
   again(): void
-}
-
-/** A page asked by the scroll that got no answer is not owed: the next scroll asks again. */
-const unanswered = (e: unknown) => {
-  if (!(e instanceof Unreachable)) throw e
+  /** Tells why a page asked by the scroll could not be read, until the reader's next read. */
+  failed(e: unknown): void
 }
 
 const code = (e: unknown) => (e instanceof Refused ? e.refusal.code : undefined)
@@ -92,6 +92,11 @@ export class Reads {
      */
     private readonly shown: (held: Held | undefined, error?: unknown, made?: number, heard?: boolean) => void,
   ) {}
+
+  /** A page asked by the scroll that did not come is not owed: the next scroll asks again. */
+  private readonly notCome = (e: unknown) => {
+    if (!(e instanceof Unreachable)) this.deps.failed(e)
+  }
 
   /** The reader's read: the first page, or catching up. */
   async read(life: Life): Promise<void> {
@@ -163,7 +168,7 @@ export class Reads {
       () => this.deps.read({ before: from }),
       p => this.set(g, before(g.held!, p)),
       () => older(g.held!) === from,
-    ).catch(unanswered)
+    ).catch(this.notCome)
     g.up = false
   }
 
@@ -183,7 +188,7 @@ export class Reads {
         if (g.held!.end && g.heard) this.deps.again()
       },
       () => !g.held!.end && forward(g.held!) === from,
-    ).catch(unanswered)
+    ).catch(this.notCome)
     g.on = false
   }
 
@@ -245,11 +250,11 @@ export class Reads {
   }
 
   /**
-   * A failure for the list shown; false when it is not this list's to handle. No answer: the list
-   * that stands stays, also while it is read anew (with none, the failure is shown), and the
-   * reader owes the read. The session ended: the page is leaving. Any refusal ends the list: a
-   * position no longer taken reads from the newest again (what is shown stays until then); any
-   * other replaces the list with its frame, and the next read starts again.
+   * A failure for the list shown; false when it is not this list's to handle. No answer, or a
+   * failure the service answered with: the list that stands stays, also while it is read anew (with
+   * none, the failure is shown), and the reader owes the read or tells of it. The session ended: the
+   * page is leaving. A position no longer taken reads from the newest again (what is shown stays
+   * until then); a list no longer here is replaced with its frame, and the next read starts again.
    */
   private failed(g: Gen, e: unknown): boolean {
     if (e instanceof SignedOut) return true
@@ -258,6 +263,7 @@ export class Reads {
       return false
     }
     if (!(e instanceof Refused)) return false
+    if (this.stands && !isNotHere(e) && code(e) !== 'position.invalid') return false
     this.gen = new Gen(g.n + 1)
     if (code(e) === 'position.invalid') this.deps.again()
     else {

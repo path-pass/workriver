@@ -26,7 +26,7 @@ function m(id: string, pos: number): Message {
   }
 }
 const page = (ids: string[], p: Partial<ChatPage> = {}): ChatPage => ({ messages: ids.map((id, k) => m(id, k + 1)), upto: 'u0', ...p })
-const refused = (code: string) => new Refused(422, { kind: 'invalid', code, params: {}, message: code })
+const refused = (code: string, status = 422) => new Refused(status, { kind: 'invalid', code, params: {}, message: code })
 
 /** A service the test answers by hand, request by request: pages, and messages by id. */
 function service() {
@@ -67,8 +67,9 @@ function service() {
 function reads(s: ReturnType<typeof service>, at?: string) {
   const seen: { held?: Held; error?: unknown; heard?: boolean }[] = []
   // The reader's read once more, as `Live`'s reader does after the one in flight.
-  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS) }, at, (held, error, _made, heard) => seen.push({ held, error, heard }))
-  return { r, seen, last: () => seen[seen.length - 1]! }
+  const unread: unknown[] = []
+  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS), failed: e => unread.push(e) }, at, (held, error, _made, heard) => seen.push({ held, error, heard }))
+  return { r, seen, unread, last: () => seen[seen.length - 1]! }
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
 
@@ -199,7 +200,7 @@ describe('a list read anew without an answer (page.md 11)', () => {
     const s = service()
     let owed: Promise<void> = Promise.resolve()
     const seen: { held?: Held; error?: unknown }[] = []
-    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)) }, undefined, (held, error) => seen.push({ held, error }))
+    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)), failed: () => {} }, undefined, (held, error) => seen.push({ held, error }))
     void r.read(ALWAYS)
     await s.answer(page(['a'], { older: 'o1', upto: 'u1' }))
     void r.older(seen.at(-1)!.held!)
@@ -252,7 +253,7 @@ describe("a list's generation owns everything the list holds", () => {
     void c.r.read(ALWAYS)
     // The older page and the catch-up's failure settle in the same turn.
     s.settle(page(['b']), 0)
-    s.settle(refused('http.500'), 0)
+    s.settle(refused('http.404', 404), 0)
     await expect(up).resolves.toBeUndefined()
     expect(c.last().error).toBeInstanceOf(Refused)
   })
@@ -601,5 +602,72 @@ describe('no answer (page.md 11): the list stays, and the read is owed (live.ts)
       }
     }
     expect(c.last().held).toBe(held)
+  })
+})
+
+describe('a failure the service answered with (page.md 11): the list that stands stays, and the page is told', () => {
+  const fault = () => refused('http.500', 500)
+
+  it('catching up, and the rows read again by id, tell the reader; the next read goes on from what is held', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    const forward = expect(c.r.read(ALWAYS)).rejects.toBeInstanceOf(Refused)
+    await s.answer(fault())
+    await forward
+    const rows = expect(c.r.read(ALWAYS)).rejects.toBeInstanceOf(Refused)
+    await s.answer(page([], { upto: 'u1' }))
+    await s.answer(fault())
+    await rows
+    expect(s.asked.slice(1)).toEqual([{ after: 'u1' }, { after: 'u1' }])
+    expect([ids(c.last().held), c.last().error]).toEqual([['a'], undefined])
+    void c.r.read(ALWAYS)
+    await s.answer(page(['b'], { upto: 'u2' }))
+    expect(ids(c.last().held)).toEqual(['a', 'b'])
+  })
+
+  it('a page up or on: the next scroll asks again', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    const { held } = c.last()
+    for (const ask of [() => c.r.older(held!), () => c.r.onward(held!)]) {
+      const asked = s.asked.length
+      for (let k = 1; k <= 2; k++) {
+        const one = ask()
+        expect(s.asked).toHaveLength(asked + k)
+        await s.answer(fault())
+        await one
+      }
+    }
+    expect([c.last().held, c.unread.length]).toEqual([held, 4])
+  })
+
+  it('a list read anew from the newest', async () => {
+    const s = service()
+    let owed: Promise<void> = Promise.resolve()
+    const seen: { held?: Held; error?: unknown }[] = []
+    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)), failed: () => {} }, undefined, (held, error) => seen.push({ held, error }))
+    void r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    r.newest()
+    const told = expect(owed).rejects.toBeInstanceOf(Refused)
+    await s.answer(fault())
+    await told
+    expect([ids(seen.at(-1)!.held), seen.at(-1)!.error]).toEqual([['a'], undefined])
+    void r.read(ALWAYS)
+    expect(s.asked.at(-1)).toEqual({})
+  })
+
+  it('a list no longer here is replaced', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    void c.r.read(ALWAYS)
+    await s.answer(refused('http.403', 403))
+    expect([c.last().held, c.last().error]).toEqual([undefined, expect.any(Refused)])
   })
 })
