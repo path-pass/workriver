@@ -343,6 +343,10 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&note, &reviewer, &rev]);
     let added = id(call("T10 T20", &blind, "findings/{}/notes", &id(f[0].clone()), json!({"text":"more"})));
     r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND finding_id=?3", &[&added, &reviewer, &id(f[0].clone())]);
+    let (hash, made) = ("ab".repeat(20), w.task(&t, work::Kind::Implement, Some(&w.line(&t, None))));
+    w.work().link_commit(&w.n.caller_of(&t.lead), &made, &hash).unwrap();
+    assert_eq!(call("T21", lead, "commits/unlink", "", json!({"commit":"abab","task":made})), json!(hash));
+    r.one("SELECT count(*) FROM commit_link WHERE hash=?1 AND task_id=?2 AND ended_at IS NOT NULL AND by=?3", &[&hash, made.as_str(), lead.as_str()]);
     let wrong = r.command(&blind, &format!("/api/tasks/{task}/notes"));
     assert!(r.twice(&wrong, r#"{"text":"wrong"}"#, "application/json", 1)["refused"].as_str().unwrap().contains("outside"));
 
@@ -365,5 +369,5 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let expected = access::rows().iter().filter(|row| matches!(row.section, Section::TeamMachine | Section::UserAndManagers)
         && row.allowed.iter().any(|(who, _)| *who != Who::User)).map(|row| row.id).collect::<BTreeSet<_>>();
     assert_eq!(seen, expected);
-    assert_eq!(paths.len(), 42, "{paths:?}");
+    assert_eq!(paths.len(), 43, "{paths:?}");
 }

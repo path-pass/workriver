@@ -676,6 +676,12 @@ pub trait Port: Backend {
     /// The versions each of `tasks` is given: (task, output, what for).
     fn given_to(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault>;
 
+    /// `hash` is `task`'s by hand, in place of what it was linked to before in this intent.
+    fn link_commit(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task, hash: &str, by: &By) -> Result<(), Fault>;
+    fn unlink_commit(&self, own: Own, unit: &mut Self::Unit<'_>, intent: &IntentId, hash: &str, by: &By) -> Result<(), Fault>;
+    /// The commits linked by hand in an intent, by their ids, and the task of each.
+    fn commit_links(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<(String, TaskId)>, Fault>;
+
     fn insert_evidence(&self, own: Own, unit: &mut Self::Unit<'_>, evidence: &Evidence) -> Result<(), Fault>;
     fn evidence(&self, own: Own, view: &Self::View<'_>, id: &EvidenceId) -> Result<Option<Evidence>, Fault>;
     /// The evidence of `tasks` (added by `by` alone when it is set), each task's in the

@@ -36,6 +36,29 @@ impl Finding {
 }
 
 #[derive(clap::Subcommand)]
+pub enum Commit {
+    /// A commit of the task's line whose message names no task, or another, is this task's: the last link stands.
+    Link { #[arg(help="Its id, or its first 4 digits or more")] commit: String, task: Id },
+    /// The link made by hand is taken back; what its message names counts again.
+    Unlink { #[arg(help="Its id, or the beginning of it")] commit: String },
+}
+
+impl Commit {
+    pub(super) fn run(self) -> Result<String,Failure> {
+        match self {
+            Self::Link { commit,task } => {
+                let full = post(&format!("/api/tasks/{task}/commits"),json!({"commit":commit}))?;
+                Ok(format!("commit {} linked to task {task}",string(&full)?))
+            }
+            Self::Unlink { commit } => {
+                let full = post("/api/commits/unlink",json!({"commit":commit}))?;
+                Ok(format!("commit {} linked to no task by hand any more",string(&full)?))
+            }
+        }
+    }
+}
+
+#[derive(clap::Subcommand)]
 pub enum Merge {
     Request { line: Id, #[arg(long)] branch: String, #[arg(long)] sha: String },
     Withdraw { request: Id },

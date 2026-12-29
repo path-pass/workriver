@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 360, 10), ("manager-work", 400, 6),
+    ("chat", 250, 4), ("task", 385, 11), ("manager-work", 400, 6),
     ("plan", 480, 13), ("review", 300, 7), ("merge", 350, 5),
 ];
 
@@ -264,6 +264,15 @@ fn guide_responsibilities() {
     assert!(plan.contains("run a command only in a gate with the command in a code block with full paths"));
     assert!(worker.contains("Do only what your task asks; your teamlead merges and pushes"));
     assert!(merge.contains("wait for the user to answer the pending approvals"));
+}
+
+/// Which task a commit is of is read from its message, so the guide asks for the line there, and
+/// says what to do when it was forgotten.
+#[test]
+fn a_task_is_guided_to_name_itself_in_its_commits() {
+    let task = run(&mut cli(&["guide","task"]),0);
+    assert!(task.contains("End each commit's message with the Task line `task show` gives; one made without it you link, not rewrite."));
+    assert!(task.contains("workriver commit link \"$SHA\" \"$T\"\n"));
 }
 
 #[test]

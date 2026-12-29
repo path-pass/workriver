@@ -170,6 +170,7 @@ uses it (agents-cli.md 4).
 | Put a gate before a task | Teamlead; the worker on that task | T5a |
 | Drop a task, with a reason | Teamlead; the user; a gate put before a task, also the worker that put it | T7, W38, T7a |
 | Add to what a task asks, or to a finding | As T10 allows; the user | T10, W39 |
+| Link a commit to a task, or take the link back | Teamlead; the worker on that task; the user | T21, W40 |
 | Task start, deliver, add evidence, add a note | Teamlead, worker or blind worker, each on the tasks its row allows | T8–T10 |
 | Decide a finding | Teamlead; the user, also one already decided | T11, W36 |
 | Have findings that were put off done together, or drop them | The user | W37 |
@@ -229,6 +230,7 @@ Agents here are managers.
 | W37 | the page: findings put off, done together (`POST /api/findings/together`) or dropped (`POST /api/findings/drop`) | finding.put_off · the findings, their intent | user | — | together: at least one, all `deferred`, of one intent that is `delegated` with a team that has not ended; one message to its teamlead in the intent's channel. Dropped: `deferred` or `scheduled`, with a reason. The reason is kept with each finding: times their number, as JSON, at most 1 MiB (`work.reason_too_large`). All or none; the same sent again changes nothing, and the answer says that nothing was sent (`sent`). Of the page's own service: no machine passes them on |
 | W38 | the page: a task dropped (`POST /api/tasks/{id}/drop`, T7's route) | task.drop · the task | user | — | the intent `delegated`, its team `working`; not delivered, answered or dropped; with a reason, else refused. The same again changes and tells nothing. The task's agent and the teamlead are told |
 | W39 | the page: an addition to what a task asks (`POST /api/tasks/{id}/notes`) or to a finding (`POST /api/findings/{id}/notes`), T10's routes | task.note · the task, a finding's: the one that found it | user | — | to a task: the intent `delegated`; not delivered, answered or dropped. To a finding: whatever became of it and of its intent. Files W32 |
+| W40 | the page: a commit linked to a task by hand (`POST /api/tasks/{id}/commits`, T21's route), or its link taken back (`POST /api/commits/unlink`, with the task) | task.commit · the task | user | — | as T21, whatever became of the intent |
 
 ## 4. The one local command
 
@@ -269,6 +271,7 @@ operation that adds work, agents or turns is fenced by it.**
 | T18 | `chat post` | chat.post · the place; the one recipient | teamlead; worker | its intent's channel and its threads | the recipient is the user, the manager, the teamlead or an agent of that intent. The place is named, as W23 |
 | T19 | `chat post` | chat.post · the place; the one recipient | blind worker | **its thread only**, before its delivery and after | the recipient is the teamlead, or none |
 | T20 | `chat post --attach`, `task deliver --attach`, `task evidence --attach`, `task note --attach`, `finding note --attach` | attachment.add · the message being posted; for a file of a delivery, a finding, evidence or a note, the task's thread | teamlead; worker; blind worker | as T18, T19; with T9 or T10; all they ask, the state required too, is asked before any byte is stored and again in the write; the texts of one command fit in 1 MiB together | in the transaction of the post, the delivery, the evidence or the note |
+| T21 | `commit link HASH TASK`, `commit unlink HASH` | task.commit · the task | worker: its task. teamlead: any task of its intent | as said | link: the task is on a line and no gate; the commit is one of that line's (R17's reading; its id, or its first 4 digits or more). In place of an earlier link in the intent. unlink: one link of the caller's intent begins with it, and its task is one the caller may link to; that the commit is still on the line is not asked |
 
 ## 6. Reads
 

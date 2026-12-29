@@ -73,6 +73,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     team::LineNow::export_all(cfg)?;
     team::TaskNow::export_all(cfg)?;
     team::FindingNow::export_all(cfg)?;
+    team::CommitNow::export_all(cfg)?;
     team::MergeNow::export_all(cfg)?;
     team::AgentNow::export_all(cfg)?;
     todos::Todos::export_all(cfg)?;
@@ -107,6 +108,8 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     team::DeliverIn::export_all(cfg)?;
     team::EvidenceIn::export_all(cfg)?;
     team::NoteIn::export_all(cfg)?;
+    team::CommitIn::export_all(cfg)?;
+    team::UnlinkIn::export_all(cfg)?;
     team::DropIn::export_all(cfg)?;
     team::DecideIn::export_all(cfg)?;
     team::DecideIn::export_all(cfg)?;

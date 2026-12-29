@@ -248,10 +248,11 @@ fn a_repositorys_config_starts_no_program() {
         }
 
         let (range, one, to_lazy) = (Diffed::Range { from: &base, to: &main }, Diffed::Commit(&main), Diffed::Range { from: &main, to: &lazy });
-        let reads: [(&str, &dyn Fn() -> Result<()>); 7] = [
+        let reads: [(&str, &dyn Fn() -> Result<()>); 8] = [
             ("resolve", &|| resolve(repo, "signed").map(drop)),
             ("merge_base", &|| merge_base(repo, "main", "signed").map(drop)),
             ("newest", &|| newest(repo, &base, &signed, 10).map(drop)),
+            ("what_each_changed", &|| newest(repo, &base, &signed, 10).and_then(|l| what_each_changed(repo, &l)).map(drop)),
             ("in_range", &|| in_range(repo, &base, &signed, &main).map(drop)),
             ("changed, patches, whole", &|| changed(repo, &base, &main).and_then(|l| (0..l.len()).try_for_each(|k| whole(repo, range, &l, k).map(drop)).and(patches(repo, range, &l, 0, 50, 4 << 20))).map(drop)),
             ("changed_in, patches, whole", &|| changed_in(repo, &main).and_then(|l| (0..l.len()).try_for_each(|k| whole(repo, one, &l, k).map(drop)).and(patches(repo, one, &l, 0, 50, 4 << 20))).map(drop)),
@@ -457,6 +458,42 @@ fn a_commits_parent_and_the_newest_of_a_range() {
     let got: Vec<String> = newest(repo, &root, &made[4], 3).unwrap().into_iter().map(|n| n.hash).collect();
     assert_eq!(got, [made[4].clone(), made[3].clone(), made[2].clone()]);
     assert_eq!(newest(repo, &root, &made[4], 10).unwrap().len(), 5);
+}
+
+/// Each commit of a list says whether it is a merge, and what it changed: its files and the lines
+/// added and removed, a root's and an empty one's too, in the list's order; a binary file and one
+/// over the size limit of a text have no lines counted. One git call for the whole list.
+#[test]
+fn what_each_commit_of_a_list_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "root"]);
+    let root = rev(repo, "HEAD");
+    sh(repo, &["switch", "-q", "-c", "side"]);
+    write(repo, "s\tt \u{e9}.txt", "s\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "side"]);
+    sh(repo, &["switch", "-q", "main"]);
+    write(repo, "a.txt", "1\n2\n");
+    std::fs::write(repo.join("bin"), [0u8, 1]).unwrap();
+    write(repo, "big.txt", &"y\n".repeat(300 * 1024));
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "two\n\nTask: i1#2\nCo-Authored-By: b <b@example.invalid>"]);
+    sh(repo, &["commit", "-q", "--allow-empty", "-m", "nothing"]);
+    sh(repo, &["merge", "-q", "--no-edit", "side"]);
+    let head = rev(repo, "HEAD");
+    // The merge, the empty one and the change; the root by itself, which is before them.
+    let list = newest(repo, &root, &head, 10).unwrap();
+    assert_eq!(list.iter().map(|c| (c.merge, c.task.as_deref())).collect::<Vec<_>>(), [(true, None), (false, None), (false, Some("i1#2"))]);
+    let first = Named { hash: root.clone(), ..list[2].clone() };
+    let all: Vec<Named> = list.into_iter().chain([first]).collect();
+    let did = what_each_changed(repo, &all).unwrap();
+    let said: Vec<Vec<(&str, u32, u32)>> = did.iter().map(|c| c.iter().map(|f| (f.path.as_str(), f.add, f.del)).collect()).collect();
+    assert_eq!(said, [vec![("s\tt \u{e9}.txt", 1, 0)], vec![], vec![("a.txt", 2, 1), ("big.txt", 0, 0), ("bin", 0, 0)], vec![("a.txt", 1, 0)]]);
+    assert!(what_each_changed(repo, &[]).unwrap().is_empty());
 }
 
 /// A stand-in for ssh that runs each command here and watches it: every command, one line
