@@ -751,4 +751,5 @@ W=$t/run1
 sed -i.bak 's/^account=.*/account=444455556666/' "$W/manifest"
 refused "another account" "$W" status
 ok "another account is refused"
+python3 -I -B "$here/drill_test.py"
 echo "ec2_test: all passed"

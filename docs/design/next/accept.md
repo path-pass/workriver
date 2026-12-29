@@ -127,9 +127,20 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
   (agents-cli.md 9.3). The driver compares the first manager launch with the
   release binary's guide. It matches the merge reply's command receipt to the
   message on the page and checks delivery to the team's lead.
-  **Not built** (the user, 2026-12-13): for the Codex path report the number of
-  workriver commands and the number denied by automatic review (agents-cli.md 9.3).
-  A command that ran and printed a refusal is a different outcome.
+  For Codex, run `machine/reviews.py` on the opened round (accept-ec2.md 4.2,
+  agents-cli.md 9.3). It reads each agent's output named by `key_shapes_masked`
+  in `summary.json`. It joins command starts, completions and automatic-review
+  denial cards by agent, generation and item. A retry with a new id counts again.
+  A card alone supplies the command from its summary. An untargeted card counts
+  separately. Missing output fails the report.
+  - `workriver_commands` counts literal workriver invocations issued, including
+    each one in a compound shell command. This covers the path's simple commands,
+    paths to the executable and shell `-c` wrappers. It does no shell expansion
+    or control-flow analysis. Check scripts or indirect calls by hand.
+  - `automatic_review_denials` counts those invocations in items with a
+    `denied` request from `auto_review`. Ignore review failures (the rig's
+    `Automatic approval review failed` prefix), timeouts, tool exit codes and
+    messages printed by workriver.
 - The rig sets a disposable password over the data socket after the first start.
   It signs in through the page's own POST /api/sign-in, makes the project and
   signs in again after restart. Neither password call enters the API log. The

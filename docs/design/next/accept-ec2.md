@@ -1,7 +1,8 @@
 # The acceptance machine on EC2: runbook
 
 For the manager, who alone creates and destroys these resources and starts any paid run. The
-cases and the rig are in [accept.md](accept.md). Every AWS call the manager makes for a run is in one script,
+cases and the rig are in [accept.md](accept.md). For the separate three-machine drill see section 11.
+Every AWS call the manager makes for a single-machine run is in one script,
 `crates/workriver-sidecar/tests/accept/machine/ec2.sh`, run step by step (section 4): no
 command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>.<creation>`, and is
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
@@ -524,6 +525,13 @@ For Codex use `create path-codex` in its own run. The same steps send
 `run.sh dry codex cli_path` and `run.sh live codex cli_path`. The role
 is section 2.1's, with a short-term key and no secret. Mantle charges
 for real inference including any automatic reviews.
+
+After `open live` on the Codex path, report both counts from the same archive, even on a
+path FAIL. This reads local files only. See [accept.md](accept.md) for the counting rule.
+
+```bash
+python3 -I -B "$(dirname "$E")/reviews.py" "$W/open/live/accept-codex-live"
+```
 
 After success, failure or interruption, clean up and check the result:
 
@@ -1326,3 +1334,63 @@ rig fetch "$B/$group"    # group is the printed directory name under B
 rig destroy
 rig verify
 ```
+
+## 11. Three-machine drill (manager only)
+
+Only on the user's approval, after checking the budget. Allow for three
+on-demand `c7g.xlarge` instances in us-east-1, three encrypted 16 GiB gp3
+root disks and three public IPv4 addresses for up to three hours. No model
+runs here. Keep the two paid paths in their own runs (4.2).
+
+Use Python 3 and the manager's AWS CLI v2. The caller must be able to create,
+read and delete a CloudFormation stack and its resources, pass its EC2 role,
+read the public image parameter and use SSM Run Command. Keep the same
+account throughout. Set `W` to a new private scratch path outside the checkout.
+
+```bash
+D=crates/workriver-sidecar/tests/accept/machine/drill.py
+python3 -I -B "$D" "$W" create
+```
+
+- Before submitting the stack the driver saves the account, unique name,
+  `wr-accept` tag and UTC cutoff in `manifest.json`. Keep that folder.
+  The stack owns the resources in `stack.json`, including the instance
+  profile and the role with section 2.5's SSM permissions alone. The driver
+  records physical ids as it polls, then disk and interface ids by instance.
+- A, B and C run Amazon Linux 2023 arm64 in one new VPC and subnet.
+  The internet gateway gives outbound access for SSM. The only ingress
+  is TCP 22 from the trio's own security group. There is no public SSH
+  or web rule. Each guest creates its own ephemeral Ed25519 key. Via SSM
+  the driver reads the host and user public keys, pins both peers by private
+  address and installs source-restricted authorizations for the `drill`
+  user. Use the aliases A, B and C from the other guests. The keys die
+  with their disks.
+- `create` checks termination on shutdown and the next firing of the enabled
+  `drill-end.timer` on each guest. It targets poweroff at the original UTC
+  cutoff, three hours from submission. On reboot, including A's, systemd
+  re-arms the same calendar timer. A missed firing is persistent. A timer
+  depends on guest boot and cannot clean up the network or IAM.
+
+After success, failure or interruption, immediately run both commands.
+Do not repeat creation. A failure before the first manifest was written
+could not have submitted a stack.
+
+```bash
+python3 -I -B "$D" "$W" destroy
+python3 -I -B "$D" "$W" verify
+```
+
+A lost creation receipt is recovered by name. The driver checks the account
+and stack tag and deletes by immutable stack id. A failed create requests
+automatic deletion. Keep the manifest and retry cleanup if interrupted or
+if deletion failed. Check for `Verified clean` before leaving the run.
+Verification requires the stack gone or deletion complete, checks for
+retained resources and looks separately for live instances, volumes,
+interfaces, VPCs, gateways and the recorded role and profile. A read error
+fails the check. Never force deletion or retain resources to get a pass.
+
+Offline checks use `machine/ec2_test.sh` (including `drill_test.py`) and
+`python3 -I -B machine/path_test.py` from the acceptance directory. The
+stand-in simulates a lost reply after each stack resource and failures
+at each SSM step. These tests exercise the driver and inspect the generated
+configuration. They cannot prove cloud provisioning or guest startup.

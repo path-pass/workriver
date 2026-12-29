@@ -95,4 +95,41 @@ for mode in ("dry", "live"):
     checked_release(mode, False, False)
     checked_release(mode, True, False)
     checked_release(mode, False, True)
+
+# A Codex cli_path round as opened by ec2.sh. Tool errors, native copies
+# and review failures are not decisions against running the command.
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    summary = {"harness": "codex", "cases": [{"case": "cli_path", "verdict": "FAIL"}],
+               "key_shapes_masked": {"manager": 0, "worker": 0}}
+    (folder / "summary.json").write_text(json.dumps(summary))
+
+    def tool(item, text, phase="completed", generation=1):
+        return {"kind": "tool", "generation": generation, "body": {
+            "tool": "command", "item": item, "phase": phase, "input": text, "exit": 1, "output": "denied"}}
+
+    def denied(item, text, why="refused"):
+        return {"kind": "request", "generation": 1, "seq": 17, "body": {
+            "kind": "denied", "why_kind": "auto_review", "item": item, "summary": text, "why": why}}
+
+    cmd = "/bin/zsh -lc 'workriver brief'"
+    manager = [
+        tool("a", cmd, "started"), denied("a", cmd), tool("a", cmd),
+        tool("b", cmd), tool("a", cmd, generation=2),
+        denied("c", cmd, "Automatic approval review failed: service unavailable"),
+        denied("d", "git status"), denied(None, "workriver brief"),
+        {"kind": "frame", "body": {"command": cmd}},
+        tool("e", "echo workriver && git commit -m 'workriver brief'"),
+    ]
+    worker = [
+        tool("a", "cd repo && env X=1 /bin/workriver brief | cat\nworkriver task start t1"),
+        denied("b", "workriver brief && workriver guide worker"),
+        tool("c", "workriver chat post --text 'use workriver brief'"),
+    ]
+    script = [sys.executable, "-I", "-B", Path(__file__).with_name("reviews.py"), folder]
+    (folder / "output-manager.json").write_text(json.dumps(manager))
+    assert subprocess.run(script, capture_output=True).returncode != 0
+    (folder / "output-worker.json").write_text(json.dumps(worker))
+    result = subprocess.run(script, capture_output=True, check=True)
+    assert json.loads(result.stdout) == {"workriver_commands": 10, "automatic_review_denials": 4}, result
 print("path_test: all passed")
