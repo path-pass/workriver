@@ -8,15 +8,17 @@ import '@/i18n/next'
 import { Refused, Unreachable } from '../api/client'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
-import type { Commit, Line, TaskRow } from '../api/wire'
-import { commitsOf, looseOf, ownersOf, useCommits, type Commits } from './commits'
+import type { Commit, Line, LineCode, TaskRow } from '../api/wire'
+import { commitsOf, looseOf, ownersOf, useCommits, type Commits, type TaskCommits } from './commits'
 import type { Positions } from './graph'
 import { looseNodes, type NodeCache } from './nodes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const got = vi.hoisted(() => ({ asked: [] as string[], lines: {} as Record<string, unknown> }))
+const cutOff = (line: string) => ({ line, copy: { state: 'none' }, machine: { id: 'm', name: 'nas', link: { state: 'cut_off', since_ms: 1 } } }) as LineCode
 vi.mock('../api/calls', () => ({
+  lineCode: async (line: string) => cutOff(line),
   lineCommits: async (line: string) => {
     got.asked.push(line)
     const answer = got.lines[line]
@@ -28,7 +30,8 @@ vi.mock('../api/calls', () => ({
 const task = (no: number, o: Partial<TaskRow> = {}): TaskRow => ({ id: `t${no}`, intent: 'i', no, line: 'l1', kind: 'implement', title: `task ${no}`, state: 'todo', agent: null, blind: false, after: [], ...o })
 const commit = (hash: string, named: string | null = null, o: Partial<Commit> = {}): Commit => ({ hash, subject: `subject ${hash}`, author: 'a', date: '2026-12-29', task: named, changed: { merge: false, files: 1, add: 2, del: 3, paths: [`${hash}.rs`] }, ...o })
 const line = (id: string, o: Partial<Line> = {}) => ({ id, branch: `feat/${id}`, repository: 'r1', state: 'open', title: id, ...o }) as Line
-const read = (of: Record<string, Commit[] | null>): Commits => new Map(Object.entries(of).map(([id, items]) => [id, items && { items, more: false }]))
+const refused = (code: string) => new Refused(422, { kind: 'invalid', code, message: code } as never)
+const read = (of: Record<string, Commit[] | Refused>): Commits => new Map(Object.entries(of).map(([id, r]) => [id, r instanceof Refused ? { error: r } : { items: r, more: false }]))
 
 describe('whose a commit is', () => {
   const rows = [task(1), task(2, { linked: ['c3', 'c4'] })]
@@ -47,16 +50,26 @@ describe('whose a commit is', () => {
     // As the service gives them: the newest first.
     const merge = { changed: { merge: true, files: 9, add: 0, del: 0, paths: [] } }
     const all = read({ l1: [commit('c4'), commit('m2', 'i14#7', merge), commit('m1', null, merge), commit('c2'), commit('c1', 'i14#1')], l2: [commit('c5', 'i14#1'), commit('c1', 'i14#1'), commit('c2')] })
-    expect(commitsOf(rows[0], all, owner)?.items.map(c => [c.hash, c.byHand])).toEqual([['c1', false], ['c5', false]])
-    expect(commitsOf(rows[1], all, owner)?.items.map(c => [c.hash, c.byHand])).toEqual([['c4', true]])
+    const of = (t: TaskRow) => (commitsOf(t, all, owner) as TaskCommits).items.map(c => [c.hash, c.byHand])
+    expect(of(rows[0]!)).toEqual([['c1', false], ['c5', false]])
+    expect(of(rows[1]!)).toEqual([['c4', true]])
     expect(looseOf(all, owner).map(c => [c.hash, c.line])).toEqual([['c2', 'l1'], ['m2', 'l1']])
   })
 
   it('a line not read yet, and one that cannot be read, are not a line with no commits', () => {
     expect(commitsOf(rows[0], undefined, owner)).toBeUndefined()
     expect(commitsOf(rows[0], read({ l2: [] }), owner)).toBeUndefined()
-    expect(commitsOf(rows[0], read({ l1: null }), owner)).toBeNull()
+    const why = refused('diff.unreadable')
+    expect(commitsOf(rows[0], read({ l1: why }), owner)).toEqual({ error: why })
     expect(commitsOf(rows[0], read({ l1: [] }), owner)).toEqual({ items: [], more: false })
+  })
+
+  it('an id linked by hand that is no commit of a line shows nowhere, and the one that was meant stays no task’s', () => {
+    const rows = [task(1, { linked: ['c9'] })]
+    const all = read({ l1: [commit('c8')] })
+    const owner = ownersOf(rows, 14)
+    expect(commitsOf(rows[0], all, owner)).toEqual({ items: [], more: false })
+    expect(looseOf(all, owner).map(c => c.hash)).toEqual(['c8'])
   })
 })
 
@@ -80,7 +93,7 @@ describe('when they are read', () => {
     await new Promise(r => setTimeout(r, 230))
   })
 
-  it('the lines with a branch, once their tasks are read; again when a task’s state changes or a line’s branch or base, not on another change of a task', async () => {
+  it('the lines with a branch, once their tasks are read; again when code arrives or a line’s branch or base changes, not when a task changes', async () => {
     const lines = [line('l1'), line('l2', { branch: null }), line('l3', { repository: null })]
     await draw(lines, undefined)
     expect(got.asked).toEqual([])
@@ -88,10 +101,13 @@ describe('when they are read', () => {
     await draw(lines, [task(1, { state: 'doing' })])
     expect(got.asked).toEqual(['l1'])
     expect(seen?.get('l1')).toEqual({ items: [commit('c1')], more: false })
-    await draw(lines, [task(1, { state: 'doing', title: 'another', linked: ['c1'] })])
+    await draw(lines, [task(1, { state: 'delivered', title: 'another', linked: ['c1'] })])
     expect(got.asked).toEqual(['l1'])
+    got.lines.l1 = [commit('c2'), commit('c1')]
+    act(() => live.notice({ kinds: ['code'] }))
     await draw(lines, [task(1, { state: 'delivered' })])
     expect(got.asked).toEqual(['l1', 'l1'])
+    expect(seen?.get('l1')).toEqual({ items: [commit('c2'), commit('c1')], more: false })
     await draw([line('l1', { branch: 'feat/new' })], [task(1, { state: 'delivered' })])
     expect(got.asked).toHaveLength(3)
     await draw([line('l1', { branch: 'feat/new', base: 'next' })], [task(1, { state: 'delivered' })])
@@ -107,12 +123,26 @@ describe('when they are read', () => {
   })
 
   it('a line the service refuses is that line’s alone; no answer at all keeps what was shown', async () => {
-    got.lines = { l1: new Refused(409, { code: 'diff.elsewhere', message: 'elsewhere' } as never), l2: [commit('c1')] }
+    const why = refused('diff.unreadable')
+    got.lines = { l1: why, l2: [commit('c1')] }
     await draw([line('l1'), line('l2')], [task(1)])
-    expect([seen?.get('l1'), seen?.get('l2')?.items.length]).toEqual([null, 1])
+    const was = { l1: { error: why }, l2: { items: [commit('c1')], more: false } }
+    expect(Object.fromEntries(seen!)).toEqual(was)
     got.lines = { l1: new Unreachable('lost') }
-    await draw([line('l1'), line('l2')], [task(1, { state: 'doing' })])
-    expect(seen?.get('l2')?.items.length).toBe(1)
+    act(() => live.notice({ kinds: ['code'] }))
+    await draw([line('l1'), line('l2')], [task(1)])
+    expect(got.asked).toHaveLength(3)
+    expect(Object.fromEntries(seen!)).toEqual(was)
+  })
+
+  it('of a line whose code has not arrived, what is known of that comes with it; its machine’s state is news for it', async () => {
+    const why = refused('diff.not_arrived')
+    got.lines = { l1: why }
+    await draw([line('l1')], [task(1)])
+    expect(seen?.get('l1')).toEqual({ error: why, there: cutOff('l1') })
+    act(() => live.notice({ kinds: ['projects'] }))
+    await draw([line('l1')], [task(1)])
+    expect(got.asked).toEqual(['l1', 'l1'])
   })
 })
 

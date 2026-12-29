@@ -196,6 +196,11 @@ fn a_task_s_commits() {
     let row = || ok(get(s.port,&format!("/api/intents/{}/tasks",fx.team.intent.as_str()),&user))["items"][0].take();
     assert_eq!((row()["id"].as_str(),&row()["linked"]),(Some(t),&json!([head])));
     assert!(lead(&["commit","link","HEAD",t],1).contains("which commit"));
+    // One that has not arrived: by its full id alone, and it says that nothing was checked.
+    let made_now = "0".repeat(40);
+    assert_eq!(lead(&["commit","link",&made_now,t],0),format!("commit {made_now} recorded for task {t}, not checked: its code has not arrived yet. When it has, the task shows it if it is one of its line's\n"));
+    assert!(lead(&["commit","link",&made_now[..9],t],1).contains("give its full id"));
+    lead(&["commit","unlink",&made_now],0);
     assert_eq!(lead(&["commit","unlink",&head[..9]],0),format!("commit {head} linked to no task by hand any more\n"));
     assert_eq!(row().get("linked"),None);
     assert!(lead(&["commit","unlink",&head[..9]],1).contains("is linked to a task"));

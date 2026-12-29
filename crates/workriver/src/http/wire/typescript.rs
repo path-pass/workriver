@@ -132,6 +132,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     crate::agents::AgentState::export_all(cfg)?;
     merges::RequestState::export_all(cfg)?;
     merges::Way::export_all(cfg)?;
+    crate::work::CommitLinked::export_all(cfg)?;
     work::IntentState::export_all(cfg)?;
     work::TeamState::export_all(cfg)?;
     work::LineState::export_all(cfg)?;

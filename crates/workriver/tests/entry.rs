@@ -2313,7 +2313,7 @@ fn a_merged_line_keeps_its_commits() {
     assert_eq!(hashes(&d), [r.c2.as_str(), &r.c1]);
     assert_eq!(d["commits"][0]["changed"]["paths"], json!(["b.txt"]));
     let linked = post(s.port, &format!("/api/tasks/{}/commits", fx.implement), &user, &json!({"commit": &r.c1[..9]}));
-    assert_eq!(ok(linked), json!({"commit": r.c1}));
+    assert_eq!(ok(linked), json!({"commit": r.c1, "checked": true}));
 }
 
 /// T21, W40: a commit is linked to a task of its line by its id or the beginning of it, the later
@@ -2339,12 +2339,12 @@ fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
     let unlink = |token: &str, body: Value| post(s.port, "/api/commits/unlink", token, &body);
 
     // One that names another task in its message too, by the beginning of its id.
-    assert_eq!(ok(link(&fx.worker, &mine, &r.c1[..9])), json!({"commit": r.c1}));
-    assert_eq!(ok(link(&fx.teamlead, &mine, &r.c2)), json!({"commit": r.c2}));
+    assert_eq!(ok(link(&fx.worker, &mine, &r.c1[..9])), json!({"commit": r.c1, "checked": true}));
+    assert_eq!(ok(link(&fx.teamlead, &mine, &r.c2)), json!({"commit": r.c2, "checked": true}));
     let mut both = [r.c1.clone(), r.c2.clone()];
     both.sort();
     assert_eq!(linked(), [(mine.to_string(), json!(both))]);
-    assert_eq!(ok(link(&user, &fx.implement, &r.c2)), json!({"commit": r.c2}));
+    assert_eq!(ok(link(&user, &fx.implement, &r.c2)), json!({"commit": r.c2, "checked": true}));
     assert_eq!(linked().len(), 2);
 
     for (token, task) in [(&fx.worker, &fx.implement), (&fx.manager, &mine), (&fx.blind, &mine), (&fx.other_teamlead, &mine)] {
@@ -2356,10 +2356,9 @@ fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
         let a = link(&user, &mine, bad);
         assert_eq!((a.status, a.code().as_str()), (422, "commit.which"), "{bad:?}: {}", a.body);
     }
-    for other in ["beef", r.on_main.as_str(), &r.fork, &"0".repeat(40)] {
+    for other in ["beef", &r.on_main[..9], &r.fork] {
         let a = link(&user, &mine, other);
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
-        assert!(a.body.contains("one made in this turn arrives once the turn has ended"), "{}", a.body);
     }
     for task in [&lineless, &fx.gate] {
         let a = link(&user, task, &r.c1);

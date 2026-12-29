@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Unreachable } from '../../api/client'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
-import type { Agent, Commit, Decider, IntentState, Line, OutputVersion, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
+import type { Agent, Commit, Decider, IntentState, Line, LineCode, MachineLink, OutputVersion, TaskDetail, TaskOne, TaskRow, TeamState } from '../../api/wire'
 import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
@@ -998,7 +998,10 @@ describe('what the user does with it', () => {
 describe('its commits', () => {
   const on = { ...line, repository: 'r1', state: 'open' } as Line
   const commit = (hash: string, o: Partial<Commit> = {}): Commit => ({ hash, subject: `subject ${hash}`, author: 'a', date: '', task: 'i14#1', changed: { merge: false, files: 2, add: 1200, del: 3, paths: ['src/a.rs', `src/${hash}.rs`] }, ...o })
-  const given = (items: Commit[] | null, more = false): Commits => new Map([['l1', items && { items, more }]])
+  const given = (items: Commit[], more = false): Commits => new Map([['l1', { items, more }]])
+  const unread = (code: string, there?: LineCode): Commits => new Map([['l1', { error: new Refused(422, { kind: 'invalid', code, message: code } as never), there }]])
+  /** No code of the line has arrived; `link`: where its machine is. */
+  const none = (link: MachineLink) => unread('diff.not_arrived', { line: 'l1', copy: { state: 'none' }, machine: { id: 'm', name: 'nas', link } })
   const lines = () => [...output().querySelectorAll('[data-commit]')].map(e => e.textContent)
   /** Where what came waits, while there is some. */
   const redraw = () => host.querySelector('[data-act="redraw"]')
@@ -1054,8 +1057,40 @@ describe('its commits', () => {
     expect(got.read).toEqual(['l1'])
     expect(lines()).toHaveLength(1)
     act(() => root.render(null))
-    await draw(done, { on, commits: given(null) })
+    await draw(done, { on, commits: unread('diff.unreadable') })
     expect(output().textContent).toContain('The commits could not be read.')
+  })
+
+  it('where no code has arrived, a task and a review of it say what the code page says, never that there is none', async () => {
+    const said = { connected: 'No code has arrived yet.', removed: 'No code of this line arrived.' }
+    const review = whole({ kind: 'review', reviews: ID(2) })
+    for (const [state, words] of Object.entries(said)) {
+      const commits = none({ state } as MachineLink)
+      await draw(done, { on, commits })
+      expect(output().textContent).toContain(words)
+      act(() => root.render(null))
+      await draw(review, { on, commits })
+      expect(input().querySelector('[data-changed]')!.textContent).toBe(words)
+      act(() => root.render(null))
+    }
+    // Once it arrives, the commits.
+    await draw(whole(), { on, commits: none({ state: 'connected' }) })
+    await draw(whole(), { on, commits: given([commit('c1')]) })
+    expect(lines()).toHaveLength(1)
+    expect(output().textContent).not.toContain(said.connected)
+    act(() => root.render(null))
+    // Over what is read, its line stays until they are taken, and says nothing.
+    for (const [answer, at] of [[done, output], [review, input]] as const) {
+      await draw(answer, { on, commits: none({ state: 'connected' }) })
+      await draw(answer, { on, commits: given([commit('c1'), commit('c2', { task: 'i14#2' })]) })
+      const line = [...at().querySelectorAll('.invisible')]
+      expect(line.map(e => e.textContent)).toEqual([said.connected])
+      act(() => (redraw() as HTMLElement).focus())
+      await press(redraw())
+      expect(at().textContent).not.toContain(said.connected)
+      expect(at().textContent).toContain(at === output ? 'subject c1' : 'src/c2.rs')
+      act(() => root.render(null))
+    }
   })
 
   it('until they are read nothing is drawn that they would move, for no longer than a moment', async () => {
@@ -1095,7 +1130,7 @@ describe('its commits', () => {
     await draw(review(), { on, commits: given([commit('c1', { task: 'i14#2', changed: { merge: false, files: 1, add: 1, del: 0, paths: [] } })]) })
     expect(input().querySelector('[data-changed]')!.textContent).toBe(' …')
     act(() => root.render(null))
-    // Its line may be merged by now, and has no commit of its own any more.
+    // Over, it waits for none.
     await draw(review({ state: 'delivered' }), { on, commits: given([]) })
     expect(input().textContent).not.toContain('No changes yet')
   })
@@ -1132,9 +1167,11 @@ describe('its commits', () => {
       expect(host.querySelector('[data-placeholder]')).not.toBeNull()
       await draw(done, { node: loose({ commits: given([]) }) })
       expect(host.querySelector('[data-not-here]')).not.toBeNull()
-      await draw(done, { node: loose({ commits: given(null) }) })
-      expect(host.querySelector('[data-not-here]')).toBeNull()
-      expect(host.textContent).toContain('The commits could not be read.')
+      for (const [commits, words] of [[unread('diff.unreadable'), 'The commits could not be read.'], [none({ state: 'connected' }), 'No code has arrived yet.']] as const) {
+        await draw(done, { node: loose({ commits }) })
+        expect(host.querySelector('[data-not-here]')).toBeNull()
+        expect(host.textContent).toContain(words)
+      }
       await press(host.querySelector('[data-close]'))
       expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', view: 'flow' })
     })

@@ -75,10 +75,10 @@ export const BIG = { lines: 9_400, changed: [10, 9_300], pad: 54 }
 /** Git in the line's repository, as someone, by no configuration of the account's. */
 const gitIn = (c: CodeLine) => {
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'someone', GIT_AUTHOR_EMAIL: 's@example.invalid', GIT_COMMITTER_NAME: 'someone', GIT_COMMITTER_EMAIL: 's@example.invalid', GIT_AUTHOR_DATE: '2026-12-01T10:00:00Z', GIT_COMMITTER_DATE: '2026-12-01T10:00:00Z' }
-  return (...args: string[]) => execFileSync('git', args, { cwd: c.dir, env, stdio: 'ignore' })
+  return (...args: string[]) => execFileSync('git', args, { cwd: c.dir, env, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim()
 }
 
-/** One more commit on the line's branch: the file `name`, new, with `text`. Its machine sees it when it next looks. */
+/** One more commit on the line's branch: the file `name`, new, with `text`; its id. Its machine sees it when it next looks. */
 export function commitMore(c: CodeLine, name: string, text: string) {
   const git = gitIn(c)
   git('switch', '-q', c.branch)
@@ -86,6 +86,7 @@ export function commitMore(c: CodeLine, name: string, text: string) {
   git('add', '-A')
   git('commit', '-q', '-m', `${name} added`)
   git('switch', '-q', 'main')
+  return git('rev-parse', c.branch)
 }
 
 /**

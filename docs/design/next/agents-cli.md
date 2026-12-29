@@ -54,7 +54,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `task evidence TASK --command C --result R --passed\|--failed [--attach PATH]…` | `POST /api/tasks/{id}/evidence` | T10; files T20 |
 | `task note TASK [TEXT] [--attach PATH]…` (a text, files or both; neither, or a blank text alone: "a requirement needs its text", naming --text and --attach) | `POST /api/tasks/{id}/notes` | T10; files T20 |
 | `finding note FINDING [TEXT] [--attach PATH]…` (the same; "a note needs its text") | `POST /api/findings/{id}/notes` | T10; files T20 |
-| `commit link HASH TASK` (its id, or its first 4 digits or more), `commit unlink HASH` | `POST /api/tasks/{id}/commits`, `POST /api/commits/unlink` | T21 |
+| `commit link HASH TASK` (its full id, or, once its code has arrived, its first 4 digits or more), `commit unlink HASH` | `POST /api/tasks/{id}/commits`, `POST /api/commits/unlink` | T21 |
 
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
@@ -62,7 +62,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
 - `task show` of a task under way says the line its commits' messages end with, `Task: i14#9`: an agent is told a
   task by its full id, and the trailer names it as the page does (task-panel.md 2.14). A commit made without it is linked by
-  `commit link`; the line printed has the commit's full id.
+  `commit link`, by its full id in the turn that made it; the line printed has the commit's full id, and says when it was
+  recorded and not checked, its code not having arrived.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,

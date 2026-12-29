@@ -705,9 +705,15 @@ the present page's panel: the same order, words and marks, on what the new recor
   line to a task and is not laid out with them: these nodes stand under the tasks, or at their right when the graph is higher than wide,
   and no task moves when they come. Picked, its panel says that its input is unknown and has the choice of a task of its line,
   gates aside (W40); once it is one's, that task stands there, a link. Its conversation is the channel's.
-- **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line with a branch, one after another, when the flow opens
-  and when a task comes or changes its state, or a line its branch or base; of a closed line, by the panel of a task on it. No notice says that a branch moved (14.3). A line
-  merged has no commits of its own any more, and its tasks' panels none.
+- **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line with a branch, one after another, when the flow opens,
+  on a notice of `code` or `projects` (14.3), and when a line comes or changes its branch or base; of a closed line, by the panel of a task
+  on it. It is the data service's copy, as in the code view, whatever machine the line is on ([machines.md](machines.md) 5): a commit
+  is there once its turn has ended and its code arrived, and **a line merged keeps the commits it had**, for the copy keeps the last ones with a change to show.
+- **No code of a line has arrived**: its tasks' panels say what the code view says in the code's place ([machines.md](machines.md) 5.6), never
+  that there are no commits. Over what was handed in or in a review's Input the line it is said on stays, empty, until the commits that came are taken.
+- **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the copy does not have it, unchecked, and
+  the command says so. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
+  meant stays "Unregistered".
 
 ### 5.2 Code (decision 128)
 
@@ -2160,8 +2166,8 @@ four, with files or without, is at most 1 MiB (`http.texts_too_large`). A task's
   can tell of a new row while the user looks elsewhere; with both off it is hidden as any
   view. With nothing changing it reads nothing (the idle bound, 15). The one read made with no
   notice is one that got no answer (11): a view that has its answers runs no timer.
-- **Read when asked, never polled**: processes, the whole request, a diff, a long message,
-  `raw`.
+- **Read when asked, never polled**: processes, the whole request, a diff (a line's commits without
+  their patches are read on `code`, 5.1b), a long message, `raw`.
 - **Read on a timer while visible**: load, every 15 s on an open machine card ([two-way]).
 - **Counted on the page only**: the denied card's countdown, "in progress · 3 min", how long
   a message has waited (from the read's `created_at`, data.md 6.1), relative times. They

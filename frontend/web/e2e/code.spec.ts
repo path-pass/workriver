@@ -79,10 +79,10 @@ test('newer code that arrives while the reader is in it moves nothing, and is sh
   await expect(hint).toHaveText('')
   const before = await places(view)
   // Its machine is given its lines again, and looks.
-  await d.bounce(() => commitMore(c, 'later.ts', 'export const later = 1\n'))
+  await d.bounce(() => void commitMore(c, 'later.ts', 'export const later = 1\n'))
   await expect(hint).toHaveText('Newer code has arrived.', { timeout: 30_000 })
   await settled(page)
-  expect(await moved(view, before)).toEqual([])
+  await expect.poll(() => moved(view, before)).toEqual([])
   await expect(view.locator('[data-picked]')).toHaveText(picked!)
   expect(reads).toHaveLength(1)
   await expect(view.locator('[data-file-row="later.ts"]')).toHaveCount(0)
@@ -121,6 +121,7 @@ for (const [lang, newer, cut] of [
       return Promise.all(['[data-read-at]', '[data-read-again]', '[data-diff-file]'].map(async s => (({ x, y }) => ({ s, x, y }))(await box(view.locator(s).first()))))
     }
     const quiet = await says('', it => it)
+    // once: boxes of a settled page, compared with each other.
     const [at, again] = [await box(view.locator('[data-read-at]')), await box(view.locator('[data-read-again]'))]
     expect(at.x).toBeGreaterThanOrEqual(0)
     expect(at.x + at.width).toBeLessThanOrEqual(again.x)
@@ -128,7 +129,9 @@ for (const [lang, newer, cut] of [
     const newerCode = (it: LineCode): LineCode => ({ ...it, copy: { state: 'held', pair: 'another', current: true } })
     const cutOff = (it: LineCode): LineCode => ({ ...it, machine: { ...it.machine!, link: { state: 'cut_off', since_ms: Date.now() } } })
     for (const [words, to] of [[newer, newerCode], [cut, cutOff]] as const) {
+      // once: `says` reads them once the page has settled on these words.
       expect((await says(words, to)).map(b => [b.s, b.y])).toEqual(quiet.map(b => [b.s, b.y]))
+      // once: the same settled page.
       const said = await box(hint)
       expect(said.width).toBeGreaterThan(120)
       expect(said.x + said.width).toBeLessThanOrEqual(320)

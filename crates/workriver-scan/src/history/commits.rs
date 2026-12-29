@@ -56,6 +56,11 @@ pub fn begin_with(repo: &Path, from: &str, to: &str, begins: &str) -> Result<Vec
     Ok(found)
 }
 
+/// Whether git has the object `id` names here.
+pub fn has(repo: &Path, id: &str) -> Result<bool> {
+    Ok(blob_sizes(repo, &[id.to_string()])?[0].is_some())
+}
+
 /// The commits `args` name, first parent, by name only: plumbing's list (`rev-list`), which
 /// reads none of `log`'s settings.
 fn named(repo: &Path, args: &[&str]) -> Result<Vec<Named>> {

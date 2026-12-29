@@ -208,8 +208,7 @@ fn a_line_with_no_code_yet_says_so() {
     let (fx, mut s, user) = served();
     cut(&mut s, &user, &fx.line);
     let none = |what: &str| {
-        let link = post(s.port, &format!("/api/tasks/{}/commits", fx.implement), &user, &json!({"commit": "abcd"}));
-        for a in [read(&s, &user, &fx.line, "diff"), read(&s, &user, &fx.line, "diff?patches=no"), link] {
+        for a in [read(&s, &user, &fx.line, "diff"), read(&s, &user, &fx.line, "diff?patches=no")] {
             assert_eq!(refusal(&a), (422, "diff.not_arrived".into()), "{what}: {}", a.body);
         }
         let c = code(&s, &user, &fx.line);
@@ -221,6 +220,49 @@ fn a_line_with_no_code_yet_says_so() {
     std::fs::set_permissions(copies(&fx), std::fs::Permissions::from_mode(0o700)).unwrap();
     workriver_scan::mirror::make(&copies(&fx), fx.w.remote.as_str(), workriver_scan::mirror::Format::Sha1).unwrap();
     none("nothing of the line");
+}
+
+/// A commit made in this turn has not arrived when it is linked: by its full id it is, and the
+/// answer says that nothing was checked, before any code of the line arrived and after; once it
+/// has, the task has it. The beginning of an id is looked for in what has arrived, and nowhere
+/// else. Who may link, and to which task, is asked as ever.
+#[test]
+fn a_commit_that_has_not_arrived_is_linked_by_its_full_id_alone() {
+    let (fx, mut s, user) = served();
+    cut(&mut s, &user, &fx.line);
+    let r = repo_not_copied(&fx);
+    let link_to = |task: &TaskId, token: &str, commit: &str| post(s.port, &format!("/api/tasks/{task}/commits"), token, &json!({"commit": commit}));
+    let link = |commit: &str| link_to(&fx.implement, &user, commit);
+    let short = |id: &str| {
+        let a = link(&id[..9]);
+        assert_eq!(refusal(&a), (404, "diff.not_in_line".into()), "{}", a.body);
+        assert!(a.body.contains("give its full id"), "{}", a.body);
+    };
+    assert_eq!(ok(link(&r.c2)), json!({"commit": r.c2, "checked": false}));
+    short(&r.c2);
+    copied(&fx, &r.dir);
+    assert_eq!(ok(link(&r.c2[..9])), json!({"commit": r.c2, "checked": true}));
+
+    git(&r.dir, &["switch", "-q", "feat/x"]);
+    let c3 = commit(&r.dir, "d.txt", "d\n", "c3: made in this turn");
+    git(&r.dir, &["switch", "-q", "main"]);
+    assert_eq!(ok(link(&c3)), json!({"commit": c3, "checked": false}));
+    short(&c3);
+    // What is in the copy is checked as ever: where the line began is no commit of its.
+    assert_eq!(refusal(&link(&r.fork)), (404, "diff.not_in_line".into()));
+    let unknown = "0".repeat(40);
+    for token in [&fx.manager, &fx.blind, &fx.other_teamlead] {
+        assert_eq!(link_to(&fx.implement, token, &unknown).status, 403);
+    }
+    assert_eq!(refusal(&link_to(&fx.gate, &user, &unknown)), (422, "commit.no_line".into()));
+
+    copied(&fx, &r.dir);
+    assert_eq!(hashes(&ok(read(&s, &user, &fx.line, "diff?patches=no"))), [c3.as_str(), &r.c2, &r.c1]);
+    let rows = ok(get(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &user));
+    let mut both = [r.c2.as_str(), &c3];
+    both.sort();
+    assert_eq!(rows["items"].as_array().unwrap().iter().find(|t| t["id"] == fx.implement.as_str()).unwrap()["linked"], json!(both));
+    assert_eq!(ok(link(&c3)), json!({"commit": c3, "checked": true}));
 }
 
 /// Three ways a copy is there and gives no pair of commits: its line's ref is another commit,

@@ -295,7 +295,16 @@ merge: boolean, files: number, add: number, del: number,
 paths: Array<string>, };
 
 /**
- * A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
+ * A commit linked to a task by hand, by its full id.
+ */
+export type CommitLinked = { commit: string, 
+/**
+ * It is one of the task's line. False: not known, for it has not arrived.
+ */
+checked: boolean, };
+
+/**
+ * A commit to link to a task by hand, by its id or the beginning of it; let go, by its full id.
  */
 export type CommitNow = { commit: string, };
 

@@ -166,18 +166,30 @@ pub fn commits(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &Li
 }
 
 /// The full id of the commit of `task`'s line whose id begins with `begins`, for its link (T21,
-/// W40): an id's digits alone, looked for among the line's commits, never a name git would follow.
-pub fn commit_of(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, task: &TaskId, begins: &str) -> Result<String, Error> {
+/// W40), and whether that was checked: an id's digits alone, looked for among the line's
+/// commits, never a name git would follow. A commit made in this turn has not arrived: a full id
+/// the copy does not have is taken as it is, unchecked, and shown only once it is the line's.
+pub fn commit_of(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, task: &TaskId, begins: &str) -> Result<(String, bool), Error> {
     let code = b.read(|v| code(b, v, c, &work::line_to_link(b, v, c, task)?))?;
     let which = || Error::Invalid(Why::new("commit.which", "which commit? give its id, or its first 4 digits or more, in lowercase"));
     if !(4..=64).contains(&begins.len()) || !begins.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(which());
     }
-    let (_, from, to) = code.ends(mirrors)?;
-    let mut found = scan::begin_with(&code.copy(mirrors)?, &from, &to, begins).map_err(|e| code.unreadable(e))?;
+    let full = matches!(begins.len(), 40 | 64);
+    let (mut found, absent) = match code.held(mirrors)? {
+        None => (vec![], full),
+        Some((_, from, to)) => {
+            let repo = &code.copy(mirrors)?;
+            let found = scan::begin_with(repo, &from, &to, begins).map_err(|e| code.unreadable(e))?;
+            let absent = full && found.is_empty() && !scan::has(repo, begins).map_err(|e| code.unreadable(e))?;
+            (found, absent)
+        }
+    };
     match found.len() {
-        0 => Err(not_in_line(&code.line, begins, " that have arrived: one made in this turn arrives once the turn has ended")),
-        1 => Ok(found.remove(0)),
+        1 => Ok((found.remove(0), true)),
+        0 if absent => Ok((begins.to_string(), false)),
+        0 if full => Err(not_in_line(&code.line, begins, "")),
+        0 => Err(not_in_line(&code.line, begins, " that have arrived. One made in this turn arrives once the turn has ended: give its full id to link it now")),
         _ => Err(which()),
     }
 }
@@ -305,19 +317,26 @@ impl Code {
         mirrors.disk.copy(&self.repository).map_err(|why| self.unreadable(why.into()))
     }
 
-    /// The pair the copy holds for the line: its id, where the branch meets its base, the
-    /// branch's tip. Of a line merged since, the last with a change to show.
+    /// [`Code::held`], or the refusal of a line whose code has not arrived.
     fn ends(&self, mirrors: &Copies<'_>) -> Result<(String, String, String), Error> {
+        let id = &self.line;
+        self.held(mirrors)?.ok_or_else(|| Error::Invalid(Why::new("diff.not_arrived", format!("no code of line {id} has arrived yet from the machine it is on")).with("line", id)))
+    }
+
+    /// The pair the copy holds for the line: its id, where the branch meets its base, the
+    /// branch's tip. Of a line merged since, the last with a change to show. None before any
+    /// code of it arrived.
+    fn held(&self, mirrors: &Copies<'_>) -> Result<Option<(String, String, String)>, Error> {
         let id = &self.line;
         let Held { id: name, pair } = match self.holds(mirrors) {
             Ok(Holds::Pair(held)) => held,
-            Ok(Holds::Nothing) => return Err(Error::Invalid(Why::new("diff.not_arrived", format!("no code of line {id} has arrived yet from the machine it is on")).with("line", id))),
+            Ok(Holds::Nothing) => return Ok(None),
             Ok(Holds::Unreadable { .. }) => return Err(self.unreadable(scan::Error::Git("what the copy holds for it is no pair of commits".into()))),
             Err(why) => return Err(self.unreadable(why.into())),
         };
         let Pair { head, base, of } = pair;
         let from = base.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", of.branch, of.base.as_deref().unwrap_or("HEAD"))).with("line", id)))?;
-        Ok((name, from, head))
+        Ok(Some((name, from, head)))
     }
 
     /// The commits of a reading, at most [`COMMITS_LISTED`] and none at the cut of a shallow
