@@ -318,7 +318,7 @@ const roundTrip = (n: number) => Number(on(n === 1 ? 'B' : 'C', `node -e 'const 
 async function timing(n: number, rtt = roundTrip(n)) {
   const probe = now()
   await machines()
-  const tunnelRTT = elapsed(probe)
+  const tunnelRequest = elapsed(probe)
   const sample = Date.now() % 1_000_000_000
   const t = await tell(n, 'Time ' + sample)
   await right.locator('[data-state="in_progress"]').first().waitFor()
@@ -329,7 +329,7 @@ async function timing(n: number, rtt = roundTrip(n)) {
   const chat = await api('chat?place=intent:' + (await intent(n)).id)
   const written = chat.messages.findLast((m: { text: string }) => m.text === 'Reply ' + sample).created_at
   const delay = displayed - Date.parse(written)
-  log('intent ' + n + ' TCP RTT ' + rtt + ' ms, tunnel RTT ' + tunnelRTT + ' ms, send to in progress ' + mark +
+  log('intent ' + n + ' TCP RTT ' + rtt + ' ms, tunnel request (about 2 round trips) ' + tunnelRequest + ' ms, send to in progress ' + mark +
     ' ms, written ' + written + ' visible ' + displayed + ' delay ' + delay + ' ms')
 }
 

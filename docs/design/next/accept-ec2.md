@@ -1478,6 +1478,8 @@ finish the missing repository (`notes` at `A:/home/drill/notes.git`)
 or delegation (Two to Bravo, Three to Charlie) on the page before
 retrying. Restore the B rule with `python3 -I -B "$G" "$W" restore`,
 start a stopped unit as drill and check the timers after reboot.
+If `reboot` stops at `timed out, keep the manifest and run destroy and verify`
+and the guests are healthy, retry that step first. No teardown is needed.
 Never extend the deadline to resume. If abandoning the run, clean up
 immediately as above. For containers only, run
 `python3 -I -B "$G" "$W" down`. Discard the controller key, session
@@ -1499,8 +1501,9 @@ the rejection and resolution, then the two ended intents. Only a
 real run exercises the EC2 network, boot, SSM and the shutdown timer.
 
 The raw readings for perf.md 8, 10, 19, 21 and 22 include the guest
-TCP round trip and a separate request to A through the management
-tunnel. Count replay traffic only if output remains behind after the
+TCP round trip and a separate tunnel request to A (about 2 round trips,
+one to open the channel and one for the request).
+Count replay traffic only if output remains behind after the
 sample. Ignore clock inversions. Container times only test collection.
 Delivery to disappearance and, on one clock, the close request to
 worker exit bound the close from outside. The release has no internal
