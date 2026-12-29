@@ -13,7 +13,7 @@ export type FlowNode = Node<TaskNodeData, 'task'>
 /** What a node needs besides its task. */
 export interface Around {
   intentNo: number
-  /** A line's branch, by its id (a line with no repository: its title). */
+  /** A line's branch, by its id; null while the line is not read yet. */
   branchOf: (line: string) => string | null
   /** The intent's live agents, by id: a node with one carries its mark. */
   agents: ReadonlyMap<string, Agent>
@@ -35,7 +35,7 @@ export function factsOf(t: TaskRow, a: Around, asking: ReadonlySet<string>): Nod
     untested: t.untested === true,
     look: look(t.state),
     waits: t.state === 'doing' && t.after.some(x => asking.has(x)),
-    branch: t.line ? a.branchOf(t.line) : null,
+    branch: a.branchOf(t.line),
     agent: agent ? { name: agent.name, working: agent.state === 'working' } : null,
     blind: t.blind,
     picked: a.picked === t.id,

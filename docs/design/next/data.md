@@ -316,14 +316,15 @@ the open ones.
 | `fail_reason?` | Why the last start of its teamlead failed, written as `start_error` is; emptied when the next start is claimed. With `failed`: why the team did not start. With `working`: why its teamlead's new start failed (the team stays `working`) |
 | `handoff_message_id?` | Set by `team finish` only |
 
-**`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id?`** (which repository it is
-in), `branch?`, `base?`, `worktree?`. **Every line names a repository, a branch and a base**
+**`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id`** (which repository it is
+in), `branch`, `base`, `worktree?`. **Every line names a repository, a branch and a base**
 (the user, 2026-12-10: «所有的都必须挂在线上 不行吗», «无代码的线-》我不理解。这个为什么是事先决定
 不是事后决定», «可以»): no line is declared ahead as one that produces no code; whether a line
 has code is seen afterwards from its branch's commits, and a line with none has nothing to
 merge and is closed. A line's `no` is unique in its intent, a task's in its intent and a
-finding's in its task: the tables hold it. **Not built yet**: the schema still allows the three empty. **Not
-decided**: whether a project may have no repository at all, and what a line is there.
+finding's in its task: the tables hold it, and that the three are there. **A project may have no
+repository**, and then has no line and no task: `line add` is refused, saying to ask the user to
+add one, which only the user can (W3).
 Its other columns:
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only, emptied by a reopening: the message stays in the channel),
 `purpose?` (one or two sentences on what it is for),
@@ -343,7 +344,7 @@ it is worked out from its tasks and findings in the read ([task-panel.md](task-p
 
 | Column | |
 |---|---|
-| `intent_id`, `no`, `line_id?` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind. **Not built yet**: the column still allows empty |
+| `intent_id`, `no`, `line_id` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind: `task add` without one is refused, saying how to make one. A gate put before a task is on that task's |
 | `kind` | `implement` / `review` / `tests` / `gate` / `design` / `research` |
 | `subkind?` | A review's or a gate's own kind, as its name: `code-review` (when none is given), `security-review`, `architecture-review`; `deploy`, `test`, `decide`. A text that `work` checks against its list when the task is made (`work/kinds.rs`), with no closed column here, so that a longer list changes no data (the user, 2026-12-26: «种类在代码里，再分能用外部定义», after the cutover). Set at `task add` and not edited |
 | `made_by`, `started_at?`, `delivered_at?` | Who made it (`human` or an agent's id, as `start_by`), when it was started and when it was first delivered, each written by the update that changes the state. When it was made is `created_at` |
@@ -401,8 +402,8 @@ its document is there is read from `task_output` and only shown: nothing takes i
 `command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
 its command line did not say: never made up, and nothing is concluded from it), `commit?`. **`commit` is the head of the task's line when the task was
 delivered** (the user's decision of 2026-12-06): written by `task deliver` on each piece
-of the task's evidence that has none; a piece added later gets the head as it is then;
-empty for a task with no line. It is recorded and shown, and nothing is concluded from it:
+of the task's evidence that has none; a piece added later gets the head as it is then.
+It is recorded and shown, and nothing is concluded from it:
 no rule calls evidence stale when the line moves on. A file attached to it comes with
 attachments, not in N1; no column is kept for it now.
 

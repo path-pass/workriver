@@ -60,7 +60,6 @@ const zhCN: OneForm<typeof en> = {
     output_unavailable: '原文件或这一行已不可用。',
     output_specify_source: '请指定这一行所属的文件和启动号。',
     projects_machine_not_registered: '那台机器没有登记。',
-    diff_no_code: '这条线不产出代码。',
     diff_not_in_line: '那个提交不属于这条线。',
     diff_no_base: '这条线的分支和它的基线没有交汇点。',
     diff_not_arrived: '还没有代码传来。',

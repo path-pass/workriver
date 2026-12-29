@@ -458,9 +458,10 @@ pub fn data_service(args: &[String]) -> i32 {
         let x = c.start_x_unwaited();
         up(&c, &x, 1);
         if point=="KPause" { commands::page(&mut c,root,&bound,&x); }
+        if point == "KClose" { c.line(); }
         if point == "KOrder" {
             let w = &c.parts().work;
-            let task = w.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "queued")).unwrap();
+            let task = w.add_task(&c.tl(), &c.names.intent, &c.new_task("queued")).unwrap();
             w.assign(&c.tl(), &task, &x).unwrap();
         }
         fs::write(root.join("prepared"), "").unwrap();

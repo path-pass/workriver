@@ -9,7 +9,7 @@ fn review_to_finish() {
     let i = fx.team.intent.as_str();
     let lead = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
     let refused = |args: &[&str]| assert!(run(&mut agent(port,&fx.manager,args),1).starts_with("refused: "));
-    let review = made(&lead(&["task","add",i,"--kind","review","--title","check","--reviews",fx.implement.as_str(),"--text","read"]),"task ");
+    let review = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","review","--title","check","--reviews",fx.implement.as_str(),"--text","read"]),"task ");
     lead(&["task","start",&review]);
     lead(&["task","deliver",&review,"--text","found","--reviewed",&sha("abc"),"--findings",&findings_file(&fx,&[("P1","one"),("P2","two"),("P3","three")])]);
     let findings = task_row(&s,&user,&review)["findings"].take();
@@ -24,7 +24,7 @@ fn review_to_finish() {
         assert_eq!(row["findings"][n]["decided_note"],"because");
         if decision=="accept" { accepted = f; }
     }
-    let fix = made(&lead(&["task","add",i,"--kind","implement","--cause",accepted,"--title","repair","--text","change"]),"task ");
+    let fix = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","implement","--cause",accepted,"--title","repair","--text","change"]),"task ");
     assert_eq!(task_row(&s,&user,&fix)["causes"],serde_json::json!([accepted]));
     assert!(lead(&["task","show",&review]).contains(&format!(" leads to task {fix}")));
     lead(&["task","drop",&fix,"--text","x"]);
@@ -99,7 +99,7 @@ fn gate_results() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
-    let gate = made(&call(&["task","add",i,"--kind","gate","--gate","test","--title","try","--text","check"]),"task ");
+    let gate = made(&call(&["task","add",i,"--line",fx.line.as_str(),"--kind","gate","--gate","test","--title","try","--text","check"]),"task ");
     task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
     for (t,body) in [(fx.gate.as_str(),json!({"result":"done"})),(&gate,json!({"result":"problem","text":"no"}))] {
         let path = format!("/api/tasks/{t}/answer");
@@ -123,7 +123,7 @@ fn a_gate_before_a_task() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let lead = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
-    let task = made(&lead(&["task","add",i,"--kind","implement","--title","publish","--text","do it"]),"task ");
+    let task = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","implement","--title","publish","--text","do it"]),"task ");
     lead(&["task","assign",&task,fx.worker_id.as_str()]);
     let call = |args: &[&str],exit| run(&mut agent(port,&fx.worker,args),exit);
     call(&["task","start",&task],0);

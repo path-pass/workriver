@@ -180,7 +180,7 @@ pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Ba
     let mut all: Vec<Rows> = Vec::new();
     if !projects::active(b, view, machine)? { return Ok(all) }
     for work::Copied { line, ended_at } in work::copied_lines(b, view, machine, now - KEPT_FOR)? {
-        let (Some(id), Some(branch)) = (line.repository, line.branch) else { continue };
+        let id = line.repository;
         if all.last().is_none_or(|r| r.repository != id) {
             let Some(r) = projects::repository(b, view, &id)?.filter(|r| r.state == RepositoryState::Active) else { continue };
             let path = match r.source {
@@ -194,7 +194,7 @@ pub fn rows<B: WorkStore + ProjectsStore>(b: &B, view: &<B as workriver_unit::Ba
             Some(handoff) if line.state == LineState::Closed => handoff.to_string(),
             _ => "dropped".into(),
         } });
-        let row = Row { line: line.id, of: Definition { branch, base: line.base }, ended };
+        let row = Row { line: line.id, of: Definition { branch: line.branch, base: line.base }, ended };
         all.last_mut().expect("just pushed").lines.push(row);
     }
     Ok(all)

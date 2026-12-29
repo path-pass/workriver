@@ -52,16 +52,13 @@ function all(commits: Commits): Read[] {
 
 /** A task's commits, oldest first; undefined while its line is not read. */
 export function commitsOf(task: TaskRow | undefined, commits: Commits | undefined, owner: Owner): TaskCommits | Unread | undefined {
-  const own = task?.line ? commits?.get(task.line) : undefined
+  const own = task && commits?.get(task.line)
   if (!own || 'error' in own) return own
   return { items: all(commits!).flatMap(c => (owner(c)?.task === task!.id ? [{ ...c, byHand: owner(c)!.byHand }] : [])), more: own.more }
 }
 
 /** The commits read that are no task's, but for the merges that name none: git writes their message. */
 export const looseOf = (commits: Commits, owner: Owner): LooseCommit[] => all(commits).filter(c => owner(c) === null && !(c.changed?.merge && c.task === null))
-
-/** Whether a line has commits to read: it has a branch in a repository. */
-export const hasCode = (l: Line | undefined): l is Line => !!l?.repository && !!l.branch
 
 const NONE: Commits = new Map()
 
@@ -71,11 +68,10 @@ const NONE: Commits = new Map()
  * base changes, and for what is said where none has arrived, with its machine (`projects`).
  */
 export function useCommits(name: string, lines: Line[], rows: TaskRow[] | undefined): Commits | undefined {
-  const code = lines.filter(hasCode)
-  const { data, retry } = useLive<Commits>(rows && code.length > 0 ? `commits:${name}` : null, ['code', 'projects'], async life => {
+  const { data, retry } = useLive<Commits>(rows && lines.length > 0 ? `commits:${name}` : null, ['code', 'projects'], async life => {
     const out = new Map<string, { items: Commit[]; more: boolean } | Unread>()
     // One after another: each runs git.
-    for (const { id } of code) {
+    for (const { id } of lines) {
       if (out.size > 0) going(life)
       try {
         const r = await calls.lineCommits(id)
@@ -87,11 +83,11 @@ export function useCommits(name: string, lines: Line[], rows: TaskRow[] | undefi
     }
     return out
   })
-  const now = code.map(l => [l.id, l.branch, l.base]).join()
+  const now = lines.map(l => [l.id, l.branch, l.base]).join()
   const read = useRef(now)
   useEffect(() => {
     if (read.current && read.current !== now) retry()
     read.current = now
   }, [now, retry])
-  return rows && code.length === 0 ? NONE : data
+  return rows && lines.length === 0 ? NONE : data
 }

@@ -176,7 +176,7 @@ function Graph({ address, intentNo, lines, tasks, loose, agents, pickedLine }: {
   const shape = useMemo(() => shapeOf(tasks), [tasks])
   const { picture, state, retry } = useLaidOut(shape)
   const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache, loose: new Map() as NodeCache })
-  const branches = useMemo(() => new Map(lines.map(l => [l.id, l.branch ?? l.title])), [lines])
+  const branches = useMemo(() => new Map(lines.map(l => [l.id, l.branch])), [lines])
   const byAgent = useMemo(() => new Map((agents ?? []).map(a => [a.id, a])), [agents])
   const picked = address.task ?? address.commit ?? null
   const aria = useMemo(() => flowAria(t), [t])

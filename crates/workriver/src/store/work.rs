@@ -132,15 +132,15 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE UNIQUE INDEX team_intent ON team(intent_id);
          CREATE TABLE line(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT,
-            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, purpose TEXT,
+            intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT NOT NULL,
+            branch TEXT NOT NULL, base TEXT NOT NULL, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, purpose TEXT,
             ended_by TEXT, ended_at TEXT, ended_why TEXT, left_behind INTEGER NOT NULL DEFAULT 0);
          CREATE UNIQUE INDEX line_intent ON line(intent_id, no);
          CREATE INDEX line_ended ON line(ended_at);
          CREATE INDEX line_repository ON line(repository_id, state);
          CREATE TABLE task(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL,
+            intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
             delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
@@ -350,7 +350,7 @@ fn team(r: TeamRow) -> Result<Team, Fault> {
 
 const LINE_COLUMNS: &str = "id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id, purpose, ended_by, ended_at, ended_why";
 
-type LineRow = (String, String, i64, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<String>, (Option<String>, Option<String>, Option<String>));
+type LineRow = (String, String, i64, String, String, String, String, Option<String>, String, Option<String>, Option<String>, (Option<String>, Option<String>, Option<String>));
 
 fn line_row(r: &Row<'_>) -> SqlResult<LineRow> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, (r.get(11)?, r.get(12)?, r.get(13)?)))
@@ -364,7 +364,7 @@ fn line(r: LineRow) -> Result<Line, Fault> {
         intent: id(T, &intent, IntentId::parse)?,
         no,
         title,
-        repository: opt(T, repository, RepositoryId::parse)?,
+        repository: id(T, &repository, RepositoryId::parse)?,
         branch,
         base,
         worktree,
@@ -389,7 +389,7 @@ struct TaskRow {
     id: String,
     intent: String,
     no: i64,
-    line: Option<String>,
+    line: String,
     kind: String,
     title: String,
     text: String,
@@ -462,7 +462,7 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
         id: id(T, &r.id, TaskId::parse)?,
         intent: id(T, &r.intent, IntentId::parse)?,
         no: r.no,
-        line: opt(T, r.line, LineId::parse)?,
+        line: id(T, &r.line, LineId::parse)?,
         kind: from_text(T, "a kind", KINDS, &r.kind)?,
         title: r.title,
         text: r.text,
@@ -675,7 +675,6 @@ const STANDINGS: &str = "SELECT l.id, CASE
 const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repository_id, l.branch, l.base, l.worktree, l.state, l.handoff_message_id, l.purpose, l.ended_by, l.ended_at, l.ended_why
      FROM line l JOIN intent i ON i.id = l.intent_id
      WHERE i.machine_id = ?1 AND (l.ended_at IS NULL OR l.ended_at > ?2) AND NOT l.left_behind
-       AND l.repository_id IS NOT NULL AND l.branch IS NOT NULL
      ORDER BY l.repository_id, l.id";
 
 /// An intent's tasks.
@@ -937,7 +936,7 @@ impl Port for Sqlite {
                     l.intent.as_str(),
                     l.no,
                     l.title,
-                    l.repository.as_ref().map(|r| r.as_str()),
+                    l.repository.as_str(),
                     l.branch,
                     l.base,
                     l.worktree,
@@ -1017,7 +1016,7 @@ impl Port for Sqlite {
                     t.id.as_str(),
                     t.intent.as_str(),
                     t.no,
-                    t.line.as_ref().map(|x| x.as_str()),
+                    t.line.as_str(),
                     text(KINDS, t.kind),
                     t.title,
                     t.text,
@@ -1061,7 +1060,7 @@ impl Port for Sqlite {
                 ),
                 params![
                     t.id.as_str(),
-                    t.line.as_ref().map(|x| x.as_str()),
+                    t.line.as_str(),
                     t.title,
                     t.text,
                     text(TASK_STATES, t.state),

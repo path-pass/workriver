@@ -231,9 +231,9 @@ impl Preview {
     }
 }
 #[derive(Deserialize)]
-struct Line { id:String,title:String,state:String,repository:Option<String>,branch:Option<String>,handoff:Option<Preview> }
+struct Line { id:String,title:String,state:String,repository:String,branch:String,handoff:Option<Preview> }
 #[derive(Deserialize)]
-struct Task { id:String,title:String,state:String,kind:String,agent:Option<String>,blind:bool,line:Option<String>,delivery:Option<Preview> }
+struct Task { id:String,title:String,state:String,kind:String,agent:Option<String>,blind:bool,line:String,delivery:Option<Preview> }
 #[derive(Deserialize)]
 struct Finding { id:String,task:String,level:String,body:Body }
 #[derive(Deserialize)]
@@ -283,17 +283,15 @@ fn lead(b: Lead,text: &mut String) {
     section("Team",vec![format!("{}  teamlead {}",b.team,b.state)]);
     let (all_tasks,intent_show) = (format!("workriver task list {}",b.intent),format!("workriver intent show {}",b.intent));
     section("Lines",b.lines.lines_then(|l| {
-        let repo = l.repository.map(|id| format!(" repository {id}")).unwrap_or_default();
         let handoff = l.handoff.as_ref().map(|m|format!(" handoff {}",m.id)).unwrap_or_default();
-        let mut row = format!("line {} {}{repo}{handoff} {}{}",l.id,l.state,short(l.title),optional(l.branch));
+        let mut row = format!("line {} {} repository {}{handoff} {} {}",l.id,l.state,l.repository,short(l.title),short(l.branch));
         if let Some(m) = l.handoff { m.write(&mut row); }
         row
     },&intent_show).collect());
     section("Tasks",b.tasks.lines_then(|t| {
         let by = t.agent.map(|id| format!(" agent {id}")).unwrap_or_default();
         let blind = if t.blind { " blind" } else { "" };
-        let line = t.line.map(|id|format!(" line {id}")).unwrap_or_default();
-        preview(format!("task {} {} {}{blind}{line}{by} {}",t.id,t.state,t.kind,short(t.title)),"Delivery",t.delivery)
+        preview(format!("task {} {} {}{blind} line {}{by} {}",t.id,t.state,t.kind,t.line,short(t.title)),"Delivery",t.delivery)
     },&all_tasks).collect());
     let mut findings:Vec<_> = b.findings.items.into_iter().map(|f|
         { let full = format!("workriver task show {} --full",f.task);

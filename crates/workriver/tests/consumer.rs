@@ -1710,7 +1710,7 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     let w = &t.k.w;
     let team = &t.crew.team;
     let gate = w.task(team, workriver::work::Kind::Gate, None);
-    let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
+    let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..w.new_task(team, workriver::work::Kind::Implement, "after the gate") }).unwrap();
     w.work().assign(&team.tl, &after, &x).unwrap();
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
@@ -1734,7 +1734,7 @@ fn a_gate_that_ends_late_brings_no_reminder_at_once() {
         let w = &t.k.w;
         let team = &t.crew.team;
         let gate = w.task(team, workriver::work::Kind::Gate, None);
-        let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
+        let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..w.new_task(team, workriver::work::Kind::Implement, "after the gate") }).unwrap();
         w.work().assign(&team.tl, &after, &x).unwrap();
         idle_for(&t, &x, agents::SECOND_REMINDER * 2);
         pass_reminding(&t);
@@ -1770,7 +1770,7 @@ fn a_waiting_gate_after_a_task_the_agent_delivered_does_not_hold_its_reminder() 
     let team = &t.crew.team;
     let xc = w.n.agent_caller(&t.crew.x, None);
     let done = w.delivered(team, workriver::work::Kind::Implement, None, &x, &xc, None);
-    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![done], ..node::world::new_task(workriver::work::Kind::Gate, "try it") }).unwrap();
+    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![done], ..w.new_task(team, workriver::work::Kind::Gate, "try it") }).unwrap();
     t.handle(Event::Changed);
     assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
@@ -1790,7 +1790,7 @@ fn the_agent_of_a_design_is_not_free_until_its_gate_is_answered() {
     let xc = w.n.agent_caller(&t.crew.x, None);
     let design = w.delivered(team, workriver::work::Kind::Design, None, &x, &xc, None);
     let output: String = w.n.raw().query_row("SELECT delivery_message_id FROM task WHERE id = ?1", [design.as_str()], |r| r.get(0)).unwrap();
-    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { inputs: vec![workriver::ids::MessageId::parse(&output).unwrap()], subkind: Some("decide".into()), ..node::world::new_task(workriver::work::Kind::Gate, "confirm") }).unwrap();
+    let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { inputs: vec![workriver::ids::MessageId::parse(&output).unwrap()], subkind: Some("decide".into()), ..w.new_task(team, workriver::work::Kind::Gate, "confirm") }).unwrap();
     t.handle(Event::Changed);
     assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
@@ -4249,7 +4249,7 @@ fn restart_once_places_for_roles() {
     let team = &t.crew.team;
     let done = w.delivered(team, Kind::Implement, None, &t.x(), &w.n.caller_of(&t.crew.x), None);
     let review = t.work.add_task(&team.tl, &team.intent, &NewTask {
-        blind: true, reviews: Some(done), ..node::world::new_task(Kind::Review, "review")
+        blind: true, reviews: Some(done), ..w.new_task(team, Kind::Review, "review")
     }).unwrap();
     let (blind, _) = w.blind_worker(team, &review, &node::world::model("codex", None));
     t.sidecar(&blind.id, 1);
@@ -4270,7 +4270,7 @@ fn restart_once_keeps_a_delivered_blind_reviewer_in_its_thread() {
     let team = &t.crew.team;
     let done = w.delivered(team, Kind::Implement, None, &t.x(), &w.n.caller_of(&t.crew.x), None);
     let review = t.work.add_task(&team.tl, &team.intent, &NewTask {
-        blind: true, reviews: Some(done), ..node::world::new_task(Kind::Review, "review")
+        blind: true, reviews: Some(done), ..w.new_task(team, Kind::Review, "review")
     }).unwrap();
     let (blind, c) = w.blind_worker(team, &review, &node::world::model("codex", None));
     // Delivered, it holds no task: only the blind guard keeps it in its thread.
@@ -4641,7 +4641,7 @@ fn an_answer_its_agent_was_not_given_is_told_to_the_teamlead() {
         w.work().assign(&team.tl, &task, &x).unwrap();
         w.work().start_task(&xc, &task).unwrap();
         t.run();
-        let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task.clone()), ..node::world::new_task(Kind::Gate, "sign in") }).unwrap();
+        let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task.clone()), ..node::world::new_task_on(None, Kind::Gate, "sign in") }).unwrap();
         w.pass();
         if case.contains("the teamlead closed") {
             t.sidecar(&lead, 1);
@@ -4756,7 +4756,7 @@ fn an_answer_waits_for_an_agent_that_starts_again() {
     let task = w.task(team, Kind::Implement, None);
     w.work().assign(&team.tl, &task, &x).unwrap();
     t.run();
-    let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task), ..node::world::new_task(Kind::Gate, "sign in") }).unwrap();
+    let gate = w.work().add_task(&xc, &team.intent, &workriver::work::NewTask { blocks: Some(task), ..node::world::new_task_on(None, Kind::Gate, "sign in") }).unwrap();
     w.pass();
     started(&t, "h1");
     workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, Verdict::Done(None), Ok(&[])).unwrap();

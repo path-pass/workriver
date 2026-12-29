@@ -150,10 +150,8 @@ pub enum Standing {
     Ready,
 }
 
-/// A branch in one repository within an intent, and the tasks around it. As built, a line
-/// that produces no code names no repository, branch, base or worktree. Not built yet: the
-/// user decided (2026-12-10) that every line names a repository, a branch and a base
-/// (data.md, `line`).
+/// A branch in one repository within an intent, and the tasks around it. Whether it has code is
+/// seen from its branch's commits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub id: LineId,
@@ -161,9 +159,9 @@ pub struct Line {
     pub no: i64,
     pub title: String,
     /// Not changed after the line is made.
-    pub repository: Option<RepositoryId>,
-    pub branch: Option<String>,
-    pub base: Option<String>,
+    pub repository: RepositoryId,
+    pub branch: String,
+    pub base: String,
     pub worktree: Option<String>,
     pub state: LineState,
     /// Set by `line close` only.
@@ -174,8 +172,7 @@ pub struct Line {
     pub ended: Option<Ended>,
 }
 
-/// A line whose code is copied to the data service (machines.md 5.2): it names a repository and
-/// a branch.
+/// A line whose code is copied to the data service (machines.md 5.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copied {
     pub line: Line,
@@ -317,7 +314,7 @@ pub struct Task {
     pub id: TaskId,
     pub intent: IntentId,
     pub no: i64,
-    pub line: Option<LineId>,
+    pub line: LineId,
     pub kind: Kind,
     /// A review's or a gate's own kind, by its name ([`Kind::subkinds`]).
     pub subkind: Option<String>,

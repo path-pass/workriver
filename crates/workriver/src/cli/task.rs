@@ -169,7 +169,7 @@ impl Choice {
 #[derive(Deserialize)]
 struct Row {
     id: String, state: String, kind: String, subkind: Option<String>, title: String,
-    agent: Option<String>, line: Option<String>, blind: bool, #[serde(default)] intent: Option<String>,
+    agent: Option<String>, line: String, blind: bool, #[serde(default)] intent: Option<String>,
 }
 
 impl Row {
@@ -178,7 +178,7 @@ impl Row {
         let mut row = format!("task {} {}{result} {}",self.id,self.state,self.kind);
         if let Some(s) = self.subkind { row += &format!(" {s}"); }
         if self.blind { row += " blind"; }
-        if let Some(l) = self.line { row += &format!(" line {l}"); }
+        row += &format!(" line {}",self.line);
         if let Some(a) = self.agent { row += &format!(" agent {a}"); }
         format!("{row} {}",if detail { quoted(self.title) } else { short(self.title) })
     }
@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn an_earlier_services_one_cause_is_shown_whole() {
         let finding = |id: &str| json!({"id":id,"name":"P2-1","level":"p2","state":"accepted","text":"it is slow","impact":"a wait","places":["a.rs"],"decided_note":"real","fix_task":"t2"});
-        let earlier = json!({"id":"t1","state":"todo","kind":"implement","title":"fix","agent":null,"line":null,"blind":false,
+        let earlier = json!({"id":"t1","state":"todo","kind":"implement","title":"fix","agent":null,"line":"l1","blind":false,
             "text":"fix it","thread_root":"m1","made_at":"2026-01-01T00:00:00Z","after":[],"predecessor_dropped":false,
             "cause":"f1","cause_finding":finding("f1"),"reviews":null,"reviewed_sha":null,"delivery":null,"delivery_note":null,"result":null,
             "asked":null,"ran_model":null,"evidence":[],"findings":[finding("f2")],"notes":[]});

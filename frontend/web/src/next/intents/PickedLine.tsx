@@ -20,13 +20,13 @@ export function PickedLine({ project, line, ends }: { project: string; line: Lin
   const [ending, setEnding] = useState(false)
   // The end it was picked with stands below, whole, with its handoff; when the line is opened again their room stays.
   const same = line.ended?.at === first.ended?.at
-  const from = visible([line.branch, line.base].filter(Boolean).join(' ← '))
+  const from = visible(`${line.branch} ← ${line.base}`)
   return (
     <>
       <div className="flex max-h-[40%] flex-none flex-col gap-1 overflow-y-auto border-b border-line px-5 py-2 text-xs text-ink-2" data-picked-line={line.id}>
         <div className="flex h-6 items-center gap-2">
           <b className="max-w-1/2 flex-none truncate font-semibold text-ink" lang={contentLang(line.title)} title={visible(line.title)}>{visible(line.title)}</b>
-          {line.branch && <span className="min-w-0 truncate font-mono" title={from}>{from}</span>}
+          <span className="min-w-0 truncate font-mono" title={from}>{from}</span>
           <span className="ml-auto" />
           {line.ended ? !same && <Ended {...line.ended} className="min-w-0 truncate" /> : ends && <Button type="button" variant="ghost" size="xs" className="flex-none rounded-sm" onClick={() => setEnding(true)} data-end-line="">{t('line.end')}</Button>}
         </div>
@@ -55,7 +55,7 @@ function EndLine({ line, over, onClose }: { line: Line; over: string | null; onC
   const { t } = useIntentText()
   const [why, setWhy] = useState('')
   return (
-    <ActDialog open onOpenChange={o => { if (!o) onClose() }} title={t('line.endTitle', { line: line.branch ?? line.title })} ask={t('line.endAsk')} submit={t('line.endConfirm')} danger disabled={!why.trim()} invalid={over} onSubmit={() => calls.dropLine(line.id, why.trim())}>
+    <ActDialog open onOpenChange={o => { if (!o) onClose() }} title={t('line.endTitle', { line: line.branch })} ask={t('line.endAsk')} submit={t('line.endConfirm')} danger disabled={!why.trim()} invalid={over} onSubmit={() => calls.dropLine(line.id, why.trim())}>
       <Field label={t('line.why')} value={why} onChange={setWhy} lines={3} required />
     </ActDialog>
   )

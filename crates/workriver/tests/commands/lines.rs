@@ -4,7 +4,7 @@
 use super::*;
 use super::registration::{Peer, reply};
 use node::{A, B, mid};
-use node::world::Team;
+use node::world::{Team, new_line};
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 use tokio_tungstenite::tungstenite::Message;
@@ -12,7 +12,7 @@ use workriver_scan::mirror::{Definition, Format, Held, Holds, Pair, Reason};
 use crate::code::{AGAIN_AFTER, KEPT_FOR, List, Mirrors, PACE};
 use crate::agents::{MachineOrder, reads::Machines};
 use crate::ids::{LineId, RepositoryId};
-use crate::work::{LineEdit, NewLine};
+use crate::work::LineEdit;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -82,7 +82,7 @@ impl Fake {
 
 fn pair(head: char) -> Held {
     let id = |c: char| c.to_string().repeat(40);
-    Held { id: id('f'), pair: Pair { head: id(head), base: Some(id('b')), of: Definition { branch: "feat/x".into(), base: None } } }
+    Held { id: id('f'), pair: Pair { head: id(head), base: Some(id('b')), of: Definition { branch: "feat/x".into(), base: "main".into() } } }
 }
 
 /// Another link of the machine that `opening` names.
@@ -216,7 +216,7 @@ impl Rig {
     /// A team of machine B with a line in the shared repository.
     fn on_b(&self) -> LineId {
         let t = self.w.team("b's");
-        let line = self.w.line(&t, Some(&self.w.remote));
+        let line = self.w.line(&t, &self.w.remote);
         self.sql("UPDATE intent SET machine_id = ?2 WHERE id = ?1", &[t.intent.as_str(), B]);
         line
     }
@@ -226,8 +226,8 @@ impl Rig {
 fn an_opening_gives_the_machine_its_lines_with_their_mirrors_and_what_those_hold() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let shared = w.line(&t, Some(&w.remote));
-    let new = NewLine { title: "x".into(), repository: Some(w.local_here.clone()), branch: Some("feat/y".into()), base: Some("main".into()), ..NewLine::default() };
+    let shared = w.line(&t, &w.remote);
+    let new = new_line(&w.local_here, "feat/y");
     let local = w.work().add_line(&t.tl, &t.intent, &new).unwrap();
     let mirrors = Fake::with(&w.remote);
     mirrors.holds(&w.remote, &shared, &pair('a'));
@@ -237,7 +237,7 @@ fn an_opening_gives_the_machine_its_lines_with_their_mirrors_and_what_those_hold
     got["repositories"].as_array_mut().unwrap().sort_by_key(|r| r["name"].as_str().unwrap().to_owned());
     assert_eq!(got, json!({"number": 1, "repositories": [
         {"id": w.remote, "project": w.project, "name": "app", "path": null, "mirror": format!("/copies/{}.git", w.remote), "format": "sha1",
-         "lines": [{"line": shared, "of": {"branch": "feat/x", "base": null}, "ended": null, "held": {"pair": pair('a')}}]},
+         "lines": [{"line": shared, "of": {"branch": "feat/x", "base": "main"}, "ended": null, "held": {"pair": pair('a')}}]},
         {"id": w.local_here, "project": w.project, "name": "tools", "path": "/srv/tools", "mirror": format!("/copies/{}.git", w.local_here), "format": null,
          "lines": [{"line": local, "of": {"branch": "feat/y", "base": "main"}, "ended": null, "held": "nothing"}]},
     ]}));
@@ -248,7 +248,7 @@ fn an_opening_gives_the_machine_its_lines_with_their_mirrors_and_what_those_hold
 fn a_machine_that_does_not_take_the_list_stays_connected_without_one() {
     let r = Rig::new();
     let t = r.w.team("t");
-    r.w.line(&t, Some(&r.w.remote));
+    r.w.line(&t, &r.w.remote);
     let mut peer = r.opened(&r.opening());
     let mirrors = Fake::with(&r.w.remote);
     r.lists(&mirrors, later());
@@ -262,7 +262,7 @@ fn a_machine_that_does_not_take_the_list_stays_connected_without_one() {
 fn twenty_changes_of_the_list_with_no_new_commit_ask_for_no_push() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::with(&w.remote);
     let held = pair('a');
     mirrors.holds(&w.remote, &line, &held);
@@ -270,7 +270,7 @@ fn twenty_changes_of_the_list_with_no_new_commit_ask_for_no_push() {
     r.lists(&mirrors, later());
     assert_eq!(list(&mut peer).number, 1);
     for n in 2..=21 {
-        w.line(&t, Some(&w.remote));
+        w.line(&t, &w.remote);
         r.lists(&mirrors, later());
         let list = list(&mut peer);
         assert_eq!(list.number, n);
@@ -284,7 +284,7 @@ fn twenty_changes_of_the_list_with_no_new_commit_ask_for_no_push() {
 fn a_change_that_is_not_the_lists_sends_none_and_reads_no_mirror() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
@@ -294,17 +294,17 @@ fn a_change_that_is_not_the_lists_sends_none_and_reads_no_mirror() {
     r.lists(&mirrors, later());
     assert_eq!(mirrors.0.lock().unwrap().reads, 1);
     // The next one is the second: none was sent between.
-    w.work().edit_line(&t.tl, &line, &LineEdit { base: Some("main".into()), ..LineEdit::default() }).unwrap();
+    w.work().edit_line(&t.tl, &line, &LineEdit { base: Some("develop".into()), ..LineEdit::default() }).unwrap();
     r.lists(&mirrors, later());
     let list = list(&mut peer);
-    assert_eq!((list.number, list.repositories[0].lines[0].of.base.as_deref()), (2, Some("main")));
+    assert_eq!((list.number, list.repositories[0].lines[0].of.base.as_str()), (2, "develop"));
 }
 
 #[test]
 fn only_the_bound_link_of_the_lines_own_machine_is_heard() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (mine, theirs) = (w.line(&t, Some(&w.remote)), r.on_b());
+    let (mine, theirs) = (w.line(&t, &w.remote), r.on_b());
     let mirrors = Fake::default();
     // One start of the machine service opens both of A's links.
     let opening = r.taking(A);
@@ -364,7 +364,7 @@ fn a_removed_machine_makes_nothing_before_its_link_is_ended() {
 fn a_mirror_is_made_once_in_the_format_of_the_first_that_asks_and_the_other_is_told() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (mine, theirs) = (w.line(&t, Some(&w.remote)), r.on_b());
+    let (mine, theirs) = (w.line(&t, &w.remote), r.on_b());
     let mirrors = Fake::default();
     let (mut a, mut b) = (r.takes(A), r.takes(B));
     r.lists(&mirrors, later());
@@ -394,7 +394,7 @@ fn a_mirror_is_made_once_in_the_format_of_the_first_that_asks_and_the_other_is_t
 fn a_repository_that_left_the_list_since_gets_no_mirror() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::default();
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
@@ -411,7 +411,7 @@ fn a_repository_that_left_the_list_since_gets_no_mirror() {
 fn an_ended_line_is_listed_until_a_look_after_its_end_succeeded_and_again_when_it_is_reopened() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
@@ -425,7 +425,7 @@ fn an_ended_line_is_listed_until_a_look_after_its_end_succeeded_and_again_when_i
     say(&mut peer, 1, r.arrived(&line));
     say(&mut peer, 2, failed(&line, Reason::TimedOut));
     r.hears(&mut peer, A, &other, 2);
-    let third = w.line(&t, Some(&w.remote));
+    let third = w.line(&t, &w.remote);
     r.lists(&mirrors, later());
     let still = list(&mut peer);
     assert_eq!((still.number, lines(&still)), (3, sorted(&[&line, &other, &third])));
@@ -455,7 +455,7 @@ fn an_ended_line_is_listed_until_a_look_after_its_end_succeeded_and_again_when_i
 fn an_ended_line_leaves_a_quiet_link_when_its_day_is_over() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (open, first, second) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (open, first, second) = (w.line(&t, &w.remote), w.line(&t, &w.remote), w.line(&t, &w.remote));
     for l in [&first, &second] { r.close(&t, l) }
     r.ended(&first, 5 * HOUR);
     r.ended(&second, HOUR);
@@ -479,7 +479,7 @@ fn an_ended_line_leaves_a_quiet_link_when_its_day_is_over() {
 fn a_mirror_made_anew_brings_back_the_lines_ended_within_their_day() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (open, hour, day) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (open, hour, day) = (w.line(&t, &w.remote), w.line(&t, &w.remote), w.line(&t, &w.remote));
     for l in [&hour, &day] { r.close(&t, l) }
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
@@ -505,7 +505,7 @@ fn a_mirror_made_anew_brings_back_the_lines_ended_within_their_day() {
 fn a_place_of_the_copies_that_is_away_is_made_use_of_at_the_first_answer_after_it_is_back() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake(Mutex::new(Disk { away: true, ..Disk::default() }));
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
@@ -527,7 +527,7 @@ fn a_place_of_the_copies_that_is_away_is_made_use_of_at_the_first_answer_after_i
 fn a_stale_answer_brings_the_list_again_with_what_the_mirror_holds_now() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::with(&w.remote);
     mirrors.holds(&w.remote, &line, &pair('a'));
     let mut peer = r.takes(A);
@@ -549,7 +549,7 @@ fn a_stale_answer_brings_the_list_again_with_what_the_mirror_holds_now() {
 fn a_mirror_that_cannot_be_read_leaves_its_repository_out_until_it_is_tried_again() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.local_here)));
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     let mirrors = Fake::with(&w.remote);
     mirrors.0.lock().unwrap().unreadable = Some(Reason::TimedOut);
     let mut peer = r.takes(A);
@@ -572,7 +572,7 @@ fn a_mirror_that_cannot_be_read_leaves_its_repository_out_until_it_is_tried_agai
 fn another_machines_reason_is_cleaned_here() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mut peer = r.takes(A);
     r.lists(&Fake::with(&w.remote), later());
     list(&mut peer);
@@ -599,11 +599,11 @@ fn another_machines_reason_is_cleaned_here() {
 fn a_change_of_the_lines_reaches_an_open_link_by_itself() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let first = w.line(&t, Some(&w.remote));
+    let first = w.line(&t, &w.remote);
     r.rt.spawn(r.server.clone().keep_lists(Arc::new(Fake::with(&w.remote))));
     let mut peer = r.takes(A);
     assert_eq!(lines(&list(&mut peer)), sorted(&[&first]));
-    let second = w.line(&t, Some(&w.remote));
+    let second = w.line(&t, &w.remote);
     assert_eq!(lines(&list(&mut peer)), sorted(&[&first, &second]));
     say(&mut peer, 2, stale(&first));
     assert_eq!(list(&mut peer).number, 3);
@@ -628,7 +628,7 @@ fn the_services_own_place_is_used_only_while_it_is_private_and_no_link() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let dir = tempfile::tempdir().unwrap();
     let (own, open) = (dir.path().join("mirror"), dir.path().join("open"));
     std::fs::create_dir(&open).unwrap();
@@ -668,7 +668,7 @@ fn the_services_own_place_is_used_only_while_it_is_private_and_no_link() {
 fn what_is_in_a_mirrors_place_and_is_not_one_is_never_made_over() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::default();
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
@@ -686,7 +686,7 @@ fn what_is_in_a_mirrors_place_and_is_not_one_is_never_made_over() {
 fn a_mirror_is_made_on_the_disk_once_its_place_is_there() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("copies");
     let mirrors = crate::code::Disk::named(root.clone());
@@ -714,7 +714,7 @@ fn a_mirror_is_made_on_the_disk_once_its_place_is_there() {
 fn an_answer_to_another_list_than_the_present_one_changes_nothing() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, last) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (line, last) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
     let mirrors = Fake::default();
     let mut peer = r.takes(A);
     // What an old `Stale` does is a test of its own.
@@ -793,7 +793,7 @@ fn a_request_whose_link_or_machine_went_while_the_mirror_was_looked_for_makes_no
 fn a_request_for_a_line_that_was_done_meanwhile_makes_none() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.local_here)));
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     r.close(&t, &line);
     let mirrors = Fake::default();
     let mut peer = r.takes(A);
@@ -814,7 +814,7 @@ fn a_request_for_a_line_that_was_done_meanwhile_makes_none() {
 fn the_page_is_told_of_each_arrival_and_of_each_new_failure() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
     let (tx, notices) = std::sync::mpsc::channel();
     r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
     let mut peer = r.takes(A);
@@ -842,7 +842,7 @@ fn the_page_is_told_of_each_arrival_and_of_each_new_failure() {
 fn the_page_is_told_of_a_mirror_that_cannot_be_made() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let (tx, notices) = std::sync::mpsc::channel();
     r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
     let mirrors = Fake::default();
@@ -870,7 +870,7 @@ fn the_page_is_told_of_a_mirror_that_cannot_be_made() {
 fn the_page_is_told_of_a_mirror_that_cannot_be_read_for_a_list() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, second) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (line, second) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
     let (tx, notices) = std::sync::mpsc::channel();
     r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
     let mirrors = Fake::with(&w.remote);
@@ -893,7 +893,7 @@ fn the_page_is_told_of_a_mirror_that_cannot_be_read_for_a_list() {
 fn a_mirror_a_read_finds_lost_has_the_list_sent_again_once() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
@@ -910,7 +910,7 @@ fn a_mirror_a_read_finds_lost_has_the_list_sent_again_once() {
     r.server.mirror_lost(&w.remote);
     assert!(!r.server.woken());
     r.lists(&mirrors, later());
-    w.line(&t, Some(&w.remote));
+    w.line(&t, &w.remote);
     r.lists(&mirrors, later());
     assert_eq!(list(&mut peer).number, 3, "none was sent between");
 }
@@ -920,7 +920,7 @@ fn a_mirror_a_read_finds_lost_has_the_list_sent_again_once() {
 fn a_mirror_a_read_finds_lost_is_so_for_the_lines_that_ended() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     r.close(&t, &line);
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
@@ -941,7 +941,7 @@ fn a_mirror_a_read_finds_lost_is_so_for_the_lines_that_ended() {
 fn a_mirror_lost_right_after_the_last_look_has_the_list_sent_again() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.local_here)));
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     r.close(&t, &line);
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
@@ -962,7 +962,7 @@ fn a_lost_mirror_is_noticed_for_the_lines_that_ended_within_their_day_with_no_op
     for reconnects in [false, true] {
         let r = Rig::new();
         let (t, w) = (r.w.team("t"), &r.w);
-        let (hour, day) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+        let (hour, day) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
         for l in [&hour, &day] { r.close(&t, l) }
         let mirrors = Fake::with(&w.remote);
         let mut peer = r.takes(A);
@@ -1005,7 +1005,7 @@ fn a_lost_mirror_is_noticed_for_the_lines_that_ended_within_their_day_with_no_op
 fn a_repository_whose_lines_do_not_fit_is_left_out_and_the_link_goes_on() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (large, small) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.local_here)));
+    let (large, small) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     r.sql("UPDATE line SET base = ?2 WHERE id = ?1", &[large.as_str(), &"b".repeat(crate::code::LIST_MOST)]);
     let mut peer = r.takes(A);
     r.lists(&Fake::default(), later());
@@ -1021,7 +1021,7 @@ fn a_repository_whose_lines_do_not_fit_is_left_out_and_the_link_goes_on() {
 fn one_list_at_most_waits_to_be_read_and_the_next_is_the_newest() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     // More than the socket takes while nobody reads.
     let base = |c: &str| c.repeat(crate::code::LIST_MOST / 2);
     let set = |c: &str| r.sql("UPDATE line SET base = ?2 WHERE id = ?1", &[line.as_str(), &base(c)]);
@@ -1034,7 +1034,7 @@ fn one_list_at_most_waits_to_be_read_and_the_next_is_the_newest() {
         assert_eq!(r.server.lists(&mirrors, later()), Some(PACE), "put off while one waits");
     }
     r.orders(A);
-    let got = |list: &List| (list.number, list.repositories[0].lines[0].of.base.clone().unwrap());
+    let got = |list: &List| (list.number, list.repositories[0].lines[0].of.base.clone());
     assert_eq!(got(&list(&mut peer)), (1, base("a")));
     order(&mut peer);
     r.lists(&mirrors, later());
@@ -1045,7 +1045,7 @@ fn one_list_at_most_waits_to_be_read_and_the_next_is_the_newest() {
 fn an_ended_line_is_not_looked_for_after_its_repository_was_removed_or_moved() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = |repository: &RepositoryId, branch: &str| w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), repository: Some(repository.clone()), branch: Some(branch.into()), ..NewLine::default() }).unwrap();
+    let line = |repository: &RepositoryId, branch: &str| w.work().add_line(&t.tl, &t.intent, &new_line(repository, branch)).unwrap();
     let (removed, moved) = (line(&w.remote, "feat/a"), line(&w.local_here, "feat/b"));
     let mirrors = Fake::with(&w.local_here);
     let mut peer = r.takes(A);
@@ -1082,7 +1082,7 @@ fn an_ended_line_is_not_looked_for_after_its_repository_was_removed_or_moved() {
 fn answers_that_change_no_list_ask_for_no_pass_and_the_others_for_one_in_a_while() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
     let now = later();
@@ -1114,7 +1114,7 @@ fn answers_that_change_no_list_ask_for_no_pass_and_the_others_for_one_in_a_while
 fn a_burst_on_one_link_leaves_another_its_orders() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let held: Vec<_> = (0..100).map(|_| w.line(&t, Some(&w.remote))).collect();
+    let held: Vec<_> = (0..100).map(|_| w.line(&t, &w.remote)).collect();
     r.on_b();
     r.rt.spawn(r.server.clone().keep_lists(Arc::new(Fake::with(&w.remote))));
     let (mut a, mut b) = (r.takes(A), r.takes(B));
@@ -1137,7 +1137,7 @@ impl Aba {
     fn new(fake: &Fake) -> Self {
         let r = Rig::new();
         let t = r.w.team("t");
-        let (line, other) = (r.w.line(&t, Some(&r.w.remote)), r.w.line(&t, Some(&r.w.remote)));
+        let (line, other) = (r.w.line(&t, &r.w.remote), r.w.line(&t, &r.w.remote));
         r.close(&t, &line);
         fake.0.lock().unwrap().mirrors.insert(r.w.remote.to_string(), (Format::Sha1, vec![]));
         fake.holds(&r.w.remote, &line, &pair('a'));
@@ -1256,7 +1256,7 @@ fn a_stale_answer_after_the_done_lines_were_taken_out_makes_that_list_obsolete()
 fn a_line_that_ends_again_at_the_same_time_is_another_end() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let line = w.line(&t, Some(&w.local_here));
+    let line = w.line(&t, &w.local_here);
     let at = SystemTime::now() - HOUR;
     r.close(&t, &line);
     r.ends_at(&line, at);
@@ -1366,13 +1366,13 @@ fn a_stale_answer_to_an_earlier_list_has_the_list_made_again_and_undoes_nothing(
 fn a_list_that_could_not_be_queued_was_not_given() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (first, open) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (first, open) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
     r.close(&t, &first);
     let mirrors = Fake::with(&w.remote);
     let mut peer = r.takes(A);
     r.lists(&mirrors, later());
     list(&mut peer);
-    let second = w.line(&t, Some(&w.remote));
+    let second = w.line(&t, &w.remote);
     r.close(&t, &second);
     let full = r.server.crowded(&mid(A));
     assert_eq!(r.lists(&mirrors, later()), Some(PACE));
@@ -1393,7 +1393,7 @@ fn a_list_that_could_not_be_queued_was_not_given() {
 fn a_mirror_that_changes_while_another_repository_is_tried_again_changes_nothing_that_was_given() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (large, line) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.local_here)));
+    let (large, line) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     r.based(&large, crate::code::LIST_MOST);
     r.close(&t, &line);
     let mirrors = Fake::with(&w.local_here);
@@ -1415,7 +1415,7 @@ fn a_mirror_that_changes_while_another_repository_is_tried_again_changes_nothing
 fn a_list_has_at_most_its_bytes_with_all_that_is_around_the_lines() {
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
-    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.local_here)));
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     r.based(&line, 1);
     let mirrors = Fake::default();
     let mut peer = r.takes(A);
@@ -1438,7 +1438,7 @@ fn many_repositories_left_out_leave_another_link_its_orders() {
     let held: Vec<_> = (0..200).map(|n| {
         let source = projects::Source::Remote { url: format!("https://example.org/{n}.git") };
         let repository = projects::add_repository(w.n.b, &w.user, &w.project, &format!("r{n}"), &source).unwrap();
-        w.line(&t, Some(&repository))
+        w.line(&t, &repository)
     }).collect();
     r.on_b();
     let mirrors = Arc::new(Fake::default());

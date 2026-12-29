@@ -47,8 +47,9 @@ export type Entry = { agent: string; path: string; body: { text?: string; place?
 export async function workload(t: Service, lead: Lead, count: number, each: number, outputOnly: boolean, attach = false) {
   const post = sender(t, lead.id, true)
   const writers: { id: string; path: string; post: ReturnType<typeof sender> }[] = []
+  const line = (await t.d.api.get('/api/intents/' + lead.intent)).lines[0].id
   for (let i = 0; i < count; ++i) {
-    const { task } = await post('intents/' + lead.intent + '/tasks', { kind: 'implement', title: 'Sample ' + i, text: 'Measure commands' })
+    const { task } = await post('intents/' + lead.intent + '/tasks', { kind: 'implement', line, title: 'Sample ' + i, text: 'Measure commands' })
     const path = 'tasks/' + task.id
     let id = lead.id
     if (i) {

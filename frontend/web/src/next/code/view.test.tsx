@@ -51,8 +51,8 @@ vi.mock('./rows', async real => {
   return { ...rows, widest: (r: Parameters<typeof rows.widest>[0]) => (widest.calls++, rows.widest(r)) }
 })
 
-const line = (id: string, more: Partial<Line>): Line => ({ id, intent: 'i', no: 1, title: id, repository: 'r1', branch: `feat/${id}`, base: null, worktree: null, state: 'open', handoff: null, ...more })
-const LINES = [line('l0', { repository: null, branch: null }), line('l1', { state: 'closed' }), line('l2', {}), line('l3', { state: 'dropped' })]
+const line = (id: string, more: Partial<Line>): Line => ({ id, intent: 'i', no: 1, title: id, repository: 'r1', branch: `feat/${id}`, base: 'main', worktree: null, state: 'open', handoff: null, ...more })
+const LINES = [line('l1', { state: 'closed' }), line('l2', {}), line('l3', { state: 'dropped' })]
 const parts = (lines: Line[]): IntentOne => ({ intent: { id: 'i', no: 14 } as IntentOne['intent'], lines })
 
 /** Each read answered from `pages`: the first page, a page read on, one commit's. */
@@ -108,13 +108,13 @@ const choose = (select: HTMLSelectElement, value: string) =>
   })
 
 describe('the lines of an intent', () => {
-  it('none that names a repository: says so, and reads nothing', async () => {
-    await show([LINES[0]!])
-    expect($('[data-no-code]')!.textContent).toBe('No line of this intent produces code.')
+  it('none yet: says so, and reads nothing', async () => {
+    await show([])
+    expect($('[data-no-line]')!.textContent).toBe('This intent has no line yet.')
     expect(svc.reads).toEqual([])
   })
 
-  it('the picker lists the lines with code, by branch and repository, an ended one in words; the first open one is read, once', async () => {
+  it('the picker lists the lines, by branch and repository, an ended one in words; the first open one is read, once', async () => {
     svc.answer = answering({ first: WHOLE })
     await show(LINES)
     await settle()

@@ -58,7 +58,6 @@ const en = {
     output_unavailable: 'The original file or row is no longer available.',
     output_specify_source: 'Specify the file and start for this row.',
     projects_machine_not_registered: 'That machine is not registered.',
-    diff_no_code: 'This line produces no code.',
     diff_not_in_line: 'That commit is not one of this line’s.',
     diff_no_base: 'This line’s branch never meets its base.',
     diff_not_arrived: 'No code has arrived yet.',

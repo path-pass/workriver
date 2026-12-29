@@ -882,11 +882,11 @@ for (const width of [1440, 970])
     const { project, intent } = await idleTeamlead(d)
     await workersStopped(d, { project, id: intent })
     const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
-    type Of = { id: string; branch: string | null; repository: string | null; state: string }
+    type Of = { id: string; branch: string; repository: string; state: string }
     const lines = async () => (await d.api.get<{ lines: Of[] }>(`/api/intents/${intent}`)).lines
     const spike = async () => (await lines()).find(l => l.branch === 'spike/a')
-    const beside = (await lines()).find(l => l.repository && l.state === 'open')!
-    await lead(`/api/intents/${intent}/lines`, { title: 'try it', repository: beside.repository, branch: 'spike/a' })
+    const beside = (await lines()).find(l => l.state === 'open')!
+    await lead(`/api/intents/${intent}/lines`, { title: 'try it', repository: beside.repository, branch: 'spike/a', base: 'main' })
     await expect.poll(async () => (await spike()) !== undefined).toBe(true)
     const { id } = (await spike())!
     // The two alone, the spike first.
@@ -925,11 +925,11 @@ for (const width of [1440, 970])
 // 970 px: the panel is narrower than the width at which input and output stand side by side.
 for (const [width, height] of [[1440, 900], [1440, 640], [970, 900]] as const)
   live(`a note added to a gate is seen in its open panel, and moves nothing that can be pressed (${width} x ${height} px)`, async ({ page, d }) => {
-    const { project, intent } = await idleTeamlead(d)
+    const { project, intent, line } = await idleTeamlead(d)
     await workersStopped(d, { project, id: intent })
     const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
     const made = async () => (await d.api.get<{ items: { id: string; title: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
-    await lead(`/api/intents/${intent}/tasks`, { kind: 'gate', subkind: 'test', title: 'try it out', text: 'Open the page and press save.' })
+    await lead(`/api/intents/${intent}/tasks`, { kind: 'gate', subkind: 'test', line, title: 'try it out', text: 'Open the page and press save.' })
     await expect.poll(async () => (await made()) !== undefined).toBe(true)
     const gate = (await made())!.id
     await page.setViewportSize({ width, height })
@@ -959,11 +959,11 @@ const LONG = 'a-model-with-a-name-that-does-not-fit-beside-its-harness-on-a-line
 for (const [middle, ran, recorded] of [[772, 'm', 'm'], [440, 'm', 'm'], [400, 'm', 'm'], [400, 'm', LONG], [400, LONG, 'm']] as const)
   for (const [how, body, ended] of [['deliver', { note: 'done' }, 'delivered'], ['drop', { reason: 'not needed' }, 'dropped']] as const)
     live(`a task that ends (${how}) while its panel is open moves nothing in it (${middle} px, a model of ${ran.length} letters, then ${recorded.length})`, async ({ page, d }) => {
-      const { project, intent, lead: agent } = await idleTeamlead(d)
+      const { project, intent, line, lead: agent } = await idleTeamlead(d)
       await workersStopped(d, { project, id: intent })
       const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
       const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'its own')
-      await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', title: 'its own', text: Array.from({ length: 30 }, (_, n) => `- line ${n}`).join('\n') })
+      await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', line, title: 'its own', text: Array.from({ length: 30 }, (_, n) => `- line ${n}`).join('\n') })
       await expect.poll(async () => (await made()) !== undefined).toBe(true)
       const task = (await made())!.id
       await lead(`/api/tasks/${task}/start`, {})

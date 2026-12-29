@@ -291,7 +291,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let t = w.team("team");
     let (lead, intent) = (&t.lead.id, t.intent.as_str());
     w.installed(&["claude"]);
-    let line = id(call("T2", lead, "intents/{}/lines", intent, json!({"title":"line","repository":w.remote,"branch":"feat/a"})));
+    let line = id(call("T2", lead, "intents/{}/lines", intent, json!({"title":"line","repository":w.remote,"branch":"feat/a","base":"main"})));
     call("T2", lead, "lines/{}/edit", &line, json!({"title":"changed"}));
     let closed = id(call("T3", lead, "lines/{}/close", &line, json!({"handoff":"ready"})));
     r.one("SELECT count(*) FROM line WHERE title='changed' AND handoff_message_id=?1", &[&closed]);
@@ -316,7 +316,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     w.n.set_life(&a, "stopped", false);
     assert_eq!(call("T17", lead, "agents/{}/resume", &worker, json!({})), 2);
     w.n.set_life(&a, "running", false);
-    let task = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"implement","title":"first","text":"make"})));
+    let task = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"implement","title":"first","text":"make","line":line})));
     call("T5", lead, "tasks/{}/edit", &task, json!({"title":"edited"}));
     call("T6", lead, "tasks/{}/assign", &task, json!({"agent":worker}));
     call("T8", &a, "tasks/{}/start", &task, json!({}));
@@ -330,7 +330,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let drop = w.task(&t, work::Kind::Implement, None);
     call("T7", lead, "tasks/{}/drop", drop.as_str(), json!({"reason":"over"}));
     r.one("SELECT count(*) FROM task WHERE id=?1 AND state='dropped' AND dropped_by=?2 AND dropped_why='over'", &[drop.as_str(), lead.as_str()]);
-    let rev = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"review","title":"r","text":"review","reviews":task,"blind":true})));
+    let rev = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"review","title":"r","text":"review","line":line,"reviews":task,"blind":true})));
     let reviewer = id(call("T6a", lead, "tasks/{}/assign-new", &rev, json!({"name":"reviewer","harness":"claude"})));
     let blind = AgentId::parse(&reviewer).unwrap();
     r.one("SELECT count(*) FROM agent WHERE id=?1 AND blind_task_id=?2 AND started_by=?3", &[&reviewer, &rev, lead.as_str()]);
@@ -343,7 +343,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&note, &reviewer, &rev]);
     let added = id(call("T10 T20", &blind, "findings/{}/notes", &id(f[0].clone()), json!({"text":"more"})));
     r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND finding_id=?3", &[&added, &reviewer, &id(f[0].clone())]);
-    let (hash, made) = ("ab".repeat(20), w.task(&t, work::Kind::Implement, Some(&w.line(&t, None))));
+    let (hash, made) = ("ab".repeat(20), w.task(&t, work::Kind::Implement, Some(&w.line(&t, &w.remote))));
     w.work().link_commit(&w.n.caller_of(&t.lead), &made, &hash, true).unwrap();
     assert_eq!(call("T21", lead, "commits/unlink", "", json!({"commit":"abab","task":made})), json!(hash));
     r.one("SELECT count(*) FROM commit_link WHERE hash=?1 AND task_id=?2 AND ended_at IS NOT NULL AND by=?3", &[&hash, made.as_str(), lead.as_str()]);
