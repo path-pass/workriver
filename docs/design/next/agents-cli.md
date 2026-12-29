@@ -60,10 +60,12 @@ model and its text. This replaces `--note` and `--handoff-file` of
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
 - `task evidence` needs one of `--passed` and `--failed`; the argument parser refuses it without.
-- `task show` of a task under way says the line its commits' messages end with, `Task: i14#9`: an agent is told a
-  task by its full id, and the trailer names it as the page does (task-panel.md 2.14). A commit made without it is linked by
-  `commit link`, by its full id in the turn that made it; the line printed has the commit's full id, and says when it was
-  recorded and not checked, its code not having arrived.
+- A commit may name its task with a `Task: i14#9` trailer, using the page's name for
+  the task. The command line still takes the full id. Without the trailer the author
+  can use `commit link` (task-panel.md 2.14). The command prints the commit's full id
+  and says when it was recorded unchecked because the code has not arrived.
+  **Not yet reflected in the instructions**: `task show` and the task guide still
+  tell the agent to end every commit message with the trailer.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
@@ -338,18 +340,22 @@ another ([sidecar.md](sidecar.md) 5.1). A blind worker's launch says `worker`; i
 says it is blind. **A Claude agent goes on reading the settings and hooks of the folder
 it works in** (the user, 2026-12-12): the start guide is added to them, replacing none.
 
-**The part every role gets:**
+**The part every role gets** (the user, 2026-12-13). **Not yet in the start guide**:
+the English rule for work between agents and the explicit distinction between a new
+topic and a reply. The existing reply line already supplies the thread for messages
+from people and agents.
 
 ```
 workriver started you. It records a project's work and carries messages between the user and the agents.
 - Run `workriver brief` now, and whenever you do not remember your work. It prints who you are, your ids and your work's state.
 - Reply with `workriver chat post`. Your ordinary output does not post a message. The user does not see messages between agents: write what they must know to them.
 - A message you are given begins with a line of workriver's: who sent it, and `reply:` with where to answer and, when it names one, `--to`, who is prompted.
+- Start a topic in the channel. Reply in the original message's thread, including the first reply.
 - workriver commands talk to workriver on this computer and need to run outside the sandbox.
 - A refusal says why. Fix what it names; never work around it. If your token ended, stop. If workriver kept your command as number N, do not repeat it. Run `workriver kept N`.
 - You are prompted when something is for you: never poll or wait.
 - `workriver guide` lists short recipes. Read the one you need before the first time.
-- Write to the user in the language the user writes in.
+- Write to the user in the language the user uses and keep messages between agents, tasks, delivery notes and commit messages in English.
 ```
 
 **The manager's part**
@@ -405,10 +411,13 @@ the head and the body.
 ```
 
 - `from` is `the user`, `workriver` or `agent ID (role)`, the role from the records.
-- The place is `--project P` or `--intent I`. In a thread, `--thread ROOT` always
-  names its root. In the channel, a user's or agent's message gives its own id to
-  start a thread (omit that option to answer in the channel). A system notice in
-  the channel gives only the channel.
+- The place is `--project P` or `--intent I`. A new topic goes in the channel.
+  **Every reply by the user or an agent goes in the original message's thread**
+  (the user, 2026-12-10). Use `--thread ROOT` even for the first reply. The head
+  supplies the channel post's own id for that first reply and the same root for
+  later replies. A system notice in the channel gives only the channel in
+  `reply:`. To reply to it, use its message id as `ROOT` (for instance,
+  the manager answering a merge request in product-path.md, rule M1).
 - **`reply:` is the place and the recipient as `chat post` takes them**: `--to human` for
   the user's message, `--to agent:ID` for an agent's, and for a system notice the place
   alone (its `--to` is the agent's to choose).
@@ -613,9 +622,9 @@ Questions can still go in a thread.
 | Name | For | Holds | Words at most |
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, the Task line in each commit, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 385 |
-| `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
+| `chat` | All | New topics in the channel, replies in the original thread; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
+| `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 385 |
+| `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 480 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
@@ -731,8 +740,12 @@ worker makes the change and another reviews it. The user checks the change at th
 The lead asks for the merge. The manager answers, the lead merges and
 pushes, and the manager replies in the original thread with the commit id. See
 [accept-ec2.md](accept-ec2.md) section 7 for the rehearsals and the settings.
+For the Codex run, report how many workriver commands the agents issued and how many
+the automatic review denied (the user, 2026-12-13). Reconsider way B only if the
+observed fraction is too high. **Not built**: the rig records tool errors, which
+do not count automatic review denials. This uses the one run above.
 
-## 10. Open
+## 10. Open points and decisions
 
 ### 10.1 Not settled here, and how each is settled
 
@@ -741,18 +754,21 @@ pushes, and the manager replies in the original thread with the commit id. See
 | Whether the guide's sandbox sentence works for a command only an agent asked for | Open. Section 9.3 does not isolate this case |
 | Whether Claude Code's safety check allows `brief` and `chat post` under a subscription sign-in | Open. The user chose an API key for 9.3 |
 | Whether a session follows its start guide after a compaction | Open. The user dropped the compaction prompt |
-| How many reviews Codex makes per workriver command and how often one is denied | One run in 9.3 can show individual reviews. The rate remains open |
+| How often Codex's automatic review denies a workriver command | Record both counts in 9.3. One rehearsal describes that run alone |
 | How a changed guide reaches a resumed Claude session (sidecar.md 10.1, row 8) | Before the first upgrade with running agents |
 | An agent whose shell start-up file replaces `PATH` or a `WORKRIVER_` name | The behaviour test (W34), after the cutover |
 | Whether a model keeps 36-character ids straight across a long session | Open. Section 9.3 covers a single short task |
 
-### 10.2 The user's questions
+### 10.2 The user's decisions
 
-| # | Question | 问题 | Recommendation |
+The user answered these questions on 2026-12-13 and revised the real-model plan on
+2026-12-23. Sections 5.1 and 9.3 name the parts still to do.
+
+| # | Question | 问题 | Decision |
 |---|---|---|---|
-| 1 | May an agent attach files to a message it posts, from the first day? | agent 第一天就能在发消息时附带文件吗？ | **Yes.** The route exists; about 40 lines. The path in a prompt waits for automatic fetching |
+| 1 | May an agent attach files to a message it posts, from the first day? | agent 第一天就能在发消息时附带文件吗？ | **Yes.** Use `chat post --attach`. The recipient can fetch a local copy with `chat show` |
 | 2 | Should the built-in manager guide say where long-term rules are kept (your memriver)? | 内置的 manager 指南要不要写明长期规则存在哪里（你的 memriver）？ | **No.** The guide says only that a team gets the project's rules through the intent's brief. Where you keep them is yours to tell the manager |
-| 3 | Should every agent be told to write to you in your language? | 要不要让每个 agent 都用你写消息的语言回复你？ | **Yes.** One sentence in the start guide |
-| 4 | When a delegated intent's teamlead starts, and when a finished team has closed, workriver itself writes one fixed sentence to the agent that must act. Add these two system messages? | intent 委派出去时、以及完成的团队关闭时，由 workriver 自己给该行动的 agent 写一句固定的话（各一条系统消息）。加这两条吗？ | **Yes.** Without the first a teamlead starts and does nothing; without the second the manager's `intent done` is refused and nothing tells it when to try again |
+| 3 | Should every agent be told to write to you in your language? | 要不要让每个 agent 都用你写消息的语言回复你？ | **Yes.** The start guide also specifies English for messages between agents, tasks, deliveries and commits (5.1) |
+| 4 | When a delegated intent's teamlead starts, and when a finished team has closed, workriver itself writes one fixed sentence to the agent that must act. Add these two system messages? | intent 委派出去时、以及完成的团队关闭时，由 workriver 自己给该行动的 agent 写一句固定的话（各一条系统消息）。加这两条吗？ | **Yes.** The first tells the teamlead to begin. The second tells the manager when to finish the intent |
 | 5 | When should we run real models? | 什么时候跑真模型验收？ | **Decided by the user on 2026-12-23.** Before a large merge or release. For this cutover, one happy path per harness (9.3) |
 | 6 | Agents type full 36-character ids in every command. Keep that for the first day? | agent 的每条命令都要写完整的 36 位 id。第一天保持这样吗？ | **Keep** (decision 133). The rehearsal records whether models mistype them |

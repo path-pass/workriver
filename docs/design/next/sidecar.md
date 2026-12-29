@@ -17,7 +17,7 @@ with them (4.4, 4.5).
 runtime.md (1, 2, 3, 5, 6, 7, 8) differ, this file holds, and section 13 lists each
 difference. Marks: **[one-way]** a door (section 11 collects them); **[two-way]** a name or
 a constant; **OPEN n** a choice the user sees, not decided here. None is left in 14.4;
-14.1.3 has those of N2.4: OPEN 14 to 19 (four settled by the user: 14 by decision 163, 17 by 162, 18 by 164, 19 by 161, which he lifted again with the decision of 2026-12-06 on answers ([README.md](README.md) section 3.4, the first row of that day's table); 15 and 16 fell away with what the use cases showed) and **four asked by the revision made after the measuring, OPEN 21, 22, 23 and 25** (25 since settled by the user; 20 and 24 were withdrawn with the decision of 2026-12-06 on answers: workriver does not verify what the harness did with an answer). The others are the user's decisions 87 to 100
+14.1.3 has those of N2.4: OPEN 14 to 19 (four settled by the user: 14 by decision 163, 17 by 162, 18 by 164, 19 by 161, which he lifted again with the decision of 2026-12-06 on answers ([README.md](README.md) section 3.4, the first row of that day's table); 15 and 16 fell away with what the use cases showed) and **four asked by the revision made after the measuring, 21, 22, 23 and 25** (21 and 25 since settled by the user; 20 and 24 were withdrawn with the decision of 2026-12-06 on answers: workriver does not verify what the harness did with an answer). The others are the user's decisions 87 to 100
 and are written where they belong.
 
 **Time** (the user's decision 87; the question was «一定要按时间来定吗？»). **Events first: wait
@@ -1297,6 +1297,9 @@ record, the turns, the situation and the notices.
   checked point (not triggered, baseline only), so this file does not say that every
   configuration with a profile is refused. workriver changes no file of the
   user's and reads one value of one (the question feature, 14.1.3); he reads Codex's sentence on the failed start.
+  **Directory trust** (the user, 2026-12-28): when workriver starts Codex, let
+  Codex automatically mark the working directory as trusted. Codex itself writes
+  the entry in the user's `~/.codex/config.toml`.
 - **The tool shell's environment** is set on both calls: `config.shell_environment_policy`
   with `WORKRIVER_TOKEN`, `WORKRIVER_AGENT`, `WORKRIVER_HOME`, `WORKRIVER_PORT` and `PATH`
   in its `set`. Measured: a user configuration that drops `WORKRIVER_*` and replaces the
@@ -1554,12 +1557,12 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   told `{"accepted":true}` at once; **no request reaches the client**; the client reads
   an `agentMessage` item with `delivery: "async"`, the questions (each a title and
   options) and a text that lists them; the turn goes on. By rule C (14.1.3) the adapter
-  says what is so: it is a message of the agent, a `message` row with its text, its
-  frame kept whole, and **no request**: Codex waits on nothing, nothing has an id to
-  answer, and so there is no card, no `blocked` and nothing under "needs you". Codex's
-  own description says a reply "arrives asynchronously as a new user message": for
-  workriver that is a message to the agent, sent the way every message is. Nothing is
-  built for it in N2.4. How the user should meet such a question is OPEN 21.
+  says what is so: a `message` row with the text and its full frame. There is no
+  approval to settle.
+  **Not built** (the user, 2026-12-13): use the structured questions and options
+  to show a card in the conversation ([page.md](page.md) 8.4). A choice or a
+  typed answer sends an ordinary message to that agent. Treat the question as
+  an ordinary unread message to the user, without a "needs you" entry.
 - **An answer is written only for an open request.** A request that has ended:
   `not_done`, `request_ended`. The sidecar checks no shape and no option: whether an
   answer fits the request's recorded form is checked when it is written
@@ -2114,11 +2117,11 @@ with it at its `result`.
 
 ### 5B.4 When Claude cannot be used now
 
-The designer records the user's answer of 2026-12-13 («b») as showing the failed
-sign-in or exhausted quota and letting the agents go on after sign-in. This changes
-N3.1's rule that every such failure ends the message. The manager kept the five
-kinds in "needs you" and the quota message (runtime.md section 6). A separate quota
-row and what to do after model output await the user.
+**The user, 2026-12-13**: "needs you" must tell the user both when Claude's
+sign-in expires and when its quota runs out. Agents with waiting work go on
+after sign-in (runtime.md section 6). **Not built**: quota in "needs you".
+The existing quota message to the responsible recipient stays (chat.md 7).
+What to do after model output remains open.
 
 **Only before the first `ModelOutput` of this turn and without an interrupt.**
 A failed `result` (5B.1) gives `Unusable` of that turn before `TurnEnded` in two cases.
@@ -5104,8 +5107,9 @@ no longer asked of the user: what the rules give for it is the history of rule E
 its cost is stated there, and Y7 is the case that would replace the choice by a
 finding. **A question whose turn ended with it open** was not seen (Q2, Q4: unknown).
 
-**The asynchronous question is not a request** (5.5): a message in the agent's output,
-answered, if at all, by a message to the agent. N2.4 builds nothing for it. OPEN 21.
+**The asynchronous question is not a request** (5.5). The agent keeps working.
+N2.4 records the message. The conversation card and ordinary message reply
+chosen on 2026-12-13 are **not built** (page.md 8.4).
 
 #### Whether the question feature is on, read when workriver starts on a machine
 
@@ -5344,7 +5348,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M19 | A configuration that drops `WORKRIVER_*` and replaces the PATH; the five set at a start and at a resume; a control with nothing set | Found: the five reach the tool, both times; in the control the four are empty. Codex puts a folder of its own before the PATH given | 5.1; T1, C1's reason, X1, X3 |
 | M20 | A scripted reviewer denies a command; `thread/approveGuardianDeniedAction` with the assessment built as the terminal builds it; again; with the notice's body unchanged; for an unknown thread | Found, seven points: `{}` both times; the model's next input has one consent after one call and two after two; the unchanged body refused ("unknown variant `unifiedExec`"); an unknown thread refused | 5.5's card; D1 to D4, X5 |
 | M21 | A review that times out (its limit 1 s in the temporary configuration) | Found: `timedOut`, the command's item `failed`, no request, the turn `completed` | D5 |
-| Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); OPEN 21 |
+| Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); 5.5 (choice 21 settled) |
 | Q1 | The feature set; a question with choices, one with none, a secret one, a blocking one | Found: with choices, the fields as the call gave them, `isOther` true, `isBlocking` false. No choices, and blocking: not triggered (baseline only). **Not found: `is_secret` carried** | Q5, R3; OPEN 23 |
 | Q2 | A question, with a command and a message to follow, left unanswered | **Unknown**: within the window no further request to the model and no end of the turn | Nothing is built on it. `holds: true` is a choice (rule C); Y7 |
 | Q3 | The same, answered (three runs); the control ended by an interrupt | Found: the further command ran in each answered run, and not in the control. **Not found: a frame, beside `resolved`, that names the answered request or its item** | That no record says the model has the answer; Q6 |
@@ -5471,7 +5475,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | 5.5, a model's question; 14.1.3, rule C | "`holds` as `isBlocking`" | `holds` is true for every question, as the adapter's cautious choice; the field is not read (it was `false` in every frame). The history of a harness that goes on with a request open is kept, with `holds: true` | This revision; commit 6 |
 | 5.5, a command's options | "Absent: `accept`, `acceptForSession`, `decline`, `cancel`" as the usual case | The request lists them, and on 0.174.0 lists no `decline` and no `acceptForSession` (M13): the card has none | This revision; commit 6 |
 | 14.1.3, rule M and every "recording", "Replay", `recorded/`, `made/` | Kept frames as the evidence, replayed by the tests that need no binary | The use case is the evidence; nothing is kept; the kinds Core, Lines, Real, Live (decision 167) | This revision |
-| 14.1.3, OPEN 15 | A question that does not stop its agent and that nobody answers | Not asked of the user: every question is given as one the harness waits on, by choice, and the history of rule E says what follows if the harness goes on; the asynchronous one is no request (OPEN 21) | This revision |
+| 14.1.3, OPEN 15 | A question that does not stop its agent and that nobody answers | Not asked of the user: every request for user input is given as one the harness waits on, by choice, and the history of rule E says what follows if the harness goes on; the asynchronous one is a message (5.5) | This revision |
 | 4.1, a streamed delta | "The completed item's frame has all that its deltas streamed" as the whole of it | So it is; and for a command's output the completed item has more: a first chunk that came in no delta (M3) | This revision |
 | 5.5, a file's request; 14.1.3, commit 6 and A11 | The diff "copied into the `request` event" | Stored once, in the item's `tool` row; the request names its item; nothing is added to the `request` row or to `pending_added`; reading it for the card is the page's (N4: A4, P6) | Commit 6 (the manager's answer to the plan check) |
 | 14.1.3, X4 and X6 | The limit and the look "set short by the test through the adapter's (the core's) one constant, as a parameter of its constructor" | The real minute: the whole sidecar's adapter is made by the table, and the core's minute is a constant; a knob for a test is not built | Commit 7 |
@@ -5494,7 +5498,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | An MCP form answered; history read to settle anything (5.6); `harness check` | Not planned |
 | Claude | N3 |
 | Where the reminder that Codex's question feature is off is shown, whether it comes under "needs you", and its sentence in the page's three languages (decision 165) | The page: N4. The machine's service gives the value on the machine's Codex row |
-| A card, or anything under "needs you", for a question Codex sends as a message (`request_user_input_async`) | Not planned: OPEN 21. N2.4 gives its `message` row |
+| A conversation card for `request_user_input_async` | **Not built**. N2.4 gives the `message` row. The user chose the card on 2026-12-13 (5.5) |
 | A workflow that installs each Codex version and runs the use cases | After the cutover to main (decision 168) |
 
 #### Limits stated, not asked
@@ -5545,18 +5549,18 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
   2026-12-09 does not): between a change of
   the installed Codex and the next run, nothing has compared that version with a list.
 
-#### OPEN, for the user
+#### Questions for the user and decisions
 
 Each is a choice the user sees or must make. The numbers go on from 14.4's. Each option
 says what it costs against what he has already decided.
 
-**Asked by the revision made after the measuring** (21, 22 and 23; 25, asked with them, is settled; 20 and 24 were
+**Asked by the revision made after the measuring** (21, 22, 23 and 25, of which 21 and 25 are settled; 20 and 24 were
 withdrawn with the decision of 2026-12-06 on answers and are listed under "No longer to be asked"). Each is
 written so that it can be read without the rest of this file.
 
 | # | The choice | Options, and what each costs | Recommended | Can the build go on without it |
 |---|---|---|---|---|
-| 21 | **Codex has a second way to ask you a question, one that does not stop the agent** (this is most likely what you saw on 2026-12-04). The agent writes the question, with its choices, as an ordinary message in its output and carries on; Codex expects the reply, if any, as a later message to the agent. Codex sends workriver no request for it, so there is nothing to click and nothing to "answer" in the technical sense | (a) **Show it as what it is**: a message in the agent's output. You answer by sending the agent a message. Nothing appears under "needs you", so you see it only when you look at that agent. Nothing to build. (b) **A card under "needs you"** with the choices; clicking one sends the agent a message that quotes the question. Cost: a new kind of card that Codex knows nothing about; a rule is needed for when an unanswered one goes away (it would otherwise block "team finish" and "intent done" for as long as it sits there, or need a time limit); the wording of the reply is ours to invent, since no test has seen Codex's own. (c) **Tell the agents, in their guide, to ask you through workriver** (a message to you in the channel, or a gate) instead of this tool. Cost: a sentence in the guide; an agent may still use the tool, and then (a) applies | (a) now, with (c) when the guides are written. (b) only if you find you miss such questions in practice: it is a design of its own | Yes: N2.4 builds (a), which is nothing |
+| 21 | How should the user answer an asynchronous Codex question? | **Decided by the user on 2026-12-13.** Keep a conversation card with the options. A choice or typed reply sends an ordinary message. No blocking request or entry under “needs you” | See 5.5 and page.md 8.4 | N2.4 records the message. The card is **not built** |
 | 22 | **When Codex asks you to approve a command, it no longer offers "decline".** On 0.174.0 the choices are: run it; run it and always allow this kind of command; cancel. Cancel **stops the agent's whole turn**. (For a file change Codex still offers a decline that lets the agent go on.) You decided on 2026-11-29 that the card shows what Codex offers | (a) **Show the three, and say plainly what cancel does**: "Stop the turn". Afterwards the card says "answered: stop the turn"; what the turn then did is in the agent's output. To refuse and let the agent try something else, you cancel and then send it a message. Nothing to build but the wording. (b) **Add a "decline" of workriver's own**: workriver cancels and then sends the agent a message "the user declined this command; go on another way". Cost: two actions that can each fail on their own, a message you did not write sent in your name, and a button that does not do what the same button does on a file card | (a) | Yes |
 | 23 | **A question the model marks "secret" reaches workriver unmarked.** You decided (decision 91) that a secret question is refused, because an answer is stored. On 0.174.0 Codex drops the mark before it sends the question, so workriver cannot tell a secret question from another: it would show it, and store what you type | (a) **Accept it as a stated limit**: the card says, on every question, that the answer is stored; you do not type secrets into it. Cost: decision 91's protection does nothing on this version. (b) **Refuse every question** until Codex carries the mark. Cost: the question card you asked for does not exist for Codex agents. (The question feature is off by default in Codex and workriver does not turn it on, so today this concerns only a user who turned it on himself) | (a), with the sentence on the card | Yes |
 
@@ -5576,7 +5580,7 @@ the record of what was chosen between):
 | # | The matter | Why not |
 |---|---|---|
 | 16 | If the reply to a thread's start or resume gave back the tool shell's environment, the agent's token would be in a kept frame | M4: not found. The token is in neither reply and in no frame of the resumed app-server |
-| 15 | A question that does not stop its agent, and that nobody answers | Not a choice of the user's any more: the adapter gives every question as one the harness waits on, by a stated cautious choice, and the history of rule E says what follows if Codex goes on. The asynchronous question is not a request at all: OPEN 21 |
+| 15 | A question that does not stop its agent, and that nobody answers | Not a choice of the user's any more: the adapter gives every request for user input as one the harness waits on, by a stated cautious choice, and the history of rule E says what follows if Codex goes on. The asynchronous question is a message (5.5) |
 | 20 | Whether to keep decision 161's gate: no confirmation of an answer on a Codex version the cases were not run on | **Withdrawn.** The user removed the gate on 2026-12-06 («去掉»), with what it guarded (the decision of 2026-12-06 on answers): workriver confirms nothing of an answer on any version, so there is nothing to hold back ("The version") |
 | 24 | What the user is told where an answer's record is narrower than the option he clicked ("the command ran" for "run and always allow") | **Withdrawn.** By the decision of 2026-12-06 on answers no record says what came of an answer: the card says "answered: <option>", and what the harness did is in the agent's output. Nothing is narrower than anything |
 

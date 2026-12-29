@@ -595,6 +595,16 @@ reader under test, whether this system withholds an environment, and a case that
 "this system withholds nothing" where it does not; what those seven check besides is split into
 cases of their own, which then run everywhere.
 
+Classify tests by level (unit, integration or end-to-end) and by what they check
+(a correct result or a performance target such as completing within a given time).
+These are separate from the CI jobs above (the user, 2026-12-09 and 14).
+
+**Correctness tests must pass on fast and slow machines alike** (the user,
+2026-12-14). Use the product step's deadline plus a small margin. Fail as soon
+as the product reports failure. Where a step has no deadline of its own, use
+only the outer limit of the whole test. See [sidecar.md](sidecar.md) 14.1.1
+for the limits in the close tests.
+
 **The deadlines of a close, in real time.** One test holds a close to its 3 s and 5 s on the
 machine's own clock, with a real harness (`host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines`,
 macOS). A machine that stalls across a deadline makes it red though the close is right, so it is
@@ -608,6 +618,8 @@ something to cure. What fails twice fails the run, and a run is not started agai
 green. The Rust tests are not run again. The product path is run once more in the same way, but
 `result` does not have its report: **look for the word "flaky" in the summaries of `product` and
 `macos` (or `macos-again`)**, on a green run too.
+For each fix, identify and remove the cause (the user, 2026-12-13). A retry,
+a longer timeout, an added wait or a weaker assertion does not count as a fix.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
 builds `workriver` in its own empty target with no default features. `no-dev-code.sh` beside it

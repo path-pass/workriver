@@ -319,7 +319,8 @@ The product records and shows:
   always its review's thread; the teamlead itself: to the manager, in the same place; a
   manager: the project channel, to the user), and the machine's harness
   reads `exhausted` while an agent there carries it: a read of those agents' rows, with
-  no writer of its own. `sign_in`
+  no writer of its own. For Claude also tell the user in "needs you" when quota is
+  exhausted (the user, 2026-12-13, **not built**). Keep the message above. `sign_in`
   ([services.md](services.md) U26): no message; "needs you" has one line per machine and
   harness while some agent there, not closed, carries it, with since when (the earliest);
   it has no control.
@@ -459,8 +460,8 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
   | Role | Holds |
   |---|---|
-  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; unfinished message deliveries to it and the latest ten messages of its channel, and its latest five task notes |
-  | Manager | Each intent under way with its state, machine and whether that machine is cut off. Every request of the intents under way with its intent, repository, candidate commit and result, subject to the list limit. The manager tells each teamlead in its channel to wait or to merge now and never merges. Also the project's model settings, each repository's source and machine, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, unfinished message deliveries to the manager and the project channel's latest ten messages |
+  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the request's thread: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; unfinished message deliveries to it and the latest ten messages of its channel, and its latest five task notes |
+  | Manager | Each intent under way with its state, machine and whether that machine is cut off. Every request of the intents under way with its intent, repository, candidate commit and result, subject to the list limit. The manager tells each teamlead in the request's thread to wait or to merge now and never merges. Also the project's model settings, each repository's source and machine, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, unfinished message deliveries to the manager and the project channel's latest ten messages |
   | Worker | Its assigned todo and doing tasks, their predecessors’ deliveries, the latest ten messages across their threads, and its unfinished message deliveries |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after. The same before its delivery and after |
 - A manager whose launch failed stays `stopped` with the reason. Its row keeps the
@@ -596,7 +597,8 @@ Adding it again goes through both version checks.
   of different versions work together through the API ([services.md](services.md) 4.1).
 - Autostart: on Linux by the systemd units the package's script writes and turns on when the user
   runs it ([services.md](services.md) section 10); elsewhere it is the user's to configure.
-  workriver installs nothing into the system.
+  On day one the user starts the Mac's machine service from a terminal or a login item.
+  Its normal startup arrangement comes after cutover. workriver installs nothing into the system.
 - **After a machine reboots, its agents do not come back until its machine service is
   started**; then they are started again as at its restart ([services.md](services.md)
   5.3). A cut network is different: the harnesses run on, and what their agents write is
@@ -653,7 +655,7 @@ workriver kept [N]                                                           # l
   blind without the task it is for.
 - **There is no merge queue**: a teamlead that is ready says
   so to the manager or the user in the channel (`merge request` writes that message), the
-  manager looks at the whole across intents and answers in the channel: wait, or merge now.
+  manager looks at the whole across intents and answers in the request's thread: wait, or merge now.
 - There is no command to prompt an agent: @ it in a thread or a channel.
 - A teamlead is started when its intent is delegated (X1). A manager is started for each
   open project, on the machine its row names (X12), subject to the close and
@@ -677,8 +679,11 @@ workriver machine              # the machine service; reads the configuration fi
 workriver account password     # on the always-on machine: makes the account or sets its password (permissions.md A1)
 ```
 
-A machine is joined by two values of its configuration file, the always-on machine's ssh
-address and the machine's id: no command.
+To join a machine, paste the command the page gives (the user, 2026-12-28 and 29).
+When the always-on machine runs the installed package the command also brings it
+over ssh and installs it. `workriver init --data DIR --ssh NAME --join JSON` writes
+the machine id, socket and ssh name. Entering the three settings by hand still
+works ([services.md](services.md) 10, [machines.md](machines.md) 4).
 
 ## 12. `agents`: giving, notices and restarts — FIXED NOW
 
@@ -1114,7 +1119,7 @@ every `hello` brings a `give` with all that is not ended.
 | The harness, while its sidecar lives | The file, the connection and the lock | The sidecar settles what was tied to that process and states it, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | The agent's file | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
 | The sidecar, between beginning a close and reporting `closed` | The close not ended; the instance lock free | On `dead` the pass reads a close that is not ended of a dead start and orders the marker sweep under the close's id, again at every connection while owed. Its `Swept` ends the close and accounts for it by 12.2, in one unit |
-| The consumer, by a panic while it handles an event or while the local machine carries out an order | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it), waited out whatever comes into the queue meanwhile. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`): judged at the panic, so the sidecars' `hello`s handled after each restart do not shorten it |
+| The consumer, by a panic while it handles an event or while the local machine carries out an order | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. If the same event repeatedly causes a failure, keep running and show one fixed line in "needs you" pointing to the log (the user, 2026-12-13, **display not built**, page.md 7.2). Neither skip the event nor repair it automatically. On a repeated panic the consumer begins again after a growing pause (N2 sets it), waited out whatever comes into the queue meanwhile. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`): judged at the panic, so the sidecars' `hello`s handled after each restart do not shorten it |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3) and gets its `give`; meanwhile the sidecar goes on with what its file has |
 | A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order (L3), output from its position (L2, 5.3) |
 

@@ -127,6 +127,9 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
   (agents-cli.md 9.3). The driver compares the first manager launch with the
   release binary's guide. It matches the merge reply's command receipt to the
   message on the page and checks delivery to the team's lead.
+  **Not built** (the user, 2026-12-13): for the Codex path report the number of
+  workriver commands and the number denied by automatic review (agents-cli.md 9.3).
+  A command that ran and printed a refusal is a different outcome.
 - The rig sets a disposable password over the data socket after the first start.
   It signs in through the page's own POST /api/sign-in, makes the project and
   signs in again after restart. Neither password call enters the API log. The

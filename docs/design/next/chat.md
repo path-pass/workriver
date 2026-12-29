@@ -23,6 +23,8 @@ order number, and gives the form it is given to the agent in.
 
 - A channel's main line is one line.
 - **A thread is Slack's**: flat replies under one message of the same channel, the **root**.
+  Start new topics in the channel. Both users and agents reply in the thread of
+  the original post, including the first reply (the user, 2026-12-10).
   One mechanism: a message has an optional `thread_root`, a message id. A root is not itself
   a reply; a reply's root is in the same channel.
 - **A task's thread** is the thread under the system message posted when the task is made.
@@ -357,6 +359,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   `unread_messages`) and in `beginnings`: the count of its thread's replies, and beside it
   (`shown`; `replies_shown` on the wire) the count of those that are not between agents
   (section 3.4). A reply has none, and `full` gives none.
+  **Not built** (the user, 2026-12-10): tell the user whether each root has
+  unread replies, by the thread's read position. The reply counts alone cannot
+  say this. The channel shows no preview of the latest reply (page.md 7.1).
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200
   characters and at most 12 lines, marked long; `full` returns it whole.
 - **`beginnings`** returns the messages named, each as `read` gives it in a page (a long
@@ -473,7 +478,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate waiting | The task's thread | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
-| An agent stopped, closed, recovered (but by the next row), waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below) |
+| An agent stopped, closed, recovered (but by the next row), waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below). For Claude, also show exhausted quota in "needs you" (the user, 2026-12-13, **not built**) |
 | A manager or a teamlead that ended by itself is started again (X10) | Its intent's channel (its task's thread while it does one); a manager's, the project channel | None: it is there to be seen later. **That it stopped is not written too** |
 | A manager or a teamlead ended soon after its start five times in a row and is not started again ([runtime.md](runtime.md) section 7) | The same place | A teamlead's: the manager. A manager's: none, since the user has a row of it in "needs you" |
 | An expired sign-in (its harness cannot be used, reason `sign_in`) | No message. The fact is on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6). For both reasons above, Claude sets the fact only before model output. The CLI's words stay in the agent's output | — |

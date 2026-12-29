@@ -14,14 +14,14 @@ the user's decisions hold over both.
 | [chat.md](chat.md) | Channels and threads, the one recipient, a message's order number and form, the interface, who reads and posts | **Fixed** (its section 9: direction) |
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** |
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, models, commands **fixed** |
-| [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and entries, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
-| [machines.md](machines.md) | N5 in detail: what exists and what the two spikes measured; the link's form; joining a machine; code by a mirror; a message's files; across a cut; the failures; the machine boundary; the slices and what is measured first | L1 built. Section 12.1 lists the checks by stage. Q9 answered 2026-12-14 (section 14) |
-| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the API, performance; a static mock in `page-mock/`. **Its section 21 is N4's plan**: the slices, the API by slice, the acceptance | A design for confirmation, with three questions open for the user (its 21.9) |
+| [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and entries, the Codex adapter, close and sweep, N2's slices and one-way doors | See sections 14.1.3 and 14.4 for decisions and open choices |
+| [machines.md](machines.md) | N5 in detail: what exists and what the two spikes measured; the link's form; joining a machine; code by a mirror; a message's files; across a cut; the failures; the machine boundary; the slices and what is measured first | L1 built. Section 12.1 lists the checks by stage. Q9 revised 2026-12-16 (section 14) |
+| [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the API, performance; a static mock in `page-mock/`. **Its section 21 is N4's plan**: the slices, the API by slice, the acceptance | See 21.9 for remaining questions |
 | [client.md](client.md) | The desktop client: a window that loads the page service's URL from its settings ([services.md](services.md) U20) | A design for confirmation |
-| [accept.md](accept.md) | Acceptance with real models: the cases (what each sends and must see, its cost, what only a real model shows), the first batch, the rig that runs them through the page's API; [accept-ec2.md](accept-ec2.md) is the throwaway machine's runbook | The cases and the rig proven against the stand-ins; no paid run yet |
+| [accept.md](accept.md) | Acceptance with real models: the cases (what each sends and must see, its cost, what only a real model shows), the first batch, the rig that runs them through the page's API; [accept-ec2.md](accept-ec2.md) is the throwaway machine's runbook | See the recorded stand-in and real-model runs in accept.md |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers the manager's and adjustable, except those the user fixed (decisions 41, 148); measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
-| [agents-cli.md](agents-cli.md) | The agents' command line (each command with its route and its row of the inventory), what a command prints, what an agent is told at its start and with each message, the brief, the guides the binary embeds, the slices and the tests | A design for review, with six questions open for the user (its 10.2) |
+| [agents-cli.md](agents-cli.md) | The agents' command line (each command with its route and its row of the inventory), what a command prints, what an agent is told at its start and with each message, the brief, the guides the binary embeds, the slices and the tests | User decisions in 10.2, including the revised rehearsal in 9.3 |
 | [changes.md](changes.md) | The history of revisions | |
 
 ## 1. In one page
@@ -59,7 +59,9 @@ the user's decisions hold over both.
   code defends against ourselves. One kept exception, because it is built (the user:
   «做完了那保留吧»): the consumer's restart inside the process
   ([runtime.md](runtime.md) 12.7). A report that cannot be applied is a fault of ours,
-  logged; nothing counts or skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5).
+  logged; nothing counts or skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5). If the same event keeps
+  causing a failure, show one fixed line in "needs you" pointing to the log (the user,
+  2026-12-13, **not built**, [page.md](page.md) 7.2).
 - **The product does not enforce workflow.** How many reviews, who reviews, whether a person
   confirms a merge: recorded and shown. What it enforces is mechanism: a delivery has a
   note; a line's close and a team's finish have a handoff.
@@ -110,7 +112,7 @@ One term per concept, used in every file.
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
 | finding | A problem a review found; the teamlead accepts, rejects, defers or revises it; the user decides it too, and changes the teamlead's decision, and has those put off done together or drops them | `finding` |
-| merge request | A teamlead's request to merge one exact pushed commit of a line. The manager answers in the intent's channel; the team then merges and records the **result** | `merge_request`, `merge_result` |
+| merge request | A teamlead's request to merge one exact pushed commit of a line. The manager replies in the request's thread; the team then merges and records the **result** | `merge_request`, `merge_result` |
 | delivery note | The sentence a task is delivered with; a message in its thread | `message` |
 | handoff | What a line's close and a team's finish must write; a message | `message` |
 | channel | The project channel; an intent channel | `message` |
@@ -188,7 +190,7 @@ tables or meanings. All are decided now.
 | 33 | **What took effect, what was not done and what cannot be known are different ends: `effect`, `not_done` with its reason, `unknown` (begun, and the harness it was written to is gone without its evidence). An end is set once.** | [delivery.md](delivery.md) §3 (R5), §4 |
 | 39 | **The order of what is sent to an agent is one stored number per thing, computed once when it is written (close 100, stop 200, answer 300, messages 1000 to 4000 by the writer), and the written number. Only the sidecar decides by them which is carried out first; the data service sorts by them where it lists an agent's deliveries that are not ended (what a `give` carries, a waiting message's place on the page) and decides nothing from that order. The one place a kind becomes a number is the unit that writes the delivery (a close, a stop and an answer by their kind; a message by its writer); once stored, no code maps a kind to an order and nobody sets a priority** (decisions 105, 108, 170) | [delivery.md](delivery.md) §3 (R4), §5; [data.md](data.md) §6.1 |
 | 40 | **What waits for an agent is in the database and in the agent's file, with one rule between them (the data service gives what is not ended). The data service never reads whether an agent is idle and keeps no record of what it sent; nothing compares the two lists** (decisions 170, 179) | [delivery.md](delivery.md) §3 (R2, R6); [runtime.md](runtime.md) §12.1 |
-| 35 | **A merge: the team merges; the request and the result are the teamlead's rows; the manager answers in the channel. The request names an exact candidate commit; the result records the resulting one** | [data.md](data.md) §6; this file §5.6 |
+| 35 | **A merge: the team merges; the request and the result are the teamlead's rows; the manager replies in the request's thread. The request names an exact candidate commit; the result records the resulting one** | [data.md](data.md) §6; this file §5.6 |
 | 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case). A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine** | [data.md](data.md) §6.1; this file §5.6 |
 | 37 | **Storage is behind ports. An owner's logic depends on its own port, in its own terms, and may not see: `rusqlite`, SQL, a table, the store; the name of the backend. All SQL is in the store, each owner's behind that owner's port ([services.md](services.md) U6). A port says who is responsible for a record by a named field; no generic database layer. Inside it, costly to change once built on: a unit's closure has no effect outside the unit; ports are synchronous** | [code.md](code.md) §4.1, §4.5 |
 | 38 | **What an agent is made for is a fixed attribute of its row, written when the row is made and never changed. A blind review's worker carries its task (`agent.blind_task_id`); the row identifies the principal, and the named task supplies the thread. No principal and no scope is worked out from a task's state, so neither changes during an agent's life** (decision 78) | [data.md](data.md) §6.1 `agent`; [permissions.md](permissions.md) §2, T6a; [chat.md](chat.md) §5 |
@@ -258,7 +260,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 122 | Confirmed 2026-12-02 | **Removed** ([services.md](services.md) U15: a sidecar is never older than its machine service). It was: the sidecar states in `hello` which kinds of request and which shapes of answer it can carry out, and is handed only those | — |
 | 123 | «不处理» | After a loss of power that loses the sidecar's "about to write" mark, one message that was written goes back to waiting and is written twice. Known and accepted: one duplicated message, nothing damaged, nothing lost. Not handled: no `fullfsync`, no measurement for it | [sidecar.md](sidecar.md) §4.1 |
 | 124 | Confirmed 2026-12-02 | (`moot` is `not_done` since decision 170.) What the user sent and did not get through is under "needs you" with no condition by kind (a stop or an answer that ended `moot` too), and leaves when the user has read it, by the read record of a message that @s the user; nothing is deleted. That record (`chat_read`) could not carry the thing itself; settled by decision 125 | [delivery.md](delivery.md) §9; section 5.2 |
-| 125 | Confirmed 2026-12-02 | A system message means "know it"; "needs you" means "do something". What the user sent and did not get through is told by one system message that @s the user, posted in the unit that writes the end: the same act as for an agent sender. It is under "needs you" only as any unread message that @s the user, and leaves when read (`chat_read`, unchanged). "Needs you" has three kinds (**set aside by U24 and U26**: five, with a machine cut off and a sign-in expired). Where the message is posted for an answer, a stop or a close is settled by decision 127 | [delivery.md](delivery.md) §9; section 5.2 |
+| 125 | Confirmed 2026-12-02 | A system message means "know it"; "needs you" means "do something". What the user sent and did not get through is told by one system message that @s the user, posted in the unit that writes the end: the same act as for an agent sender. It is under "needs you" only as any unread message that @s the user, and leaves when read (`chat_read`, unchanged). "Needs you" has three kinds (**later extended** by U24 and U26 and the decisions in [page.md](page.md) 7.2). Where the message is posted for an answer, a stop or a close is settled by decision 127 | [delivery.md](delivery.md) §9; section 5.2 |
 | 126 | «先不设上限» | **No longer arises (decision 170, 2026-12-07)**: an entry not begun is still to do and nothing returns. It was: The returns of a delivery to `waiting` across an agent's starts are not bounded for now. The row keeps the count, the page shows it, and a take-back ends it | [delivery.md](delivery.md) §4 |
 | 127 | Confirmed 2026-12-02 | The notice that a delivery did not get through is posted where the sender did it, one rule for every kind: a message, in its own place (channel and thread); an answer, in the thread of the approval or question card it answers; a stop or a close, in the channel where its agent is (its intent's; the project's for a manager), in no thread | [delivery.md](delivery.md) §9 |
 | 128 | «行»; «替换»; «可以»; «可以»; «行 先这么做» | The page's choices. A task's name is its intent's number and its own (`i14#5`). A task's thread replaces the channel in the right column. A third switch, "agents", in the middle. Code shows one line at a time. The other projects' needs-you count stands beside "← 所有项目" | The page's own design (N4) |
@@ -296,10 +298,10 @@ words or its rule in the place named here. The others of that range are cited by
 | # | Day | What the files cite it for | Where it stands |
 |---|---|---|---|
 | 154 | 2026-12-04 | A process the tree or a session ties to a start is ended without its environment being read, and a workriver an agent started under itself is ended with it | [sidecar.md](sidecar.md) §6.0, §6.1; [runtime.md](runtime.md) §5 |
-| 161 | 2026-12-05 | The cautious mode for an answer on a Codex version the cases were not run on; lifted by the user on 2026-12-06 | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 19 |
-| 162 | 2026-12-05 | The Codex version the measurements are of | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 17 |
-| 163 | 2026-12-05 | The tests that need the real Codex are run when needed, without asking each time | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 14 |
-| 164 | 2026-12-05 | workriver sets nothing of Codex's question feature | [sidecar.md](sidecar.md) §14.1.3, "OPEN, for the user", row 18; §5.5 |
+| 161 | 2026-12-05 | The cautious mode for an answer on a Codex version the cases were not run on; lifted by the user on 2026-12-06 | [sidecar.md](sidecar.md) §14.1.3, "Questions for the user and decisions", row 19 |
+| 162 | 2026-12-05 | The Codex version the measurements are of | [sidecar.md](sidecar.md) §14.1.3, "Questions for the user and decisions", row 17 |
+| 163 | 2026-12-05 | The tests that need the real Codex are run when needed, without asking each time | [sidecar.md](sidecar.md) §14.1.3, "Questions for the user and decisions", row 14 |
+| 164 | 2026-12-05 | workriver sets nothing of Codex's question feature | [sidecar.md](sidecar.md) §14.1.3, "Questions for the user and decisions", row 18; §5.5 |
 | 165 | 2026-12-05 | The user is reminded when Codex's question feature is off; where the page shows it is N4's | [sidecar.md](sidecar.md) §14.1.3 |
 | 167 | 2026-12-06 | «测试应该记录usecase，输入什么给codex， 然后期待什么行为»: a harness's behaviour is tested by use cases, and nothing recorded is kept as evidence | [sidecar.md](sidecar.md) §14.1.3 |
 | 168 | 2026-12-06 | No CI until after the cutover to main; until then the cases are run by hand. **Changed by the user on 2026-12-09**: a workflow that runs the whole suite of next exists since 2026-12-09 at the user's word («让opus现在实装一个跑全量的workflow 以后看cicd的结果», «opus本地照样跑测试，需不需要复查靠cicd»); it installs no harness. Nothing else of CI comes before the cutover: the harness's use cases are still run by hand | [sidecar.md](sidecar.md) §14.1.3 |
@@ -357,12 +359,14 @@ row above says otherwise, these hold.
 | 2026-12-12, «a» | A Claude agent goes on reading the settings and hooks of the folder it works in | [permissions.md](permissions.md) §1.1; [sidecar.md](sidecar.md) §5B.5 |
 | 2026-12-12, «一起做完» | Several machines (N5) are built before the cutover: `next` replaces `main` once, with several machines working | section 9.2; [services.md](services.md) §11.4 |
 | 2026-12-12, «a» | On the day the old system's agents are wound down first (deliver or stop; what is open is written down), the old service is stopped, the new one started, and projects and open work are entered again by hand. The two never run side by side | [services.md](services.md) §11.4 |
+| 2026-12-13 | Join all three machines on the day. Use one project on day one and enter the others on day two | [services.md](services.md) §11.4 |
+| 2026-12-13 | Start the Mac's machine service from a terminal or a login item for now | [services.md](services.md) §10 |
 | 2026-12-12, «b，旧文件手动放到其他backup的地方» | The new system uses the same data directory as the old one; on the day the user first moves the old system's files to a backup place by hand | [services.md](services.md) §11.4; [data.md](data.md) §6.4 |
 | 2026-12-12, «a» | Sign-in by the account's password with stored sessions is built before the cutover; the standing token, the one-time codes and their exchange are removed | [services.md](services.md) §4.2; [permissions.md](permissions.md) §1.1 |
 | 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
 | 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 | 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
-| 2026-12-13, «b» (the designer's account, original question missing) | Show Claude's expired sign-in or used-up limit and let the stopped agents go on after sign-in. The manager kept the existing sign-in row, quota message and decision 177 for unanswered work. A quota row of its own and the case after model output remain open | [sidecar.md](sidecar.md) §5B.4 |
+| 2026-12-13, «b» | Show both an expired Claude sign-in and an exhausted Claude quota in "needs you". The quota indication there is **not built**. Keep the quota message. Agents continue with waiting work after sign-in. Recognition after model output remains open | [sidecar.md](sidecar.md) §5B.4, [page.md](page.md) §7.2 |
 
 ## 4. Architecture
 
@@ -530,7 +534,7 @@ What the page shows for an intent is the first of these that holds:
 | Close in progress | A close was written for the teamlead's present start and is not yet accounted for, even if the row already says `closed` |
 | Start failed | `team.failed`, with the reason and "start again" |
 | Waiting to start | Delegated; no `team` row yet, or `starting` |
-| **Needs you** | The three of its five kinds that are an intent's ([services.md](services.md) 6.3, U26: the other two, a machine cut off and a sign-in expired, are a machine's): a gate `waiting`, an approval `pending`, an unread message that @s the user. (Something the user sent that did not get through is told by a system message that @s the user, so it is the third kind and no kind of its own: decision 125, [delivery.md](delivery.md) section 9) |
+| **Needs you** | The intent has work for the user, as counted in [page.md](page.md) sections 4 and 7.2. A failed send is counted through its unread system message to the user (decision 125, [delivery.md](delivery.md) section 9) |
 | Teamlead closed | The teamlead is `closed` while the team is `working`: by whom, and "start again" (the user's alone when the user closed it). Its workers go on |
 | Stopped, Stuck | The teamlead is `stopped`, or `lost`, while the team is `working`; with the reason when its last start failed (`team.fail_reason`), and "start again" only for `stopped` |
 | Waiting for quota | The teamlead's `unusable_reason` is `quota` |
@@ -644,7 +648,7 @@ stateDiagram-v2
 **There is no queue, no turn and no sending back** (decision 74; [services.md](services.md)
 U10: what was built for them is deleted). A teamlead that is ready says so with `merge
 request`, which writes a message to the manager; the manager sees the whole across
-intents and repositories and answers in the intent's channel: wait, or merge now. The
+intents and repositories and replies in the request's thread: wait, or merge now. The
 manager never fetches, merges or pushes, and it reads no code. The teamlead (or a worker
 it gives the job) merges its line into the trunk on its own machine, pushes to the
 remote, and the teamlead records what happened.
@@ -731,7 +735,7 @@ sequenceDiagram
   D->>T: @teamlead in the thread, given to its sidecar
   T->>T: git push
   T->>D: line close --handoff-file, merge request (branch, commit)
-  M->>D: in the intent channel, @teamlead: merge now (or: wait)
+  M->>D: in the request thread, @teamlead: merge now (or: wait)
   T->>T: git fetch, merges that commit into the trunk, pushes
   T->>D: merge done (the resulting commit, @manager in the intent channel)
   T->>D: team finish --handoff-file (in the intent channel, to the manager)
@@ -755,7 +759,7 @@ ordinary approval.
   manager's guide as a consequence of the commands, not checked.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
-  starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (for a sign-in, a line under "needs you", and the user authenticates there); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
+  starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (sign-in expiry and Claude quota exhaustion belong in "needs you", the latter **not built**. The user signs in on the machine); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
   cut off → shown, the user decides to wait or supersede; a machine removed → the manager
   is given another machine, the intent superseded and its successor delegated
   ([services.md](services.md) section 6.5).
@@ -920,7 +924,7 @@ each port method takes its owner's witness and, where it leans on the backend, h
 12. Merging. **Asserted: the binary's command tree, its help, every built-in guide and
     the API contain no `merge queue`, `merge turn` or `merge return`, and no table
     holds an order or a turn.** The path: request (the manager is prompted) → the
-    manager's post in the intent channel to the teamlead → `merge done` (the manager is
+    manager's reply to the teamlead in the request's thread → `merge done` (the manager is
     prompted) → the page's read shows merged with both commits. Refused: `merge done`,
     `merge failed`, `merge request` by a manager; a manager reading a code diff; a
     withdrawal after a result; a second result. **Across repositories**: an intent with
