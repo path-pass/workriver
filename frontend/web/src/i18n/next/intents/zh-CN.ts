@@ -84,6 +84,13 @@ const zh: OneForm<typeof en> = {
     impact: '不处理的后果',
     evidence: '出处',
     sep: '、',
+    linked: '手动指定',
+    unlink: '取消指定',
+    noChanges: '还没有改动',
+    unknownInput: '提交没有写它对应哪个任务，所以不知道它的输入。',
+    linkTo: '它属于任务',
+    notRead: '没能读到提交。',
+    files_other: '{{count, number}} 个文件',
   },
   gate: {
     asks: '所问的内容',
@@ -178,6 +185,7 @@ const zh: OneForm<typeof en> = {
   },
   graph: {
     label: '流程',
+    unregistered: '未登记',
     empty: '还没有任务。',
     blind: '盲审',
     waits: '在等你',

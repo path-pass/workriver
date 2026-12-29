@@ -35,4 +35,7 @@ pub struct Named {
     pub date: String,
     /// The value of a `Task:` trailer.
     pub task: Option<String>,
+    /// It has more than one parent.
+    #[serde(default)]
+    pub merge: bool,
 }

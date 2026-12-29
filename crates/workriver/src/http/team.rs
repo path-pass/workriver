@@ -48,6 +48,8 @@ pub(super) fn routes() -> super::Operations {
         ("/api/tasks/{id}/deliver", post(deliver).layer(DefaultBodyLimit::disable())),
         ("/api/tasks/{id}/evidence", post(add_evidence).layer(DefaultBodyLimit::disable())),
         ("/api/tasks/{id}/notes", post(add_note).layer(DefaultBodyLimit::disable())),
+        ("/api/tasks/{id}/commits", post(link_commit)),
+        ("/api/commits/unlink", post(unlink_commit)),
         ("/api/findings/{id}/notes", post(add_to_finding).layer(DefaultBodyLimit::disable())),
         ("/api/findings/{id}/decide", post(decide)),
         ("/api/lines/{id}/merge-requests", post(request_merge)),
@@ -681,6 +683,43 @@ async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         task_now(&e, &called, &id, TaskMore { note_made: Some(made), ..TaskMore::default() })
     })
     .await
+}
+
+/// A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
+#[derive(Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct CommitNow {
+    commit: String,
+}
+
+/// T21, W40 `commit link`: a commit of the task's line.
+async fn link_commit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<CommitNow> {
+    let id = task_id(&id)?;
+    let x: CommitNow = body(&b)?;
+    blocking(move || {
+        let p = &e.parts;
+        let hash = views::diff::commit_of(p.b, &called.caller, p.me, p.data, &id, &x.commit)?;
+        Ok(axum::Json(CommitNow { commit: p.work.link_commit(&called.caller, &id, &hash)? }))
+    })
+    .await
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct UnlinkIn {
+    commit: String,
+    /// The task it is linked to; an agent's may leave it out: any of its intent's.
+    #[serde(default)]
+    task: Option<String>,
+}
+
+/// T21, W40 `commit unlink`: by what is recorded, so also of a commit that is not on the line any more.
+async fn unlink_commit(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer<CommitNow> {
+    let x: UnlinkIn = body(&b)?;
+    let task = x.task.as_deref().map(task_id).transpose()?;
+    blocking(move || Ok(axum::Json(CommitNow { commit: e.parts.work.unlink_commit(&called.caller, &x.commit, task.as_ref())? }))).await
 }
 
 #[derive(Deserialize, TS)]

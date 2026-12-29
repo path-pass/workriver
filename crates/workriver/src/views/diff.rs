@@ -32,7 +32,7 @@ use workriver_unit::Backend;
 
 use super::View;
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
-use crate::ids::{LineId, MachineId};
+use crate::ids::{LineId, MachineId, TaskId};
 use crate::projects;
 use crate::work;
 
@@ -44,6 +44,9 @@ pub const PAGE_BYTES: u64 = 4 << 20;
 /// How many of the line's commits an answer lists, the newest; any of the line's commits can
 /// be asked for.
 pub const COMMITS_LISTED: usize = 200;
+/// How many paths of its commits' files an answer of [`commits`] gives in all, the newest
+/// commits' first.
+pub const COMMIT_PATHS: usize = 2000;
 /// How many rows of the tree of changed files the first page's paths make at most: a file and
 /// each folder it opens are a row each. The page draws the tree whole (page.md 5.2): 1,000
 /// rows took 31 ms to build and lay out in Chromium and 100 ms in WebKit (10 cores, load 158);
@@ -97,11 +100,7 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let unreadable = |e: scan::Error| unreadable(id, e);
     let (from, to) = match at {
         Some(a) => (a.from.clone(), a.to.clone()),
-        None => {
-            let to = scan::resolve(repo, &code.branch).map_err(unreadable)?;
-            let from = scan::merge_base(repo, &code.base, &to).map_err(unreadable)?.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", code.branch, code.base)).with("line", id)))?;
-            (from, to)
-        }
+        None => ends(&code, id)?,
     };
     let entries = changed(repo, id, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
@@ -115,15 +114,85 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
     let listed = match at {
         Some(_) => None,
         None => {
-            let mut commits = scan::newest(repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
-            let more_commits = commits.len() > COMMITS_LISTED;
-            commits.truncate(COMMITS_LISTED);
+            let (commits, more_commits) = newest(repo, id, &from, &to)?;
             let paths = listed(entries);
             let more_paths = total - paths.len();
             Some(Listed { commits, more_commits, paths, more_paths })
         }
     };
     Ok(Diff { from, to, commit: commit.map(str::to_string), listed, files: items, next })
+}
+
+/// Where the line is now: where its branch meets its base, and the branch's tip.
+fn ends(code: &Code, id: &LineId) -> Result<(String, String), Error> {
+    let unreadable = |e: scan::Error| unreadable(id, e);
+    let to = scan::resolve(&code.repo, &code.branch).map_err(unreadable)?;
+    let from = scan::merge_base(&code.repo, &code.base, &to).map_err(unreadable)?.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", code.branch, code.base)).with("line", id)))?;
+    Ok((from, to))
+}
+
+/// The commits of a reading, at most [`COMMITS_LISTED`], and whether older ones are not listed.
+fn newest(repo: &Path, id: &LineId, from: &str, to: &str) -> Result<(Vec<Named>, bool), Error> {
+    let mut commits = scan::newest(repo, from, to, COMMITS_LISTED + 1).map_err(|e| unreadable(id, e))?;
+    let more = commits.len() > COMMITS_LISTED;
+    commits.truncate(COMMITS_LISTED);
+    Ok((commits, more))
+}
+
+/// What one commit changed: its files and lines counted, and the files' paths, as many as the
+/// answer has room for; none of a merge's, which are what it brought in.
+pub struct Changed {
+    pub files: usize,
+    pub add: u64,
+    pub del: u64,
+    pub paths: Vec<String>,
+}
+
+/// The line's commits with what each changed, and no patch (R17): what a task made is read from
+/// them. `at` is where this reading is, as [`line`]'s.
+pub struct Commits {
+    pub at: DiffAt,
+    pub commits: Vec<(Named, Changed)>,
+    pub more_commits: bool,
+}
+
+pub fn commits(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId) -> Result<Commits, Error> {
+    let code = b.read(|v| code(b, v, c, me, data, id))?;
+    let (from, to) = ends(&code, id)?;
+    let (commits, more_commits) = newest(&code.repo, id, &from, &to)?;
+    let each = scan::what_each_changed(&code.repo, &commits).map_err(|e| unreadable(id, e))?;
+    let mut room = COMMIT_PATHS;
+    let commits = commits.into_iter().zip(each).map(|(n, files)| {
+        let (add, del) = files.iter().fold((0, 0), |(a, d), f| (a + u64::from(f.add), d + u64::from(f.del)));
+        let count = files.len();
+        let paths: Vec<String> = files.into_iter().take(if n.merge { 0 } else { room }).map(|f| f.path).collect();
+        room -= paths.len();
+        (n, Changed { files: count, add, del, paths })
+    });
+    Ok(Commits { commits: commits.collect(), at: DiffAt { from, to, given: 0 }, more_commits })
+}
+
+/// The full id of the commit of `task`'s line whose id begins with `begins`, for its link (T21,
+/// W40): an id's digits alone, never a name git would follow.
+pub fn commit_of(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, task: &TaskId, begins: &str) -> Result<String, Error> {
+    let (line, code) = b.read(|v| {
+        let line = work::line_to_link(b, v, c, task)?;
+        let code = code(b, v, c, me, data, &line)?;
+        Ok::<_, Error>((line, code))
+    })?;
+    if !(4..=64).contains(&begins.len()) || !begins.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(Error::Invalid(Why::new("commit.which", "which commit? give its id, or its first 4 digits or more, in lowercase")));
+    }
+    let (from, to) = ends(&code, &line)?;
+    let hash = scan::resolve(&code.repo, begins).ok().filter(|h| h.starts_with(begins));
+    match hash {
+        Some(h) if scan::in_range(&code.repo, &from, &to, &h).map_err(|e| unreadable(&line, e))? => Ok(h),
+        _ => Err(not_in_line(&line, begins)),
+    }
+}
+
+fn not_in_line(id: &LineId, commit: &str) -> Error {
+    Error::Missing(Why::new("diff.not_in_line", format!("{commit} is not one of line {id}'s commits")).with("line", id).with("commit", &commit))
 }
 
 /// One changed file of a reading (`at`: its two commits, its files given ignored), with git's
@@ -176,7 +245,7 @@ fn changed(repo: &Path, id: &LineId, from: &str, to: &str, commit: Option<&str>)
         None => scan::changed(repo, from, to),
         Some(h) => {
             if !scan::in_range(repo, from, to, h).map_err(|e| unreadable(id, e))? {
-                return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
+                return Err(not_in_line(id, h));
             }
             scan::changed_in(repo, h)
         }

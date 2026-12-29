@@ -223,7 +223,8 @@ impl Command {
                 Ok(line)
             }
             Self::Show { task, full } => {
-                Ok(get::<One>(&format!("/api/tasks/{task}"))?.task.show(full))
+                let one = get::<One>(&format!("/api/tasks/{task}"))?;
+                Ok(one.task.show(full,one.name))
             }
             Self::Start { task } => {
                 post(&format!("/api/tasks/{task}/start"),json!({}))?;
@@ -308,7 +309,7 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 }
 
 #[derive(Deserialize)]
-struct One { task: Detail }
+struct One { task: Detail, name: Option<String> }
 
 #[derive(Deserialize)]
 struct Detail {
@@ -389,7 +390,8 @@ impl Finding {
 }
 
 impl Detail {
-    fn show(self, full: bool) -> String {
+    /// `name`: what its commits' messages name, when it is said.
+    fn show(self, full: bool, name: Option<String>) -> String {
         let cmd = format!("task show {}",self.row.id);
         let tests = self.row.kind == "tests";
         // A blind worker is not told who made it, nor of any list.
@@ -459,6 +461,7 @@ impl Detail {
         }
         for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
         if doing {
+            if let Some(n) = name { out += &format!("\nCommits: end each message with this line, beside its other trailers: Task: {n}"); }
             let code = review && !document;
             let texts = match &revises[..] { [] => "--file SUMMARY".into(), [one] => format!("--file DOCUMENT --of {one}"), _ => "--outputs LIST".to_string() };
             out += &format!("\nDeliver: workriver task deliver {id} {texts}{}{}",if code { " --reviewed SHA" } else { "" },if review { " --findings FILE" } else { "" });
@@ -488,7 +491,7 @@ mod tests {
             "text":"fix it","thread_root":"m1","made_at":"2026-01-01T00:00:00Z","after":[],"predecessor_dropped":false,
             "cause":"f1","cause_finding":finding("f1"),"reviews":null,"reviewed_sha":null,"delivery":null,"delivery_note":null,"result":null,
             "asked":null,"ran_model":null,"evidence":[],"findings":[finding("f2")],"notes":[]});
-        let text = serde_json::from_value::<Detail>(earlier).unwrap().show(true);
+        let text = serde_json::from_value::<Detail>(earlier).unwrap().show(true,None);
         for part in ["
 Cause: finding f1
 ","

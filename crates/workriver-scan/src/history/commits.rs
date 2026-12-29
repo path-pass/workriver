@@ -68,17 +68,51 @@ pub fn in_range(repo: &Path, from: &str, to: &str, hash: &str) -> Result<bool> {
 /// The commits `args` name, first parent, by name only: plumbing's list (`rev-list`), which
 /// reads none of `log`'s settings.
 fn named(repo: &Path, args: &[&str]) -> Result<Vec<Named>> {
-    let fmt = "--format=%H%x00%aI%x00%an%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s";
+    let fmt = "--format=%H%x00%aI%x00%an%x00%P%x00%(trailers:key=Task,valueonly,unfold,separator=%x2C)%x00%s";
     let out = git(repo, &[&["rev-list", "--no-commit-header", "--first-parent", fmt][..], args, &["--"]].concat())?;
     Ok(out
         .lines()
         .filter_map(|l| {
-            let f: Vec<&str> = l.splitn(5, '\0').collect();
-            let [hash, date, author, task, subject] = f[..] else { return None };
+            let f: Vec<&str> = l.splitn(6, '\0').collect();
+            let [hash, date, author, parents, task, subject] = f[..] else { return None };
             let task = task.split(',').next().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-            Some(Named { hash: hash.into(), subject: subject.into(), author: author.into(), date: date.into(), task })
+            Some(Named { hash: hash.into(), subject: subject.into(), author: author.into(), date: date.into(), task, merge: parents.contains(' ') })
         })
         .collect())
+}
+
+/// A file a commit changed, by git's count of its lines: none of a binary one, nor of one over
+/// the size limit of a text, which no patch shows either.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Counted {
+    pub path: String,
+    pub add: u32,
+    pub del: u32,
+}
+
+/// What each of `commits` (ids git gave) changed, in their order, each read as [`changed_in`]
+/// reads one. One git call, no text given back; the attributes that say what is binary are the
+/// first one's, the newest of a list.
+pub fn what_each_changed(repo: &Path, commits: &[Named]) -> Result<Vec<Vec<Counted>>> {
+    let Some(newest) = commits.first() else { return Ok(vec![]) };
+    let ids: String = commits.iter().map(|c| format!("{}\n", c.hash)).collect();
+    let (attributes, big) = (format!("--attr-source={}", newest.hash), format!("core.bigFileThreshold={MAX_TEXT}"));
+    let out = run_with(repo, &[&attributes, "-c", &big, "diff-tree", "--stdin", "-r", "--root", "--always", "--diff-merges=first-parent", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", "--numstat"], &[], Some(ids.into_bytes()))?;
+    let mut each: Vec<Vec<Counted>> = vec![];
+    for row in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        match &row.splitn(3, |b| *b == b'\t').collect::<Vec<_>>()[..] {
+            [_] => each.push(vec![]),
+            [add, del, path] if !each.is_empty() => {
+                let n = |b: &[u8]| std::str::from_utf8(b).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+                each.last_mut().expect("asked").push(Counted { path: path_of(path).0, add: n(add), del: n(del) });
+            }
+            _ => return Err(Error::Git("git's count of a commit's lines is not one".into())),
+        }
+    }
+    if each.len() != commits.len() {
+        return Err(Error::Git(format!("git told of {} commits where {} were asked", each.len(), commits.len())));
+    }
+    Ok(each)
 }
 
 /// The mode of a side that does not exist, and its object id (git's, in `--raw`).

@@ -246,7 +246,29 @@ export type Commit = { hash: string, subject: string, author: string, date: stri
 /**
  * The task its message's trailer names.
  */
-task: string | null, };
+task: string | null, 
+/**
+ * What it changed: in the reading with no patches alone.
+ */
+changed?: CommitChanged, };
+
+/**
+ * What a commit changed, against its first parent.
+ */
+export type CommitChanged = { 
+/**
+ * It has more than one parent.
+ */
+merge: boolean, files: number, add: number, del: number, 
+/**
+ * Its files' paths, none of a merge's; fewer than `files` when the answer had no room for more.
+ */
+paths: Array<string>, };
+
+/**
+ * A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
+ */
+export type CommitNow = { commit: string, };
 
 /**
  * The checks recorded when a task was delivered, by what came of them, the delivery's
@@ -1381,7 +1403,11 @@ blocks?: TaskId,
 /**
  * In an intent's list: an implement task delivered with no check run.
  */
-untested?: boolean, };
+untested?: boolean, 
+/**
+ * In an intent's list: the full ids of the commits linked to it by hand.
+ */
+linked?: Array<string>, };
 
 export type TaskDropIn = { 
 /**
@@ -1451,7 +1477,11 @@ export type TaskNow = { task: TaskDetail, agent?: string, findings_made?: Array<
  * A task (R7), with a gate's answers when they are its part, and the names of the ids in its
  * texts (none for a blind worker).
  */
-export type TaskOne = { task: TaskDetail, names?: Names, };
+export type TaskOne = { task: TaskDetail, 
+/**
+ * `i14#9`, which its commits' messages name; absent for a blind worker.
+ */
+name?: string, names?: Names, };
 
 /**
  * A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the
@@ -1478,7 +1508,11 @@ blocks?: TaskId,
 /**
  * In an intent's list: an implement task delivered with no check run.
  */
-untested?: boolean, };
+untested?: boolean, 
+/**
+ * In an intent's list: the full ids of the commits linked to it by hand.
+ */
+linked?: Array<string>, };
 
 /**
  * A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.
@@ -1560,6 +1594,12 @@ export type TogetherOut = { items: Array<string>, sent: boolean, };
  * A new session's token.
  */
 export type Token = { token: string, };
+
+export type UnlinkIn = { commit: string, 
+/**
+ * The task it is linked to; an agent's may leave it out: any of its intent's.
+ */
+task?: string | null, };
 
 /**
  * What a task is given a version for: to work from, as what it reviews, or to make its next version.

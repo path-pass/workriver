@@ -47,7 +47,7 @@ fn inventory_complete() {
         ("line reopen", "T4"), ("task add", "T5 T5a"), ("task edit", "T5"), ("task assign", "T6"),
         ("task assign --new", "T6a"), ("task drop", "T7 T7a"), ("finding decide", "T11"), ("finding note", "T10 T20"),
         ("merge request", "T12"), ("merge withdraw", "T13"), ("merge done", "T13a"),
-        ("merge failed", "T13a"), ("agent start", "T14"), ("agent stop", "T15"),
+        ("merge failed", "T13a"), ("commit link", "T21"), ("commit unlink", "T21"), ("agent start", "T14"), ("agent stop", "T15"),
         ("agent close", "T16"), ("agent resume", "T17"), ("agent read", "R13"),
     ];
     let tree = workriver::cli::Command::augment_subcommands(Command::new("workriver"));

@@ -179,6 +179,28 @@ fn task_round_trip() {
     }
 }
 
+/// The trailer an agent is to write is told with its task; a commit without it is linked, and
+/// taken back, by the beginning of its id.
+#[test]
+fn a_task_s_commits() {
+    let (fx,s,user) = serve_fx({ let fx = with_dirs(); repo(&fx); fx });
+    let port = machine_port(&fx,&s);
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let dir = projects::project_dir(&fx.data,&fx.w.project).join("app");
+    let head = git(&dir,&["rev-parse","feat/x"]);
+    let t = fx.implement.as_str();
+    assert!(!lead(&["task","show",t],0).contains("Task: i1#"),"not started");
+    lead(&["task","start",t],0);
+    assert!(lead(&["task","show",t],0).contains("\nCommits: end each message with this line, beside its other trailers: Task: i1#1\n"));
+    assert_eq!(lead(&["commit","link",&head[..9],t],0),format!("commit {head} linked to task {t}\n"));
+    let row = || ok(get(s.port,&format!("/api/intents/{}/tasks",fx.team.intent.as_str()),&user))["items"][0].take();
+    assert_eq!((row()["id"].as_str(),&row()["linked"]),(Some(t),&json!([head])));
+    assert!(lead(&["commit","link","HEAD",t],1).contains("which commit"));
+    assert_eq!(lead(&["commit","unlink",&head[..9]],0),format!("commit {head} linked to no task by hand any more\n"));
+    assert_eq!(row().get("linked"),None);
+    assert!(lead(&["commit","unlink",&head[..9]],1).contains("is linked to a task"));
+}
+
 #[test]
 fn blind_review() {
     let (fx,s,user) = served_up();

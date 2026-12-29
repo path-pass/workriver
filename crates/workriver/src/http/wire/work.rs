@@ -266,6 +266,10 @@ pub struct TaskRow {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub untested: bool,
+    /// In an intent's list: the full ids of the commits linked to it by hand.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub linked: Vec<String>,
 }
 
 impl TaskRow {
@@ -285,13 +289,14 @@ impl TaskRow {
             after: after.to_vec(),
             blocks: t.blocks.clone(),
             untested: false,
+            linked: Vec::new(),
         }
     }
 }
 
 impl From<&work::TaskRow> for TaskRow {
     fn from(r: &work::TaskRow) -> TaskRow {
-        TaskRow { untested: r.untested, ..TaskRow::of(&r.task, &r.after) }
+        TaskRow { untested: r.untested, linked: r.linked.clone(), ..TaskRow::of(&r.task, &r.after) }
     }
 }
 

@@ -38,11 +38,28 @@ pub struct Commit {
     pub date: String,
     /// The task its message's trailer names.
     pub task: Option<String>,
+    /// What it changed: in the reading with no patches alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changed: Option<CommitChanged>,
+}
+
+/// What a commit changed, against its first parent.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct CommitChanged {
+    /// It has more than one parent.
+    pub merge: bool,
+    pub files: usize,
+    pub add: u64,
+    pub del: u64,
+    /// Its files' paths, none of a merge's; fewer than `files` when the answer had no room for more.
+    pub paths: Vec<String>,
 }
 
 impl From<&workriver_scan::Named> for Commit {
     fn from(n: &workriver_scan::Named) -> Commit {
-        Commit { hash: n.hash.clone(), subject: n.subject.clone(), author: n.author.clone(), date: n.date.clone(), task: n.task.clone() }
+        Commit { hash: n.hash.clone(), subject: n.subject.clone(), author: n.author.clone(), date: n.date.clone(), task: n.task.clone(), changed: None }
     }
 }
 

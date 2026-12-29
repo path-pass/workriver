@@ -64,6 +64,8 @@ pub enum Action {
     TaskDeliver,
     TaskAnnotate,
     TaskNote,
+    /// A commit linked to a task by hand, or its link taken back.
+    TaskCommit,
     FindingDecide,
     /// Findings put off: done together, or dropped.
     FindingPutOff,
@@ -160,6 +162,7 @@ impl Action {
             TaskDeliver => "task.deliver",
             TaskAnnotate => "task.annotate",
             TaskNote => "task.note",
+            TaskCommit => "task.commit",
             FindingDecide => "finding.decide",
             FindingPutOff => "finding.put_off",
             MergeRequest => "merge.request",
@@ -561,6 +564,7 @@ static INVENTORY: &[Row] = &[
     row("W37", UserAndManagers, &[A::FindingPutOff], USER),
     row("W38", UserAndManagers, &[A::TaskDrop], USER),
     row("W39", UserAndManagers, &[A::TaskNote], USER),
+    row("W40", UserAndManagers, &[A::TaskCommit], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
@@ -587,6 +591,7 @@ static INVENTORY: &[Row] = &[
     row("T18", TeamMachine, &[A::ChatPost], &[(Teamlead, POSTS), (Worker, POSTS)]),
     row("T19", TeamMachine, &[A::ChatPost], &[(BlindWorker, POSTS)]),
     row("T20", TeamMachine, &[A::AttachmentAdd], &[(Teamlead, POSTS), (Worker, POSTS), (BlindWorker, POSTS)]),
+    row("T21", TeamMachine, &[A::TaskCommit], &[(Worker, &[S::OwnTask]), (Teamlead, INTENT)]),
     // Section 6: reads.
     row("R1", Read, &[A::ReadSidebar], USER),
     row("R2", Read, &[A::ReadProject], USER_MANAGER),

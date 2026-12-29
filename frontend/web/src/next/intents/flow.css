@@ -1,7 +1,7 @@
 /* An intent's flow (page.md 5.1): a node keeps today's shapes and state colours (presentation.md):
    square corners for implementing, a pill for a review, a double frame for a gate; water done,
    amber under way, violet waiting for the user, neutral not started; a dropped task greyed and
-   dashed. Picked: a 2 px ink ring on its border. The picked line: a 2 px ink frame 2 px outside
+   dashed; a commit of no task dashed in red. Picked: a 2 px ink ring on its border. The picked line: a 2 px ink frame 2 px outside
    its nodes, the others at 35 %. Lines have no colour. */
 .flow-graph .react-flow__handle { opacity: 0; pointer-events: none; }
 .flow-graph .react-flow__attribution { background: transparent; color: var(--ink-2); font-size: 10px; }
@@ -9,6 +9,7 @@
 .flow-graph .react-flow__minimap-node.mini-done { fill: var(--water); }
 .flow-graph .react-flow__minimap-node.mini-doing { fill: var(--amber); }
 .flow-graph .react-flow__minimap-node.mini-you { fill: var(--you); }
+.flow-graph .react-flow__minimap-node.mini-loose { fill: var(--del); }
 
 .fnode { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 168px; height: 64px; padding: 3px 8px 3px 10px; border: 1.5px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); text-align: left; font-size: 12px; line-height: 1.25; cursor: pointer; }
 .fnode:hover { box-shadow: var(--shadow); }
@@ -38,6 +39,8 @@
 .fnode[data-kind="gate"][data-look="you"] .nm { color: var(--you-ink); }
 .fnode[data-look="dropped"] { border-style: dashed; background: var(--surface); color: var(--ink-2); }
 .fnode[data-look="dropped"] .tt { color: var(--ink-2); text-decoration: line-through; }
+.fnode[data-look="loose"] { border: 1.5px dashed var(--del); }
+.fnode[data-look="loose"] :is(.nm, .kd, .nt > .ic) { color: var(--del); }
 .fnode[aria-pressed="true"] { outline: none; box-shadow: 0 0 0 2px var(--ink), var(--shadow); }
 .fnode[data-kind="gate"][aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--gate-bg), inset 0 0 0 3px var(--gate-line), 0 0 0 2px var(--ink), var(--shadow); }
 /* Finished work handed in with no check run: a small neutral mark at the bottom left. */

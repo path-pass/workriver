@@ -3,6 +3,7 @@
 // object is new, so a task's change redraws its node and nothing else.
 import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
 import type { Agent, TaskRow } from '../api/wire'
+import type { LooseCommit } from './commits'
 import { H, W, asksUser, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
 import type { Picture } from './laid'
 
@@ -54,7 +55,16 @@ const HANDLES: NodeHandle[] = [
 ]
 
 /** The nodes made last, by task id, with the task each showed and where: kept between draws. */
-export type NodeCache = Map<string, { key: string; node: FlowNode; task: TaskRow }>
+export type NodeCache = Map<string, { key: string; node: FlowNode; task?: TaskRow }>
+
+/** The node `id` at `p`: the one of `cache` when it shows the same there. */
+function nodeAt(id: string, p: { x: number; y: number }, facts: NodeFacts, role: string, cache: NodeCache, task?: TaskRow): FlowNode {
+  const key = `${p.x},${p.y}|${factsKey(facts)}|${role}`
+  const had = cache.get(id)
+  const node: FlowNode = had?.key === key ? had.node : { id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: id }, draggable: false, connectable: false, selectable: false, domAttributes: { 'aria-roledescription': role } }
+  cache.set(id, { key, node, task })
+  return node
+}
 
 /** The nodes of the tasks that have a place in `pos`, each the one of `cache` when unchanged. */
 export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
@@ -64,21 +74,31 @@ export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, ca
   for (const t of tasks) {
     const p = pos.get(t.id)
     if (!p) continue // a new task: drawn once the worker placed it
-    const facts = factsOf(t, a, asking)
-    const key = `${p.x},${p.y}|${factsKey(facts)}|${a.nodeRole}`
     seen.add(t.id)
-    const had = cache.get(t.id)
-    if (had && had.key === key) {
-      had.task = t
-      out.push(had.node)
-      continue
-    }
-    const node: FlowNode = { id: t.id, type: 'task', position: p, width: W, height: H, handles: HANDLES, data: { ...facts, task: t.id }, draggable: false, connectable: false, selectable: false, domAttributes: { 'aria-roledescription': a.nodeRole } }
-    cache.set(t.id, { key, node, task: t })
-    out.push(node)
+    out.push(nodeAt(t.id, p, factsOf(t, a, asking), a.nodeRole, cache, t))
   }
   for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id)
   return out
+}
+
+/** Loose commits side by side, or one under another, before the next row or column. */
+const LOOSE = 6
+
+/**
+ * The nodes of the commits that are no task's: under the laid out tasks when those are wider than
+ * high, else at their right, so near the corner the flow opens at. They are not in the layout:
+ * they come after it, and no task moves for them.
+ */
+export function looseNodes(loose: readonly LooseCommit[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
+  if (pos.size === 0) return []
+  const xs = [...pos.values()].map(p => p.x), ys = [...pos.values()].map(p => p.y)
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const wide = right - left > bottom - top
+  return loose.map((c, i) => {
+    const facts: NodeFacts = { name: c.hash.slice(0, 8), title: c.subject, kind: 'implement', untested: false, look: 'loose', waits: false, branch: a.branchOf(c.line), agent: null, blind: false, picked: a.picked === c.hash, mark: lineMark(c, a.pickedLine) }
+    const [row, col] = wide ? [Math.floor(i / LOOSE), i % LOOSE] : [i % LOOSE, Math.floor(i / LOOSE)]
+    return nodeAt(c.hash, { x: (wide ? left : right + W + 56) + col * (W + 24), y: (wide ? bottom + H + 56 : top) + row * (H + 24) }, facts, a.nodeRole, cache)
+  })
 }
 
 /** How an edge is drawn, by the work it leads into: flowed (done), flowing (under way; `waits`: it waits for the user there), or neither. */

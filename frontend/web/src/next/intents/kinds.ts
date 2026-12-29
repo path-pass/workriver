@@ -36,6 +36,7 @@ export function kindShort(t: T, n: Kinded): string {
 
 /** Its icon: a review's, a gate's; else what became of the work, but of a design or research at rest its own. */
 export function kindIcon(n: Kinded, look: Look): string {
+  if (look === 'loose') return 'no'
   switch (n.kind) {
     case 'review': return 'code-review'
     case 'tests': return 'test'

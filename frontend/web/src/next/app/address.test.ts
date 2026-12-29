@@ -34,6 +34,7 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'intent', project: P, intent: I, thread: 'm1', message: 'm3' },
       { kind: 'intent', project: P, intent: I, task: 't1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel' },
+      { kind: 'intent', project: P, intent: I, commit: '0123456789abcdef', thread: 'm1' },
       { kind: 'machines' },
       { kind: 'intent', project: P, intent: I, task: 't1', finding: 'f1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel', right: 'needs' },
@@ -46,6 +47,13 @@ describe('addresses (page.md 3.3)', () => {
     expect(parse(`/p/${P}/i/${I}`, '?talk=channel')).toEqual({ kind: 'intent', project: P, intent: I })
     expect(format({ kind: 'intent', project: P, intent: I, talk: 'channel' })).toBe(`/p/${P}/i/${I}`)
     expect(parse(`/p/${P}`, '?talk=channel')).toEqual({ kind: 'project', project: P })
+  })
+
+  it('a commit of no task is picked in place of a task, and shows the flow', () => {
+    expect(parse(`/p/${P}/i/${I}`, '?task=t1&commit=0123')).toEqual({ kind: 'intent', project: P, intent: I, task: 't1' })
+    expect(format({ kind: 'intent', project: P, intent: I, task: 't1', commit: '0123' })).toBe(`/p/${P}/i/${I}?task=t1`)
+    localStorage.setItem('workriver.next.intent-view', 'code')
+    expect(intentView({ kind: 'intent', project: P, intent: I, commit: '0123' })).toBe('flow')
   })
 
   it('a finding is named in its review only', () => {
