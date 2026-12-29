@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Packs a release, on Linux: PROGRAMS holds a folder for each build with its `workriver`. Leaves in
+# OUT workriver-VERSION.tar.gz and notes.md, the text of the release: the command that installs it,
+# and whether the sidecar's protocol is that of the release published last.
+# Needs gh, with GH_REPO and GH_TOKEN; it reads only.
+set -euo pipefail
+[[ $# == 3 ]] || { echo "usage: $0 VERSION PROGRAMS OUT" >&2; exit 2; }
+version=$1 programs=$2 out=$3
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+# An artifact of a workflow has lost its modes.
+for build in linux-x86_64 linux-arm64 macos-arm64; do
+    install -D -m 755 "$programs/$build/workriver" "$work/$version/$build/workriver"
+done
+install -m 755 "$here/install.sh" "$work/$version/install.sh"
+mkdir -p "$out"
+tar -czf "$out/workriver-$version.tar.gz" --owner=0 --group=0 --numeric-owner -C "$work" "$version"
+
+source=crates/workriver-sidecar/src/protocol.rs
+protocol() { sed -nE 's/^pub const PROTOCOL: u32 = ([0-9]+);$/\1/p' | grep .; }
+now=$(protocol <"$here/../$source")
+last=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+if [[ -z $last ]]; then
+    said="Sidecar protocol: $now. This is the first release."
+else
+    before=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/$source?ref=$last" | protocol)
+    if [[ $before == "$now" ]]; then
+        said="Sidecar protocol: $now, not changed since $last. The other machines can be updated later, one at a time."
+    else
+        said="**Sidecar protocol: $now, changed; it was $before in $last.** Update every machine the same day: agents do not run on a machine that has the other one."
+    fi
+fi
+cat >"$out/notes.md" <<END
+On the always-on machine, to install it or to update it, paste this:
+
+\`\`\`sh
+mkdir -p -m 700 ~/workriver && curl -fL https://github.com/$GH_REPO/releases/download/v$version/workriver-$version.tar.gz | tar xz -C ~/workriver && ~/workriver/$version/install.sh
+\`\`\`
+
+$said
+END
