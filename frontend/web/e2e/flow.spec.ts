@@ -994,7 +994,7 @@ test("a commit that names no task has a node of its own, takes its task there, a
   await expect(output.locator('[data-commit]')).toContainText('the app now · 5 files')
   await expect(output.locator('[data-commit]')).toContainText('linked by hand')
   await expect(loose).toHaveCount(1)
-  expect(await places()).toEqual(before)
+  await expect.poll(places).toEqual(before)
   await output.getByRole('button', { name: 'Unlink' }).click()
   await expect(output.locator('[data-commit]')).toHaveCount(0)
   await expect(loose).toHaveCount(2)
