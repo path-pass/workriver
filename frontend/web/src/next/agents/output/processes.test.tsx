@@ -140,6 +140,19 @@ describe("an agent's processes", () => {
     expect([previous(), end().disabled]).toEqual([null, false])
   })
 
+  it('started again: no row of the old list says "its run", its room kept; what an earlier run left still says so', async () => {
+    svc.reads = [{ items: [proc(1), proc(2, { listed: 'leftover' })], complete: true }, { items: [proc(3)], complete: true }]
+    await show()
+    const words = () => [...document.querySelectorAll('[data-listed]')].map(w => [w.textContent, w.classList.contains('invisible')])
+    expect(words()).toEqual([['its run', false], ['left from a run before', false]])
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await show({ ...agent, generation: 3 })
+    expect(words(), 'in the list, and in the question open on it').toEqual(Array(2).fill([['its run', true], ['left from a run before', false]]).flat())
+    await act(async () => button('Cancel').click())
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
+    expect(words()).toEqual([['its run', false]])
+  })
+
   it('started again while the end is being asked: nothing is sent, and it says so', async () => {
     svc.reads = [{ items: [proc(1)], complete: true }]
     await show()

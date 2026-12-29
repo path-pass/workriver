@@ -387,11 +387,13 @@ async function startsAgain(page: Page, agent: { id: string; machine: string | nu
   const room = () => processes.evaluate(e => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y, width, height] })
   await expect(processes.locator('li')).toHaveCount(2)
   await expect(end).toBeEnabled()
+  await expect(processes.locator('[data-listed]:visible')).toHaveCount(2)
   await settled(page)
   const [before, at] = [await places(output), await room()]
   await again()
   await expect(previous).toBeVisible()
   await expect(end).toBeDisabled()
+  await expect(processes.locator('[data-listed]:visible'), 'no row says "its run"').toHaveCount(0)
   await expect.poll(() => previous.evaluate(e => e.scrollWidth <= e.clientWidth), 'its words are whole').toBe(true)
   await expect.poll(() => moved(output, before)).toEqual([])
   await expect.poll(room).toEqual(at)

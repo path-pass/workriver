@@ -5,6 +5,7 @@
 // with the list it was opened on, and is a sweep of that list (W30), whose receipt then says of
 // each "ended", "still running" or "could not be checked: not signalled".
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
 import { Broken } from '../../api/client'
@@ -93,7 +94,7 @@ function AgentProcesses({ agent }: { agent: Agent }) {
     >
       <ul className="flex flex-col gap-0.5 text-xs">
         {asking.items.map(p => (
-          <One key={processKey(p)} p={p} />
+          <One key={processKey(p)} p={p} previous={previous} />
         ))}
       </ul>
     </ActDialog>
@@ -123,7 +124,7 @@ function AgentProcesses({ agent }: { agent: Agent }) {
             )}
           </div>
         </div>
-        <Items key={sweep ?? ''} id={sweep} items={list.items} />
+        <Items key={sweep ?? ''} id={sweep} items={list.items} previous={previous} />
         {!list.complete && <p className={TONE.amber}>{t('proc.incomplete')}</p>}
         {list.incomplete?.map(l => (
           <p key={l} className="font-mono text-ink-2">
@@ -141,13 +142,13 @@ function AgentProcesses({ agent }: { agent: Agent }) {
 }
 
 /** The list, each with its word once a sweep of it has its receipt. */
-function Items({ id, items }: { id: string | null; items: Listed[] }) {
+function Items({ id, items, previous }: { id: string | null; items: Listed[]; previous: boolean }) {
   const words = useSweepWords(id)
   return (
     <>
       <ul className="mt-1 flex flex-col gap-0.5">
         {items.map(p => (
-          <One key={processKey(p)} p={p} said={words.said(p)} />
+          <One key={processKey(p)} p={p} said={words.said(p)} previous={previous} />
         ))}
       </ul>
       <SweepFailed words={words} />
@@ -203,15 +204,15 @@ export function sweepWord(s: Sweep, p: Listed, t: ReturnType<typeof useAgentsTex
   return of(r.ended) ? t('proc.word.ended') : of(r.alive) ? t('proc.word.alive') : of(r.unverifiable) ? t('proc.word.unverifiable') : null
 }
 
-/** One process: pid, started, command, how it was listed, and what a sweep said of it. */
-export function One({ p, said }: { p: Listed; said?: string | null }) {
+/** One process: pid, started, command, how it was listed, and what a sweep said of it. `previous`: of a list of the start before, where "its run" is not said, its room kept. */
+export function One({ p, said, previous = false }: { p: Listed; said?: string | null; previous?: boolean }) {
   const { t, when } = useAgentsText()
   return (
     <li className="flex flex-wrap items-baseline gap-x-2" data-pid={p.pid}>
       <span className="font-mono">{p.pid}</span>
       <span className="text-ink-2">{when(p.start / 1000)}</span>
       <span className="min-w-0 font-mono break-all">{visibleStrict(p.command)}</span>
-      <span className="text-ink-2">{t(`proc.listed.${p.listed}` as never)}</span>
+      <span className={cn('text-ink-2', previous && p.listed === 'generation' && 'invisible')} data-listed="">{t(`proc.listed.${p.listed}` as never)}</span>
       {said && <span data-said="">{said}</span>}
     </li>
   )

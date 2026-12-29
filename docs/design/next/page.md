@@ -1002,7 +1002,7 @@ the message's own place are how it shows.
   list was asked for), the list stays as it was read, says "previous start" beside its count, and
   cannot be ended, nor confirmed in a question already open, until "read again" draws the present
   start's (the user, 2026-12-29): other rows would move the output under them. The mark comes and
-  goes in the head's own room at every width. A failure for this agent puts the amber note that the list is incomplete
+  goes in the head's own room at every width; meanwhile a row does not say "its run", whose room stays. A failure for this agent puts the amber note that the list is incomplete
   here, even with no process listed. Another agent starting or closing does not (the user,
   2026-12-21). A failure whose owner cannot be known puts the note on every agent's list.
   Its text stays with the machine's leftovers (the manager, 2026-12-22).
