@@ -146,7 +146,7 @@ impl Output {
     /// One snapshot. Walk just the headers in index order. Sum bytes of a
     /// split row before deciding whether to fetch any of its body.
     pub(crate) fn page(&self, agent: &AgentId, from: &Where, limit: usize) -> Result<OutputPage> {
-        Self::page_on(&self.read.reader()?, agent.as_str(), from, limit)
+        Self::page_on(&*self.read.reader()?, agent.as_str(), from, limit)
     }
 
     fn page_on(c: &Connection, agent: &str, from: &Where, limit: usize) -> Result<OutputPage> {
@@ -361,7 +361,7 @@ impl Output {
     }
 
     pub fn position(&self, agent: &AgentId, file: &str, generation: u32) -> Result<Position> {
-        position(&self.read.reader()?, agent.as_str(), file, generation)
+        position(&*self.read.reader()?, agent.as_str(), file, generation)
     }
 
     /// Return the committed position even on a replay or a gap. The source may
