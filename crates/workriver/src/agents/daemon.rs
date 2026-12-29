@@ -27,6 +27,8 @@
 //!   out whatever comes into the queue meanwhile, and follows the one retry rule
 //!   ([`Backoff`]), judged at the panic: it starts again from the first only when the
 //!   consumer that panicked had lived longer than the longest pause.
+//! - **What fails again and again is noted here alone** ([`failing`]), a panic and a handling's
+//!   failure alike, by the event they are of. It moves nothing of the above.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -38,6 +40,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 use workriver_sidecar::backoff::Backoff;
 
+use super::failing::Same;
 use super::*;
 
 /// How many of one connection's frames may wait in the queue before its reader waits
@@ -265,7 +268,7 @@ struct Shared {
     begun: AtomicU64,
     /// Every pause rested before a consumer was begun again, in order.
     pauses: Mutex<Vec<Duration>>,
-    /// Told the kind of each notice a handling raised ([`Handled::agents`]).
+    /// Told the kind of each notice a handling raised ([`Handled::agents`], [`failing`]).
     notice: Mutex<Option<Box<dyn Fn(&'static str) + Send + Sync>>>,
 }
 
@@ -310,8 +313,14 @@ impl Shared {
     fn after(&self, h: Handled, t: &Timings, pass: bool) {
         self.lock().after(&h, t, pass, Instant::now());
         self.ready.notify_one();
-        if h.agents && let Some(f) = &*self.notice.lock().unwrap_or_else(PoisonError::into_inner) {
-            f("agents");
+        if h.agents {
+            self.notice("agents");
+        }
+    }
+
+    fn notice(&self, kind: &'static str) {
+        if let Some(f) = &*self.notice.lock().unwrap_or_else(PoisonError::into_inner) {
+            f(kind);
         }
     }
 
@@ -339,15 +348,14 @@ impl Handle {
         Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) }) }
     }
 
-    /// Calls `f` with the kind of each notice a handling raises (a look moved an agent's line): `node` connects the change stream once.
+    /// Calls `f` with the kind of each notice a handling raises (a look moved an agent's line, or
+    /// something keeps failing or no longer does): `node` connects the change stream once.
     pub fn on_notice(&self, f: Box<dyn Fn(&'static str) + Send + Sync>) {
         *self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
     }
 
     pub(crate) fn notice(&self, kind: &'static str) {
-        if let Some(f) = &*self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) {
-            f(kind);
-        }
+        self.shared.notice(kind);
     }
 
     /// Called by the consumer between writes of one pass. Resume when
@@ -713,6 +721,13 @@ where
     let mut pause = Backoff::new(t.begin_again, t.begin_most);
     // When the present consumer began.
     let mut began = Instant::now();
+    // The one place that notes what failed and what did not, and tells the page when that moves
+    // the line of "needs you" (runtime.md 12.7).
+    let tried = |what: Same, ok: bool| {
+        if agents.failing.tried(what, ok, crate::ids::machine_now()) {
+            shared.notice("agents");
+        }
+    };
     loop {
         if consumer.is_none() {
             if shared.lock().stop {
@@ -724,15 +739,20 @@ where
                     began = Instant::now();
                     shared.begun.fetch_add(1, Ordering::SeqCst);
                     shared.passes.fetch_add(1, Ordering::SeqCst);
+                    // A beginning ends with a pass.
+                    tried(Same::begin(), true);
+                    tried(Same::of(&Event::Changed, |_| None), h.failures.is_empty());
                     shared.after(h, &t, true);
                 }
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "the agents' consumer could not begin; it tries again");
+                    tried(Same::begin(), false);
                     rest(shared, pause.after(Duration::ZERO));
                     continue;
                 }
                 Err(_) => {
                     tracing::error!("the agents' consumer panicked as it began; its queue is dropped and it begins again");
+                    tried(Same::begin(), false);
                     restart(shared, &agents, pause.after(Duration::ZERO));
                     continue;
                 }
@@ -741,20 +761,27 @@ where
         if let Some(Queued { event, confirmed, .. }) = shared.next_with(|q, _| q) {
             let pass = matches!(event, Event::Changed);
             let c = consumer.as_mut().expect("a consumer has begun");
+            let what = Same::of(&event, |conn| c.agent_on(conn));
             if let Ok(h) = catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                 }
                 let applied = h.failures.is_empty();
+                // While paused, a machine's report is put back on purpose.
+                if access::older(agents.b).is_none() {
+                    tried(what, applied);
+                }
                 shared.after(h, &t, pass);
                 if let Some(tx) = confirmed { let _ = tx.send(applied); }
                 continue;
             }
             tracing::error!("the agents' consumer panicked");
+            tried(what, false);
         } else if shared.lock().stop {
             return;
         } else {
             tracing::error!("a machine order panicked");
+            tried(Same::order(), false);
         }
         consumer = None;
         restart(shared, &agents, pause.after(began.elapsed()));

@@ -226,7 +226,7 @@ test('a project whose intents all ended still shows its ended fold', async ({ pa
   await expect(page.locator('[data-ended] [data-intent]').first()).toBeVisible()
 })
 
-test('the ended intents: read whole, read again by a notice, a refusal in place', async ({ page, d }) => {
+test('the ended intents: read whole, read again by a notice; one that fails keeps them, and the strip says so', async ({ page, d }) => {
   const p = await project(d, 'harbor')
   const history = await d.api.get(`/api/projects/${p.id}/intents?state=ended`)
   expect(history.items.length).toBeGreaterThan(1)
@@ -246,13 +246,16 @@ test('the ended intents: read whole, read again by a notice, a refusal in place'
   expect((await d.api.post(`/api/intents/${p.intent(13).id}/edit`, { title: 'changed fixture' })).status).toBe(200)
   await expect.poll(() => reads).toBeGreaterThan(before)
   await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(history.items.length)
-  // A refused read shows in place, with a retry.
+  // A read that fails keeps what is shown (page.md 11); the strip at the foot says it, with a retry.
   refuse = true
   expect((await d.api.post(`/api/intents/${p.intent(13).id}/edit`, { title: 'changed again' })).status).toBe(200)
-  await expect(page.locator('[data-ended]').getByRole('alert')).toContainText('fixture fault')
-  refuse = false
-  await page.locator('[data-ended]').getByRole('button', { name: 'Try again' }).click()
+  const strip = page.locator('[data-connection]')
+  await expect(strip).toContainText('fixture fault')
   await expect(page.locator('[data-ended]').getByRole('alert')).toHaveCount(0)
+  await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(history.items.length)
+  refuse = false
+  await strip.getByRole('button', { name: 'Try again' }).click()
+  await expect(strip).toHaveAttribute('data-connection', 'connected')
   await expect(page.locator('[data-ended] [data-intent]')).toHaveCount(history.items.length)
 })
 

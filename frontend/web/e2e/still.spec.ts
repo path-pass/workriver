@@ -668,8 +668,12 @@ test('a machine added elsewhere waits behind "list changed" in the row of "+ mac
 /** The to-dos under a strip the test can cut off, at a size; `under` brings a box of the list to where the strip's words are, scrolled out of it. */
 async function overStrip(page: Page, d: Daemon, net: Forward, [width, toWork]: (typeof WIDTHS)[number], height: number) {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const older = { now: null as object | null }
-  await page.route('**/api/projects', r => (r.request().method() === 'GET' ? rewrite(r, body => void (body.older = older.now)) : r.fallback()))
+  const older = { now: null as object | null, fails: false }
+  await page.route('**/api/projects', r => {
+    if (r.request().method() !== 'GET') return r.fallback()
+    if (older.fails) return r.fulfill({ status: 500, json: { refused: { kind: 'broken', code: 'made.up', params: {}, message: 'made up '.repeat(40) } } })
+    return rewrite(r, body => void (body.older = older.now))
+  })
   await enter(page, d, 'harbor', net)
   await page.keyboard.press('2')
   await page.setViewportSize({ width, height })
@@ -702,8 +706,13 @@ for (const at of WIDTHS)
       net.cut()
       await expect(strip).toHaveAttribute('data-connection', 'lost')
       await expect.poll(() => moved(all, before)).toEqual([])
-      older.now = { code: 'older.start', params: { machine: `desk-${'mini-'.repeat(40)}` } }
+      older.fails = true
       net.restore()
+      await expect(strip).toHaveAttribute('data-connection', 'failed')
+      await expect.poll(() => moved(all, before)).toEqual([])
+      older.fails = false
+      older.now = { code: 'older.start', params: { machine: `desk-${'mini-'.repeat(40)}` } }
+      await strip.locator('[data-act="tryAgain"]').click()
       await expect(strip).toHaveAttribute('data-connection', 'older')
       await expect.poll(() => moved(all, before)).toEqual([])
       await expect.poll(() => strip.boundingBox()).toEqual(box)

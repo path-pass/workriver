@@ -59,9 +59,9 @@ the user's decisions hold over both.
   code defends against ourselves. One kept exception, because it is built (the user:
   «做完了那保留吧»): the consumer's restart inside the process
   ([runtime.md](runtime.md) 12.7). A report that cannot be applied is a fault of ours,
-  logged; nothing counts or skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5). If the same event keeps
-  causing a failure, show one fixed line in "needs you" pointing to the log (the user,
-  2026-12-13, **not built**, [page.md](page.md) 7.2).
+  logged; nothing skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5). If the same event keeps
+  causing a failure, one fixed line in "needs you" points to the log (the user,
+  2026-12-13; [page.md](page.md) 7.2): counted in memory for that line alone.
 - **The product does not enforce workflow.** How many reviews, who reviews, whether a person
   confirms a merge: recorded and shown. What it enforces is mechanism: a delivery has a
   note; a line's close and a team's finish have a handoff.
@@ -366,7 +366,7 @@ row above says otherwise, these hold.
 | 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
 | 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 | 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
-| 2026-12-13, «b» | Show both an expired Claude sign-in and an exhausted Claude quota in "needs you". The quota indication there is **not built**. Keep the quota message. Agents continue with waiting work after sign-in. Recognition after model output remains open | [sidecar.md](sidecar.md) §5B.4, [page.md](page.md) §7.2 |
+| 2026-12-13, «b» | Show both an expired Claude sign-in and an exhausted Claude quota in "needs you", whichever harness it is that says so. Keep the quota message. Agents continue with waiting work after sign-in, or once the quota is back. Recognition after model output remains open | [sidecar.md](sidecar.md) §5B.4, [page.md](page.md) §7.2 |
 
 ## 4. Architecture
 
@@ -756,7 +756,7 @@ ordinary approval.
   manager's guide as a consequence of the commands, not checked.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
-  starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (sign-in expiry and Claude quota exhaustion belong in "needs you", the latter **not built**. The user signs in on the machine); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
+  starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (both in "needs you", a used-up quota while a message waits for the agent; the user signs in on the machine); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine
   cut off → shown, the user decides to wait or supersede; a machine removed → the manager
   is given another machine, the intent superseded and its successor delegated
   ([services.md](services.md) section 6.5).

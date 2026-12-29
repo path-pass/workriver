@@ -246,8 +246,7 @@ pub struct Message {
     /// The page's draft id it was posted under (page.md P5): the page replaces the message it
     /// drew at send by the written one by it (page.md 15 item 6).
     pub draft: Option<String>,
-    /// For a root in a page: how many replies its thread has (chat.md 4). None for a reply,
-    /// and outside a page (`full`, `beginnings`).
+    /// For a root in a page: its thread's replies (chat.md 4). None for a reply, and in `full`.
     pub replies: Option<Replies>,
 }
 
@@ -259,11 +258,13 @@ impl Message {
     }
 }
 
-/// A root's thread: how many replies it has, and how many of them are not between agents.
+/// A root's thread: how many replies it has, how many of them are not between agents, and
+/// whether one of them is unread (chat.md 3.3), which is said to the user alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Replies {
     pub all: u32,
     pub shown: u32,
+    pub unread: bool,
 }
 
 /// Where a reading goes on from, back (`older`) or forward (`newer`, `upto`); opaque, from a

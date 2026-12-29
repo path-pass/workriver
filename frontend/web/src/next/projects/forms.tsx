@@ -82,6 +82,14 @@ export function ActDialog({
   )
 }
 
+/**
+ * What an edit sends: the fields of `now` that are not as in `was`, what its form opened with. One
+ * left alone is not sent, so that what another wrote in it meanwhile stays.
+ */
+export function changed<T extends object>(was: T, now: T): Partial<T> {
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k as keyof T]))) as Partial<T>
+}
+
 /** A labelled text field, one line or several. */
 export function Field({ label, value, onChange, lines = 1, required = false, placeholder }: { label: string; value: string; onChange: (v: string) => void; lines?: number; required?: boolean; placeholder?: string }) {
   const id = useId()

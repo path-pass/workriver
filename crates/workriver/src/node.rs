@@ -306,9 +306,10 @@ impl Node {
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let looks: &'static agents::looks::Looks = leak(agents::looks::Looks::default());
+        let failing: &'static agents::failing::Failing = leak(agents::failing::Failing::default());
         let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { runtime: Some(runtime), b, chat, data });
         let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others, posts: leak(work::ChatPosts { b, chat }) });
-        let agents = Agents { b, here, data, runtime, chat, delivery: deliveries, looks, work };
+        let agents = Agents { b, here, data, runtime, chat, delivery: deliveries, looks, failing, work };
         let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat }) });
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
@@ -383,7 +384,7 @@ impl Opened {
         }
         let entry = Arc::new(crate::http::Entry::new(parts, load, mirrors.clone()));
         entry.changes.on_consumer(&handle);
-        server.spawn(Arc::clone(&entry.changes).tell_falls_due(parts.b));
+        server.spawn(Arc::clone(&entry.changes).tell_falls_due(parts.b, parts.agents.failing));
         #[cfg(feature = "stand-in")]
         let output_notice = entry.changes.output_notice.clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();

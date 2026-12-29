@@ -3,6 +3,7 @@ const en = {
   close: 'Close',
   copyDetails: 'Copy details',
   couldNotRead: 'Could not read: {{words}}',
+  notReadAgain: 'Could not read again; what is shown may be old: {{words}}',
   tryAgain: 'Try again',
   listChanged_one: 'list changed ({{count}}): redraw',
   listChanged_other: 'list changed ({{count}}): redraw',

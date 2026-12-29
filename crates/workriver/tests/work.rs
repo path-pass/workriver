@@ -10,6 +10,7 @@ use node::*;
 use workriver::access::{Caller, Error, Role};
 use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, MessageId, TaskId};
 use workriver::projects::{self, Here, NewProject};
+use workriver::views::brief;
 use workriver::work::{self, *};
 use workriver_unit::Backend;
 
@@ -354,6 +355,34 @@ fn t2_a_line_is_in_a_repository_and_a_project_with_none_needs_the_user() {
         projects::remove_repository(w.n.b, &w.user, r, |_, _| Ok(false)).unwrap();
     }
     invalid(w.work().add_line(&t.tl, &t.intent, &new), "a line is in a repository and this project has none: ask the user to add one to the project, which only the user can, then add the line");
+}
+
+/// The brief is where the teamlead takes `--repository` from: a removed one is never among the
+/// first rows, which are all it prints.
+#[test]
+fn r18_a_teamleads_brief_lists_the_repositories_that_take_a_line() {
+    let w = World::new();
+    let t = w.team("one");
+    let listed = || {
+        let brief = w.n.b.read(|v| brief::read(w.n.b, v, w.n.chat, &t.tl, false)).unwrap();
+        let brief::Brief::Lead(l) = brief else { panic!("not the teamlead's") };
+        l.repositories.into_iter().map(|r| r.id).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(), [w.remote.clone(), w.local_here.clone(), w.local_b.clone()]);
+    let remove = |r: &workriver::ids::RepositoryId| projects::remove_repository(w.n.b, &w.user, r, |_, _| Ok(false)).unwrap();
+    let add = |i: usize| projects::add_repository(w.n.b, &w.user, &w.project, &format!("r{i}"), &projects::Source::Remote { url: "https://example.org/r.git".into() }).unwrap();
+    for r in [&w.remote, &w.local_here, &w.local_b] {
+        remove(r);
+    }
+    for i in 3..brief::ROWS {
+        remove(&add(i));
+    }
+    assert_eq!(listed(), []);
+    let new = |repository| NewLine { repository, ..new_line(&w.remote, "spike/x") };
+    invalid(w.work().add_line(&t.tl, &t.intent, &new(None)), "ask the user to add one");
+    let one = add(brief::ROWS);
+    assert_eq!(listed(), [one.clone()]);
+    w.work().add_line(&t.tl, &t.intent, &new(Some(one))).unwrap();
 }
 
 #[test]

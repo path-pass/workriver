@@ -18,7 +18,7 @@ import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
 import { useAgents } from '../chat/agents'
-import { Field, SizeField } from './forms'
+import { changed, Field, SizeField } from './forms'
 import { PutOff } from './PutOff'
 import { useProjectsText } from './text'
 import { addedBy, moveTodo, stepTodo, type Move } from './roadmap'
@@ -239,15 +239,20 @@ function Folded({ text }: { text: string }) {
 function TodoForm({ project, todo, onDone }: { project: string; todo?: Todo; onDone: () => void }) {
   const { t } = useProjectsText()
   const act = useAct()
-  const [title, setTitle] = useState(todo?.title ?? '')
-  const [text, setText] = useState(todo?.text ?? '')
-  const [size, setSize] = useState<Size | null>(todo?.size ?? null)
+  const [was] = useState({ title: todo?.title ?? '', text: todo?.text ?? '', size: todo?.size ?? null })
+  const [title, setTitle] = useState(was.title)
+  const [text, setText] = useState(was.text)
+  const [size, setSize] = useState<Size | null>(was.size)
   const first = useRef<HTMLDivElement>(null)
   useEffect(() => first.current?.querySelector<HTMLElement>('input')?.focus(), [])
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!title.trim()) return
-    const ok = await act.run(() => (todo ? calls.editTodo(todo.id, { title: title.trim(), text, size }) : calls.addTodo(project, { title: title.trim(), text, size })))
+    const ok = await act.run(async () => {
+      if (!todo) return calls.addTodo(project, { title: title.trim(), text, size })
+      const edit = changed(was, { title: title === was.title ? title : title.trim(), text, size })
+      if (Object.keys(edit).length > 0) await calls.editTodo(todo.id, edit)
+    })
     if (ok) onDone()
   }
   return (
