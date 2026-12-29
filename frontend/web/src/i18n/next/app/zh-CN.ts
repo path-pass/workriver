@@ -5,6 +5,7 @@ const zhCN: OneForm<typeof en> = {
   close: '关闭',
   copyDetails: '复制详情',
   couldNotRead: '读取失败：{{words}}',
+  notReadAgain: '这次没读成，显示的内容可能已过时：{{words}}',
   tryAgain: '重试',
   listChanged_other: '列表有变化（{{count}}）：重排',
   unavailable: '现在不能用：它针对的内容已经变了。',

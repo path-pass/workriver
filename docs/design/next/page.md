@@ -1406,7 +1406,8 @@ conversation stays the one that was open.
   and a root's count of replies can change without a new row in the list. A held message is replaced whole by a later reading
   of it, whichever read it came by. **A row of a page kept beside the view that comes into it**
   and was not read since the last notice of chat has this read made once more, so its count and
-  its unread mark are right with no other notice. A notice that comes while a read is in flight makes that
+  its unread mark are right with no other notice. When that read fails it is a failed read as any
+  other (section 11), and no row asks for it again before one is read. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
 - **The list's scrolling is shadcn's message scroller's** (`@shadcn/react`, its wrapper
   `ui/primitives/message-scroller.tsx`; the user's decision of 2026-12-13): it opens at the
@@ -1988,7 +1989,7 @@ all the same and refused in place.
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
-| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing and sending the saved harness and model unless the user changes them. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
@@ -2004,7 +2005,7 @@ all the same and refused in place.
 | W15 | Supersede | The intent's row "⋯", draft or delegated | once | In place |
 | W16 | Split | The intent's row "⋯", delegated | — | In place |
 | W17 | Mark done | The intent's row, "finished, with the manager" | — | In place; the refusal names the condition not met |
-| W18 | To-dos: add, edit, order, archive, restore | Project middle, to-dos; restore on an archived row | — (archive keeps the to-do, restore undoes it: no question) | In place |
+| W18 | To-dos: add, edit (only the fields changed since its form opened are sent), order, archive, restore | Project middle, to-dos; restore on an archived row | — (archive keeps the to-do, restore undoes it: no question) | In place |
 | W18a | Start a to-do | Project middle, to-dos, "start" on its row | — | The user's start: the new draft picked on the left (the user, 2026-12-02); a manager's start does not move the page; a record card in the project channel either way (decision 134) |
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Section 9's words**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
@@ -2066,7 +2067,7 @@ on the page. The user asks the teamlead in its channel.
 | Not signed in, or the session ended | The sign-in form (C3): the account's name and password ([services.md](services.md) 4.2) |
 | A machine cut off (L4) | On the machine's card, its intents' rows and beside each of its agents: "cut off since 14:02"; after 2 minutes with work waiting for it, a row of "needs you" (7.2); its inputs "not delivered: <machine> cut off"; its reads (6.2, a diff, a raw frame) "the machine is cut off" ([services.md](services.md) 6.3, 6.4) |
 | A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
-| A failed read | In its place: "could not read: <words>" and "try again"; never an empty list or a zero in its place. If a module fails to load, the affected part reports the failure in place and stays unavailable until the next attempt, keeping the draft or plain text visible. |
+| A failed read | With nothing shown yet, in its place: "could not read: <words>" and "try again"; never an empty list or a zero in its place. **What is shown already stays** (the user, 2026-12-29), with the forms open in it, what is written in them, their files and the focus. The strip at the foot says "could not read again; what is shown may be old: <words>", with "try again" in a place of its own, until it is read: by that press or by the next notice. A different build and a lost stream go before it, the pause after it. It says one of the failures; the press reads every view that failed again. **The strip takes nothing from who is writing**: a dialog's veil ends above it, a press on it does not close the dialog as one outside it would, and leaves the focus where it was. What is not here any more, or not the user's to read (404, 403), does not stay: "Not here" below. This is held once, for every view (`api/live.ts`, `api/useLive.ts`) and for the conversation (`chat/reads.ts`), where a page asked by scrolling is asked again by the next scroll, and once it is read its own failure goes. An agent's output, in which nothing is written, is still replaced by its failure. If a module fails to load, the affected part reports the failure in place and stays unavailable until the next attempt, keeping the draft or plain text visible. |
 | Not here | "not here" (section 3.3) |
 
 ## 12. The page's text

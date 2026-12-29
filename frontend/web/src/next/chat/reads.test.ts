@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Refused, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
-import { ALWAYS, Stopped, type Life } from '../api/live'
+import { ALWAYS, Live, READ_EVERY_MS, Stopped, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
 import { forward, type Held } from './list'
 import { Reads } from './reads'
@@ -26,7 +26,7 @@ function m(id: string, pos: number): Message {
   }
 }
 const page = (ids: string[], p: Partial<ChatPage> = {}): ChatPage => ({ messages: ids.map((id, k) => m(id, k + 1)), upto: 'u0', ...p })
-const refused = (code: string) => new Refused(422, { kind: 'invalid', code, params: {}, message: code })
+const refused = (code: string, status = 422) => new Refused(status, { kind: 'invalid', code, params: {}, message: code })
 
 /** A service the test answers by hand, request by request: pages, and messages by id. */
 function service() {
@@ -67,8 +67,9 @@ function service() {
 function reads(s: ReturnType<typeof service>, at?: string) {
   const seen: { held?: Held; error?: unknown; heard?: boolean }[] = []
   // The reader's read once more, as `Live`'s reader does after the one in flight.
-  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS) }, at, (held, error, _made, heard) => seen.push({ held, error, heard }))
-  return { r, seen, last: () => seen[seen.length - 1]! }
+  const unread: unknown[] = []
+  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS), failed: e => void unread.push(e) }, at, (held, error, _made, heard) => seen.push({ held, error, heard }))
+  return { r, seen, unread, last: () => seen[seen.length - 1]! }
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
 
@@ -199,7 +200,7 @@ describe('a list read anew without an answer (page.md 11)', () => {
     const s = service()
     let owed: Promise<void> = Promise.resolve()
     const seen: { held?: Held; error?: unknown }[] = []
-    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)) }, undefined, (held, error) => seen.push({ held, error }))
+    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)), failed: () => {} }, undefined, (held, error) => seen.push({ held, error }))
     void r.read(ALWAYS)
     await s.answer(page(['a'], { older: 'o1', upto: 'u1' }))
     void r.older(seen.at(-1)!.held!)
@@ -252,7 +253,7 @@ describe("a list's generation owns everything the list holds", () => {
     void c.r.read(ALWAYS)
     // The older page and the catch-up's failure settle in the same turn.
     s.settle(page(['b']), 0)
-    s.settle(refused('http.500'), 0)
+    s.settle(refused('http.404', 404), 0)
     await expect(up).resolves.toBeUndefined()
     expect(c.last().error).toBeInstanceOf(Refused)
   })
@@ -661,5 +662,171 @@ describe('no answer (page.md 11): the list stays, and the read is owed (live.ts)
       }
     }
     expect(c.last().held).toBe(held)
+  })
+})
+
+describe('a failure the service answered with (page.md 11): the list that stands stays, and the page is told', () => {
+  const fault = () => refused('http.500', 500)
+
+  it('catching up, and the rows read again by id, tell the reader; the next read goes on from what is held', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    const forward = expect(c.r.read(ALWAYS)).rejects.toBeInstanceOf(Refused)
+    await s.answer(fault())
+    await forward
+    const rows = expect(c.r.read(ALWAYS)).rejects.toBeInstanceOf(Refused)
+    await s.answer(page([], { upto: 'u1' }))
+    await s.answer(fault())
+    await rows
+    expect(s.asked.slice(1)).toEqual([{ after: 'u1' }, { after: 'u1' }])
+    expect([ids(c.last().held), c.last().error]).toEqual([['a'], undefined])
+    void c.r.read(ALWAYS)
+    await s.answer(page(['b'], { upto: 'u2' }))
+    expect(ids(c.last().held)).toEqual(['a', 'b'])
+  })
+
+  it('a page up or on: the next scroll asks again', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    const { held } = c.last()
+    for (const ask of [() => c.r.older(held!), () => c.r.onward(held!)]) {
+      const asked = s.asked.length
+      for (let k = 1; k <= 2; k++) {
+        const one = ask()
+        expect(s.asked).toHaveLength(asked + k)
+        await s.answer(fault())
+        await one
+      }
+    }
+    expect([c.last().held, c.unread.length]).toEqual([held, 4])
+  })
+
+  it('a list read anew from the newest', async () => {
+    const s = service()
+    let owed: Promise<void> = Promise.resolve()
+    const seen: { held?: Held; error?: unknown }[] = []
+    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void (owed = r.read(ALWAYS)), failed: () => {} }, undefined, (held, error) => seen.push({ held, error }))
+    void r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    r.newest()
+    const told = expect(owed).rejects.toBeInstanceOf(Refused)
+    await s.answer(fault())
+    await told
+    expect([ids(seen.at(-1)!.held), seen.at(-1)!.error]).toEqual([['a'], undefined])
+    void r.read(ALWAYS)
+    expect(s.asked.at(-1)).toEqual({})
+  })
+
+  it('a list no longer here is replaced', async () => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['a'], { upto: 'u1' }))
+    void c.r.read(ALWAYS)
+    await s.answer(refused('http.403', 403))
+    expect([c.last().held, c.last().error]).toEqual([undefined, expect.any(Refused)])
+  })
+
+  /** The list of a view of the page's own reader, its first page read: what the strip would say is `live.failure`. */
+  async function shown() {
+    const s = service()
+    const live = new Live({ hidden: () => false }, () => 0)
+    live.first()
+    const seen: { held?: Held; error?: unknown }[] = []
+    const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => reader.poke(), failed: (e, of) => reader.failed(e, of) }, 'x', (held, error) => seen.push({ held, error }))
+    const reader = live.open({ kinds: ['chat'], read: life => r.read(life), heard: () => r.chat() })
+    // Not at once: a view's reads keep a pause between them (live.ts).
+    const read = () => {
+      reader.poke()
+      return vi.waitFor(() => expect(s.waiting).toBe(1))
+    }
+    await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    return { s, r, live, last: () => seen.at(-1)!, up: () => r.older(seen.at(-1)!.held!), on: () => r.onward(seen.at(-1)!.held!), read }
+  }
+
+  it('a page up or on that is read takes back its own failure, and no other', async () => {
+    const { s, live, last, up, on, read } = await shown()
+    const [one, two, three] = [fault(), fault(), fault()]
+    void up()
+    await s.answer(one)
+    expect(live.failure).toBe(one)
+    void up()
+    await s.answer(page(['w'], { older: 'o0' }))
+    expect([ids(last().held), live.failure]).toEqual([['w', 'x'], undefined])
+    // The rows read again by id fail, then a page each way.
+    await read()
+    await s.answer(one)
+    void up()
+    await s.answer(two)
+    void on()
+    await s.answer(three)
+    void up()
+    await s.answer(page(['v']))
+    expect(live.failure).toBe(one)
+    void on()
+    await s.answer(page(['y'], { newer: 'n2', upto: 'n2' }))
+    expect(live.failure).toBe(one)
+    // What the reader reads is all of what is shown.
+    await read()
+    await s.answer([])
+    expect(live.failure).toBeUndefined()
+    void on()
+    await s.answer(three)
+    expect(live.failure).toBe(three)
+    void on()
+    await s.answer(page(['z'], { newer: 'n3', upto: 'n3' }))
+    expect(live.failure).toBeUndefined()
+  })
+
+  it('the rows read again for one that came into the view: nothing is asked until the user or a notice does', async () => {
+    const { s, r, live, last, up } = await shown()
+    void up()
+    await s.answer(page(['v', 'w']))
+    const next = () => vi.waitFor(() => expect(s.waiting).toBe(1))
+    // Longer than the pause between a view's reads.
+    const quiet = async () => {
+      await new Promise(done => setTimeout(done, READ_EVERY_MS * 2))
+      expect(s.waiting).toBe(0)
+    }
+    r.drawn(['x'])
+    live.notice({ kinds: ['chat'] })
+    await next()
+    await s.answer([m('x', 1)])
+    r.drawn(['w', 'x'])
+    await next()
+    const [one, two] = [fault(), fault()]
+    await s.answer(one)
+    expect([ids(last().held), last().error, live.failure]).toEqual([['v', 'w', 'x'], undefined, one])
+    await quiet()
+    r.drawn(['v', 'w'])
+    await quiet()
+    // A notice reads what is drawn, once; so does "try again".
+    live.notice({ kinds: ['chat'] })
+    await next()
+    await s.answer(two)
+    expect(live.failure).toBe(two)
+    await quiet()
+    live.readAgain()
+    await next()
+    await s.answer([m('v', 1), { ...m('w', 2), replies: 2 }])
+    expect(s.byIds).toEqual([['x'], ['w', 'x'], ['v', 'w'], ['v', 'w']])
+    expect([last().held!.items.find(x => x.id === 'w')!.replies, live.failure]).toEqual([2, undefined])
+    await quiet()
+    // Read, a row that comes into the view asks again.
+    r.drawn(['w', 'x'])
+    await next()
+  })
+
+  it('a list no longer here takes back its failures: its frame says it', async () => {
+    const { s, live, last, up } = await shown()
+    void up()
+    await s.answer(fault())
+    void up()
+    await s.answer(refused('http.404', 404))
+    expect([last().held, last().error, live.failure]).toEqual([undefined, expect.any(Refused), undefined])
   })
 })
