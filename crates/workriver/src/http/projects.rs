@@ -336,7 +336,11 @@ async fn machines(State(e): State<Arc<Entry>>, called: Called, link: Option<axum
             if user && m.state == projects::MachineState::Active && let Some(link) = &link {
                 m.connection_refused = link.refused(&row.machine.id).map(Into::into);
                 m.command_refused = link.command_refused(&row.machine.id).map(Into::into);
-                m.ssh = link.ssh(&row.machine.id);
+                let (ssh, data) = link.said(&row.machine.id);
+                m.ssh = ssh;
+                // This machine's as `serve` was given it: it takes no other spelling.
+                let data = if row.machine.id == *e.parts.me { e.parts.socket.parent() } else { data.as_deref() };
+                m.data = data.map(|d| crate::settings::plain(d).map(Into::into));
             }
             items.push(m);
         }

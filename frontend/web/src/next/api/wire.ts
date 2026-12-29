@@ -698,7 +698,11 @@ export type Machine = { id: string, name: string, state: MachineState, version: 
 /**
  * The name it gives ssh for the always-on machine.
  */
-ssh?: string, harnesses: Array<Harness>, sign_in?: Array<SignIn>, 
+ssh?: string, 
+/**
+ * Its data directory, for the command that upgrades it. Null when install.sh would not take it.
+ */
+data?: string | null, harnesses: Array<Harness>, sign_in?: Array<SignIn>, 
 /**
  * The sweeps a removed machine left without an answer.
  */

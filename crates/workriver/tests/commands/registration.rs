@@ -285,6 +285,32 @@ fn the_ssh_name_is_of_the_last_opening_and_the_users() {
     assert!(r.card(A).get("ssh").is_none() && r.card(A).get("connection_refused").is_none());
 }
 
+/// For the same command. A folder install.sh would not take keeps nobody out: there is no command.
+#[test]
+fn the_data_folder_is_of_the_last_opening_and_the_users() {
+    let r = Rig::unbound();
+    let mut opening = r.opening();
+    opening["machine"] = json!(B);
+    assert!(r.card(B).get("data").is_none());
+    for (said, card) in [("/srv/other-data", json!("/srv/other-data")), ("/srv/other data", Value::Null), ("/srv/a;b", Value::Null), ("srv/data", Value::Null)] {
+        opening["data"] = json!(said);
+        drop(r.opened(&opening));
+        r.disconnected(B);
+        assert_eq!(r.card(B).get("data"), Some(&card), "{said}");
+        assert!(r.card(B).get("connection_refused").is_none(), "{said}");
+    }
+    opening["data"] = json!("/srv/other-data");
+    let _live = r.opened(&opening);
+    let manager = r.cards(&r.w.n.agent_token(&r.w.manager));
+    assert!(manager["items"].as_array().unwrap().iter().all(|m| m.get("data").is_none()));
+    // This machine's is the data service's own, with no connection.
+    assert_eq!(r.card(A)["data"], json!(r.data.path()));
+    // One of before says none.
+    opening.as_object_mut().unwrap().remove("data");
+    let _again = r.opened(&opening);
+    assert!(r.card(B).get("data").is_none());
+}
+
 #[test]
 fn heard_lifecycle_failed_disconnect() {
     use std::io::Seek;

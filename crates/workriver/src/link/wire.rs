@@ -28,7 +28,8 @@ pub(super) fn confirmed() -> axum::response::Response {
 pub struct Opening {
     #[serde(default)]
     pub version: Option<String>,
-    /// For the paths in a teamlead's brief only. Never opened by the data service.
+    /// For the paths in a teamlead's brief, and the command that upgrades that machine when
+    /// install.sh would take it. Never opened by the data service.
     #[serde(default)]
     pub data: Option<std::path::PathBuf>,
     /// The name it gives ssh for the always-on machine, when it reaches it so. It goes into a

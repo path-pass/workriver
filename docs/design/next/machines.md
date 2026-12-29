@@ -245,7 +245,11 @@ A machine that connects over ssh also says the name it gives ssh (`ssh`), since 
 in the command that upgrades that machine. The name must be one its own settings would take
 (3.2), so never an option of ssh or a word of a shell; any other is an invalid frame, and the page
 checks it again. The data service keeps the last opening's in memory, for the user alone. An older
-service omits it, which is no error: its card then has no such command.
+service omits it, which is no error: its card then has no such command. The command also names the
+data directory the machine reports (7.1), since where there is no systemd the installer cannot find
+one that is elsewhere, and would make a second workriver. A directory `install.sh` would not take
+(relative, or with a character beside letters, digits and `/ . _ -`) refuses no opening: there is
+only no command.
 
 **At each command (M6).** On 2026-12-14 the user answered «加» to Q9
 about starting the always-on machine's record again. On 2026-12-16
@@ -1024,8 +1028,9 @@ machine. Neither probes the executable. A later cut leaves the work assigned
 there. The one consumer visits connected machines and uses the intent's
 machine for its teamlead and workers. Each machine makes its own default
 directories, including for a worker without an explicit directory. The opening
-reports its data directory for the teamlead's brief. The data service does
-not open that path. T2 checks a local repository against the intent's machine.
+reports its data directory for the teamlead's brief and the command that upgrades
+the machine (3.3). The data service does not open that path. T2 checks a local
+repository against the intent's machine.
 
 **"Needs you" is a read, not a remembered event**: an active machine that has been
 connected, is so no more, was last heard 2 minutes ago or longer, and has an agent not

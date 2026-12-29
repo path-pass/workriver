@@ -43,7 +43,7 @@ export function Machines({ open }: { open?: string }) {
   if (live.data === undefined) return <Placeholder />
   const { this: here, socket, items, package: pack } = live.data
   // The name just typed, until that machine says its own.
-  const command = (id: string, ssh?: string) => joinCommand(id, socket, pack, ssh ?? (made?.id === id ? made.ssh : undefined))
+  const command = (id: string) => joinCommand(id, socket, pack, items.find(m => m.id === id)?.ssh ?? (made?.id === id ? made.ssh : undefined))
   // The address's card is open; with none named, this machine's.
   const picked = open ?? here
   return (
@@ -76,7 +76,7 @@ export function Machines({ open }: { open?: string }) {
         )}
         <ul ref={list} tabIndex={-1} aria-label={t('list')} className="flex flex-col gap-2 outline-none">
           {kept.shown.map(({ row: m }) => (
-            <MachineCard command={m.id === here ? reached(m.id, socket) : command(m.id, m.ssh)} pack={pack} key={m.id} machine={m} here={m.id === here} open={m.id === picked} />
+            <MachineCard command={m.id === here ? reached(m.id, socket) : command(m.id)} pack={pack} key={m.id} machine={m} here={m.id === here} open={m.id === picked} />
           ))}
         </ul>
       </div>
@@ -112,11 +112,16 @@ export function joinCommand(id: string, socket: string, pack?: Package, ssh = ''
 
 const otherVersion = (m: Machine, pack?: Package) => m.state !== 'removed' && m.version !== null && pack !== undefined && m.version !== pack.version
 
-/** What brings a machine to the data service's version. None at that version, or when it has not said its ssh name. */
+/**
+ * What brings a machine to the data service's version. None at that version, when it has not said
+ * its ssh name, or when its data is in a folder install.sh does not take. One that says no folder
+ * is of before: install.sh finds it.
+ */
 export function upgradeCommand(m: Machine, here: boolean, pack?: Package): string | undefined {
-  if (!pack || !otherVersion(m, pack)) return
-  if (here) return `${pack.dir}/${pack.version}/install.sh`
-  return m.ssh !== undefined && sshName(m.ssh) ? install(pack, m.ssh) : undefined
+  if (!pack || !otherVersion(m, pack) || (m.data !== undefined && !/^\/[\w./-]*$/.test(m.data ?? ''))) return
+  const data = m.data === undefined ? '' : ` --data ${m.data}`
+  if (here) return `${pack.dir}/${pack.version}/install.sh${data}`
+  return m.ssh !== undefined && sshName(m.ssh) ? install(pack, m.ssh) + data : undefined
 }
 
 function Join({ command, here = false }: { command: string; here?: boolean }) {

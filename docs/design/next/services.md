@@ -878,8 +878,11 @@ output of every agent of every machine.
   mkdir -p -m 700 ~/workriver && ssh NAME 'tar cz -C DIR VERSION' | tar xz -C ~/workriver && ~/workriver/VERSION/install.sh --ssh NAME --join JSON
   ```
 
-  To upgrade one it is the same without the two options: the settings are there. For the machine of
-  the data service it is `DIR/VERSION/install.sh`. A program started from anywhere else, as in
+  To upgrade one it is the same with `--data` and that machine's data directory in place of the two
+  options: the settings are there. For the machine of the data service it is
+  `DIR/VERSION/install.sh --data DATA`, DATA as `serve` was given it, since `serve` compares the
+  spelling. A machine whose directory the script would not take gets no command; an older one that
+  reports none gets it without `--data`. A program started from anywhere else, as in
   development, gives neither, and the page gives `workriver init` as below.
 - **Registering another machine (L4).** The user copies the command that joins it, with
   `machine_id` and `socket` as JSON in it, using the socket path as configured. These are

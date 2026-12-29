@@ -28,14 +28,18 @@ pub struct Package {
     pub version: String,
 }
 
+/// A folder as install.sh takes it, so that it can go into a command as it is.
+pub(crate) fn plain(dir: &Path) -> Option<&str> {
+    dir.to_str().filter(|d| d.starts_with('/') && d.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)))
+}
+
 /// None for a program that was not installed, as in development, and for a folder the installer
-/// would refuse: both go into the commands as they are.
+/// would refuse.
 pub(crate) fn package(program: &Path) -> Option<Package> {
     let program = program.canonicalize().ok()?;
     let root = program.parent()?.parent()?;
-    let (dir, version) = (root.parent()?.to_str()?, root.file_name()?.to_str()?);
-    let plain = dir.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
-    (plain && version == env!("CARGO_PKG_VERSION") && root.join("install.sh").is_file())
+    let (dir, version) = (plain(root.parent()?)?, root.file_name()?.to_str()?);
+    (version == env!("CARGO_PKG_VERSION") && root.join("install.sh").is_file())
         .then(|| Package { dir: dir.into(), version: version.into() })
 }
 

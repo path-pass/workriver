@@ -621,6 +621,21 @@ it('from the installer’s package the machine added gets the whole command, wit
   const made = host.querySelector<HTMLElement>('[data-made]')!
   expect(made.querySelector('code')!.textContent).toBe(joinCommand(made.dataset.made!, '/case/data/api.sock', svc.pack, 'me@always-on.example'))
   expect(made.textContent).toContain('Paste this into a terminal on that machine.')
+  // It joined by another name: both places give that one.
+  svc.more = [{ ...far, id: made.dataset.made!, name: 'mine', ssh: 'lab-b' }]
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  try {
+    await show()
+    await act(async () => made.querySelector('button')!.click())
+    await act(async () => card(made.dataset.made!).querySelector<HTMLButtonElement>('button[aria-haspopup]')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click())
+    const whole = joinCommand(made.dataset.made!, '/case/data/api.sock', svc.pack, 'lab-b')
+    expect(writeText.mock.calls).toEqual([[whole], [whole]])
+    expect(made.querySelector('code')!.textContent).toBe(whole)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('the command that joins is one word of a shell for each thing it says, whatever the path', () => {

@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -235,8 +235,8 @@ pub struct Server {
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
     command_refused: Mutex<HashMap<MachineId, Refusal>>,
-    /// Each machine's own name for this one, as its last opening gave it.
-    ssh: Mutex<HashMap<MachineId, String>>,
+    /// Each machine's own name for this one and its data directory, as its last opening gave them.
+    said: Mutex<HashMap<MachineId, (Option<String>, Option<PathBuf>)>>,
 }
 
 impl Server {
@@ -247,7 +247,7 @@ impl Server {
             next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             gates: Gates::default(),
-            lines: Default::default(), bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default(), ssh: Mutex::default() }
+            lines: Default::default(), bound: Mutex::default(), refused: Mutex::default(), command_refused: Mutex::default(), said: Mutex::default() }
     }
 
     pub(crate) fn connect(&self, parts: Parts, handle: Handle) {
@@ -271,8 +271,8 @@ impl Server {
         self.command_refused.lock().unwrap().get(id).cloned()
     }
 
-    pub(crate) fn ssh(&self, id: &MachineId) -> Option<String> {
-        self.ssh.lock().unwrap().get(id).cloned()
+    pub(crate) fn said(&self, id: &MachineId) -> (Option<String>, Option<PathBuf>) {
+        self.said.lock().unwrap().get(id).cloned().unwrap_or_default()
     }
 
     fn note(&self, slot: &Mutex<HashMap<MachineId, Refusal>>, id: MachineId, reason: access::Why) {
@@ -387,10 +387,7 @@ impl Server {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
         }
-        match &opening.ssh {
-            Some(name) => self.ssh.lock().unwrap().insert(id.clone(), name.clone()),
-            None => self.ssh.lock().unwrap().remove(&id),
-        };
+        self.said.lock().unwrap().insert(id.clone(), (opening.ssh.clone(), opening.data.clone()));
         let mut guard = Binding { server: self, id, opening, armed: true };
         // The commit's notice can precede publication of the new binding.
         self.changed();

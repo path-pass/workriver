@@ -79,12 +79,27 @@ describe('the command that upgrades', () => {
     expect(readlinkSync(join(home, 'workriver/bin'))).toMatch(`${home}/workriver/0.2.0/`)
   })
 
-  it('is this version already here for the machine of the data service', () => {
-    expect(upgradeCommand({ ...far, ssh: undefined }, true, { dir: '/home/me/workriver', version: '0.2.0' })).toBe('/home/me/workriver/0.2.0/install.sh')
+  it('names the data where that machine has it: no second workriver is made in the default folder', () => {
+    const data = join(root, 'other-data')
+    paste(`${joinCommand('far', '/api.sock', packaged('0.1.0'), SSH)} --data ${data}`)
+    const settings = readFileSync(join(data, 'workriver.json'))
+    rmSync(join(root, 'init'))
+    const said = paste(upgradeCommand({ ...far, data }, false, packaged('0.2.0'))!)
+    expect([existsSync(join(root, 'init')), existsSync(join(home, 'workriver-data'))]).toEqual([false, false])
+    expect(readFileSync(join(data, 'workriver.json'))).toEqual(settings)
+    expect(said).toContain(`${home}/workriver/bin/workriver machine --data ${data}\n`)
+    expect(said).not.toContain('serve')
   })
 
-  it('is not given at the same version, in development, or without a name ssh would take', () => {
+  it('is this version already here for the machine of the data service', () => {
     const pack = { dir: '/home/me/workriver', version: '0.2.0' }
+    expect(upgradeCommand({ ...far, ssh: undefined, data: '/srv/data' }, true, pack)).toBe('/home/me/workriver/0.2.0/install.sh --data /srv/data')
+  })
+
+  it('is not given at the same version, in development, or without a name ssh and a folder install.sh would take', () => {
+    const pack = { dir: '/home/me/workriver', version: '0.2.0' }
+    for (const data of [null, '', 'relative', '/a b', '/a;b', '/$(b)', "/a'b", '/a\nb', '/a\n', '/ä'])
+      for (const here of [false, true]) expect(upgradeCommand({ ...far, data }, here, pack), String(data)).toBeUndefined()
     expect(upgradeCommand({ ...far, version: '0.2.0' }, false, pack)).toBeUndefined()
     expect(upgradeCommand({ ...far, version: '0.2.0' }, true, pack)).toBeUndefined()
     expect(upgradeCommand({ ...far, version: null }, false, pack)).toBeUndefined()
