@@ -8,12 +8,15 @@
 #                            else ~/workriver-data
 #   --ssh NAME --join JSON   a machine that joins another's workriver: its page gives the command
 set -eu
+umask 077
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
-# One service's unit. The login shell gives it the PATH and the variables a terminal has.
+# One service's unit, whole or not at all: a full disk leaves the one that was there. The login
+# shell gives it the PATH and the variables a terminal has.
 unit() { # NAME COMMAND [LINE]
-    cat > "$units/workriver-$1.service" <<END
+    unit=$units/workriver-$1.service
+    cat > "$unit.new" <<END && mv -f "$unit.new" "$unit"
 [Unit]
 Description=workriver $1 service
 
@@ -30,9 +33,10 @@ END
 
 main() {
     here=$(cd "$(dirname "$0")" && pwd -P)
-    bin=$(dirname "$here")/bin units=$HOME/.config/systemd/user ssh='' join=''
-    data=$(sed -n 's/^ExecStart=.* --data \([^"]*\)"$/\1/p' "$units/workriver-machine.service" 2>/dev/null) || :
-    data=${data:-$HOME/workriver-data}
+    top=$(dirname "$here") units=$HOME/.config/systemd/user ssh='' join=''
+    bin=$top/bin installed=$units/workriver-machine.service
+    data=$(sed -n 's/^ExecStart=.* --data \([^"]*\)"$/\1/p' "$installed" 2>/dev/null) || :
+    was=${data:=$HOME/workriver-data}
     while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || die "$1 needs a value"
         case $1 in
@@ -45,6 +49,7 @@ main() {
     done
 
     # Everything that can refuse comes before anything is written.
+    [ "$top" = "$(cd "$HOME/workriver" 2>/dev/null && pwd -P)" ] || die "Unpack this package in ~/workriver and run it there, not in $top. Nothing is installed."
     case $data in /*) ;; *) die "--data takes an absolute path, not $data" ;; esac
     case $bin$data in *[!A-Za-z0-9/._-]*) die "use paths of letters, digits and / . _ - only, not $bin and $data" ;; esac
     case ${ssh:+s}${join:+j} in s | j) die "--ssh and --join go together" ;; esac
@@ -57,13 +62,22 @@ main() {
     esac
     program=$here/$build/workriver
     "$program" --version || die "The program does not run on this system. Nothing is installed."
+    if [ -e "$installed" ]; then
+        [ "$data" != "$was" ] || [ -e "$data/workriver.json" ] ||
+            die "The installed services have their data in $data, and there is no workriver.json. Is its disk mounted? Nothing is changed."
+        [ -z "$join" ] || [ ! -e "$units/workriver-data.service" ] ||
+            die "This machine has a data service of its own. To join another's, end it, then paste the command again with --data and a new directory at its end. Nothing is changed.
+  systemctl --user disable --now workriver-data && rm $units/workriver-data.service"
+        systemctl --user show-environment >/dev/null 2>&1 ||
+            die "The services of $(id -un) cannot be reached from here. Log in as $(id -un) directly, not by su, then paste the command again. Nothing is changed."
+    fi
     systemctl --user show-environment >/dev/null 2>&1 || units=''
     # As the service will: it cannot ask. A unit has not the ssh-agent of a login, and a service
-    # started from a terminal has. What a login prints would be read as git's.
+    # started from a terminal has. SSH_ASKPASS: nor may a host on the way ask at this terminal. What
+    # a login prints, an empty line too, would be read as git's.
     if [ -n "$ssh" ]; then
-        try="ssh -n -S none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -- $ssh true"
-        [ -z "$units" ] || try="env -u SSH_AUTH_SOCK $try"
-        said=$($try) && [ -z "$said" ] ||
+        try="env ${units:+-u SSH_AUTH_SOCK }SSH_ASKPASS=false SSH_ASKPASS_REQUIRE=force ssh -n -S none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -- $ssh true"
+        [ "$($try && echo .)" = . ] ||
             die "ssh $ssh does not work without asking, or it prints something. Nothing is installed. Make this succeed and print nothing, then paste the command again:
   $try"
     fi
@@ -88,6 +102,7 @@ main() {
     services='data machine' account="$bin/workriver account password $(id -un) --data $data"
     ! grep -q '"ssh" *:' "$data/workriver.json" || services=machine account=''
 
+    chmod 700 "$top" # what runs here is for this account alone to change
     ln -sfn "$here/$build" "$bin"
     if [ -z "$units" ]; then
         printf 'Installed. Start it with:\n'

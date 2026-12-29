@@ -778,22 +778,29 @@ output of every agent of every machine.
   user, and turns them on. It is run by the user, and installs nothing into the system.
 - **The package** (the user, 2026-12-29). One for all systems, unpacked in `~/workriver`:
   `<version>/install.sh` and `<version>/{linux-x86_64,linux-arm64,macos-arm64}/workriver`. One
-  pasted command unpacks it and runs `install.sh [--data DIR] [--ssh NAME --join JSON]`. The
+  pasted command makes that directory (`mkdir -p -m 700`), unpacks it there and runs
+  `install.sh [--data DIR] [--ssh NAME --join JSON]`. Unpacked elsewhere it is refused. The
   always-on machine downloads it; a working machine takes it from there over ssh, so both run
   one version. The script (`packaging/install.sh`):
   - writes the link `~/workriver/bin` to this version's program, the settings (by `init`, below)
     and on Linux `~/.config/systemd/user/workriver-{data,machine}.service`. It uses no sudo and
-    changes no settings of a shell. Whatever can refuse comes before the first write.
+    changes no settings of a shell. Whatever can refuse comes before the first write. A unit is
+    written whole beside the one there and then takes its name. What it writes, and `~/workriver`
+    itself, only this account can enter or change.
   - run again, goes on with an install that stopped. From a newer version it upgrades: the link
     moves, the services start again. It asks first when the machine service runs, since that
     machine's agents start again; without a `y` nothing is changed.
   - takes the data directory from `--data`, an absolute path; else from the installed unit; else
     it is `~/workriver-data`. **Stated limit**: macOS has no unit, so who has the data elsewhere
-    there gives `--data` at every run.
-  - tries ssh as the service will: it asks nobody, takes no host key not known and borrows no open
-    connection. A unit has not the login's ssh-agent, so there ssh is tried without it; a service
-    started from a terminal (macOS, no systemd) has it, and there it counts. A login that prints is
-    refused (git would read it).
+    there gives `--data` at every run. When the directory of the installed services has no
+    `workriver.json`, its disk may be away: it stops, and never starts empty data there.
+  - stops when units are installed and `systemctl --user` does not answer (an account reached by
+    `su`): the user logs in as that account. Stops at `--join` when this machine has a data service
+    of its own, and prints the command that ends it.
+  - tries ssh as the service will: neither it nor the ssh to a jump host asks anybody, it takes no
+    host key not known and borrows no open connection. A unit has not the login's ssh-agent, so
+    there ssh is tried without it; a service started from a terminal (macOS, no systemd) has it, and
+    there it counts. A login that prints, an empty line too, is refused (git would read it).
   - starts each service through the user's login shell, so that it has the `PATH` and variables a
     login has. What only `.bashrc` sets is not there.
   - gives the machine service's unit `KillSignal=SIGKILL`, which is also how that service ends the
