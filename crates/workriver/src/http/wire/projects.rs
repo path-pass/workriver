@@ -177,6 +177,14 @@ pub struct Machine {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub command_refused: Option<MachineRefusal>,
+    /// The name it gives ssh for the always-on machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ssh: Option<String>,
+    /// Its data directory, for the command that upgrades it. Null when install.sh would not take it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub data: Option<Option<String>>,
     pub harnesses: Vec<Harness>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -193,7 +201,7 @@ impl From<&views::MachineParts> for Machine {
         let sign_in = m.sign_in.as_ref().map(|s| s.iter().map(|r| SignIn { harness: r.harness.clone(), since_ms: ms(&r.since), agents: r.agents }).collect());
         Machine { id: x.id.to_string(), name: x.name.clone(), state: x.state,
             connected: false, ever_connected: x.command_table.is_some(), heard_at_ms: x.heard_at.as_ref().map(ms), version: x.version.clone(),
-            connection_refused: None, command_refused: None, harnesses: m.harnesses.iter().map(Harness::from).collect(), sign_in,
+            connection_refused: None, command_refused: None, ssh: None, data: None, harnesses: m.harnesses.iter().map(Harness::from).collect(), sign_in,
             unanswered: m.unanswered.iter().map(|s| super::inputs::Sweep::of(s, true)).collect() }
     }
 }

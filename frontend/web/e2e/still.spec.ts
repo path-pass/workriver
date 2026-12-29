@@ -400,7 +400,7 @@ const FAR: Card = { name: 'far' }
 const CARDS: Card[] = [FAR, { name: 'gone-soon' }, { name: 'never', connected: false, ever_connected: false, heard_at_ms: Date.UTC(2026, 0, 1) }]
 const CARDS_AFTER: Card[] = [
   {
-    ...FAR, connection_refused: refusal(Date.UTC(2026, 0, 2), long), command_refused: refusal(Date.UTC(2026, 0, 3), long),
+    ...FAR, version: '1.1', ssh: 'always-on', connection_refused: refusal(Date.UTC(2026, 0, 2), long), command_refused: refusal(Date.UTC(2026, 0, 3), long),
     harnesses: [harness('claude', { check_result: 'failed', check_summary: long, quota_seen_at_ms: Date.UTC(2026, 0, 1) }), harness('codex')],
     sign_in: [{ harness: 'claude', since_ms: Date.UTC(2026, 0, 1), agents: 2 }, { harness: 'other', since_ms: Date.UTC(2026, 0, 1), agents: 1 }],
   },
@@ -430,6 +430,8 @@ for (const lang of LANGS)
       await s.draw(CARDS_AFTER)
       await expect(s.far.locator('[data-pid="1"] [data-gone]')).toBeVisible()
       await expect(s.far.locator('[data-disk]')).toHaveCount(9)
+      // Its name, its menu, and now the command that upgrades it.
+      await expect(s.far.locator('[data-machine-head] button')).toHaveCount(3)
       await expect.poll(() => moved(s.all, before)).toEqual([])
       await expect.poll(heads).toHaveLength(1)
       await expect(page.locator('[data-announce]')).toContainText('far')

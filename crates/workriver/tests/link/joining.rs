@@ -176,7 +176,7 @@ pub fn measure(count: usize) -> i32 {
             let acted: Vec<(String, u32)> = record.prepare(ACTED).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
             let read = sidecars::clock().unwrap();
             assert_eq!(acted.len(), count, "every agent of the past");
-            let opening = Opening { version: Some(env!("CARGO_PKG_VERSION").into()), data: Some(root.join("machine")), machine: w.n.me.to_string(),
+            let opening = Opening { version: Some(env!("CARGO_PKG_VERSION").into()), data: Some(root.join("machine")), ssh: None, machine: w.n.me.to_string(),
                 start: workriver_unit::new_id(), command_table: table.clone(), remaining: vec![], acted, lines: false };
             let text = serde_json::to_string(&opening).unwrap();
             let composed = sidecars::clock().unwrap();
