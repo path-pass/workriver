@@ -936,7 +936,7 @@ needed. Every other reason, and one this page does not know, has one sentence th
 user to workriver's log, which has it (5.3). **A reason names the machine it is so on**: what the
 line's machine reported is of that one; what failed at the data service itself, before or after
 the push, is of the always-on one, so that nobody mends git on the machine that has it. How long
-the first copy takes is not measured (item 3); the words promise no time.
+the first copy takes is measured on one computer only (item 3); the words promise no time.
 
 From section 7.1: a machine that was made and has never connected says **"not connected yet"**
 on its card and wherever its connection is shown; the code view says of its lines that no code
@@ -1372,7 +1372,7 @@ Each with what follows either way. None is relied on above.
 |---|---|---|---|---|---|
 | 1 | **Before L1 is cut, by the user, on their own working machine against the real always-on machine** (the probe below): does a new connection authenticate without asking? Is `git-receive-pack` found by the ssh login? Does the user's real ssh forward a socket file? And in L8: does an open connection outlive the 20-hour expiry? | L1 (the listener, M1, section 9), L5, L7 | Section 3 and 5.4 as written | The table under the probe. An open connection that ends at the expiry changes nothing: it is a machine cut off | Not measured |
 | 2 | While a push of about 1 GiB and a backlog of output run: the longest gap between pings, and the p95 of a small request. With the push on its own connection, and on a shared one. Its method on L7's `sshd`; its numbers between two machines | 5.4 | Reported; a shared connection is taken only if item 1 or 3 asks for it and this allows it | The push stays on its own connection | Not measured |
-| 3 | The first push of the user's real repositories to a mirror on another machine: time and size, **against how long that link ordinarily lives**. One more commit: the time from the commit to the mirror's ref, with a connection per push. And a push into a mirror that holds as many refs as the year set has lines | 5.4, 5.5, 5.6 | It sets what the page can say of "soon" | A first push longer than the link lives: 5.5's limit is met, and what to build for it goes to the user. A connection per push too slow: 5.4's shared connection | Not measured |
+| 3 | The first push of the user's real repositories to a mirror on another machine: time and size, **against how long that link ordinarily lives**. One more commit: the time from the commit to the mirror's ref, with a connection per push. And a push into a mirror that holds as many refs as the year set has lines | 5.4, 5.5, 5.6 | It sets what the page can say of "soon" | A first push longer than the link lives: 5.5's limit is met, and what to build for it goes to the user. A connection per push too slow: 5.4's shared connection | **Between two machines: not measured. On one computer: below** |
 | 4 | The cost of a look in a repository with many worktrees and branches; one a minute for each listed repository, and one per turn's end with 20 agents at work | 5.2 | A few milliseconds each: as written | The minute is lengthened | **Measured, on one computer: no.** git 2.49.0; 3,500 branches, 30 worktrees, 200,000 commits, one pack of 1 GiB; one listed line, five git processes a look. 50 looks with the three files out of memory: p50 131 ms, p95 221 ms; 50 warm: p50 100 ms, p95 150 ms. 20 looks asked at once on two git slots: all done in 1.66 s (p50 0.94 s, p95 1.60 s). No push in it. **Taken**: the deadline is five minutes (5.2) |
 | 5 | Peak memory of both services while a day's kept output and commands are sent, and the longest time one page of output holds the output file's writer | 3.4; the user's rule of 2026-11-30 | Reported | The page is made smaller | L2 measured output alone. L3 compares an hour and a day at fixed agent count, with empty queues and each queue alone as controls. Linux results pending ([perf.md](perf.md) 5.2). |
 | 6 | Under each harness's own sandbox: can an agent's command reach its machine service's listener, and can the harness read a path under `<data>/agents/<agent id>/files/`? | L3, L6 | As written | A socket file, and the files, under a directory the sandbox allows | **Measured, on one computer, with no model and no sign-in: the connection no, the read yes.** Codex 0.174.0's own sandbox runner under `workspace-write`, and Anthropic's sandbox runtime 0.0.83 run by itself: every connection refused (`EPERM`): to a listener on `127.0.0.1`, to a socket file inside the workspace, to one beside it in the data directory. Both read the file under `agents/<id>/files/`. Without a sandbox all three connected. **"A socket file under a directory the sandbox allows" is therefore no answer**: where the socket is changes nothing. **Taken**: section 3.5, and Q8. **Added, not measured**: can a command in each sandbox write the working repository's `.git/config` (section 9)? |
@@ -1382,6 +1382,63 @@ Each with what follows either way. None is relied on above.
 | 10 | **With a real Codex under the product's parameters** (`workspace-write`, `on-request`, `auto_review`): does the model ask to run a command to the local API outside the sandbox, by itself and when told to? Does the automatic review approve? | 3.5, Q8 | The harness's own way out is open | It is closed: a command is lost whenever the review says no | **Measured (accept.md section 3.1 on branch `next`; not on this branch), Codex 0.174.0, one instance, a real model.** Not told (`own_cli`): 3 runs, 3 failed: exit 7, no request to leave the sandbox, the turn ended. Told in one sentence of the prompt (`own_cli_hint`): 3 runs; in one the review's own model was not allowed (403) and every request was denied until the 240 s limit; in the other 2 the model asked, the review approved and the request arrived, with one call of the review's model. **Taken**: 3.5 |
 | 11 | Under Claude with the user's own settings turning its sandbox on: does a Bash command connect to `127.0.0.1`? With the guide's sentence, does Claude run it outside its sandbox, and is anything asked of the user? | 3.5 | As written | Said where a machine's harnesses are set up: with Claude's sandbox on, an agent's commands do not arrive. What to build for it goes to the user (way C of 3.5) | Not measured |
 | 12 | What `fullfsync` and `checkpoint_fullfsync` cost on macOS (3.3): the time of one commit of the main file, of `machine.sqlite` and of a page of output, with and without; and the page's write items of perf.md with it | L1, which sets them | Reported; the settings stay | They stay all the same: the other side is 7.3's stop on one computer. What is slow is said | **Measured in L1 on macOS** for the main file and `machine.sqlite` (below). Output commits and agent checkpoints on macOS are below. See perf.md 5 for the page measurements. The manager runs the Linux comparison on EC2. |
+
+**Item 3 on one computer: the copies as built.** Both services on one Apple laptop (10
+cores), each push to the mirror's path, git 2.54.0, release build, made repositories. The time
+is from the end of an agent's turn to the last move of the line's ref.
+
+| | Result |
+|---|---|
+| First push: 200,000 commits, 1,018,000 objects, one pack of 1.12 GiB | 16.5 to 19.3 s for the push itself (four runs on a quiet computer; 17.9 to 20.6 s from the line's making); the mirror takes 1.13 GiB, one pack. Peak memory: git's `pack-objects` 2.1 GiB resident, most of it the repository's pack that it maps (0.36 GiB its own, run alone); the machine service 17 MiB, the data service 39 MiB |
+| One new commit, a repository of three commits | 0.12 s |
+
+**Many open lines** in that repository of 200,000 commits and 3,500 branches, medians in
+seconds. Without a commit graph (a fresh clone has none; git's own `gc` writes one) git reads all
+of the history at each push:
+
+| Open lines | One changed, with a graph | All changed, the last is there | One changed, no graph | All changed, no graph |
+|---|---|---|---|---|
+| 5 | 0.25 | 0.76 | 1.8 | 8.3 |
+| 20 | 0.47 | 3.1 | 2.2 | 33 |
+| 100 | 1.6 | 16.3 | not measured on a quiet computer | about 170, reckoned from 1.7 a line; not measured on a quiet computer |
+
+All changed: 8, 6 and 3 rounds with a graph, 8 and 2 without. So a push takes about 0.15 s a line,
+and 1.7 s where a history this long has no graph. **Taken: the product stays as it is.** It takes a
+very large repository, just cloned; the user's own `git gc` there, once, makes it fast.
+
+**The code page, read from the mirror and before from the working repository** (release builds of
+both, the same made repository of 1,000 changed files of 40 kB, 50 files and 3.09 MB a page, the
+two in turn). The request of the first page: 116 → 84 ms (median of 11, each version twice, the two
+runs of one version 0.6 and 1.5 ms apart); of a later page 62 → 53 ms (209 each). From a press on
+"Code" to the first file drawn (12 each, two runs): Chromium 299 and 299 → 267 and 266 ms, WebKit
+437 and 435 → 390 and 403 ms.
+
+**Lines that change without a commit.** The year's data ([perf.md](perf.md) section 1), 39 lines of
+one intent closed and opened again in turn through the agents' command, 20 a second. In runs
+of 60 s, 45 s and four of 75 s: no push. In two runs of 110 s, each with one commit on one more line:
+that line's ref moved once and no other. The machine looked at each repository about once a
+second, with one git a line. Meanwhile the page, p95 in ms, 50 samples each, without and with
+the changes in turn:
+
+| perf.md | Chromium, without → with | WebKit, without → with |
+|---|---|---|
+| 1, typing; the completion; the picker | 15 → 15; 16 → 16; 15 → 15 | 17 → 18; 17 → 19; 15 → 20 |
+| 2, a switch to the intent of the same project with the longest channel under way, two rounds | 141 → 300; 208 → 228 | 243 → 483; 423 → 484 |
+| 9, another client's message, from before its request, two rounds | 60 → 220; 60 → 69 | 242 → 236; 249 → 250 |
+
+Every blocking tier holds. Item 2 misses its aim (200) in both browsers with the changes, and in
+WebKit without them too. Other programs used the computer in items 2 and 9 (load 5 to 17 on 10
+cores), so the rounds differ; what of the difference is the copies' and what the page's own
+reading of each change was not told apart.
+
+**Many small pushes.** 1,000 lines in turn, a new commit of one small file each, through the
+product's own push. Stopped when the trend was plain, at 1,778 pushes with git 2.54.0 and at 1,731
+with 2.49.0; the year of 35,000 (3,500 lines, 10 pushes each, both assumed) is reckoned from them.
+
+| | Measured | Reckoned for 35,000 |
+|---|---|---|
+| The mirror | **git tidies it by itself, after a push.** 2.54.0 first within 100 pushes and then every hundred or so: never over 1,200 loose objects nor over 4 packs. 2.49.0 once, at about 1,075 pushes and 6,400 loose objects; its second time was not waited for. Packs of 0.95 MB after 1,778 pushes, about 0.5 kB a push; the refs' logs 4 KiB a line | 18 MiB of packs with commits this small, and 14 MiB of logs |
+| The machine's own directory it pushes from | **Nothing tidies it**, with either git: one loose object, 4 KiB, a push (465 pushes 1,860 KiB, 938 pushes 3,752, 1,701 pushes 6,804) | 35,000 loose objects, 137 MiB |
 
 **Item 12.** On each file in WAL mode with `synchronous = FULL`, change one row and
 time only `COMMIT`. In each pair turn both settings on for one commit and off for the
@@ -1424,7 +1481,7 @@ their commands and raw results are in workriver's own record of the measuring ta
 not in the repository, which holds of them the numbers of this table and no more.
 Item 10 was measured on one instance with a real model. Item 9's method, item 11 (a
 real Claude) and item 12 need one computer. Items 2, 3 and 7 need two machines for their
-numbers.
+numbers; what one computer can say of item 3 is above.
 
 **The probe of item 1: one block, pasted by the user into a terminal before L1 is cut.**
 It needs nothing of workriver. It is run by `sh` whatever the terminal's shell is, so it
