@@ -56,7 +56,7 @@ export function Flow({ address, parts }: { address: IntentAddress; parts: Intent
         <Legend />
       </div>
       {parts.team?.handoff && <Handoff key={parts.team.handoff} project={address.project} message={parts.team.handoff} of="team" />}
-      <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} />
+      <LineKey project={address.project} lines={lines} requests={parts.merge_requests ?? []} picked={pickedLine} pick={l => setPickedLine(p => (p === l ? null : l))} ends={parts.intent.state === 'delegated' && parts.team?.state === 'working'} />
       <Tasks address={address} intentNo={parts.intent.no} intent={parts.intent} team={parts.team?.state} lines={lines} pickedLine={pickedLine} />
     </div>
   )

@@ -3,6 +3,7 @@
 // before and after a change of data, without any input; and a control pressed while the data
 // under it changes, each kind of outcome judged by its own sign, since a refusal by the page and
 // a click that was lost both send nothing. A new place is a new row of a table here.
+import { basename } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { codeLine } from './code'
 import { signIn, type Daemon, type Forward } from './daemon'
@@ -681,6 +682,49 @@ for (const kind of ['implement', 'review'] as const)
       await came.click()
       await expect(panel).toContainText(kind === 'review' ? 'src/1.ts, src/2.ts' : 'the change 2')
       await expect(came).toHaveCount(0)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+for (const lang of LANGS)
+  for (const width of [1440, 970])
+    test(`where the lines stand changes, and the picked one ends elsewhere (${lang}, ${width} px): the key, its strip and the graph stay`, async ({ page, d, net }) => {
+      const c = await codeLine(d, d.data)
+      const AT = ['working', 'waiting', 'ready']
+      let later = false
+      await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
+        b.lines.filter((l: { state: string }) => l.state === 'open').forEach((l: { id: string }, n: number) => {
+          if (!later) Object.assign(l, { standing: AT[n % 3], purpose: 'What it is for.' })
+          else if (l.id !== c.line) Object.assign(l, { standing: AT[(n + 1) % 3] })
+          else Object.assign(l, { state: 'closed', standing: undefined, purpose: long.repeat(4), handoff: b.team.lead, ended: { by: b.team.lead, at: '2026-12-29T01:00:00Z', why: long.repeat(3) } })
+        })
+      }))
+      // The repositories' names come after the lines and make the entries wider: how many fit is worked out again then.
+      let named = () => {}
+      const names = new Promise<void>(ok => (named = ok))
+      await page.route(`**/api/projects/${c.project}`, async r => {
+        await names
+        await r.continue()
+      })
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 900 })
+      await signIn(page, d, { port: net.port })
+      await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=flow`)
+      const flow = page.locator('[data-flow]')
+      const entry = flow.locator(`[data-line="${c.line}"]`)
+      await expect(entry).toBeVisible()
+      named()
+      await expect(entry).toContainText(basename(c.dir))
+      await entry.getByRole('button').first().click()
+      await expect(flow.locator('[data-end-line]')).toBeVisible()
+      await settled(page)
+      const before = await places(flow)
+      later = true
+      net.cut()
+      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+      net.restore()
+      await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', 'closed')
+      await expect(flow.locator('[data-ended]')).toBeVisible()
+      await expect.poll(() => moved(flow, before)).toEqual([])
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 

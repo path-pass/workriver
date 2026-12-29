@@ -1,8 +1,8 @@
 // The line key (page.md 5.1): one entry per line, in the order the lines were made, the one
 // place of a line's facts: its branch (a line with no repository, its title), its repository,
-// its state and its merge requests' results, each a link to the project's merges. A spike says
+// where it stands and its merge requests' results, each a link to the project's merges. A spike says
 // so in place of results, and once closed shows the start of its handoff. Lines have no colour.
-// A picked line that is closed has its handoff in a strip under the key.
+// A picked line has a strip under the key (PickedLine.tsx).
 //
 // A click on an entry picks the line: its nodes are marked and the rest dimmed (Flow); a second
 // click, or Esc, shows all again. With more lines than fit in one row it shows what fits and
@@ -19,7 +19,7 @@ import type { Line, MergeRequest, Repository } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { keptText } from '../app/kept'
 import { go } from '../app/route'
-import { Handoff } from './Handoff'
+import { PickedLine } from './PickedLine'
 import { useIntentText } from './text'
 
 const FOLDED = 'workriver.next.line-key-folded'
@@ -32,14 +32,28 @@ export const isSpike = (l: Line) => l.branch?.startsWith('spike/') ?? false
 
 type KeyProps = { project: string; lines: Line[]; requests: MergeRequest[]; picked: string | null; pick: (line: string) => void }
 
-/** The key, and under it the strip of the picked line once it is closed: its handoff. */
-export function LineKey(props: KeyProps) {
-  const handoff = props.lines.find(l => l.id === props.picked)?.handoff
+/** The key, and under it the strip of the picked line. `ends`: whether the user can end one now. */
+export function LineKey({ ends, ...props }: KeyProps & { ends: boolean }) {
+  const line = props.lines.find(l => l.id === props.picked)
   return (
     <>
       <Key {...props} />
-      {handoff && <Handoff key={handoff} project={props.project} message={handoff} of="line" />}
+      {line && <PickedLine key={line.id} project={props.project} line={line} ends={ends} />}
     </>
+  )
+}
+
+/** Where a line stands (task-panel.md 2.16): open, as its read worked it out; one that is never merged is ready to close. In the room of the longest it can say, so what is beside it stays where it is. */
+function Stands({ line }: { line: Line }) {
+  const { t } = useIntentText()
+  const ready = isSpike(line) || !line.branch ? 'readyClose' : 'ready'
+  const now = line.state !== 'open' ? line.state : line.standing === 'ready' ? ready : line.standing
+  return (
+    <span className="inline-grid text-left text-ink-2" data-stands={now}>
+      {(['working', 'waiting', ready, 'closed', 'dropped'] as const).map(w => (
+        <span key={w} className={cn('[grid-area:1/1]', w !== now && 'invisible', w === ready && 'text-water-ink')}>{t(`key.state.${w}`)}</span>
+      ))}
+    </span>
   )
 }
 
@@ -68,15 +82,15 @@ function Key({ project, lines, requests, picked, pick }: KeyProps) {
     )
   const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id)} learned={l.handoff ? learned.get(l.handoff) : undefined} picked={l.id === picked} pick={pick} />)
   if (whole) return <Whole lines={ordered} entries={entries} close={() => setWhole(false)} />
-  return <Row lines={ordered} entries={entries} openWhole={() => setWhole(true)} fold={() => fold(true)} />
+  return <Row lines={ordered} repos={repos} learned={learned} entries={entries} openWhole={() => setWhole(true)} fold={() => fold(true)} />
 }
 
-/** One row: the entries that fit, then "+ N more" and "fold". */
-function Row({ lines, entries, openWhole, fold }: { lines: Line[]; entries: (ls: Line[]) => React.ReactNode; openWhole: () => void; fold: () => void }) {
+/** One row: the entries that fit, then "+ N more" and "fold". `repos` and `learned`: read apart, and an entry is wider with them. */
+function Row({ lines, repos, learned, entries, openWhole, fold }: { lines: Line[]; repos: Repository[] | undefined; learned: Map<string, string>; entries: (ls: Line[]) => React.ReactNode; openWhole: () => void; fold: () => void }) {
   const { t } = useIntentText()
   const row = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(lines.length)
-  // How many fit: measured with every entry drawn, again when the row's width or the lines change.
+  // How many fit: measured with every entry drawn, again when the row's width or what the entries say changes.
   useLayoutEffect(() => {
     const el = row.current
     if (!el) return
@@ -98,7 +112,7 @@ function Row({ lines, entries, openWhole, fold }: { lines: Line[]; entries: (ls:
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     ro?.observe(el)
     return () => ro?.disconnect()
-  }, [lines])
+  }, [lines, repos, learned])
   const rest = lines.length - fit
   return (
     <div className="flex flex-none items-center gap-1.5 border-b border-line px-5 py-1.5 text-xs" data-line-key="">
@@ -171,7 +185,7 @@ function Entry({ project, repos, line, requests, learned, picked, pick }: { proj
         </span>
         {/* An id that the project read does not name (the read not back yet) shows nothing. */}
         {repo && <span className="text-ink-2">{visible(repo)}</span>}
-        <span className="text-ink-2">{t(`key.state.${line.state}`)}</span>
+        <Stands line={line} />
       </button>
       {spike ? (
         <>
