@@ -4,7 +4,7 @@
 // found by its maker's record as much as one by its marker); the button counts them, asks once
 // with the list it was opened on, and is a sweep of that list (W30), whose receipt then says of
 // each "ended", "still running" or "could not be checked: not signalled".
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
 import { Broken } from '../../api/client'
@@ -68,7 +68,15 @@ export function useProcessList<T extends Read>(id: string, machine: string | nul
 
 function AgentProcesses({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()
-  const { list, error, read } = useProcessList(agent.id, agent.machine, calls.agentProcesses)
+  // Which start a list is of: the one the page knew when it asked. Another start reads nothing by itself (page.md 5.3).
+  const start = useRef(agent.generation)
+  start.current = agent.generation
+  const request = useCallback((id: string) => {
+    const of = start.current
+    return calls.agentProcesses(id).then(r => ({ ...r, of }))
+  }, [])
+  const { list, error, read } = useProcessList(agent.id, agent.machine, request)
+  const previous = list !== undefined && list.of !== agent.generation
   // The list and machine the dialog was opened on: what is ended, if the latest reading still has all of it.
   const [asking, setAsking] = useState<{ machine: string; items: Listed[] } | null>(null)
   const [sweep, setSweep] = useState<string | null>(null)
@@ -80,7 +88,7 @@ function AgentProcesses({ agent }: { agent: Agent }) {
       ask={t('proc.endAsk', { count: asking.items.length })}
       submit={t('proc.endSubmit')}
       danger
-      invalid={list === undefined ? t('proc.notConfirmed') : isConfirmed(asking.items, list.items) ? null : t('proc.changed')}
+      invalid={list === undefined ? t('proc.notConfirmed') : !previous && isConfirmed(asking.items, list.items) ? null : t('proc.changed')}
       onSubmit={() => calls.sweep(asking.machine, asking.items).then(r => setSweep(r.sweep.id))}
     >
       <ul className="flex flex-col gap-0.5 text-xs">
@@ -98,16 +106,22 @@ function AgentProcesses({ agent }: { agent: Agent }) {
       <Placeholder rows={1} />
     ) : list.items.length === 0 && list.complete && sweep === null ? null : (
       <div className="flex-none border-b border-line px-4 py-1.5 text-xs" data-processes="">
-        <div className="flex items-baseline gap-2">
-          <span className="text-ink-2">{t('proc.title', { count: list.items.length })}</span>
-          <button type="button" className="text-ink-2 underline underline-offset-2" onClick={read} data-read-again="">
-            {t('proc.readAgain')}
-          </button>
-          {list.items.length > 0 && machine && (
-            <Button variant="outline" size="xs" className="ml-auto" onClick={() => setAsking({ machine, items: list.items })} data-act="sweep">
-              {t('proc.end', { count: list.items.length })}
-            </Button>
-          )}
+        {/* Its rows are by its width alone, never by whether the list is of the start before: nothing under it moves. */}
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <p className="flex min-w-0 flex-[1_1_11rem] gap-2">
+            <span className="flex-none text-ink-2">{t('proc.title', { count: list.items.length })}</span>
+            {previous && <span className="truncate font-[600]" data-previous="">{t('proc.previous')}</span>}
+          </p>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <button type="button" className="text-ink-2 underline underline-offset-2" onClick={read} data-read-again="">
+              {t('proc.readAgain')}
+            </button>
+            {list.items.length > 0 && machine && (
+              <Button variant="outline" size="xs" disabled={previous} onClick={() => setAsking({ machine, items: list.items })} data-act="sweep">
+                {t('proc.end', { count: list.items.length })}
+              </Button>
+            )}
+          </div>
         </div>
         <Items key={sweep ?? ''} id={sweep} items={list.items} />
         {!list.complete && <p className={TONE.amber}>{t('proc.incomplete')}</p>}

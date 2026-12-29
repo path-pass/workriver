@@ -124,6 +124,43 @@ describe("an agent's processes", () => {
     expect(svc.swept).toEqual([])
   })
 
+  it('started again: the list stays as it was read, says of which start it is, and cannot be ended until it is read again', async () => {
+    const old = [proc(1), proc(2)]
+    svc.reads = [{ items: old, complete: true }, { items: [proc(3)], complete: true }]
+    await show()
+    const previous = () => host.querySelector('[data-previous]')
+    const end = () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!
+    expect([previous(), end().disabled]).toEqual([null, false])
+    await show({ ...agent, generation: 3 })
+    expect(svc.reads, 'nothing is read by itself').toHaveLength(1)
+    expect([...host.querySelectorAll('[data-pid]')].map(p => p.getAttribute('data-pid'))).toEqual(['1', '2'])
+    expect([previous()?.textContent, end().disabled]).toEqual(['previous start', true])
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-read-again]')!.click())
+    expect([...host.querySelectorAll('[data-pid]')].map(p => p.getAttribute('data-pid'))).toEqual(['3'])
+    expect([previous(), end().disabled]).toEqual([null, false])
+  })
+
+  it('started again while the end is being asked: nothing is sent, and it says so', async () => {
+    svc.reads = [{ items: [proc(1)], complete: true }]
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    expect(button('End them').disabled).toBe(false)
+    await show({ ...agent, generation: 3 })
+    expect(button('End them').disabled).toBe(true)
+    expect(document.querySelector('[role="dialog"] [data-invalid]')!.textContent).toContain('The list has changed')
+    await act(async () => void document.querySelector('[role="dialog"] form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(svc.swept).toEqual([])
+  })
+
+  it('started again before the read answered: what it answers is of the start it was asked in', async () => {
+    let answer = (_: Read) => {}
+    svc.reads = [new Promise<Read>(ok => (answer = ok)) as unknown as Read]
+    await show()
+    await show({ ...agent, generation: 3 })
+    await act(async () => answer({ items: [proc(1)], complete: true }))
+    expect(host.querySelector('[data-previous]')).not.toBeNull()
+  })
+
   it("says why the sweep's receipt could not be read, and reads it again when asked", async () => {
     vi.useFakeTimers()
     const p = proc(5)

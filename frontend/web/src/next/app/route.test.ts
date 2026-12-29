@@ -1,7 +1,9 @@
 // Going to a task (route.ts): its panel and its thread; a thread that is there already stays, not
-// read again (page.md 5.1a).
+// read again (page.md 5.1a). Going to a message: what the middle shows stays where it is the
+// message's own project or intent (7.2).
 import { beforeEach, expect, it, vi } from 'vitest'
-import { go, goToTask } from './route'
+import type { Message } from '../api/messages'
+import { go, goToMessage, goToTask } from './route'
 
 const at = (url: string) => window.history.replaceState(null, '', url)
 const now = () => window.location.pathname + window.location.search + window.location.hash
@@ -62,4 +64,35 @@ it('to the task alone, no finding of it stays named', () => {
   at('/p/p1/i/i1?task=t1&finding=f1#m-m2')
   goToTask('p1', T)
   expect(now()).toBe('/p/p1/i/i1?task=t1#m-m2')
+})
+
+const said = (channel: { kind: 'project' } | { kind: 'intent'; id: string }, root: string | null) => ({ id: 'm9', project: 'p1', place: { channel, root } }) as unknown as Message
+const I1 = { kind: 'intent', id: 'i1' } as const, P1 = { kind: 'project' } as const
+it.each([
+  ['the merges of its project stay', '/p/p1?view=merges&right=needs', P1, null, undefined, '/p/p1?view=merges#m-m9'],
+  ['its manager stays, and the thread is its own', '/p/p1?view=manager&thread=m1#m-m2', P1, 'm5', undefined, '/p/p1?view=manager&thread=m5#m-m9'],
+  ['a thread that was there gives way to the channel', '/p/p1?view=manager&thread=m1', P1, null, undefined, '/p/p1?view=manager#m-m9'],
+  ['an agent open in its intent stays', '/p/p1/i/i1?view=agents&agent=a1&right=needs', I1, 'm5', undefined, '/p/p1/i/i1?view=agents&agent=a1&thread=m5#m-m9'],
+  ['the code stays, also for a request of a task', '/p/p1/i/i1?view=code&right=needs', I1, 'm5', 't1', '/p/p1/i/i1?view=code&thread=m5#m-m9'],
+  ['the panel of another task stays, with its finding', '/p/p1/i/i1?task=t2&finding=f1&right=needs', I1, 'm5', 't1', '/p/p1/i/i1?task=t2&finding=f1&thread=m5&talk=channel#m-m9'],
+  ['the panel stays beside a message of the channel', '/p/p1/i/i1?task=t2', I1, null, undefined, '/p/p1/i/i1?task=t2&talk=channel#m-m9'],
+  ["a request of the task whose panel is open is in that task's thread", '/p/p1/i/i1?task=t1&thread=m7&talk=channel&right=needs', I1, 'm5', 't1', '/p/p1/i/i1?task=t1#m-m9'],
+  ['a commit picked stays', '/p/p1/i/i1?commit=abc', I1, 'm5', 't1', '/p/p1/i/i1?commit=abc&thread=m5#m-m9'],
+  ['from another intent, its own', '/p/p1/i/i2?view=code&right=needs', I1, 'm5', undefined, '/p/p1/i/i1?thread=m5#m-m9'],
+  ["from another intent, its task's panel", '/p/p1/i/i2?task=t2&right=needs', I1, 'm5', 't1', '/p/p1/i/i1?task=t1#m-m9'],
+  ["from an intent to the project's channel", '/p/p1/i/i1?view=code', P1, null, undefined, '/p/p1#m-m9'],
+  ['from another project', '/p/p2?view=manager', P1, null, undefined, '/p/p1#m-m9'],
+  ['from the machines', '/machines?right=needs', I1, null, undefined, '/p/p1/i/i1#m-m9'],
+])('to a message: %s', (_, from, channel, root, own, to) => {
+  at(from)
+  goToMessage(said(channel, root), own)
+  expect(now()).toBe(to)
+})
+
+it('to a message, back is what was there', () => {
+  at('/p/p1/i/i1?view=code&right=needs')
+  const push = vi.spyOn(window.history, 'pushState')
+  goToMessage(said(I1, 'm5'))
+  expect(push).toHaveBeenCalledTimes(1)
+  vi.restoreAllMocks()
 })

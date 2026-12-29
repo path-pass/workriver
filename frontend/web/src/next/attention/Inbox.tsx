@@ -15,6 +15,7 @@ import { useLive } from '../api/useLive'
 import type { Message } from '../api/messages'
 import { RefusalLine } from '../app/frames'
 import { TONE } from '../app/roles'
+import { goToMessage } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useChatText } from '../chat/text'
@@ -26,7 +27,7 @@ import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
 import { GROUPS, type Group, type InboxRow } from './select'
-import { goTo, goToNeed, openRequest, type AllNeeds } from './shared'
+import { goToNeed, openRequest, type AllNeeds } from './shared'
 
 /** A row as the list holds it. */
 export interface Listed {
@@ -180,7 +181,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
             <span className="unit">{c.kind === 'intent' ? nameOf(names, c.id) : t('projectChannel', { project: visible(project(c.id)) })}</span>
           </>
         ),
-        open: () => goTo(m),
+        open: () => goToMessage(m),
       }
     }
   }

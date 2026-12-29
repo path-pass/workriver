@@ -24,7 +24,7 @@ const moved: unknown[] = []
 const full = vi.fn()
 /** One column at a time, the work comes into view (page.md 13). */
 const shown = vi.fn()
-vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }) }))
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
@@ -306,14 +306,14 @@ it('something that did not get through: what it was, to whom, how it ended, and 
   expect(text()).toContain('A message did not get through to worker-9')
   expect(text()).toContain('did not take effect: the harness refused it')
   await click('go to it')
-  expect(moved.pop()).toMatchObject({ kind: 'intent', message: message!.record!.id })
+  expect(moved.pop()).toMatchObject({ place: message!.place, id: message!.record!.id })
   await draw(stop!)
   expect(text()).toContain('not delivered: that turn has ended')
   expect([...card().querySelectorAll('button')].some(b => b.textContent === 'go to it')).toBe(false)
   await draw(answer!)
   expect(text()).toContain('not delivered: the request has ended')
   await click('go to it')
-  expect(moved.pop()).toMatchObject({ message: answer!.record!.failed!.card })
+  expect(moved.pop()).toMatchObject({ place: answer!.place, id: answer!.record!.failed!.card })
 })
 
 it('a record kind the page does not know is a fault, never an empty card (P3-1)', async () => {

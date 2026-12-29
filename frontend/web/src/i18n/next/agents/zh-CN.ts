@@ -145,6 +145,7 @@ const zhCN: OneForm<typeof en> = {
   proc: {
     title_other: '{{count}} 个进程',
     readAgain: '重新读取',
+    previous: '上一次启动的',
     end_other: '结束这 {{count}} 个',
     endTitle: '结束 {{name}} 的进程',
     endAsk_other: '结束这 {{count}} 个进程？会给它们发结束信号，它们正在做的事会丢失。',

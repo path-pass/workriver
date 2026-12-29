@@ -149,6 +149,7 @@ const en = {
     title_one: '{{count}} process',
     title_other: '{{count}} processes',
     readAgain: 'read again',
+    previous: 'previous start',
     end_one: 'End this one',
     end_other: 'End these {{count}}',
     endTitle: 'End the processes of {{name}}',
