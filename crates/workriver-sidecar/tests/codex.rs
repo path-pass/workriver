@@ -364,7 +364,7 @@ fn a_message_asked_for_joins_the_turn_and_is_effect_after_its_echo() {
     l.started_as("t1");
     l.line(echo("started", "p1", "t1"));
     l.line(spoke("t1"));
-    l.r.give(vec![workriver_sidecar::testing::asked_for("p2", 2, "blue")]);
+    l.r.give(vec![workriver_sidecar::testing::asked_for("p2", 2, 1, "blue")]);
     assert_eq!(l.calls("turn/start").len(), 2);
     l.started_as("t1");
     l.line(item("started", "t1", json!({"type": "commandExecution", "id": "c1", "command": "ls"})));
@@ -1245,7 +1245,8 @@ fn t9_what_the_binary_does_not_send() {
     l.up(VERSION);
     l.r.step(Input::Line(b"not json \xff".to_vec()));
     l.line(nf("thread/somethingNew", json!({"x": 1})));
-    let q = json!({"type": "agentMessage", "id": "msg_q", "text": "Which one?", "phase": "final_answer", "delivery": "async", "questions": [{"title": "Which one?", "options": ["a", "b"]}, {"title": "Why?"}]});
+    let questions = json!([{"title": "Which one?", "options": ["a", "b"]}, {"title": "Why?", "options": null}]);
+    let q = json!({"type": "agentMessage", "id": "msg_q", "text": "Which one?", "phase": "final_answer", "delivery": "async", "memoryCitation": null, "moderation": null, "questions": questions});
     l.line(item("completed", "t1", q));
     l.line(item("completed", "t1", json!({"type": "agentMessage", "id": "msg_p", "text": "plain", "phase": "final_answer"})));
     l.line(item("completed", "t1", json!({"type": "agentMessage", "id": "msg_n", "text": "now", "phase": "final_answer", "delivery": "sync", "questions": [{"title": "now"}]})));
@@ -1258,7 +1259,7 @@ fn t9_what_the_binary_does_not_send() {
     assert!(l.rows("request").is_empty());
     let msg = l.rows("message");
     assert_eq!((msg[0].body["item"].as_str(), msg[0].body["text"].as_str()), (Some("msg_q"), Some("Which one?")));
-    assert_eq!(msg[0].body["questions"], json!([{"title": "Which one?", "options": ["a", "b"]}, {"title": "Why?"}]));
+    assert_eq!(msg[0].body["questions"], questions);
     assert_eq!(msg.len(), 3);
     assert!(msg[1..].iter().all(|m| m.body.get("questions").is_none()), "{msg:?}");
     let tool = &l.rows("tool")[0].body;

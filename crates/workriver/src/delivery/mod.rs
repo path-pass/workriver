@@ -103,8 +103,8 @@ pub enum Answer {
 /// What a delivery asks (sidecar.md 3.4's `what`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
-    /// `asked_for`: it answers what its recipient asked without waiting.
-    Prompt { text: String, asked_for: bool },
+    /// `asked_for`: the start in which its recipient asked, without waiting, what it answers.
+    Prompt { text: String, asked_for: Option<u32> },
     Stop { generation: u32, turn: u32 },
     Answer { generation: u32, request: u64, answer: Answer },
     Close { generation: u32 },
@@ -426,12 +426,13 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         Ok(Given { id, what, order_no: d.order_no, no: d.no, void, begun: d.state == State::Begun })
     }
 
-    /// Whether `message` is the user's answer to a question `agent` asked and did not wait for:
-    /// its draft is the id of that question's card (chat.md 7).
-    fn asked_for(&self, view: &B::View<'_>, message: &workriver_chat::Message, agent: &AgentId) -> Result<bool, Fault> {
+    /// The start in which `agent` asked, and did not wait for, the question `message` is the
+    /// user's answer to: its draft is the id of that question's card (chat.md 7).
+    fn asked_for(&self, view: &B::View<'_>, message: &workriver_chat::Message, agent: &AgentId) -> Result<Option<u32>, Fault> {
         let card = message.draft.as_deref().and_then(|d| MessageId::parse(d).ok()).filter(|_| message.author == Author::Human);
         let card = card.map(|c| self.chat.given(view, &c).map_err(chat_fault)).transpose()?.flatten();
-        Ok(card.is_some_and(|c| c.author == Author::Agent(agent.clone()) && c.record.is_some_and(|r| r.kind == RecordKind::Question.code())))
+        let card = card.filter(|c| c.author == Author::Agent(agent.clone()) && c.record.as_ref().is_some_and(|r| r.kind == RecordKind::Question.code()));
+        Ok(card.and_then(|c| agents::question::asked_in(c.draft.as_deref()?)))
     }
 
     /// Every delivery of `agent` not ended, with its content, by (order number, written

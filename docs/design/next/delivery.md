@@ -113,13 +113,18 @@ The words, their look and what stands beside each are [page.md](page.md) section
   time" is part of it, not a rule beside it.
 - **A message the agent asked for goes into its running turn** (the user, 2026-12-29): the
   user's answer to a question the agent asked and did not wait for ([chat.md](chat.md)
-  section 7). The data service says of a message that it is one (`asked_for`,
-  [sidecar.md](sidecar.md) 3.4); a message without that word waits for "free", as before.
-  While a turn runs, the first of these is begun, past the others, which keep their place.
-  All else "free" asks for holds here too: no request the harness waits on is open, no message
-  is begun, the harness can be used, no close is begun. And no interrupt was written for the
-  turn: what the user stopped gets nothing more. When the agent is free the two numbers alone
-  give the order. A turn that ends before it read the message ends it `no_output`.
+  section 7). The data service says of such a message in which start the agent asked
+  (`asked_for`, [sidecar.md](sidecar.md) 3.4). One asked in an earlier start, whose work
+  this is not, waits for "free", as does a message without that word. While a turn runs,
+  the first of these is begun, past the others, which keep their place. All else "free"
+  asks for holds here too: no request the harness waits on is open, no message is begun,
+  the harness can be used, no close is begun. And no interrupt was written for the turn:
+  what the user stopped gets nothing more. When the agent is free the two numbers alone
+  give the order. A turn that ends before it read the message ends it `no_output`. When the
+  quota runs out before the model's first output after the echo, the answer is to do again
+  as any message, and is written once more when the harness can be used. The turn had
+  output before, so it is not reverted (section 10): the agent's history then has the
+  answer twice.
 - **The sidecar looks at its entries whenever something happens to it**: a frame arrives,
   the harness says something, a timer comes due. It is the only writer of its file, so
   between two of these there is nothing to find; the one timer of its own is the minute

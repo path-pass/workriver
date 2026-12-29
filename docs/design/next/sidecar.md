@@ -719,15 +719,17 @@ A delivery is `{id, kind, what, order_no, no, void, begun}`
 ([delivery.md](delivery.md) section 6) with `what` one of `prompt {text, asked_for?}`,
 `stop {generation, turn}`, `answer {generation, request, answer}`, `close {generation}`,
 spelled **[one-way]**: `{"prompt":{"text":…}}`,
-`{"prompt":{"text":…,"asked_for":true}}`, `{"stop":{"generation":…,"turn":…}}`,
+`{"prompt":{"text":…,"asked_for":2}}`, `{"stop":{"generation":…,"turn":…}}`,
 `{"answer":{"generation":…,"request":…,"answer":…}}`, `{"close":{"generation":…}}`. An
 answer that names an option is `{"option":"<id>"}`; an answer to a form is the form's own
 (5.5). `generation` is the start a stop, an answer or a close names: one of a start that
 is over is settled by [delivery.md](delivery.md) section 5 (a stop and an answer
-`not_done`, a close `effect`), not dropped. `asked_for` is true on the user's message whose
+`not_done`, a close `effect`), not dropped. `asked_for` is on the user's message whose
 draft is the id of a question's card the recipient wrote ([chat.md](chat.md) section 7), and
-absent on every other. A sidecar from before it reads the text alone, and an entry made
-without it stays without it: both wait for "free".
+absent on every other: the number of the start that asked, from the card's own draft. A
+sidecar puts the message into its running turn only when that is its own start; an entry kept
+in the file since an earlier start waits for "free" as any message. So does one made without
+it, and a sidecar from before it reads the text alone.
 
 **A delivery's id** is the data service's text, and from N2 on it is kept in files
 **[one-way]**: `prompt:<thing_id>/<recipient>` (the message's id; the recipient as chat stores it),
@@ -1051,7 +1053,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the session's recorded guide, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read) | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs. A model reported later goes in `runs_model` with the current state and turn | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
-| `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`) | — |
+| `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`, which Codex gives as `null` for a question with no choices) | — |
 | `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |

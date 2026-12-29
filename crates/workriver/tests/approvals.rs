@@ -482,7 +482,8 @@ fn w22_the_user_s_post_reaches_the_agent_s_harness_once_per_draft() {
 // --- a question the agent does not wait for (sidecar.md 5.5) ---
 
 const OUTPUT: &str = "0123456789abcdef0123456789abcdef";
-const TWO: &str = r#"{"item":"q1","text":"Which colour?\n- red\n- blue","phase":"final_answer","questions":[{"title":"Which colour?","options":["red","blue"]},{"title":"Why?"}]}"#;
+/// As Codex 0.179.0 says it: a question with no choices has `null` there (codex_real.rs, Q0).
+const TWO: &str = r#"{"item":"q1","text":"Which colour?\n- red\n- blue","phase":"final_answer","questions":[{"title":"Which colour?","options":["red","blue"]},{"title":"Why?","options":null}]}"#;
 
 fn asked(w: &World, a: &AgentId, generation: u32, rows: &[(u64, &str)]) {
     let rows = rows.iter().map(|(seq, body)| workriver::agents::question::Row { seq: *seq, at: "2026-12-28T14:02:00.000Z", body });
@@ -526,6 +527,22 @@ fn a_question_not_waited_for_is_a_card_to_the_user_where_its_agent_is() {
         assert_eq!(card.5, "Which colour?\n- red\n- blue");
         let said: serde_json::Value = serde_json::from_str(&card.6).unwrap();
         assert_eq!(said, json!({"questions": [{"title": "Which colour?", "options": ["red", "blue"]}, {"title": "Why?"}], "at": "2026-12-28T14:02:00.000Z"}));
+    }
+}
+
+/// A question with no choices is answered in words, whether its row leaves them out, says `null`
+/// or gives an empty list. Red: no card, for one of the questions of a row, of any of them.
+#[test]
+fn a_question_with_no_choices_is_asked_beside_one_that_has_some() {
+    let w = World::new();
+    let team = w.team("first");
+    let (a, _) = w.worker(&team, &node::world::model("codex", None));
+    for (seq, none) in [(4, r#"{"title":"Why?"}"#), (5, r#"{"title":"Why?","options":null}"#), (6, r#"{"title":"Why?","options":[]}"#)] {
+        asked(&w, &a.id, 1, &[(seq, &format!(r#"{{"text":"Which?","questions":[{{"title":"Which?","options":["red"]}},{none}]}}"#))]);
+        let cards = questions(&w);
+        assert_eq!(cards.len() as u64, seq - 3, "{none}");
+        let said: serde_json::Value = serde_json::from_str(&cards.last().unwrap().6).unwrap();
+        assert_eq!(said["questions"], json!([{"title": "Which?", "options": ["red"]}, {"title": "Why?"}]));
     }
 }
 

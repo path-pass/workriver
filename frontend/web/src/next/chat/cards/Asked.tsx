@@ -59,7 +59,8 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   }
   return (
     <>
-      <QuestionForm id={m.id} form={form} busy={sent !== undefined} send={send} beside={t('ask.goesOn')} />
+      {/* Not before its agent is read: a closed one would never get the card's one answer. */}
+      <QuestionForm id={m.id} form={form} busy={sent !== undefined || agents === undefined} send={send} beside={t('ask.goesOn')} />
       {(sent?.state === 'held' || sent?.state === 'refused') && <NotSent p={sent} outbox={outbox} />}
     </>
   )

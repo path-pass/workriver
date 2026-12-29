@@ -334,7 +334,7 @@ fn reads(r: &mut Rig, id: &str) {
 #[test]
 fn a_message_the_agent_asked_for_goes_into_its_running_turn_and_the_others_wait() {
     let mut r = works();
-    r.give(vec![asked_for(ASKED2, 4, "blue"), asked_for(ASKED, 3, "red")]);
+    r.give(vec![asked_for(ASKED2, 4, 1, "blue"), asked_for(ASKED, 3, 1, "red")]);
     assert_eq!(prompts(&r), vec![M1, ASKED], "the first of those asked for, alone");
     reads(&mut r, ASKED);
     assert_eq!(prompts(&r), vec![M1, ASKED, ASKED2]);
@@ -352,7 +352,7 @@ fn when_the_agent_is_free_a_message_it_asked_for_waits_for_its_place() {
     let mut r = Rig::new(1);
     r.up();
     asks(&mut r, 7, None);
-    r.give(vec![asked_for(ASKED, 3, "red"), prompt(M1, 1, "first")]);
+    r.give(vec![asked_for(ASKED, 3, 1, "red"), prompt(M1, 1, "first")]);
     r.harness(json!({"t": "resolved", "req": 7}));
     assert_eq!(prompts(&r), vec![M1]);
 }
@@ -362,7 +362,7 @@ fn when_the_agent_is_free_a_message_it_asked_for_waits_for_its_place() {
 #[test]
 fn a_message_put_into_a_running_turn_takes_effect_only_after_its_echo() {
     let mut r = works();
-    r.give(vec![asked_for(ASKED, 3, "red")]);
+    r.give(vec![asked_for(ASKED, 3, 1, "red")]);
     r.harness(json!({"t": "output", "turn": "h1", "text": "before the reply"}));
     r.harness(json!({"t": "accepted", "id": ASKED, "turn": "h1"}));
     r.harness(json!({"t": "output", "turn": "h1", "text": "after the reply"}));
@@ -377,7 +377,7 @@ fn a_message_put_into_a_running_turn_takes_effect_only_after_its_echo() {
 #[test]
 fn a_turn_that_ends_before_it_reads_the_message_ends_it_no_output() {
     let mut r = works();
-    r.give(vec![asked_for(ASKED, 3, "red")]);
+    r.give(vec![asked_for(ASKED, 3, 1, "red")]);
     r.harness(json!({"t": "accepted", "id": ASKED, "turn": "h1"}));
     r.give(vec![stop("order:s1", 1, 1)]);
     r.harness(json!({"t": "ended", "turn": "h1", "how": "interrupted"}));
@@ -392,7 +392,7 @@ fn what_holds_any_message_but_the_turn_holds_one_asked_for() {
     // A stop that comes with it, and one whose interrupt is written while the turn still runs.
     for together in [true, false] {
         let mut r = works();
-        let (s, a) = (stop("order:s1", 1, 1), asked_for(ASKED, 3, "red"));
+        let (s, a) = (stop("order:s1", 1, 1), asked_for(ASKED, 3, 1, "red"));
         if together {
             r.give(vec![a, s]);
         } else {
@@ -410,7 +410,7 @@ fn what_holds_any_message_but_the_turn_holds_one_asked_for() {
     // A request the harness waits on is open.
     let mut r = works();
     asks(&mut r, 7, Some("h1"));
-    r.give(vec![asked_for(ASKED, 3, "red")]);
+    r.give(vec![asked_for(ASKED, 3, 1, "red")]);
     assert_eq!(kept(&r, ASKED), "todo");
     r.harness(json!({"t": "resolved", "req": 7}));
     assert_eq!(kept(&r, ASKED), "begun");
@@ -420,8 +420,36 @@ fn what_holds_any_message_but_the_turn_holds_one_asked_for() {
     r.up();
     r.harness(json!({"t": "started", "turn": "h1"}));
     r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
-    r.give(vec![asked_for(ASKED, 3, "red")]);
+    r.give(vec![asked_for(ASKED, 3, 1, "red")]);
     assert_eq!(kept(&r, ASKED), "todo");
+}
+
+/// An answer is let into the work it was asked in alone. Red: one to an earlier start's question
+/// put into what a later start does: answered after the change, or in the file since before it.
+#[test]
+fn an_answer_to_what_an_earlier_start_asked_waits_as_any_message() {
+    for kept_before in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        let (m, a) = (prompt(M1, 1, "other work"), asked_for(ASKED, 3, 1, "red"));
+        if kept_before {
+            let mut r = Rig::on(&path, 1);
+            r.up();
+            asks(&mut r, 7, None);
+            r.give(vec![m.clone(), a.clone()]);
+            assert_eq!([M1, ASKED].map(|id| kept(&r, id)), ["todo", "todo"]);
+        }
+        let mut r = Rig::on(&path, 2);
+        r.up();
+        r.give(vec![m]);
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        r.harness(json!({"t": "echo", "id": M1, "turn": "h1"}));
+        r.harness(json!({"t": "output", "turn": "h1", "text": "on it"}));
+        r.give(vec![a]);
+        assert_eq!((kept(&r, ASKED), prompts(&r)), ("todo".into(), vec![M1.to_owned()]), "kept before: {kept_before}");
+        r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+        assert_eq!(prompts(&r), vec![M1, ASKED], "kept before: {kept_before}");
+    }
 }
 
 /// Taken back or closed while it waits, it is never written. Red: written after either.
@@ -430,7 +458,7 @@ fn a_message_asked_for_is_taken_back_and_closed_over_as_any_other() {
     for closed in [false, true] {
         let mut r = works();
         asks(&mut r, 7, Some("h1"));
-        let a = asked_for(ASKED, 3, "red");
+        let a = asked_for(ASKED, 3, 1, "red");
         r.give(vec![a.clone()]);
         r.give(vec![if closed { close(1) } else { Given { void: true, ..a } }]);
         r.harness(json!({"t": "resolved", "req": 7}));
@@ -443,7 +471,7 @@ fn a_message_asked_for_is_taken_back_and_closed_over_as_any_other() {
 #[test]
 fn a_message_asked_for_given_again_after_a_reconnect_is_written_once() {
     let mut r = works();
-    let a = asked_for(ASKED, 3, "red");
+    let a = asked_for(ASKED, 3, 1, "red");
     r.give(vec![a.clone()]);
     r.step(Input::Disconnected);
     r.step(Input::Connected);

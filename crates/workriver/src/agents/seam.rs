@@ -40,8 +40,8 @@ pub fn close_outcome(o: &p::CloseOutcome) -> CloseOutcome {
 pub fn given(g: &Given) -> p::Given {
     let (kind, what) = match &g.what {
         // The mark is said only of a message that has it: a sidecar from before it reads the rest.
-        What::Prompt { text, asked_for: false } => ("prompt", serde_json::json!({ "prompt": { "text": text } })),
-        What::Prompt { text, asked_for: true } => ("prompt", serde_json::json!({ "prompt": { "text": text, "asked_for": true } })),
+        What::Prompt { text, asked_for: None } => ("prompt", serde_json::json!({ "prompt": { "text": text } })),
+        What::Prompt { text, asked_for: Some(generation) } => ("prompt", serde_json::json!({ "prompt": { "text": text, "asked_for": generation } })),
         What::Stop { generation, turn } => ("stop", serde_json::json!({ "stop": { "generation": generation, "turn": turn } })),
         What::Answer { generation, request, answer } => {
             let answer = match answer {

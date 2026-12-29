@@ -46,13 +46,13 @@ afterEach(() => {
   host.remove()
 })
 
-/** `state` null: the agents are read, and it is not among them. */
-async function draw(m: Message, state: Agent['state'] | null = 'working') {
+/** `state` null: the agents are read, and it is not among them; `unread`: they are not read. */
+async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'working') {
   await act(async () => {
     root.render(
       <TooltipProvider>
         <OutboxesContext.Provider value={outboxes}>
-          <RefsContext.Provider value={{ project: m.project, names: {}, agents: new Map(state === null ? [] : [[by, agent(state)]]) }}>
+          <RefsContext.Provider value={{ project: m.project, names: {}, agents: state === 'unread' ? undefined : new Map(state === null ? [] : [[by, agent(state)]]) }}>
             <RowContext.Provider value={{}}>
               <OpenedContext.Provider value={opened}>
                 <MessageRow m={m} at={false} />
@@ -117,6 +117,25 @@ describe('not answered', () => {
   it('a closed manager, which no list of agents has, is closed too', async () => {
     await draw(open, null)
     expect(text()).toContain('the agent is closed')
+  })
+
+  it('its agent not read: what is chosen and written stays, and is sent once it is read; closed by then, it is not', async () => {
+    const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
+    await draw(two, 'unread')
+    await pick('blue')
+    await type(1, 'it is calm')
+    expect(button('send')!.disabled).toBe(true)
+    await click('send')
+    expect(posts).toEqual([])
+    await draw(two)
+    expect(button('send')!.disabled).toBe(false)
+    await draw(two, 'unread')
+    expect(host.querySelectorAll<HTMLInputElement>('input[type="text"]')[1]!.value).toBe('it is calm')
+    await draw(two, 'closed')
+    expect(button('send')).toBeUndefined()
+    await draw(two)
+    await click('send')
+    expect(posts.map(p => p.text)).toEqual(['> Which colour?\n\nblue\n\n> Why?\n\nit is calm'])
   })
 
   it('stopped, it can be answered still', async () => {

@@ -3,7 +3,7 @@
 //! is the user's message to that agent, posted under the card's own id as its draft, so a card
 //! is answered once.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 use workriver_chat::{Chat, ChatStore, Quiet, RecordRef};
 use workriver_unit::{Fault, FaultKind};
@@ -27,9 +27,14 @@ pub struct Asked {
 pub struct Question {
     pub title: String,
     /// Empty: it is answered in words.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "none_is_empty", skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub options: Vec<String>,
+}
+
+/// Codex says `null` of a question with no choices.
+fn none_is_empty<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
 impl Asked {
@@ -54,6 +59,16 @@ struct Body {
     questions: Vec<Question>,
 }
 
+/// The draft of the card made of row `seq` of start `generation`.
+fn draft(file: &str, generation: u32, seq: u64) -> String {
+    format!("question:{file}:{generation}:{seq}")
+}
+
+/// The start in which the question was asked whose card has `draft`.
+pub fn asked_in(draft: &str) -> Option<u32> {
+    draft.strip_prefix("question:")?.rsplit(':').nth(1)?.parse().ok()
+}
+
 /// Posts the card of each of `rows` that asks something, once: `file`, `generation` and the
 /// row's number name it. One whose content chat refuses is left out, so that the rows after it
 /// are still copied; a fault is the caller's, before the copy goes past the row.
@@ -64,7 +79,7 @@ pub fn cards<'r, B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, 
             continue;
         }
         let asked = Asked { questions, at: row.at.to_string() };
-        match card(b, chat, agent, &format!("question:{file}:{generation}:{}", row.seq), &text, &asked) {
+        match card(b, chat, agent, &draft(file, generation, row.seq), &text, &asked) {
             Ok(()) => {}
             Err(Error::Fault(f)) => return Err(f),
             Err(e) => tracing::warn!(%agent, generation, seq = row.seq, error = %e, "a question has no card"),

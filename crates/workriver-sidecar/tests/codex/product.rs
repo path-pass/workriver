@@ -296,7 +296,7 @@ pub fn t13_a_message_asked_for_into_the_turn(case: &Case) {
     p.needs("the question", |g| g.rows.iter().any(|r| r.kind == "message" && !r.body["questions"].is_null()));
     case.point(judge_asked(&p.got, "act-a"));
     p.needs("a command runs", |g| g.frames.iter().any(|f| method(f) == "item/started" && f.pointer("/params/item/type").and_then(Value::as_str) == Some("commandExecution")));
-    p.give(asked_for("act-b", 2, "blue"));
+    p.give(asked_for("act-b", 2, 1, "blue"));
     p.needs("the turn ended", |g| g.rows.iter().any(|r| r.kind == "turn" && r.body["phase"] == "ended"));
     case.point(judge_t13(&p.close(), "act-b"));
 }

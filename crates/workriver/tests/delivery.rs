@@ -173,7 +173,7 @@ fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number()
 }
 
 /// The user's answer to a question its recipient did not wait for (chat.md 7) is given as one the
-/// agent asked for, in the words its sidecar reads; every other message is given as before. Red:
+/// agent asked for in the start it asked in, in the words its sidecar reads; every other message is given as before. Red:
 /// the answer given like any message; another message given as asked for: of another agent, under
 /// a draft of the page's, or under the id of a card another agent asked or of no question.
 #[test]
@@ -186,7 +186,7 @@ fn an_answer_to_what_its_recipient_asked_without_waiting_is_given_as_asked_for()
     let (n, x) = (&k.w.n, &c.x.id);
     let asks = |of: &AgentId| {
         let body = r#"{"text":"Which colour?","questions":[{"title":"Which colour?","options":["red"]}]}"#;
-        cards(n.b, n.chat, of, "0123456789abcdef0123456789abcdef", 1, std::iter::once(Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body })).unwrap();
+        cards(n.b, n.chat, of, "0123456789abcdef0123456789abcdef", 3, std::iter::once(Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body })).unwrap();
         n.messages().into_iter().rfind(|m| m.kind == "question").unwrap().id
     };
     let (card, of_another) = (asks(x), asks(&c.y.id));
@@ -206,8 +206,8 @@ fn an_answer_to_what_its_recipient_asked_without_waiting_is_given_as_asked_for()
     for g in &given {
         let sent = workriver::agents::seam::given(g).what;
         let Some(Read::Prompt { text, asked_for }) = Read::of(EntryKind::Prompt, &sent) else { panic!("{sent}") };
-        assert_eq!(asked_for, text.ends_with("the answer"), "{text}");
-        assert!(asked_for || sent == serde_json::json!({"prompt": {"text": text}}), "{sent}");
+        assert_eq!(asked_for, text.ends_with("the answer").then_some(3), "{text}");
+        assert!(asked_for.is_some() || sent == serde_json::json!({"prompt": {"text": text}}), "{sent}");
     }
 }
 

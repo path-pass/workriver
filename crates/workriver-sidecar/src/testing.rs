@@ -407,9 +407,10 @@ pub fn prompt(id: &str, no: i64, text: &str) -> Given {
     given(id, "prompt", json!({"prompt": {"text": text}}), 1000, no)
 }
 
-/// The user's answer to what the agent asked without waiting: a message it asked for.
-pub fn asked_for(id: &str, no: i64, text: &str) -> Given {
-    given(id, "prompt", json!({"prompt": {"text": text, "asked_for": true}}), 1000, no)
+/// The user's answer to what the agent asked without waiting in start `generation`: a message it
+/// asked for.
+pub fn asked_for(id: &str, no: i64, generation: u32, text: &str) -> Given {
+    given(id, "prompt", json!({"prompt": {"text": text, "asked_for": generation}}), 1000, no)
 }
 
 pub fn stop(id: &str, generation: u32, turn: u32) -> Given {
@@ -1765,7 +1766,7 @@ pub mod program {
                         "aside" | "asides" => {
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
-                            let two = [json!({"title": "Which colour should the button be?", "options": ["red", "blue"]}), json!({"title": "What should it say?"})];
+                            let two = [json!({"title": "Which colour should the button be?", "options": ["red", "blue"]}), json!({"title": "What should it say?", "options": null})];
                             let (text, asked) = if script == "aside" { ("Which colour should the button be?\n- red\n- blue", &two[..1]) } else { ("Which colour should the button be?\n- red\n- blue\n\nWhat should it say?", &two[..]) };
                             say(json!({"t": "row", "turn": t, "kind": "message", "body": {"item": format!("q{n}"), "text": text, "phase": "final_answer", "questions": asked}}));
                             *running.lock().unwrap() = Some(t);

@@ -2432,7 +2432,12 @@ fn no_request(f: &Frames, want: &str, turn_id: &str) -> Seen {
 }
 
 fn async_questions() -> Value {
-    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}])
+    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}, {"title": "Why?"}])
+}
+
+/// What the client is told of them: a question the model gave no choices has `null` there.
+fn async_questions_told() -> Value {
+    json!([{"title": "Which shade?", "options": ["Blue", "Green"]}, {"title": "Why?", "options": null}])
 }
 
 /// Q0. Given: the model calls `request_user_input`, the question feature not set; and the
@@ -2471,13 +2476,13 @@ fn judge_q0(label: &str, sync: bool, frames: &[Value], turn_id: &str, outputs: &
         let msg = f.item("completed", "call_q").map(|x| &x.1["params"]["item"]);
         p.part("the model given accepted", told("\"accepted\":true"))
             .part("the message, delivered async", Seen::eq(msg.map(|i| (str_at(i, "/type"), str_at(i, "/delivery"))), ("agentMessage", "async")))
-            .part("the message's questions", Seen::eq(msg.map(|i| i["questions"].clone()), async_questions()))
+            .part("the message's questions", Seen::eq(msg.map(|i| i["questions"].clone()), async_questions_told()))
     };
     p.part("the turn", Seen::eq(f.turn_end(turn_id).map(|e| e.1), "completed"))
 }
 
 fn counter_q0() -> Vec<Counter> {
-    let msg = |delivery: &str| nf("item/completed", json!({"item": {"id": "call_q", "type": "agentMessage", "delivery": delivery, "questions": async_questions()}}));
+    let msg = |delivery: &str| nf("item/completed", json!({"item": {"id": "call_q", "type": "agentMessage", "delivery": delivery, "questions": async_questions_told()}}));
     let req = rq(0, "item/tool/requestUserInput", json!({}));
     let done = turn_done("u1", "completed");
     let mut out = Vec::new();

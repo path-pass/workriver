@@ -233,8 +233,8 @@ struct History {
     stop_writes: HashSet<String>,
     /// The turn whose interrupt was written last.
     interrupted: Option<String>,
-    /// The messages the agent asked for, and those of them put into a turn that ran and not
-    /// echoed since.
+    /// The messages the agent asked for in this start, and those of them put into a turn that ran
+    /// and not echoed since.
     asked_for: HashSet<String>,
     unread: HashSet<String>,
     /// The message begun and not ended or put back.
@@ -856,8 +856,12 @@ impl History {
                 let text = if self.focus || self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
                 let id = format!("prompt:m{id}/human");
                 if aimed || self.rng.u8(..3) == 0 {
-                    self.asked_for.insert(id.clone());
-                    asked_for(&id, self.no, &text)
+                    // One of another start's asking waits as any message.
+                    let asked_in = if aimed || self.rng.bool() { g } else { g - 1 };
+                    if asked_in == g {
+                        self.asked_for.insert(id.clone());
+                    }
+                    asked_for(&id, self.no, asked_in, &text)
                 } else {
                     prompt(&id, self.no, &text)
                 }
@@ -1334,8 +1338,8 @@ impl History {
                     }
                     if v["t"] == "prompt" {
                         // Free (delivery.md section 5): no turn runs and no request the
-                        // harness waits on is open. One the agent asked for goes into a turn
-                        // that runs and was not interrupted.
+                        // harness waits on is open. One the agent asked for in this
+                        // start goes into a turn that runs and was not interrupted.
                         let holding = self.holding();
                         let into = self.h.running.is_some() && self.asked_for.contains(id) && self.h.running != self.interrupted;
                         if into {

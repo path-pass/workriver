@@ -243,7 +243,7 @@ impl Core {
     }
 
     /// The harness's turn runs and nothing but it holds a message back: one the agent asked for
-    /// goes into it (delivery.md section 5). Not once its interrupt is written.
+    /// in this start goes into it (delivery.md section 5). Not once its interrupt is written.
     fn takes_asked_for(&self) -> bool {
         self.harness == Harness::Up
             && self.recorded
@@ -273,10 +273,10 @@ impl Core {
     }
 
     /// The first to-do message by the two numbers (R4), or the first of those the agent asked
-    /// for, and its text.
+    /// for in this start, and its text.
     fn first_message(&self, asked: bool) -> Option<(String, String)> {
         self.live.iter().map(|(_, _, id)| self.live_entry(id)).filter(|e| e.state == EntryState::Todo).find_map(|e| match e.asks() {
-            What::Prompt { text, asked_for } => (*asked_for || !asked).then(|| (e.id.clone(), text.clone())),
+            What::Prompt { text, asked_for } => (!asked || *asked_for == Some(self.launch.generation)).then(|| (e.id.clone(), text.clone())),
             What::Stop { .. } | What::Answer { .. } | What::Close { .. } => None,
         })
     }

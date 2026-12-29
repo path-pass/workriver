@@ -79,13 +79,9 @@ pub enum EntryKind {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum What {
-    /// `asked_for`: the user's answer to what the agent asked without waiting (delivery.md
-    /// section 5). A data service from before it says nothing of it.
-    Prompt {
-        text: String,
-        #[serde(default)]
-        asked_for: bool,
-    },
+    /// `asked_for`: the start in which the agent asked, without waiting, what this answers
+    /// (delivery.md section 5). A data service from before it says nothing of it.
+    Prompt { text: String, asked_for: Option<u32> },
     Stop { generation: u32, turn: u32 },
     Answer { generation: u32, request: u64, answer: Value },
     Close { generation: u32 },

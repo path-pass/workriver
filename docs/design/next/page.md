@@ -1830,7 +1830,8 @@ One that waits already says so and is still answerable.
 works on, and the card says so beside "send": "it goes on without waiting".
 
 - **Not answered**: the form below, its choices always one of several, with "another answer".
-  "Send" once all are answered sends one message to that agent through the outbox (7.1): for
+  "Send", once all are answered and the agents are read (before, a closed one is not known to
+  be), sends one message to that agent through the outbox (7.1): for
   each question its title as a quote, an empty line, the answer. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft: a card
   has one answer. A change of mind is written in the box.
