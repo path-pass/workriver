@@ -6,7 +6,7 @@ use workriver::{machine::Machine, node, settings};
 use workriver_sidecar::{adapter, host};
 
 #[derive(Parser)]
-#[command(disable_help_subcommand = true)]
+#[command(version, disable_help_subcommand = true)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

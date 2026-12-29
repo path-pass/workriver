@@ -223,6 +223,7 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
             })
             .unwrap()
     };
+    measure(); // a connection's first reads load the schema
     let before = measure();
     assert_eq!(before.2.len(), 2, "both requests need the user");
     for _ in 0..300 {

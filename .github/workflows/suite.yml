@@ -3,7 +3,8 @@
 # seed data).
 #
 #   rust         cargo check and test, the page's typecheck and unit tests
-#   product      the release build, checked, and the product's whole path on it
+#   product      the release build, checked; the product's whole path on it; and its installer, on
+#                machines with systemd
 #   pages        the page in real browsers, in shards
 #   macos        on macOS, on one machine: cargo test, what `product` does, and then the page in
 #                WebKit, on `next` in Chromium too
@@ -364,8 +365,8 @@ jobs:
 
   product:
     if: *here
-    # The release of the tests' image (.github/e2e/Dockerfile): the daemon built here runs in it.
-    # Change them together, here and in `pages`.
+    # The release of the tests' images (.github/e2e/Dockerfile, packaging/test/Dockerfile): the
+    # daemon built here runs in them. Change them together, here and in `pages`.
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -396,6 +397,14 @@ jobs:
             -e WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
             node_modules/.bin/playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
+      # Two containers with systemd: the always-on machine and one that joins it over ssh.
+      - id: install
+        name: Install the release, join a machine, upgrade both
+        if: ${{ !cancelled() && steps.product.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          mkdir -p logs
+          packaging/test/run.sh .local/product/workriver 2>&1 | tee logs/install.log
       - *summary
       - *output
 
