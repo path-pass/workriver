@@ -19,11 +19,6 @@ export function Placeholder({ rows = 3, dark = false }: { rows?: number; dark?: 
   )
 }
 
-/** Whether a failure is "not here": the thing is missing, or the reader may not read it. */
-export function isNotHere(e: unknown): boolean {
-  return e instanceof Refused && (e.status === 404 || e.status === 403)
-}
-
 /** The words of a refusal: the dictionaries' text for its code, else the service's sentence; drawn visible. */
 export function useRefusalWords() {
   const { t } = useApiText()

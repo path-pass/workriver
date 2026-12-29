@@ -110,6 +110,33 @@ describe("a project's to-dos", () => {
     expect(host.textContent).not.toContain('\u202E')
   })
 
+  // What is typed in the form opened on `had`, which another changed meanwhile, and what is sent.
+  const had = { title: ' First ', text: 'as it was\n', size: 'M' as const }
+  it.each<[string, Partial<Record<'Title' | 'A few sentences', string>>, object | null]>([
+    ['a title', { Title: ' Second ' }, { title: 'Second' }],
+    ['a text', { 'A few sentences': 'another' }, { text: 'another' }],
+    ['a title put back', { Title: ' First ' }, null],
+    ['nothing', {}, null],
+  ])('an edit sends only what was changed in it since it opened: %s', async (_, typed, sent) => {
+    svc.open = [todo('a', 1, had)]
+    await show()
+    await act(async () => row('a').querySelector<HTMLButtonElement>('[aria-label^="Actions of"]')!.click())
+    await act(async () => button(document.body, 'Edit').click())
+    const form = row('a').querySelector('[data-todo-form="edit"]')!
+    svc.open = [todo('a', 1, { title: 'Theirs', text: 'theirs', size: 'S' })]
+    await act(async () => live.first())
+    for (const [label, value] of Object.entries(typed)) {
+      const field = document.getElementById([...form.querySelectorAll('label')].find(l => l.textContent === label)!.htmlFor) as HTMLInputElement
+      act(() => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value)
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    await act(async () => button(form, 'Save').click())
+    expect(svc.posts).toEqual(sent ? [['editTodo', 'a', sent]] : [])
+    expect(host.querySelector('[data-todo-form]')).toBeNull()
+  })
+
   it("archives from the row's menu without asking", async () => {
     svc.open = [todo('a', 1)]
     await show()

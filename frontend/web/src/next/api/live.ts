@@ -14,6 +14,9 @@
 // - **A read that got no answer is owed and made again** (page.md 11): while the stream is
 //   connected and the view may read, after the stream's own pauses (`RETRY_MS`). No timer runs
 //   for a view that has its answer; with the stream away its first event reads, hidden `shown`.
+// - **A read that failed under what its view still shows is told once for the page** (page.md
+//   11): the view throws it, `failure` holds it until that view is read or closed, the strip at
+//   the foot says it and offers `readAgain`. A view with nothing to show says its failure itself.
 import { Unreachable } from './client'
 import { RETRY_MS, type Kind, type Notice } from './stream'
 
@@ -70,12 +73,16 @@ export class Reader {
   private retry: ReturnType<typeof setTimeout> | null = null
   private tries = 0
   private closed = false
+  /** Why the last of each failed, while the view still shows what was read before: its read, and a page `up` or `on` that the user scrolled to. */
+  private failures: Partial<Record<'read' | 'up' | 'on', unknown>> = {}
   private readonly life: Life
 
   constructor(
     readonly spec: ViewSpec,
     private readonly vis: Visibility,
     private readonly connected: () => boolean,
+    /** `failure` may be another. */
+    private readonly told: () => void,
   ) {
     const self = this
     this.life = {
@@ -121,6 +128,17 @@ export class Reader {
     this.retry = null
   }
 
+  /** One of its failures, when it has any. */
+  get failure(): unknown {
+    return this.failures.read ?? this.failures.up ?? this.failures.on
+  }
+
+  /** `of` failed; undefined: it is read, which for the view's own read is all of what it shows. */
+  failed(e: unknown, of: 'read' | 'up' | 'on' = 'read'): void {
+    this.failures = e === undefined && of === 'read' ? {} : { ...this.failures, [of]: e }
+    this.told()
+  }
+
   close(): void {
     this.closed = true
     this.lost()
@@ -162,13 +180,14 @@ export class Reader {
     try {
       await this.spec.read(this.life)
       this.tries = 0
+      this.failed(undefined)
     } catch (e) {
       if (this.closed) return
       if (e instanceof Unreachable) this.unanswered()
       else this.tries = 0
       // A read stopped by the tab hiding is owed: shown again, it reads from the start.
       if (e instanceof Stopped) this.owed = true
-      /* otherwise the view shows its own failure */
+      else if (!(e instanceof Unreachable)) this.failed(e)
     } finally {
       this.inFlight = false
     }
@@ -189,6 +208,8 @@ export class Live {
   private readers = new Set<Reader>()
   private listeners = new Set<() => void>()
   connection: Connection = { connected: null, lastChange: null }
+  /** Why what an open view shows could not be read again: one of those that failed. */
+  failure: unknown = undefined
 
   constructor(
     private readonly vis: Visibility,
@@ -197,7 +218,7 @@ export class Live {
 
   /** A view opens: it reads at once, and on every notice of a kind it reads. */
   open(spec: ViewSpec): Reader {
-    const r = new Reader(spec, this.vis, () => this.connection.connected === true)
+    const r = new Reader(spec, this.vis, () => this.connection.connected === true, () => this.failing())
     this.readers.add(r)
     r.poke()
     return r
@@ -206,6 +227,12 @@ export class Live {
   closeView(r: Reader): void {
     r.close()
     this.readers.delete(r)
+    this.failing()
+  }
+
+  /** The views whose read failed are read again, by the user. */
+  readAgain(): void {
+    for (const r of this.readers) if (r.failure !== undefined) r.poke()
   }
 
   /** The stream's first event: every open view reads again. */
@@ -237,8 +264,19 @@ export class Live {
     return () => this.listeners.delete(f)
   }
 
+  private failing() {
+    const now = [...this.readers].find(r => r.failure !== undefined)?.failure
+    if (now === this.failure) return
+    this.failure = now
+    this.tell()
+  }
+
   private set(c: Connection) {
     this.connection = c
+    this.tell()
+  }
+
+  private tell() {
     for (const f of this.listeners) f()
   }
 }

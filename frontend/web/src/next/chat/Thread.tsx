@@ -4,9 +4,10 @@
 // panel in the middle (intents/detail/); any other thread has none.
 import { useMemo, type ReactNode } from 'react'
 import * as calls from '../api/calls'
+import { isNotHere } from '../api/client'
 import { useLive } from '../api/useLive'
 import { useEscape } from '../lib/escape'
-import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
+import { FailedRead, NotHere, Placeholder } from '../app/frames'
 import type { Agents } from './agents'
 import { CardPlace } from './cards/Card'
 import { Channel, type ChannelOf } from './Channel'
