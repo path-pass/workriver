@@ -99,7 +99,7 @@ fn json<T: std::fmt::Display>(items: &[T]) -> String {
 }
 
 pub use error::{Error, Result, SchemaFault, fault};
-pub use read::ReadHandle;
+pub use read::{READERS, ReadHandle};
 pub use registry::{Schema, Step, Table};
 /// A version's step is given the write connection, so a [`Schema`] with steps of its own is
 /// the store's (its [`schema()`]), and the tests' under `stand-in`: elsewhere `Version` cannot

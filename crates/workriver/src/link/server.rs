@@ -382,6 +382,9 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
+        // Held to the end of this link: `replaced` alone ends it, and closes it with its reason. The
+        // binding drops its sender first, and `frames` ending would drop the socket with none.
+        let _open = down.clone();
         let new = Bound { given: Default::default(), check: None, opening: opening.clone(), sidecars: HashMap::new(), selections: HashMap::new(), reads: HashMap::new(), down, end: Some(end) };
         {
             let mut bound = self.bound.lock().unwrap();

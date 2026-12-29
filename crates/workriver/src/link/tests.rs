@@ -548,6 +548,8 @@ async fn the_upgrade_requires_the_versioned_path_and_one_machine_id() {
 struct Rig {
     _root: tempfile::TempDir,
     path: std::path::PathBuf,
+    #[cfg_attr(not(feature = "dev"), allow(dead_code))]
+    db: Arc<Sqlite>,
     server: Arc<Server>,
     id: MachineId,
     other: MachineId,
@@ -569,9 +571,9 @@ async fn rig() -> Rig {
     let facts = AccessFacts { b: db.as_ref() };
     projects::add_machine(db.as_ref(), &user(&facts), &id, "here").unwrap();
     projects::add_machine(db.as_ref(), &user(&facts), &other, "second").unwrap();
-    let server = Arc::new(Server::new(db));
+    let server = Arc::new(Server::new(db.clone()));
     let service = tokio::spawn(listener.serve(server.clone()));
-    Rig { _root: root, path, id, other, server, service }
+    Rig { _root: root, path, db, id, other, server, service }
 }
 
 async fn post(path: &std::path::Path) {
@@ -710,12 +712,8 @@ async fn a_failed_read_at_upgrade_reports_503_only_to_the_dev_entry() {
     static REPORT: std::sync::OnceLock<(MachineId, String)> = std::sync::OnceLock::new();
     let r = rig().await;
     r.server.opening_result.set(|id, result| REPORT.set((id.clone(), result.unwrap_err().into())).unwrap()).unwrap();
-    // Each reader opens the file afresh.
-    let db = r.path.with_file_name("workriver.sqlite");
-    let away = db.with_extension("away");
-    fs::rename(&db, &away).unwrap();
+    r.db.close_writer(); // closes the reads too
     let e = client::connect(&r.path, &r.id).await.err().expect("a failed read upgraded");
-    fs::rename(away, db).unwrap();
     assert!(matches!(e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
         Some(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 503));
     assert!(r.server.refused(&r.id).is_none());
