@@ -64,8 +64,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
   the task. The command line still takes the full id. Without the trailer the author
   can use `commit link` (task-panel.md 2.14). The command prints the commit's full id
   and says when it was recorded unchecked because the code has not arrived.
-  **Not yet reflected in the instructions**: `task show` and the task guide still
-  tell the agent to end every commit message with the trailer.
+  `task show` gives the line and, with the task guide, says that it is optional and what
+  it does: the page shows the commit under its task.
 - `--findings FILE` (`-`: standard input) is a JSON list of `{severity, problem, impact, where,
   suggestion?, external?, attachments?}`: `where` a list of file paths, `suggestion` a `decision`
   (`accept`, `reject`, `defer`) with its `reason`, `external` a `system` with its `key` and `url?`,
@@ -204,11 +204,15 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    Only `task show` lists the tasks it comes after, and **what it was given**, a line each:
    `Input: dN vN "TITLE" from task ID: output ID`, `Reviews:` for what a review reads, with `(vN exists)` when its
    document has a newer version, or `Input: the text alone`. These are the versions the teamlead named and no
-   others: what else was handed in is under the last line's command, `output list`. Of a gate they are what it asks
+   others: what else was handed in is under `output list`, the command this read names. Of a gate they are what it asks
    the user about. A task that is `doing` says how it is delivered. A blind worker is given each as `Input: output ID`, and no list.
    The gate result is `answered done`
    or `answered problem`, without the user's receipt. Of a gate put before a task `Put before task ID`, and of that
    task `Waits for the user: gate ID` for each that is not over; a blind worker is told neither.
+   **A delivered review that no gate comes after says so, last, to its teamlead alone** (the user, 2026-12-29; the one hint among these):
+   ``No gate comes after this review. If the user is to check the change, make one: `workriver task add …` ``, the command with every id filled in:
+   `--gate test`, or of a document `--gate decide --input` with the version reviewed. It goes by what is recorded, never by a text: after a
+   task comes what is put after it, reviews it or answers a finding of it, and so on from there; a dropped gate is none.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -340,22 +344,19 @@ another ([sidecar.md](sidecar.md) 5.1). A blind worker's launch says `worker`; i
 says it is blind. **A Claude agent goes on reading the settings and hooks of the folder
 it works in** (the user, 2026-12-12): the start guide is added to them, replacing none.
 
-**The part every role gets** (the user, 2026-12-13). **Not yet in the start guide**:
-the English rule for work between agents and the explicit distinction between a new
-topic and a reply. The existing reply line already supplies the thread for messages
-from people and agents.
+**The part every role gets** (the user, 2026-12-13; that a reply stays in its thread,
+2026-12-10). With the manager's part it is at the 240 words.
 
 ```
 workriver started you. It records a project's work and carries messages between the user and the agents.
-- Run `workriver brief` now, and whenever you do not remember your work. It prints who you are, your ids and your work's state.
-- Reply with `workriver chat post`. Your ordinary output does not post a message. The user does not see messages between agents: write what they must know to them.
-- A message you are given begins with a line of workriver's: who sent it, and `reply:` with where to answer and, when it names one, `--to`, who is prompted.
-- Start a topic in the channel. Reply in the original message's thread, including the first reply.
+- Run `workriver brief` now, and whenever you forget your work. It prints your role, ids and work's state.
+- Reply with `workriver chat post`, in the message's thread; only a new topic goes to the channel. Your ordinary output does not post a message. The user does not see messages between agents: write what they must know to them.
+- A message's first line is workriver's: who sent it, and `reply:`, where to answer and whom to prompt.
 - workriver commands talk to workriver on this computer and need to run outside the sandbox.
-- A refusal says why. Fix what it names; never work around it. If your token ended, stop. If workriver kept your command as number N, do not repeat it. Run `workriver kept N`.
+- A refusal says why. Fix what it names; never work around it. If your token ended, stop. Never repeat a command kept as number N. Run `workriver kept N`.
 - You are prompted when something is for you: never poll or wait.
-- `workriver guide` lists short recipes. Read the one you need before the first time.
-- Write to the user in the language the user uses and keep messages between agents, tasks, delivery notes and commit messages in English.
+- `workriver guide` lists short recipes. Read the one you need first.
+- Write to the user in the language the user writes in. Gates too. Between agents, in tasks, deliveries and commits, write English.
 ```
 
 **The manager's part**
@@ -762,7 +763,7 @@ do not count automatic review denials. This uses the one run above.
 ### 10.2 The user's decisions
 
 The user answered these questions on 2026-12-13 and revised the real-model plan on
-2026-12-23. Sections 5.1 and 9.3 name the parts still to do.
+2026-12-23. Section 9.3 names the part still to do.
 
 | # | Question | 问题 | Decision |
 |---|---|---|---|

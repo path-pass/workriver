@@ -224,7 +224,7 @@ impl Command {
             }
             Self::Show { task, full } => {
                 let one = get::<One>(&format!("/api/tasks/{task}"))?;
-                Ok(one.task.show(full,one.name))
+                Ok(one.task.show(full,one.name,one.no_gate_after))
             }
             Self::Start { task } => {
                 post(&format!("/api/tasks/{task}/start"),json!({}))?;
@@ -309,7 +309,7 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 }
 
 #[derive(Deserialize)]
-struct One { task: Detail, name: Option<String> }
+struct One { task: Detail, name: Option<String>, #[serde(default)] no_gate_after: bool }
 
 #[derive(Deserialize)]
 struct Detail {
@@ -390,8 +390,9 @@ impl Finding {
 }
 
 impl Detail {
-    /// `name`: what its commits' messages name, when it is said.
-    fn show(self, full: bool, name: Option<String>) -> String {
+    /// `name`: what its commits' messages may name, when it is said. `no_gate_after`: a delivered review's
+    /// teamlead is told so, with the command that makes one.
+    fn show(self, full: bool, name: Option<String>, no_gate_after: bool) -> String {
         let cmd = format!("task show {}",self.row.id);
         let tests = self.row.kind == "tests";
         // A blind worker is not told who made it, nor of any list.
@@ -399,6 +400,11 @@ impl Detail {
         let (review, document) = (self.row.kind == "review", self.given.iter().any(|g| g.used == "review"));
         let change = (matches!(self.row.state.as_str(),"todo"|"doing") && self.row.kind != "gate").then(|| changes(&self.given));
         let list = self.made_by.as_ref().and(self.row.intent.clone());
+        let gate = self.row.intent.as_ref().filter(|_| no_gate_after).map(|i| {
+            // Of a document the gate asks about the version reviewed.
+            let of = self.given.iter().find(|g| g.used == "review").map_or("test".into(),|g| format!("decide --input {}",g.id));
+            format!("\nNo gate comes after this review. If the user is to check the change, make one: `workriver task add {i} --line {} --kind gate --gate {of} --title TITLE --after {id} --text CHECK`",self.row.line)
+        });
         let mut out = self.row.line(self.result,true);
         out += &format!("\nThread: {}\nMade: {}",self.thread_root,self.made_at);
         if let Some(by) = self.made_by { out += &format!(" by {by}"); }
@@ -461,7 +467,7 @@ impl Detail {
         }
         for f in self.findings { f.show(&mut out,&mut budget,"Findings"); }
         if doing {
-            if let Some(n) = name { out += &format!("\nCommits: end each message with this line, beside its other trailers: Task: {n}"); }
+            if let Some(n) = name { out += &format!("\nCommits: optional; the page shows a commit under this task when this line is among its message's trailers: Task: {n}"); }
             let code = review && !document;
             let texts = match &revises[..] { [] => "--file SUMMARY".into(), [one] => format!("--file DOCUMENT --of {one}"), _ => "--outputs LIST".to_string() };
             out += &format!("\nDeliver: workriver task deliver {id} {texts}{}{}",if code { " --reviewed SHA" } else { "" },if review { " --findings FILE" } else { "" });
@@ -469,7 +475,7 @@ impl Detail {
         }
         if let Some(i) = list { out += &format!("\nEvery output of the intent: workriver output list {i}"); }
         budget.finish(&mut out,&cmd);
-        out
+        out + &gate.unwrap_or_default()
     }
 }
 
@@ -491,7 +497,7 @@ mod tests {
             "text":"fix it","thread_root":"m1","made_at":"2026-01-01T00:00:00Z","after":[],"predecessor_dropped":false,
             "cause":"f1","cause_finding":finding("f1"),"reviews":null,"reviewed_sha":null,"delivery":null,"delivery_note":null,"result":null,
             "asked":null,"ran_model":null,"evidence":[],"findings":[finding("f2")],"notes":[]});
-        let text = serde_json::from_value::<Detail>(earlier).unwrap().show(true,None);
+        let text = serde_json::from_value::<Detail>(earlier).unwrap().show(true,None,false);
         for part in ["
 Cause: finding f1
 ","

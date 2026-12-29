@@ -537,8 +537,8 @@ handed in is not changed. There is no `--amend`, no `--instead` and no "correcte
 5.1b, data.md (`commit_link`), permissions.md (T21, W40) and agents-cli.md.
 
 - **The trailer is optional** and matches within the line's intent only. A commit
-  without one can be linked by hand. **Instructions not yet updated**: the task
-  guide and `task show` still ask for the trailer on every commit.
+  without one can be linked by hand. The task guide and `task show` say that it is
+  optional and what it does: the page shows the commit under its task.
 - **By hand**: `commit link HASH TASK`, `commit unlink HASH`, by the task's agent, the teamlead or the user; one for a commit, the
   later one standing. **Checked against the line's code that has arrived**: the beginning of an id is looked for there and refused when
   it is not found, with the word to give the full id. **A full id that is not there yet is recorded unchecked** (the user, 2026-12-29), for a commit arrives only

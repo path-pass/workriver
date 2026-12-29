@@ -2627,6 +2627,31 @@ pub fn led_to<B: WorkStore>(b: &B, view: &B::View<'_>, t: &TaskDetail) -> Result
     Ok(out)
 }
 
+/// Whether `t`, given by [`show_task`], is a delivered review that no gate comes after: said to its teamlead,
+/// who makes the user's gates, and to nobody else. What follows a task is put after it, reviews it or answers
+/// a finding of it, and what follows that; a dropped gate asks nobody.
+pub fn no_gate_after<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, t: &Task) -> Result<bool, Error> {
+    if c.principal(view)?.who() != Who::Teamlead || t.kind != Kind::Review || t.state != TaskState::Delivered {
+        return Ok(false);
+    }
+    let all = b.tasks(O, view, &t.intent)?;
+    let ids: Vec<TaskId> = all.iter().map(|t| t.id.clone()).collect();
+    let deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
+    let found: HashMap<FindingId, TaskId> = b.findings_of(O, view, &ids)?.into_iter().map(|f| (f.id, f.task)).collect();
+    let mut later = HashSet::from([&t.id]);
+    // By number: a task follows only tasks made before it, but for the gates put before it, which follow none.
+    for next in &all {
+        let after = deps.get(&next.id).into_iter().flatten().map(|(_, before, _)| before);
+        if after.chain(&next.reviews).chain(next.causes.iter().filter_map(|f| found.get(f))).any(|before| later.contains(before)) {
+            if next.kind == Kind::Gate && next.state != TaskState::Dropped {
+                return Ok(false);
+            }
+            later.insert(&next.id);
+        }
+    }
+    Ok(true)
+}
+
 /// What follows each of these intents (decision 81), in one read: the intents that supersede
 /// it or were split from it, by id, and whether one supersedes it (it is an earlier attempt).
 /// An intent nothing follows has no entry.
