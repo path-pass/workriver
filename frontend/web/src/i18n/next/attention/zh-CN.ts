@@ -31,6 +31,8 @@ const zhCN: OneForm<typeof en> = {
   quota: '{{machine}} 上 {{harness}} 的额度已用完',
   quotaAgents_other: '{{count}} 个 agent 在等',
   goesOn: '额度恢复后会自己接着做。',
+  failing: 'workriver 内部有一处反复出错，请看日志。',
+  failingLog: '日志：运行 workriver serve 的终端；Linux 上安装的，运行：',
   notify: {
     gate: '有事要你动手',
     approval: '{{agent}} 在问你',
@@ -42,6 +44,7 @@ const zhCN: OneForm<typeof en> = {
     cutOff: '有机器断线了',
     signIn: '有登录过期了',
     quota: '有额度用完了',
+    failing: 'workriver 内部反复出错',
   },
 }
 export default zhCN

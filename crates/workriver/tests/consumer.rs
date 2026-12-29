@@ -13,6 +13,7 @@ use node::daemon::*;
 use node::deliver::thing;
 use node::stand::RESTART;
 use serde_json::json;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, SystemTime};
 use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
@@ -2971,6 +2972,17 @@ fn bound_now(t: &T, a: &AgentId) -> bool {
     bound.is_some_and(|b| restart.is_none_or(|r| b > r))
 }
 
+/// How many times `d` told the page that its agents' lines or what keeps failing moved.
+fn told_agents(d: &agents::Daemon) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let told = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = told.clone();
+    d.handle().on_notice(Box::new(move |kind| {
+        assert_eq!(kind, "agents");
+        n.fetch_add(1, Relaxed);
+    }));
+    told
+}
+
 /// `x` and the manager, bound to the real daemon `d` over `t`'s world (their sidecars leave
 /// the test's own consumer and say `hello` to it). The manager's generation.
 fn bound_to_a_real_daemon(t: &T, d: &agents::Daemon, restarts: &mut usize) -> (AgentId, AgentId, u32) {
@@ -3002,13 +3014,19 @@ fn on_the_real_daemon_a_unit_that_fails_for_ever_hangs_up_its_own_sidecar_alone_
     let mut restarts = 0;
     let (x, manager, g) = bound_to_a_real_daemon(&t, &d, &mut restarts);
     t.k.things.fails.0.store(u32::MAX, std::sync::atomic::Ordering::SeqCst);
+    let told = told_agents(&d);
     let a = t.k.w.n.answer(&manager, g, 99, "accept");
     pump_until(&t, &d, &mut restarts, Duration::from_secs(20), "the manager's frame failed at five hellos", || bindings(&t, &manager) >= 6);
+    // The same frame, each time on another connection, its hellos and the other sidecar's
+    // events handled between: it keeps failing, and the page was told once.
+    assert!(t.failing.since(SystemTime::now()).is_some());
+    assert_eq!(told.load(Relaxed), 1);
     assert_ne!(t.state(&a).0, State::NotDone, "the frame that failed recorded nothing");
     assert_eq!(bindings(&t, &x), 1, "x stays bound on its one binding");
     assert!(hung(&t).is_empty(), "the consumer was never begun again");
     t.k.things.fails.0.store(0, std::sync::atomic::Ordering::SeqCst);
-    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded", || t.state(&a).0 == State::NotDone);
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded, and nothing keeps failing", || t.state(&a).0 == State::NotDone && t.failing.since(SystemTime::now()).is_none());
+    assert_eq!(told.load(Relaxed), 2);
     assert_eq!(bindings(&t, &x), 1, "x still on its one binding");
     d.stop().unwrap();
 }
@@ -3028,10 +3046,12 @@ fn on_the_real_daemon_a_unit_that_panics_for_ever_begins_the_consumer_again_and_
     let a = t.k.w.n.answer(&manager, g, 99, "accept");
     pump_until(&t, &d, &mut restarts, Duration::from_secs(20), "three restarts, x bound again after each", || hung(&t).len() >= 3 && bindings(&t, &x) >= 4);
     assert_ne!(t.state(&a).0, State::NotDone, "the frame that panicked recorded nothing");
+    assert!(t.failing.since(SystemTime::now()).is_some(), "a panic is a failure of its event");
     t.k.things.panics.0.store(0, std::sync::atomic::Ordering::SeqCst);
     pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded and both are bound", || {
         t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager)
     });
+    assert_eq!(t.failing.since(SystemTime::now()), None);
     d.stop().unwrap();
 }
 
@@ -3318,6 +3338,7 @@ fn a_machine_order_panic_begins_the_consumer_again() {
     // whose observation panicked. No further wake is supplied by the test.
     while rx.recv().unwrap().0 != "deadline" {}
     d.stop().unwrap();
+    assert_eq!(t.failing.since(SystemTime::now()), None, "once is not again and again");
     assert_eq!(d.begun(), 2);
     assert!(t.m.marks.lock().unwrap().contains(&Mark::AllHungUp));
 }
@@ -3718,6 +3739,25 @@ fn lift(t: &T) {
     workriver::agents::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
     t.run();
     t.no_failures();
+}
+
+/// While paused, what a machine did is put back on purpose for the lift, however often it is
+/// said again: nothing keeps failing.
+#[test]
+fn what_is_put_back_while_paused_does_not_keep_failing() {
+    let t = up();
+    manager_up(&t);
+    pause_on_b(&t);
+    let ms = std::time::Duration::from_millis;
+    let mut d = real_daemon(&t, ms(20), ms(200));
+    for _ in 0..agents::failing::KEEPS {
+        d.put(Event::Swept(agents::Swept { of: None, action: agents::ActionId("s".into()), outcome: vec![], incomplete: vec![], superseded: false, failed: None }));
+    }
+    // Handled after them.
+    poisoned(&d);
+    begun(&d, 2, Duration::from_secs(10), "the poisoned frame");
+    assert_eq!(t.failing.since(SystemTime::now()), None);
+    d.stop().unwrap();
 }
 
 #[test]

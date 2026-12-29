@@ -397,6 +397,12 @@ export type External = { system: string, key: string, url?: string, };
 export type Failed = { said: Said, card: string | null, };
 
 /**
+ * The data service keeps failing at the same thing: the machine it runs on, where its log is,
+ * and since when.
+ */
+export type Failing = { machine: string, since_ms: number, };
+
+/**
  * A changed file with git's patch of it, or `omitted` with none.
  */
 export type FilePatch = { path: string, 
@@ -974,13 +980,14 @@ export type Names = { [key in string]: Name };
 
 /**
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
- * expired sign-ins, the quotas used up, the machines cut off with work waiting.
+ * expired sign-ins, the quotas used up, the machines cut off with work waiting, and whether
+ * the service itself keeps failing.
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineUnusable>, 
 /**
  * The quotas used up, of the agents a message waits for alone.
  */
-quota: Array<MachineUnusable>, cut_off: Array<MachineCutOff>, };
+quota: Array<MachineUnusable>, cut_off: Array<MachineCutOff>, failing?: Failing, };
 
 /**
  * The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.

@@ -59,9 +59,9 @@ the user's decisions hold over both.
   code defends against ourselves. One kept exception, because it is built (the user:
   «做完了那保留吧»): the consumer's restart inside the process
   ([runtime.md](runtime.md) 12.7). A report that cannot be applied is a fault of ours,
-  logged; nothing counts or skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5). If the same event keeps
-  causing a failure, show one fixed line in "needs you" pointing to the log (the user,
-  2026-12-13, **not built**, [page.md](page.md) 7.2).
+  logged; nothing skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5). If the same event keeps
+  causing a failure, one fixed line in "needs you" points to the log (the user,
+  2026-12-13; [page.md](page.md) 7.2): counted in memory for that line alone.
 - **The product does not enforce workflow.** How many reviews, who reviews, whether a person
   confirms a merge: recorded and shown. What it enforces is mechanism: a delivery has a
   note; a line's close and a team's finish have a handoff.

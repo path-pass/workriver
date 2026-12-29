@@ -43,6 +43,7 @@
 
 #[cfg(feature = "dev")]
 pub mod dev;
+pub mod failing;
 pub mod looks;
 pub mod output;
 pub mod reads;
@@ -349,6 +350,8 @@ pub struct Agents<'a, B: ChatStore> {
     pub delivery: &'a Deliveries<'a, B>,
     /// What the machine last showed of each start with no binding, for the page.
     pub looks: &'a looks::Looks,
+    /// What the consumer keeps failing at, for the page.
+    pub failing: &'a failing::Failing,
     /// `work` on this machine: the consumer's pass runs its reactions (X1, X2, X17).
     pub work: &'a work::Work<'a, B>,
 }

@@ -215,6 +215,11 @@ impl Consumer {
         self.agents.get(agent).and_then(|e| e.bound.as_ref()).filter(|b| !b.waiting).map(|b| (b.conn, b.generation))
     }
 
+    /// The agent `conn` is bound to now.
+    pub(super) fn agent_on(&self, conn: Conn) -> Option<AgentId> {
+        self.conns.get(&conn).cloned()
+    }
+
     fn entry(&mut self, agent: &AgentId) -> &mut Entry {
         self.agents.entry(agent.clone()).or_default()
     }

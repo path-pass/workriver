@@ -40,7 +40,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, managers: first.managers, findings: first.findings, sign_in: first.sign_in, quota: first.quota, cut_off: first.cut_off, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, managers: first.managers, findings: first.findings, sign_in: first.sign_in, quota: first.quota, cut_off: first.cut_off, failing: first.failing, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )
@@ -76,6 +76,8 @@ export function goToNeed(r: InboxRow, right?: 'needs') {
       return go({ kind: 'machines', machine: r.signIn.machine, right })
     case 'quota':
       return go({ kind: 'machines', machine: r.quota.machine, right })
+    case 'failing':
+      return go({ kind: 'machines', machine: r.failing.machine, right })
   }
 }
 

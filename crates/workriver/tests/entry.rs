@@ -23,7 +23,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use node::stream::Stream;
 use node::world::*;
@@ -4239,6 +4239,42 @@ fn waiting_for_the_user() -> Fx {
             w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2, state = ?3 WHERE id = ?4", workriver::store::rusqlite::params![reason, since, state, a.id.as_str()]).unwrap();
         }
     })
+}
+
+/// The same thing failing inside the data service again and again is one line of "needs you",
+/// with since when and the machine the service runs on (runtime.md 12.7). Here the pass cannot
+/// make a gate wait: the store refuses it. The service goes on, what failed is not skipped,
+/// and the line leaves once it is done.
+#[test]
+fn what_keeps_failing_inside_is_a_line_until_it_is_done() {
+    let gate = std::cell::OnceCell::new();
+    let fx = Fx::with(|w, team, _| {
+        gate.set(w.task(team, Kind::Gate, None)).unwrap();
+        w.n.raw().execute_batch("CREATE TRIGGER refused BEFORE UPDATE ON task WHEN NEW.state = 'waiting' BEGIN SELECT RAISE(ABORT, 'refused'); END").unwrap();
+    });
+    let gate = gate.into_inner().unwrap();
+    let from = SystemTime::now();
+    let (fx, s, user) = serve_fx(fx);
+    let needs = || ok(get(s.port, "/api/needs", &user));
+    let state = || ok(get(s.port, &format!("/api/tasks/{}", gate.as_str()), &user))["task"]["state"].clone();
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < end, "{what}: {}\n{}", needs(), s.log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until("it failed three times", &|| needs()["failing"].is_object());
+    let failing = needs()["failing"].clone();
+    assert_eq!(failing["machine"], json!(fx.w.n.me.as_str()));
+    let since = UNIX_EPOCH + Duration::from_millis(failing["since_ms"].as_u64().unwrap() + 1);
+    assert!(from <= since && since <= SystemTime::now() + Duration::from_millis(1), "since the first failure: {failing}");
+    let machines = ok(get(s.port, "/api/machines", &user));
+    assert!(machines["items"].as_array().unwrap().iter().any(|m| m["id"] == failing["machine"]), "its card is there to open");
+    assert_eq!(state(), json!("todo"));
+    store(&fx).execute_batch("DROP TRIGGER refused").unwrap();
+    until("the gate waits", &|| state() == json!("waiting"));
+    until("the line left", &|| needs().get("failing").is_none());
 }
 
 /// "Needs you" is the user's: the gates waiting, whole; the unread messages' first page, the

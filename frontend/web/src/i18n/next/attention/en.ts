@@ -39,6 +39,9 @@ const en = {
   quotaAgents_one: '{{count}} agent waiting',
   quotaAgents_other: '{{count}} agents waiting',
   goesOn: 'Goes on by itself once the quota is back.',
+  failing: 'An internal part of workriver keeps failing. See the log.',
+  // Followed by the command that shows it.
+  failingLog: 'Log: the terminal of workriver serve; if installed on Linux:',
   // A desktop notification of a new row.
   notify: {
     gate: 'A manual step waits for you',
@@ -51,6 +54,7 @@ const en = {
     cutOff: 'A machine is cut off',
     signIn: 'A sign-in expired',
     quota: 'A quota is used up',
+    failing: 'workriver keeps failing inside',
   },
 }
 export default en

@@ -119,6 +119,7 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   sign_in: first.sign_in,
   quota: first.quota ?? [],
   cut_off: first.cut_off ?? [],
+  failing: first.failing,
   messages: [...first.messages.items, ...pages.flatMap(p => p.items)],
   names: Object.assign({}, first.messages.names, ...pages.map(p => p.names)),
 })
@@ -244,6 +245,20 @@ describe('the groups and their rows (7.2)', () => {
     await draw(none())
     expect(rows('quota')[0]!.textContent).toContain('no longer waits')
     expect(rows('quota')[0]!.textContent).not.toMatch(/agents? waiting|Goes on by itself/)
+  })
+
+  it('the service keeps failing inside: one fixed line, and where its log is; no control; its head opens the machine the service runs on', async () => {
+    await draw({ ...none(), failing: { machine: 'm1', since_ms: Date.now() - 125 * 60_000 } })
+    expect(group('machines')!.querySelector('h3')!.textContent).toBe('Machines 1')
+    const [r] = rows('failing')
+    expect(head(r!).querySelector('.title')!.textContent).toBe('An internal part of workriver keeps failing. See the log.')
+    expect(head(r!).textContent).toContain('journalctl --user -u workriver-data')
+    expect(r!.querySelector('.age')!.textContent).toBe('2h')
+    expect(r!.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(r!).click())
+    expect(moved).toEqual([{ kind: 'machines', machine: 'm1', right: 'needs' }])
+    await draw(none())
+    expect(rows('failing')[0]!.textContent).toContain('no longer waits')
   })
 
   it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {

@@ -26,7 +26,7 @@ import { useMinute } from '../lib/clock'
 import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
-import { GROUPS, type Group, type InboxRow } from './select'
+import { GROUPS, LOG, type Group, type InboxRow } from './select'
 import { goToNeed, openRequest, type AllNeeds } from './shared'
 
 /** A row as the list holds it. */
@@ -178,6 +178,8 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
         open: middle,
       }
     }
+    case 'failing':
+      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('failing'), meta: <span className="truncate" title={t('failingLog')}>{t('failingLog')}</span>, under: LOG, open: middle }
     case 'message': {
       const m = r.message
       const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.text.split('\n')[0]!

@@ -775,7 +775,7 @@ refused at `hello`: a `give` whose outer part does not parse is a frame that doe
   and decided; only a unit that failed leaves the position behind.
 - **A report that cannot be applied is a fault of ours**: the failure is logged and ends
   the binding, the position does not move, and the report comes again at the next binding;
-  nothing counts or skips it.
+  nothing skips it, and only one line of "needs you" counts it (runtime.md 12.7).
 - **A `hello` whose `file` is not the one a position names** is of a file that replaced
   it: the position is at the new file's beginning, and every row of the start in it is
   applied above 0. What the lost rows said is not known and is not made up. A `hello` of

@@ -5,7 +5,8 @@
 //! run and the projects whose manager is not started again; the unread messages to the user come
 //! as the first page of the `unread` list over every place, by conversation and then `pos`
 //! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. The machines cut off with
-//! work waiting come whole, the longest first.
+//! work waiting come whole, the longest first. What the service itself keeps failing at is one
+//! line, of this process's memory ([`crate::agents::failing`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -135,8 +136,19 @@ pub(super) struct FindingsNeed {
     since: String,
 }
 
+/// The data service keeps failing at the same thing: the machine it runs on, where its log is,
+/// and since when.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Failing {
+    machine: String,
+    #[ts(type = "number")]
+    since_ms: u64,
+}
+
 /// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
-/// expired sign-ins, the quotas used up, the machines cut off with work waiting.
+/// expired sign-ins, the quotas used up, the machines cut off with work waiting, and whether
+/// the service itself keeps failing.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Needs {
@@ -152,6 +164,9 @@ pub(super) struct Needs {
     /// The quotas used up, of the agents a message waits for alone.
     quota: Vec<MachineUnusable>,
     cut_off: Vec<MachineCutOff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    failing: Option<Failing>,
 }
 
 async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<Needs> {
@@ -221,8 +236,9 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .iter()
             .map(|r| FindingsNeed { task: r.task.id.clone(), name: r.name.clone(), title: r.task.title.clone(), blind: r.task.blind, intent: r.task.intent.to_string(), project: r.project.to_string(), open: r.open, suggested: r.suggested, finding: r.finding.clone(), since: r.since.clone() })
             .collect();
+        let failing = e.parts.agents.failing.since(crate::ids::machine_now()).map(|since| Failing { machine: e.parts.me.to_string(), since_ms: wire::ms(&since) });
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect(), failing }))
     })
     .await
 }

@@ -12,7 +12,7 @@ import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '
 import { visible } from '@/content/visible'
 import type { LiveRead } from '../api/useLive'
 import { go, goToMessage } from '../app/route'
-import { inbox } from './select'
+import { inbox, LOG } from './select'
 import { goToNeed, openRequest, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
@@ -59,6 +59,8 @@ export function newsOf(n: AllNeeds, t: T, talk: () => void): News[] {
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.signIn'), body: visible(r.signIn.harness), open }
       case 'quota':
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.quota'), body: visible(r.quota.harness), open }
+      case 'failing':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.failing'), body: `${t('failingLog')} ${LOG}`, open }
     }
   })
 }
