@@ -52,6 +52,8 @@ pub enum RecordKind {
     /// A system message about an agent.
     Agent,
     Approval,
+    /// What an agent asks the user and does not wait for; the record is the agent.
+    Question,
     /// Something the user sent that did not get through.
     DeliveryFailed,
 }

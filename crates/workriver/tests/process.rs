@@ -6118,6 +6118,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_post_files_reply", link::post_files_reply),
     ("link_older", link::older),
     ("link_output_boundary", link::output_boundary),
+    ("link_output_question", link::output_question),
     ("link_output_unreadable", link::unreadable_output),
     ("link_output_empty", link::empty_output),
     ("link_output_without_identity", link::output_without_identity),

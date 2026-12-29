@@ -15,7 +15,7 @@ pub mod cost;
 pub mod joining;
 mod output;
 pub mod reads;
-pub use output::{batch_failure, interrupted_start, ended, raw_source, approval_from_earlier_start, approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
+pub use output::{batch_failure, interrupted_start, ended, raw_source, approval_from_earlier_start, approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, output_question, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
 
 fn data_node(given: &Path) -> Opened {

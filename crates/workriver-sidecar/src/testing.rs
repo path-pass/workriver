@@ -1324,7 +1324,8 @@ pub mod program {
     /// its input), `tool` (a command's item with its own process), `closein` (it closes its own
     /// input and lives on), `silent` (it reads the prompt and says nothing of it), `ask` (a
     /// turn that opens a request with the options `accept` and `decline`, says something of
-    /// the answer it reads, then ends), `late` (it reads the prompt and says nothing until the file
+    /// the answer it reads, then ends), `aside` and `asides` (one that asks one question or two
+    /// and does not wait, then runs as `hold`), `late` (it reads the prompt and says nothing until the file
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
     /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
     /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
@@ -1740,6 +1741,16 @@ pub mod program {
                                 say(l);
                             }
                             asking = Some(t);
+                        }
+                        // A turn that asks the user and does not wait, as the Codex adapter writes
+                        // it, one question or two, and runs until stopped (sidecar.md 5.5).
+                        "aside" | "asides" => {
+                            say(json!({"t": "started", "turn": t}));
+                            say(json!({"t": "echo", "id": id, "turn": t}));
+                            let two = [json!({"title": "Which colour should the button be?", "options": ["red", "blue"]}), json!({"title": "What should it say?"})];
+                            let (text, asked) = if script == "aside" { ("Which colour should the button be?\n- red\n- blue", &two[..1]) } else { ("Which colour should the button be?\n- red\n- blue\n\nWhat should it say?", &two[..]) };
+                            say(json!({"t": "row", "kind": "message", "body": {"item": format!("q{n}"), "text": text, "phase": "final_answer", "questions": asked}}));
+                            *running.lock().unwrap() = Some(t);
                         }
                         // A turn that makes an offer nobody waits on, with a limit of 300 ms, and
                         // ends (sidecar.md 4.5).

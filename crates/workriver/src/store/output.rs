@@ -11,6 +11,7 @@ use super::database::Store;
 use super::{ReadHandle, Result, Schema, Table, Version};
 use crate::ids::AgentId;
 use crate::agents::output::{At, OutputPage, Where};
+use crate::agents::question;
 use workriver_sidecar::file::{self, Item, PAGE_BYTES, PAGE_ROWS};
 
 fn schema() -> Result<Schema> {
@@ -114,6 +115,14 @@ impl Page {
             return Err("output piece must be an event with part >= 1 and seq = after + 1".into());
         }
         Ok(Self { after, through: after, offset, rows: vec![row] })
+    }
+
+    /// Its whole `message` rows.
+    pub(crate) fn messages(&self) -> impl Iterator<Item = question::Row<'_>> {
+        self.rows.iter().filter_map(|row| match row {
+            Row::Event { seq, part: 0, kind, at, body, .. } if kind == "message" => Some(question::Row { seq: *seq, at, body }),
+            _ => None,
+        })
     }
 }
 

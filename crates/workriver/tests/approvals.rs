@@ -4,11 +4,13 @@
 //! card, settled once; a request opened while the connection is down comes with the replay;
 //! the requests of a start that is over are gone with it; a request of a start whose close is
 //! accounted is not recorded. The user's other inputs through the consumer: a gate's
-//! answer reaches the teamlead; a post is written to its agent's harness once per draft.
+//! answer reaches the teamlead; a post is written to its agent's harness once per draft. And
+//! what an agent asks without waiting (sidecar.md 5.5): no request, a card made of its output.
 
 mod node;
 
 use node::daemon::*;
+use node::world::World;
 use serde_json::json;
 use workriver::agents::{AgentState, Event};
 use workriver::delivery::State;
@@ -475,4 +477,88 @@ fn w22_the_user_s_post_reaches_the_agent_s_harness_once_per_draft() {
     assert_eq!(t.state(&thing).0, workriver::delivery::State::Begun, "given and begun on the idle agent");
     assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &thing))), 1, "written once");
     t.no_failures();
+}
+
+// --- a question the agent does not wait for (sidecar.md 5.5) ---
+
+const OUTPUT: &str = "0123456789abcdef0123456789abcdef";
+const TWO: &str = r#"{"item":"q1","text":"Which colour?\n- red\n- blue","phase":"final_answer","questions":[{"title":"Which colour?","options":["red","blue"]},{"title":"Why?"}]}"#;
+
+fn asked(w: &World, a: &AgentId, generation: u32, rows: &[(u64, &str)]) {
+    let rows = rows.iter().map(|(seq, body)| workriver::agents::question::Row { seq: *seq, at: "2026-12-28T14:02:00.000Z", body });
+    workriver::agents::question::cards(w.n.b, w.n.chat, a, OUTPUT, generation, rows).unwrap();
+}
+
+/// The cards of questions, in order: (id, author, intent, thread root, recipient, text, said).
+type Question = (String, String, Option<String>, Option<String>, Option<String>, String, String);
+
+fn questions(w: &World) -> Vec<Question> {
+    let raw = w.n.raw();
+    let mut st = raw.prepare("SELECT id, author, intent_id, thread_root, recipient, text, said FROM message WHERE record_kind = 'question' ORDER BY rowid").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap().map(Result::unwrap).collect()
+}
+
+/// Its card is the agent's own message to the user, where the agent is: the thread of the task
+/// it does, else its intent's channel; a manager's in the project's; a blind worker's in its
+/// review's thread. It keeps what was asked and when. Red: a card out of its place, or one that
+/// a blind worker cannot make.
+#[test]
+fn a_question_not_waited_for_is_a_card_to_the_user_where_its_agent_is() {
+    let w = World::new();
+    let team = w.team("first");
+    let (doing, dc) = w.worker(&team, &node::world::model("codex", None));
+    let (free, _) = w.worker(&team, &node::world::model("codex", None));
+    let task = w.task(&team, workriver::work::Kind::Implement, None);
+    w.work().assign(&team.tl, &task, &doing.id).unwrap();
+    w.work().start_task(&dc, &task).unwrap();
+    let review = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { blind: true, reviews: Some(task.clone()), ..node::world::new_task(workriver::work::Kind::Review, "review") }).unwrap();
+    let (blind, _) = w.blind_worker(&team, &review, &node::world::model("codex", None));
+    let root = |t: &workriver::ids::TaskId| w.n.raw().query_row("SELECT thread_root FROM task WHERE id = ?1", [t.as_str()], |r| r.get::<_, String>(0)).unwrap();
+    let intent = Some(team.intent.to_string());
+    let places = [(&doing.id, intent.clone(), Some(root(&task))), (&free.id, intent.clone(), None), (&w.manager.id, None, None), (&blind.id, intent, Some(root(&review)))];
+    for (a, _, _) in &places {
+        asked(&w, a, 1, &[(4, TWO)]);
+    }
+    let cards = questions(&w);
+    assert_eq!(cards.len(), 4, "{cards:?}");
+    for ((a, intent, root), card) in places.iter().zip(&cards) {
+        assert_eq!((&card.1, &card.2, &card.3, card.4.as_deref()), (&a.to_string(), intent, root, Some("human")));
+        assert_eq!(card.5, "Which colour?\n- red\n- blue");
+        let said: serde_json::Value = serde_json::from_str(&card.6).unwrap();
+        assert_eq!(said, json!({"questions": [{"title": "Which colour?", "options": ["red", "blue"]}, {"title": "Why?"}], "at": "2026-12-28T14:02:00.000Z"}));
+    }
+}
+
+/// A row given again is the card it made; the same number of another start is another row. Red:
+/// two cards for one question after a lost answer or a restart between the card and its row.
+#[test]
+fn a_question_not_waited_for_has_one_card_however_often_its_row_comes() {
+    let w = World::new();
+    let team = w.team("first");
+    let (a, _) = w.worker(&team, &node::world::model("codex", None));
+    asked(&w, &a.id, 1, &[(4, TWO)]);
+    asked(&w, &a.id, 1, &[(4, TWO), (6, TWO)]);
+    assert_eq!(questions(&w).len(), 2);
+    asked(&w, &a.id, 2, &[(4, TWO)]);
+    assert_eq!(questions(&w).len(), 3);
+}
+
+/// A row of a sidecar from before the questions, one that asks nothing and one whose form this
+/// build does not read are the output they are; a card that shows nothing is left out. None of
+/// them holds up what comes after. Red: a fault, which would stop the copy at that row for good.
+#[test]
+fn a_row_that_can_be_no_card_is_passed_over() {
+    let w = World::new();
+    let team = w.team("first");
+    let (a, _) = w.worker(&team, &node::world::model("codex", None));
+    asked(&w, &a.id, 1, &[
+        (1, r#"{"item":"m","text":"plain","phase":"final_answer"}"#),
+        (2, r#"{"item":"m","text":"none","questions":[]}"#),
+        (3, r#"{"item":"m","text":"later","questions":{"a":1}}"#),
+        (4, "not json"),
+        (5, "{\"item\":\"m\",\"text\":\"\u{200b}\",\"questions\":[{\"title\":\"x\"}]}"),
+        (6, TWO),
+    ]);
+    let cards = questions(&w);
+    assert_eq!(cards.iter().map(|c| c.5.as_str()).collect::<Vec<_>>(), ["Which colour?\n- red\n- blue"]);
 }

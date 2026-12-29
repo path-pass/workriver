@@ -45,6 +45,7 @@
 pub mod dev;
 pub mod looks;
 pub mod output;
+pub mod question;
 pub mod reads;
 pub mod runtime;
 pub mod sidecars;

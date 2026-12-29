@@ -380,7 +380,7 @@ it, none is an exception:
   this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
   teamlead does not run, a manager that is not started again (on its project's number alone), reviews with
   findings the user is to decide, unread messages that @ the user (the
-  project rows of 7.2). The footer's "机器" covers machines. An intent whose only
+  project rows of 7.2, and a question an agent does not wait for, 8.4, which has no row there). The footer's "机器" covers machines. An intent whose only
   thing that waits is its teamlead keeps the word that
   says why ("Stopped", "Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
@@ -1585,7 +1585,7 @@ alone, not here.
 | A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | Findings to decide | A review of an intent under way with `open` findings that are the user's to decide: the user said so for the intent, or its teamlead does not run (as the row above has it, after its minute; also when the team finished and its teamlead is gone, which is no row above: nothing is left to start; **one recorded as closed is gone, whatever its team's state and wherever its machine is**). Its name and title, whether it was blind, how many are open of each level, how many come with a suggestion, since when; one row a review, however many findings | `finding` by the intents under way | The review's panel, the first of the highest level unfolded, where it is decided; the right column stays on "needs you" |
-| A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
+| A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other. Not a question its agent does not wait for (8.4): it has no row here | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for 2 minutes while work waits for it: its name, "cut off since 14:02" (the time it was last heard), "3 agents, including pending starts". The number is of agents: each not closed whose present start ran there, and each start still waiting for that machine (a team not yet formed, a start not yet taken); an agent whose own start waits is counted once. A manager that is closed, or that stopped on another machine and was moved (W2a), is counted on the machine it is on now, and only when a start of it waits there (X10, X12, `move_automatic`): one that merely may be moved, one closed by a removal and one whose request was taken up are not. Only the open projects and the intents under way are counted, as in the rows above. A machine with nothing waiting has no row, and one never connected has nothing. workriver cannot know why it is cut off and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
@@ -1672,7 +1672,7 @@ alone, not here.
 
 ## 8. Cards
 
-Except for an asynchronous question (8.4), a card is a system message drawn by its record, in its place in the conversation (chat.md
+A card is a system message drawn by its record, in its place in the conversation (chat.md
 7). A gate is answered in its panel only (5.1a), a request
 only on its card, where it is shown whole (7.2). Every conversation card already has "copy id" for its
 record. Machine cards and agent rows also have it. The remaining "copy id" buttons are
@@ -1708,6 +1708,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
+| A question its agent does not wait for (`question`) | Its form, or its answer (8.4) |
 | Something you sent did not get through (`delivery_failed`, to you) | One line that @s you: what it was (a chip to it), how it ended in the words of section 9; "mark read". Unread, it is a row of "needs you" (7.2) |
 | Something an agent sent did not get through (to that agent) | The same line, quiet: it is the agent's to act on |
 
@@ -1815,11 +1816,24 @@ One that waits already says so and is still answerable.
 
 ### 8.4 A model's question
 
-**An asynchronous Codex question** (the user, 2026-12-13, **not built**).
-Draw the question and its options as a card in the conversation. Choosing an
-option or typing an answer sends an ordinary message to that agent. The agent
-keeps working. Apply the usual unread rule for a message to the user. There is
-no request, approval answer or entry under "needs you" (sidecar.md 5.5).
+**A question the agent does not wait for** (record `question`, chat.md 7; the user,
+2026-12-13 and 2026-12-29). There is no request and no approval (sidecar.md 5.5); the agent
+works on, and the card says so beside "send": "it goes on without waiting".
+
+- **Not answered**: the form below, its choices always one of several, with "another answer".
+  "Send" once all are answered sends one message to that agent through the outbox (7.1): for
+  each question its title as a quote, an empty line, the answer. It goes to the thread the
+  card is in, a card in a channel to its own thread, with the card's id as its draft: a card
+  has one answer. A change of mind is written in the box.
+- **Answered**: "answered · You · <when>", the message sent with its state line (section 9),
+  and "see the choices", which opens what was asked.
+- **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
+  started again or on a machine cut off, it is answered as ever; the delivery waits.
+- **Its output came late**: the card stands where it came. When that is a minute or more after
+  the agent asked, a line says "asked <when>".
+- It is a message to the user: unread, its sound and its notification are as any message's,
+  and it counts in the numbers of its places (section 4). **Only the list of "needs you"
+  leaves it out** (7.2).
 
 **A question the harness waits on** (W27, kind `question`):
 

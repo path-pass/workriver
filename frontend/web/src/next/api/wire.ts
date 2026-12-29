@@ -1186,6 +1186,21 @@ takes: boolean, };
  */
 export type PutOffs = { items: Array<PutOff>, intents: Array<PutOffOf>, };
 
+export type Question = { title: string, 
+/**
+ * Empty: it is answered in words.
+ */
+options?: Array<string>, };
+
+/**
+ * What an agent asks the user and does not wait for (page.md 8.4), and the user's answer.
+ */
+export type QuestionCard = { answer?: Message, questions: Array<Question>, 
+/**
+ * When the agent asked; the card is written when its output arrives.
+ */
+at: string, };
+
 /**
  * A task of the request's line: its number, what it was started with and what it ran.
  */
@@ -1209,7 +1224,7 @@ export type Record = { kind: RecordKind, id: string, failed?: Failed,
 /**
  * What the text says of an agent, by its kind; none on a record from before the kinds.
  */
-notice?: AgentNotice, };
+notice?: AgentNotice, question?: QuestionCard, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -1217,7 +1232,7 @@ notice?: AgentNotice, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.

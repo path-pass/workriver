@@ -245,7 +245,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sq
     let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
     let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
-    let messages = super::messages(b, view, c, unread.messages)?;
+    let messages = super::messages(b, view, chat, c, unread.messages)?;
     Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
 }
 

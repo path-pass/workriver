@@ -37,13 +37,14 @@ const f = fx as unknown as {
   asks: Record<string, { card: Message; settled: Message }>
   needs: { messages: { items: Message[] } }
   todo: Message
+  asked: Record<'open' | 'answered', Message>
 }
 
 const ALL: RecordKind[] = [
   'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'task_held', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
-  'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
+  'merge_request', 'merge_result', 'agent', 'approval', 'question', 'delivery_failed',
 ]
-const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
+const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo, f.asked.answered]
 const of = (t: Thread, kind: RecordKind) => t.find(m => m.record?.kind === kind)!
 
 // The conversation's agents, by the ids the records name: the page reads them (agents.ts).

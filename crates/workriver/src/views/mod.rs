@@ -396,6 +396,7 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// shows is the list's (`Records`). For the user, what became of a message sent to an agent (R24, page.md
 /// section 9): absent for anyone else and for a message with no delivery. A2 adds a gate's
 /// answers (R24).
+#[derive(Clone)]
 pub struct MessageParts {
     pub head: Option<String>,
     pub message: Message,
@@ -408,6 +409,8 @@ pub struct MessageParts {
     /// The notice of what the user sent and did not get through (`delivery_failed`), R24's
     /// part: how it ended, and what it was.
     pub failed: Option<Failed>,
+    /// The user's answer to what this card asks (`question`).
+    pub answer: Option<Box<MessageParts>>,
 }
 
 /// What a notice of a delivery that did not get through shows (page.md 8.1): the thing's
@@ -598,7 +601,14 @@ impl Records {
     }
 }
 
-pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
+pub fn messages(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, mut messages: Vec<Message>) -> Result<Messages, Error> {
+    let p = c.principal(view)?;
+    // The answers to the questions among them are read as they are, then each put on its card.
+    let listed = messages.len();
+    let asked: Vec<MessageId> = messages.iter().filter(|m| m.record.as_ref().is_some_and(|r| RecordKind::of(&r.kind) == Some(RecordKind::Question))).map(|m| m.id.clone()).collect();
+    if !asked.is_empty() {
+        messages.extend(chat.answers(view, &access_chat::scope(&p)?, &asked)?);
+    }
     // The ids in the texts, and each agent that wrote one and each intent whose conversation
     // holds one: a list over several places ("needs you") has no conversation to name them by.
     let also: Vec<String> = messages
@@ -615,13 +625,12 @@ pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: V
             author.into_iter().chain(intent)
         })
         .collect();
-    let p = c.principal(view)?;
     let head = p.agent().map(|_| heads(b, view, messages.iter(), p.blind().is_some())).transpose()?;
     let said = deliveries(b, view, c, messages.iter().map(|m| (&m.id, m.author == Author::Human, m.void_requested)))?;
     let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
     let mut records = Records::default();
-    let items = messages
+    let mut items = messages
         .into_iter()
         .map(|message| {
             // A kind that is none of ours is a broken store.
@@ -639,10 +648,14 @@ pub fn messages(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: V
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
             let head = head.as_ref().map(|heads| heads.of(&message)).transpose()?;
-            Ok(MessageParts { message, head, kind, attachments, delivery, failed })
+            Ok(MessageParts { message, head, kind, attachments, delivery, failed, answer: None })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(also.iter().map(String::as_str)))?;
+    let answers = items.split_off(listed);
+    for card in &mut items {
+        card.answer = answers.iter().find(|a| a.message.draft.as_deref() == Some(card.message.id.as_str())).cloned().map(Box::new);
+    }
     Ok(Messages { items, records, names })
 }
 

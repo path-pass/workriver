@@ -17,7 +17,6 @@ import { recall, remember } from '@/lib/storage'
 import { Popover, PopoverAnchor, PopoverContent } from '@/ui/primitives/popover'
 import * as calls from '../api/calls'
 import { Stopped, type Reader } from '../api/live'
-import type { Message } from '../api/messages'
 import type { Agent, Resolution } from '../api/wire'
 import { useLiveContext } from '../api/useLive'
 import { RefusalLine } from '../app/frames'
@@ -26,7 +25,7 @@ import type { Agents } from './agents'
 import type { ChannelOf } from './Channel'
 import { made, namedAgents, problem, typedNames } from './compose'
 import { RowContext } from './Message'
-import { pendingId, type Outbox } from './outbox'
+import { drawn, type Outbox } from './outbox'
 import { useChatText } from './text'
 import { TooMuch } from './TooMuch'
 import { appended, OpenBoxContext } from './openBox'
@@ -394,28 +393,6 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       {failed !== undefined && <RefusalLine error={failed} />}
     </div>
   )
-}
-
-/** The message drawn at once from the draft, "not delivered", until the written row replaces it. */
-function drawn(place: Place, text: string, to: To, draft: string): Message {
-  return {
-    id: pendingId(draft),
-    project: place.project,
-    place: { channel: place.intent ? { kind: 'intent', id: place.intent } : { kind: 'project', id: place.project }, root: place.root ?? null },
-    author: { kind: 'user' },
-    kind: 'text',
-    text,
-    long: false,
-    record: null,
-    recipient: to,
-    created_at: new Date().toISOString(),
-    pos: 0,
-    replies: null,
-    replies_shown: null,
-    draft,
-    attachments: [],
-    delivery: { kind: 'message', agent: '', word: 'not_delivered', reason: null, beside: null, since: null, take_back: null },
-  }
 }
 
 /** The recipients: the roles, then the intent's workers, each with its state; one that cannot take it greyed with why. */

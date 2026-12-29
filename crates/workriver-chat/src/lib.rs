@@ -412,6 +412,16 @@ impl<B: ChatStore, P> Chat<B, P> {
         self.batch(read, scope, messages, CUT)
     }
 
+    /// The user's answers to these messages, each as [`Chat::beginnings`] gives it: an answer is
+    /// the user's message whose draft is the id of the one it answers.
+    pub fn answers(&self, read: &B::View<'_>, scope: &Scope, asked: &[MessageId]) -> Result<Vec<Message>> {
+        let mut ids = Vec::new();
+        for m in asked {
+            ids.extend(self.b.drafted(OWN, read, &Author::Human, m.as_str())?);
+        }
+        self.beginnings(read, scope, &ids)
+    }
+
     /// Like beginnings, without the page's cut for a long message.
     pub fn whole(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
         self.batch(read, scope, messages, Cut { whole_up_to: i64::MAX as usize, prefix: 0 })

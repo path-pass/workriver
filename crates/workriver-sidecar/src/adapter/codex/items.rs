@@ -2,7 +2,7 @@
 //! streamed deltas as `delta` rows, which keep no frame (4.1, decision 99) and say what their
 //! text is a piece of (`of`). A file change's changes are one unified diff. A `tool` row has
 //! no `pid`: Codex's `processId` names no process (M6, "The command's process"). An
-//! asynchronous question is an agent message, and is the `message` row it is (5.5).
+//! asynchronous question is an agent message: a `message` row that keeps what it asks (5.5).
 
 use serde_json::{Value, json};
 
@@ -88,7 +88,13 @@ impl Codex {
         };
         let made = match (kind, started) {
             ("contextCompaction", false) => self.turns.compacted(params, Compaction::Item),
-            ("agentMessage", false) => Some(row("message", json!({"item": id, "text": item.get("text"), "phase": item.get("phase")}))),
+            ("agentMessage", false) => {
+                let mut body = json!({"item": id, "text": item.get("text"), "phase": item.get("phase")});
+                if item["delivery"] == "async" && let Some(questions) = item.get("questions") {
+                    body["questions"] = questions.clone();
+                }
+                Some(row("message", body))
+            }
             ("plan", false) => Some(row("message", json!({"item": id, "text": item.get("text"), "phase": "plan"}))),
             ("reasoning", false) => {
                 let summary = joined(item.get("summary"));

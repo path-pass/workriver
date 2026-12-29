@@ -21,7 +21,8 @@ export function Needs() {
 function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
   const { t } = useAttentionText()
   const [titles] = useState(n.project_titles)
-  const rows = useKept(inbox(n), r => r.key)
+  // What an agent asks without waiting (8.4) is answered on its card: no row here.
+  const rows = useKept(inbox(n).filter(r => r.kind !== 'message' || r.message.record?.kind !== 'question'), r => r.key)
   const held = rows.came.length
   if (rows.shown.length + held === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
   return (

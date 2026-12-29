@@ -130,7 +130,7 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
                 Way::Around(m) => c.read_around(v, &scope, place, m.clone(), limit)?,
                 Way::After(from) => c.read_after(v, &scope, place, from.clone(), limit)?,
             };
-            let parts = views::messages(b, v, &called.caller, page.messages.clone())?;
+            let parts = views::messages(b, v, e.parts.chat, &called.caller, page.messages.clone())?;
             Ok::<_, Refusal>((page, parts))
         })?;
         Ok(axum::Json(ChatPage {
@@ -179,7 +179,7 @@ async fn unread(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -
                 None => wc::Within::Projects(views::needs::open(b, v, &called.caller)?),
             };
             let got = e.parts.chat.unread_messages(v, &scope, within, after.clone(), limit)?;
-            let parts = views::messages(b, v, &called.caller, got.messages.clone())?;
+            let parts = views::messages(b, v, e.parts.chat, &called.caller, got.messages.clone())?;
             Ok::<_, Refusal>((got, parts))
         })?;
         Ok(axum::Json(MessagePage::of(&parts, got.next.map(|n| wire::position("unread", &of, json!(n.to_text()))))))
@@ -195,7 +195,7 @@ async fn full(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>
         let got = b.read(|v| {
             let scope = scope(v, &called)?;
             let m = e.parts.chat.full(v, &scope, m.clone())?;
-            Ok::<_, Refusal>(views::messages(b, v, &called.caller, vec![m])?)
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.chat, &called.caller, vec![m])?)
         })?;
         Ok(axum::Json(MessageOne::of(&got)))
     })
@@ -211,7 +211,7 @@ async fn beginnings(State(e): State<Arc<Entry>>, called: Called, Query(q): Param
         let got = b.read(|v| {
             let scope = scope(v, &called)?;
             let got = e.parts.chat.beginnings(v, &scope, &ids)?;
-            Ok::<_, Refusal>(views::messages(b, v, &called.caller, got)?)
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.chat, &called.caller, got)?)
         })?;
         Ok(axum::Json(MessageItems::from(&got)))
     })
@@ -309,7 +309,7 @@ fn message_now(e: &Entry, called: &Called, m: &MessageId) -> Answer<Receipt<Mess
         .read(|v| {
             let scope = scope(v, called)?;
             let got = e.parts.chat.full(v, &scope, m.clone())?;
-            Ok::<_, Refusal>(views::messages(b, v, &called.caller, vec![got])?)
+            Ok::<_, Refusal>(views::messages(b, v, e.parts.chat, &called.caller, vec![got])?)
         })
         .map(|got| MessageOne::of(&got));
     super::answer::receipt(Written::of("message", m.as_str()), read)

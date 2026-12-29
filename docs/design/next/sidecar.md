@@ -1047,7 +1047,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `launch` | `harness`, `version?`, `model?`, `session`, `resumed`, `guide?` (the hash of the session's recorded guide, 5.1), `pid`, `start` (null when it could not be read), `pgid`, `sid`, **`boot`** (2.4; absent when it could not be read) | — (the first `state` carries what X11 needs) |
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs. A model reported later goes in `runs_model` with the current state and turn | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
-| `message` | `item`, `text`, `phase?` | — |
+| `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`) | — |
 | `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
@@ -1557,12 +1557,10 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   told `{"accepted":true}` at once; **no request reaches the client**; the client reads
   an `agentMessage` item with `delivery: "async"`, the questions (each a title and
   options) and a text that lists them; the turn goes on. By rule C (14.1.3) the adapter
-  says what is so: a `message` row with the text and its full frame. There is no
-  approval to settle.
-  **Not built** (the user, 2026-12-13): use the structured questions and options
-  to show a card in the conversation ([page.md](page.md) 8.4). A choice or a
-  typed answer sends an ordinary message to that agent. Treat the question as
-  an ordinary unread message to the user, without a "needs you" entry.
+  says what is so: a `message` row with the text, the `questions` and its full frame.
+  There is no approval to settle. The data service makes a card of the row in the
+  conversation (the user, 2026-12-13; [chat.md](chat.md) section 7,
+  [page.md](page.md) 8.4). The answer is an ordinary message to that agent.
 - **An answer is written only for an open request.** A request that has ended:
   `not_done`, `request_ended`. The sidecar checks no shape and no option: whether an
   answer fits the request's recorded form is checked when it is written
@@ -5108,8 +5106,8 @@ its cost is stated there, and Y7 is the case that would replace the choice by a
 finding. **A question whose turn ended with it open** was not seen (Q2, Q4: unknown).
 
 **The asynchronous question is not a request** (5.5). The agent keeps working.
-N2.4 records the message. The conversation card and ordinary message reply
-chosen on 2026-12-13 are **not built** (page.md 8.4).
+N2.4 records the message; the data service makes its card, answered by an ordinary
+message (page.md 8.4).
 
 #### Whether the question feature is on, read when workriver starts on a machine
 
@@ -5396,7 +5394,7 @@ before the commit is delivered, and the case seen red.
 | T11 | Lines, the Codex adapter and the real core of part (h), the clock moved by the test; **built at the merge** | **The look once a minute, on Codex** (8.2). A message's turn fails with the usage error before any item of the model; the minute, three times: the read answers `false`, then is refused, then answers `true`. And the same with a second message to do behind the first | The entry is to do again and stated so; `unusable` then `turn_ended`; no `turn/start` while the note stands. At each minute one `account/rateLimits/read` and nothing else. At `true`: `usable`, and one `turn/start` whose `clientUserMessageId` is the first message's id; the second follows by the ordinary order | A `turn/start` written at a minute for `quota` (tried in the place of asked); the note ended by the timer; the message ended `no_output` or `effect` at the failed turn; a new id for the message written again |
 | T12 | Lines through the adapter and core | **What ends a message** (5.2, decision 180). The `turn/start` reply, `turn/started` and echo, then the turn ends with no output. Try each model item. Try both tool calls reported only as requests with a matching, missing, empty or different `turnId` and with or without a later item | The reply and echo name the turn and end nothing. Without output the turn ends the message `not_done`, `no_output`. A question or permissions request naming a turn gives `ModelOutput` for it before `Request` or the facts of a refusal. The first output in the message's turn ends it `effect` once, even if nothing follows before the turn ends | Counting the `userMessage`, command or file approval, automatic denial card or request without a turn id as output. Another turn's output ending the message. A later item or the turn's end settling it again |
 | T8 | Real (M10's given) | The guide put before a prompt, after a start and after a resume | One `turn/start`; at the stream's receiving end the model's user message is the guide and then the delivery's text unchanged, once | The guide given as `developerInstructions` at a resume |
-| T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row, and no request | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
+| T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row with its `questions`, and no request; any other message's row has none | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
 | A1 | Real (M13's given); Lines for the two the binary does not give | A command approval. Lines: `availableDecisions` absent; an option the adapter has no id for | The options are the three the request lists, with the ids of 5.5; the answer written is the option's payload as it came. Absent: the four of a file. No id of ours: `other:1` | A payload rebuilt from the id; a `decline` offered that the request did not list |
 | A2 | Real (M13's, M14's and M15's given) | **Each option a request offered, answered once**: a command's three, a file's four, the three of `permissions` | The answer written is the option's payload as it came (for `permissions`, `{permissions, scope}` as 5.5 has it). **Settled when the write is done**: `effect`, one `settled` row, `answered`, the delivery `effect`; from it the agent is not `blocked`. Codex's `resolved` after it is a log line. The item's end and the turn's end are rows of the output, for a `cancel` too, whose turn ends `interrupted` | A word said at an item's end or at a turn's end; an outcome that differs by option |
 | A5 | Real (M18's given); Lines for the order the binary did not give | **An answer and a stop of ours in one turn.** Real: a command's `accept` and an interrupt, both orders of writing. Lines: the interrupt's `resolved` read before the answer (the answer is then `not_done`, `request_ended`) | Where the answer was written: `effect`, `settled` `answered`, at its write, in every run, **though the item ended `declined` or `failed`**: the output's rows say that, and the record of the answer does not. Lines: `withdrawn` at the `resolved`, and the answer never marked. The stop: `effect` at its write (4.5), in all | An answer put `unknown` because a stop was written too, or because its item was declined; a request settled by its turn's end |
@@ -5498,7 +5496,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | An MCP form answered; history read to settle anything (5.6); `harness check` | Not planned |
 | Claude | N3 |
 | Where the reminder that Codex's question feature is off is shown, whether it comes under "needs you", and its sentence in the page's three languages (decision 165) | The page: N4. The machine's service gives the value on the machine's Codex row |
-| A conversation card for `request_user_input_async` | **Not built**. N2.4 gives the `message` row. The user chose the card on 2026-12-13 (5.5) |
+| The conversation card of `request_user_input_async` | The data service and the page ([chat.md](chat.md) section 7, [page.md](page.md) 8.4), from the `message` row N2.4 gives (5.5) |
 | A workflow that installs each Codex version and runs the use cases | After the cutover to main (decision 168) |
 
 #### Limits stated, not asked
@@ -5560,7 +5558,7 @@ written so that it can be read without the rest of this file.
 
 | # | The choice | Options, and what each costs | Recommended | Can the build go on without it |
 |---|---|---|---|---|
-| 21 | How should the user answer an asynchronous Codex question? | **Decided by the user on 2026-12-13.** Keep a conversation card with the options. A choice or typed reply sends an ordinary message. No blocking request or entry under “needs you” | See 5.5 and page.md 8.4 | N2.4 records the message. The card is **not built** |
+| 21 | How should the user answer an asynchronous Codex question? | **Decided by the user on 2026-12-13.** Keep a conversation card with the options. A choice or typed reply sends an ordinary message. No blocking request or entry under “needs you” | See 5.5 and page.md 8.4 | N2.4 records the message. The card is the data service's and the page's |
 | 22 | **When Codex asks you to approve a command, it no longer offers "decline".** On 0.174.0 the choices are: run it; run it and always allow this kind of command; cancel. Cancel **stops the agent's whole turn**. (For a file change Codex still offers a decline that lets the agent go on.) You decided on 2026-11-29 that the card shows what Codex offers | (a) **Show the three, and say plainly what cancel does**: "Stop the turn". Afterwards the card says "answered: stop the turn"; what the turn then did is in the agent's output. To refuse and let the agent try something else, you cancel and then send it a message. Nothing to build but the wording. (b) **Add a "decline" of workriver's own**: workriver cancels and then sends the agent a message "the user declined this command; go on another way". Cost: two actions that can each fail on their own, a message you did not write sent in your name, and a button that does not do what the same button does on a file card | (a) | Yes |
 | 23 | **A question the model marks "secret" reaches workriver unmarked.** You decided (decision 91) that a secret question is refused, because an answer is stored. On 0.174.0 Codex drops the mark before it sends the question, so workriver cannot tell a secret question from another: it would show it, and store what you type | (a) **Accept it as a stated limit**: the card says, on every question, that the answer is stored; you do not type secrets into it. Cost: decision 91's protection does nothing on this version. (b) **Refuse every question** until Codex carries the mark. Cost: the question card you asked for does not exist for Codex agents. (The question feature is off by default in Codex and workriver does not turn it on, so today this concerns only a user who turned it on himself) | (a), with the sentence on the card | Yes |
 

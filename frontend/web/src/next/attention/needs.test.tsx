@@ -486,6 +486,17 @@ describe('in a hidden tab (14.3, its one exception)', () => {
     })
 })
 
+/** What an agent asks without waiting (8.4): a message to the user, answered on its card. */
+const question = (cards as unknown as { asked: { open: Message } }).asked.open
+
+it('a question the agent does not wait for has no row here', async () => {
+  const n = waits()
+  await draw({ ...n, messages: [question, ...n.messages] })
+  expect(rows('message')).toHaveLength(n.messages.length)
+  await draw({ ...n, gates: [], approvals: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], messages: [question] })
+  expect(host.querySelector('[data-fresh]')).toBeNull()
+})
+
 describe('a new row sounds and notifies (7.2, 18)', () => {
   function News({ n }: { n: AllNeeds }) {
     useNeedsNews({ data: n, error: undefined, retry: () => {} }, () => void moved.push('the conversation'))
@@ -505,6 +516,14 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect(told.notified.map(x => x.slice(0, 3))).toEqual([[`${a.agent_name} asks you`, a.approval.summary, `approval:${a.approval.id}`]])
     await tell({ ...more, approvals: [{ ...a, approval: { ...a.approval, summary: `${a.approval.summary} (changed)` } }] })
     expect([told.played.length, told.notified.length]).toEqual([1, 1])
+  })
+
+  it('a question the agent does not wait for is news as any message to the user', async () => {
+    const n = waits()
+    await tell(n)
+    await tell({ ...n, messages: [...n.messages, question] })
+    expect(told.played).toEqual([[`message:${question.id}`]])
+    expect(told.notified.map(x => x[1])).toEqual(['Which colour?'])
   })
 
   it('a machine that falls due is news once; one cut off again is news again; it opens its card', async () => {

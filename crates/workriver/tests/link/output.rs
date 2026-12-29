@@ -157,6 +157,51 @@ pub fn output_boundary() {
     assert!(rx.try_recv().is_err(), "a repeated comparison published a notice");
 }
 
+/// What an agent asks without waiting is in the conversation before its row is in the copy
+/// (services.md 4): the machine sends again what did not get through, and one row makes one
+/// card. Red: a question lost when its card cannot be written, or two cards when the service
+/// ends between the card and the copy.
+pub fn output_question() {
+    let (c, server) = api();
+    let table = workriver_unit::new_id();
+    let agent = &c.users.as_ref().unwrap().manager;
+    let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
+    let body = json!({"item":"q","text":"Which one?","questions":[{"title":"Which one?","options":["a","b"]}]}).to_string();
+    let row = |seq, part, kind: &str, body: &str| json!({"Event":{"seq":seq,"part":part,"generation":1,"turn":1,"kind":kind,"at":"2026-12-28T14:02:00.000Z","body":body}});
+    let send = |page| post(&c, "output", node::A, &table, json!({"agent":agent,"generation":1,"file":FILE,"page":page}));
+    let page = json!({"Rows":{"after":0,"through":2,"rows":[row(1,0,"tool","{}"),row(2,0,"message",&body)]}});
+    let main = c.n.raw();
+    let copy = Connection::open(c.data.join("output.sqlite")).unwrap();
+    let cards = || main.query_row("SELECT count(*) FROM message WHERE record_kind='question'", [], |r| r.get::<_, i64>(0)).unwrap();
+    let position = || copy.query_row("SELECT coalesce(max(seq),0) FROM output_file", [], |r| r.get::<_, i64>(0)).unwrap();
+    let fails = |db: &Connection, table: &str| db.execute_batch(&format!("CREATE TRIGGER cut BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'cut'); END")).unwrap();
+    let again = |db: &Connection| db.execute_batch("DROP TRIGGER cut").unwrap();
+
+    fails(&main, "message");
+    let answer = send(page.clone());
+    assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");
+    assert_eq!((cards(), position()), (0, 0), "the copy went past a question with no card");
+    again(&main);
+
+    fails(&copy, "output");
+    let answer = send(page.clone());
+    assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");
+    assert_eq!((cards(), position()), (1, 0), "the card is first");
+    again(&copy);
+
+    for _ in 0..2 {
+        let answer = send(page.clone());
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert_eq!((cards(), position()), (1, 2));
+    }
+    // Only a whole message asks: another kind with the same words and a row in pieces are output.
+    let answer = send(json!({"Rows":{"after":2,"through":3,"rows":[row(3,0,"other",&body)]}}));
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let answer = send(json!({"Rows":{"after":3,"through":4,"offset":0,"rows":[row(4,1,"message",&body)]}}));
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert_eq!((cards(), position()), (1, 4));
+}
+
 pub(super) fn copy(data: &Path) -> Connection {
     Connection::open_with_flags(data.join("output.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
