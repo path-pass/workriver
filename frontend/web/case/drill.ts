@@ -1,7 +1,7 @@
 // One Chromium page on the manager's computer. Only the test account logs in over SSH.
 import { chromium, expect as check, type Locator } from '@playwright/test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
@@ -15,7 +15,13 @@ process.umask(0o077)
 const [work, out, v0, v1] = process.argv.slice(2)
 assert(work && out && v0 && v1 && v0 !== v1 && [v0, v1].every(v => /^[\d.]+$/.test(v)))
 const guest = resolve(import.meta.dirname, '../../../crates/workriver-sidecar/tests/accept/machine/guests.py')
-const admin = (action: string) => execFileSync('python3', ['-I', '-B', guest, work, action], { timeout: 360_000 })
+const admin = (action: string) => new Promise<string>((done, fail) => {
+  execFile('python3', ['-I', '-B', guest, work, action], { timeout: 660_000 }, (error, stdout, stderr) => {
+    if (!error) return done(stdout.trim())
+    console.error(error.message)
+    fail(Error(action + ' ' + (stderr.trim().split('\n').at(-1) || error.code)))
+  })
+})
 const hosts = ['A', 'B', 'C'] as const
 type Host = typeof hosts[number]
 const ssh = ['-F', join(work, 'config')]
@@ -30,14 +36,15 @@ mkdirSync(out, { recursive: true })
 const log = (line: string) => {
   const text = new Date().toISOString() + ' ' + line.split('Browser logs:')[0]!
     .replaceAll(password, '***').replaceAll(work, '<work>').replaceAll(token || password, '***')
-    .replace(/\b\d{12}\b|ssh-ed25519 \S+|i-[\da-f]{17}/g, '***')
+    .replaceAll(resolve(import.meta.dirname, '../../..'), '<repo>')
+    .replace(/arn:\S+|\b\d{12}\b|ssh-ed25519 \S+|i-[\da-f]{17}/g, '***')
   console.log(text)
   appendFileSync(join(out, 'timeline.txt'), text + '\n')
 }
 const now = () => performance.now()
 const elapsed = (start: number) => Math.round(now() - start)
-function on(h: Host, cmd: string, input?: Buffer | string, refused = false) {
-  const r = spawnSync('ssh', [...ssh, h, 'set -eo pipefail; ' + cmd], { input, encoding: 'utf8', timeout: 360_000 })
+function on(h: Host, cmd: string, input?: Buffer | string, refused = false, timeout = 360_000) {
+  const r = spawnSync('ssh', [...ssh, h, 'set -eo pipefail; ' + cmd], { input, encoding: 'utf8', timeout })
   const said = r.stdout?.trim() ?? ''
   if (refused ? r.status !== 1 || !/Nothing is changed/.test(said + r.stderr) : r.status !== 0) {
     throw Error(h + ' ' + cmd.slice(0, 90) + ' ' + (r.error ?? r.status) + ' ' + (said + r.stderr).slice(-600))
@@ -127,10 +134,12 @@ echo "$op $start $end" >>/home/drill/case/git-times
     on(h, 'cat >.local/bin/claude; chmod +x .local/bin/claude; node --version; git --version',
       '#!/bin/sh\nexec node "/home/drill/case/claude.mjs" "/home/drill/case" "$@"\n')
   }
-  for (const v of [v0, v1]) on('A', 'tar xz -C workriver', readFileSync(file(v + '.tgz')))
-  const bin = 'workriver/' + v0
-  on('A', 'test -e d/workriver.json || ' + bin + '/linux-arm64/workriver init --name Alpha --data "$HOME/d" --page-port 48160')
-  on('A', 'test -L workriver/bin || ' + bin + '/install.sh --data "$HOME/d"')
+  if (on('A', service + ' -q is-active workriver-machine && ' + service + ' -q is-active workriver-data || echo install')) {
+    for (const v of [v0, v1]) on('A', 'tar xz -C workriver', readFileSync(file(v + '.tgz')))
+    const bin = 'workriver/' + v0
+    on('A', 'test -e d/workriver.json || ' + bin + '/linux-arm64/workriver init --name Alpha --data "$HOME/d" --page-port 48160')
+    on('A', 'echo y | ' + bin + '/install.sh --data "$HOME/d"')
+  }
   version('A', v0)
   on('A', 'script -qec "workriver/bin/workriver account password drill --data $HOME/d" /dev/null', password + '\n' + password + '\n')
   await forward()
@@ -154,7 +163,7 @@ async function add(h: Host) {
     const made = page.locator('[data-made]').filter({ hasText: name })
     save(h + '.join', await copy(made.getByRole('button', { name: 'Copy the command that joins it' })))
   }
-  if (!on(h, 'test ! -e d/workriver.json || echo installed')) on(h, read(h + '.join') + ' --data "$HOME/d"')
+  on(h, 'if ! ' + service + ' -q is-active workriver-machine; then ' + read(h + '.join') + ' --data "$HOME/d"; fi')
   version(h, v0)
   await poll(name, async () => (await machines()).some(m => m.name === name && m.connected))
 }
@@ -209,7 +218,7 @@ async function systemd() {
     version(h, v1)
   }
   tunnel?.kill()
-  admin('linger')
+  await admin('linger')
   await forward()
   await online()
   assert((await machines()).every(m => m.version === v1 && m.harnesses.some(k => k.version === '2.1.340')))
@@ -307,38 +316,48 @@ async function push(n: number, label: string, change?: string) {
 }
 const roundTrip = (n: number) => Number(on(n === 1 ? 'B' : 'C', `node -e 'const net=require("net"), t=performance.now(), s=net.connect(22,process.argv[1],()=>{console.log((performance.now()-t).toFixed(1));s.end()})' "$(ssh -G A 2>/dev/null | awk '/^hostname /{print $2}')"`))
 async function timing(n: number, rtt = roundTrip(n)) {
+  const probe = now()
+  await machines()
+  const tunnelRTT = elapsed(probe)
   const sample = Date.now() % 1_000_000_000
   const t = await tell(n, 'Time ' + sample)
   await right.locator('[data-state="in_progress"]').first().waitFor()
   const mark = elapsed(t)
-  log('mark visible ' + mark + ' ms')
   await right.getByRole('button', { name: new RegExp('i' + n + ' channel') }).click()
   await right.locator('[data-message]').filter({ hasText: 'Reply ' + sample }).first().waitFor()
   const displayed = Date.now()
   const chat = await api('chat?place=intent:' + (await intent(n)).id)
   const written = chat.messages.findLast((m: { text: string }) => m.text === 'Reply ' + sample).created_at
   const delay = displayed - Date.parse(written)
-  log('intent ' + n + ' send to in progress ' + mark + ' ms (RTT ' + rtt + ' + 500: ' + (mark <= rtt + 500) + '), written ' + written +
-    ' visible ' + displayed + ' delay ' + delay + ' ms (1500 ms: ' + (delay >= 0 && delay <= 1500) + ')')
+  log('intent ' + n + ' TCP RTT ' + rtt + ' ms, tunnel RTT ' + tunnelRTT + ' ms, send to in progress ' + mark +
+    ' ms, written ' + written + ' visible ' + displayed + ' delay ' + delay + ' ms')
 }
 
-const waitFile = (h: Host, name: string) => on(h, 'timeout 240 bash -c "until test -e case/' + name + '; do sleep .2; done"')
+const waitFile = (h: Host, name: string) => on(h, 'timeout 900 bash -c "until test -e case/' + name + '; do sleep .2; done"', undefined, false, 960_000)
 async function offline(kind: 'Link' | 'Data') {
   const link = kind === 'Link'
-  const before = await live()
+  const baseline = kind + '.generations'
+  if (!existsSync(file(baseline))) save(baseline, JSON.stringify((await live()).map(({ id, generation }) => ({ id, generation }))))
+  const before = JSON.parse(read(baseline))
   const a = await lead(1)
   const output = () => api('agents/' + a.id + '/output')
   const previous = (await output()).items.at(-1)?.seq
   const made = (stage: string) => on('B', 'test ! -e case/' + kind + '.' + stage + ' || echo yes')
   if (!made('ready')) await tell(1, kind)
   waitFile('B', kind + '.ready')
-  let t = now(), last = 0, rtt = 0
+  let last = 0, rtt = 0
+  const restore = async () => {
+    if (link) return Number(await admin('restore'))
+    const start = Date.now()
+    on('A', service + ' start workriver-data')
+    return start
+  }
   const resume = made('sent')
   if (resume) log('verify existing ' + kind + ', timing invalid')
   try {
     if (!resume) {
       if (link) {
-        admin('drop')
+        await admin('drop')
         await machinesPage()
         await poll('B disconnected', async () => (await machines()).some(m => m.name === 'Bravo' && !m.connected))
       } else {
@@ -356,36 +375,42 @@ async function offline(kind: 'Link' | 'Data') {
     await sleep(500)
     last = Number(on('B', `node -e 'console.log(new (require("node:sqlite").DatabaseSync)("d/agents/${a.id}/output.sqlite", {readOnly:true}).prepare("select max(seq) s from event").get().s)'`))
     assert.equal(numbers.split('\n').filter(x => x.includes('as number')).length, link ? 2 : 1)
-  } finally {
-    t = now()
-    if (link) admin('restore')
-    else on('A', service + ' start workriver-data')
+  } catch (error) {
+    await restore()
+    throw error
   }
-  if (!link) await poll('A serves again', async () => fetch(origin).then(r => r.ok, () => false))
-  await online()
-  log(kind + ' restore to online ' + elapsed(t) + ' ms')
-  const onlineAt = now()
-
-  const traffic = async () => {
-    if (!link || resume) return
-    log('output gap at reconnect ' + (last - (await output()).items.at(-1)?.seq))
-    await timing(2, rtt)
-    const remaining = last - (await output()).items.at(-1)?.seq
-    log('replay ' + (last - previous) + ' rows, ' + remaining + ' remaining after traffic, overlap valid: ' + (remaining > 0 && last - previous >= 216_000))
+  const [start, seen] = await Promise.all([restore(), watch()])
+  if (!resume) {
+    assert(start, 'missing restore timestamp')
+    log(kind + ' restored ' + start + ' online ' + seen + ' restore to online ' + (seen - start) + ' ms')
   }
-  const caughtUp = poll('kept writes and output arrived', async () => {
-    const messages = (await api('chat?place=intent:' + a.intent)).messages
-    const kept = messages.filter((m: { text: string }) => m.text.startsWith(kind + ' kept '))
-    if (kept.length !== (link ? 2 : 1)) return false
-    for (const [i, m] of kept.entries()) assert.equal(m.text, kind + ' kept ' + (i + 1))
-    const rows = await output()
-    return rows.items.at(-1)?.seq === last && JSON.stringify(rows).includes('offline ' + kind)
-  })
-  await Promise.all([traffic(), caughtUp.then(() => log(kind + ' output matched through ' + last + ' online to caught up ' + elapsed(onlineAt) + ' ms'))])
   const after = await live()
   log('generations ' + after.map(a => a.id + '/' + a.generation).join(' '))
   for (const old of before) assert.equal(after.find(x => x.id === old.id)?.generation, old.generation)
   await open(1)
+
+  async function watch() {
+    if (!link) await poll('A serves again', async () => fetch(origin).then(r => r.ok, () => false))
+    await online()
+    const seen = Date.now(), onlineAt = now()
+    const traffic = async () => {
+      if (!link || resume) return
+      log('output gap at reconnect ' + (last - (await output()).items.at(-1)?.seq))
+      await timing(2, rtt)
+      const remaining = last - (await output()).items.at(-1)?.seq
+      log('replay ' + (last - previous) + ' rows, ' + remaining + ' remaining after traffic')
+    }
+    const caughtUp = poll('kept writes and output arrived', async () => {
+      const messages = (await api('chat?place=intent:' + a.intent)).messages
+      const kept = messages.filter((m: { text: string }) => m.text.startsWith(kind + ' kept '))
+      if (kept.length !== (link ? 2 : 1)) return false
+      for (const [i, m] of kept.entries()) assert.equal(m.text, kind + ' kept ' + (i + 1))
+      const rows = await output()
+      return rows.items.at(-1)?.seq === last && JSON.stringify(rows).includes('offline ' + kind)
+    })
+    await Promise.all([traffic(), caughtUp.then(() => log(kind + ' output matched through ' + last + ' online to caught up ' + elapsed(onlineAt) + ' ms'))])
+    return seen
+  }
 }
 async function deliver(n: number) {
   const id = (await intent(n)).id
@@ -427,7 +452,6 @@ async function outage() {
   }
   assert.equal(head(), sha)
   log('C HEAD unchanged ' + sha)
-  await deliver(2)
 }
 const merges = async (): Promise<ProjectMerge[]> => (await api('projects/' + (await notes()).id + '/merges')).items
 async function gates() {
@@ -466,16 +490,9 @@ async function race() {
 async function reboot() {
   const manager = (await notes()).manager_agent
   const before = await merges()
-  const boot = () => on('A', 'cat /proc/sys/kernel/random/boot_id')
-  const old = boot()
   tunnel?.kill()
-  admin('reboot')
-  if (!existsSync(file('docker'))) {
-    await sleep(35_000)
-    execFileSync('python3', ['-I', '-B', join(guest, '../drill.py'), work, 'check'])
-  }
-  admin('booted')
-  if (!existsSync(file('docker'))) assert.notEqual(boot(), old)
+  await admin('reboot')
+  await admin('booted')
   await forward()
   await online()
   await poll('manager resumed', async () => {
@@ -530,7 +547,7 @@ const steps: Step[] = [
     await push(1, '3500 extra mirror refs', 'third.txt')
   }],
   ['timing', () => timing(1)],
-  ['cut-B', () => offline('Link')], ['stop-C', outage], ['gates', gates], ['race', race],
+  ['cut-B', () => offline('Link')], ['stop-C', outage], ['deliver-C', () => deliver(2)], ['gates', gates], ['race', race],
   ['stop-data', () => offline('Data')], ['reboot', reboot], ['finish', finish],
 ]
 
@@ -538,7 +555,7 @@ async function drive() {
   if (first === 'done') return
   const index = steps.findIndex(([name]) => name === first)
   assert(index >= 0, 'unknown step ' + first)
-  if (first === 'cut-B') admin('restore')
+  if (first === 'cut-B') await admin('restore')
   if (first === 'stop-data') on('A', service + ' start workriver-data')
   if (index > 0) await forward()
   save(stepFile, first)

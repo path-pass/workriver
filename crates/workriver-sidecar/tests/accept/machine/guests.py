@@ -43,11 +43,10 @@ def containers():
         admin(host, drill.install(peers, host))
 
 
-def admin(host, script):
+def admin(host, script, until=None):
     if local:
-        run("docker", "exec", (work / "docker").read_text() + host, "bash", "-ec", script)
-    else:
-        drill.send(data["resources"][host], "set -e\n" + script, time.monotonic() + 300)
+        return run("docker", "exec", (work / "docker").read_text() + host, "bash", "-ec", script)
+    return drill.send(data["resources"][host], "set -e\n" + script, until or time.monotonic() + 300).strip()
 
 
 def connect():
@@ -107,8 +106,11 @@ if __name__ == "__main__":
     elif action in ("drop", "restore"):
         peers = json.loads((work / "peers.json").read_text()) if local else data["peers"]
         rule = f"OUTPUT -p tcp -d {peers['A']['address']} --dport 22 -j DROP"
-        admin("B", f"iptables -C {rule} 2>/dev/null || iptables -I {rule}" if action == "drop"
-              else f"if iptables -C {rule}; then iptables -D {rule}; fi")
+        if action == "drop":
+            admin("B", f"iptables -C {rule} 2>/dev/null || iptables -I {rule}")
+        else:
+            print(admin("B", f"if iptables -C {rule}; then iptables -D {rule}; date +%s%3N; "
+                             "else test $? = 1; fi"), end="")
     elif action in ("linger", "booted"):
         for host in ("A" if action == "booted" else "ABC"):
             units = "workriver-machine" + (" workriver-data" if host == "A" else "")
@@ -125,6 +127,15 @@ done""")
         if local:
             run("docker", "restart", (work / "docker").read_text() + "A")
         else:
-            admin("A", "systemd-run --on-active=20s systemctl reboot")
+            until = time.monotonic() + 300
+            boot = "cat /proc/sys/kernel/random/boot_id"
+            old = admin("A", boot, until)
+            if not old:
+                sys.exit("missing boot_id on A")
+            admin("A", "systemd-run --on-active=20s --timer-property=AccuracySec=1s systemctl reboot", until)
+            time.sleep(25)  # Avoid sending an SSM command during shutdown.
+            while not (current := admin("A", boot, until)) or current == old:
+                drill.pause(until)
+            sys.exit(subprocess.call([sys.executable, "-I", "-B", drill.__file__, work, "check"]))
     else:
         sys.exit("expected containers, connect, down, drop, restore, linger, booted or reboot")

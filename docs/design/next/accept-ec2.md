@@ -1432,19 +1432,26 @@ configuration. They cannot prove cloud provisioning or guest startup.
 
 ### 11.1 Packages and three guests
 
-Prepare both packages **before** starting the clock. Use two release
-builds of the same schema, with different numeric versions V0 and V1.
-For each, build the page first and build the Linux arm64 binary with
-no default features. Use a build environment compatible with the guest.
-Before a paid run, exercise both binaries' `--version` in an AL2023
-arm64 container. The Ubuntu rehearsal builds required GLIBC_2.39.
-Follow packaging/test/run.sh for the layout. Check each binary with
-`crates/workriver/tests/no-dev-code.sh`. Archive `VERSION/install.sh`
-(from packaging) and `VERSION/linux-arm64/workriver` together under
-`VERSION.tgz`, executable bits intact. Use Node 24, the web checkout's
-locked dependencies and Playwright Chromium on the controller.
-Reserve local loopback port 48161. Use an empty test HOME and a private
-evidence directory E outside W. Run from the repository root.
+Before starting the clock, check these five items.
+
+1. Build the page, then use `packaging/build.sh` on Linux arm64
+   (glibc 2.28) for each release. Run both with `--version` in
+   `amazonlinux:2023`. The Ubuntu rehearsal builds require GLIBC_2.39.
+2. Allow at least three hours on the AWS login. Test StartSession
+   with AWS-StartSSHSession on a nonexistent instance. Expect
+   TargetNotConnected. Resolve AccessDenied before creation.
+3. Launch Playwright Chromium with the day's HOME and PATH. Check
+   that loopback port 48161 is free. Use Node 24 and the web lockfile.
+4. Check the controller clock offset. Item 10 compares it with A's
+   clock and link recovery compares it with B's.
+5. After A reboots, wait for the driver to confirm a new boot ID over SSM
+   and finish its check. Then recheck the timers with `python3 -I -B "$D" "$W" check`.
+
+Use the same schema and distinct numeric versions V0 and V1. As in
+packaging/test/run.sh, archive `VERSION/install.sh` (from packaging)
+and `VERSION/linux-arm64/workriver` as `VERSION.tgz`, executable bits
+intact. Use a private evidence directory E outside W. Run from the
+repository root.
 
 For EC2, between `create` and cleanup above, allow StartSession with
 AWS-StartSSHSession and have the Session Manager plugin on PATH.
@@ -1466,7 +1473,10 @@ screenshots at each step. The driver stops on error and leaves the
 next unfinished step in W/step. Within the same live run, correct the
 cause and repeat the node command. After an interruption check the
 guests, Git and the recorded answers before repeating an action of
-unknown outcome. Restore the B rule with `python3 -I -B "$G" "$W" restore`,
+unknown outcome. If `teams` stopped after creating Notes or an intent,
+finish the missing repository (`notes` at `A:/home/drill/notes.git`)
+or delegation (Two to Bravo, Three to Charlie) on the page before
+retrying. Restore the B rule with `python3 -I -B "$G" "$W" restore`,
 start a stopped unit as drill and check the timers after reboot.
 Never extend the deadline to resume. If abandoning the run, clean up
 immediately as above. For containers only, run
@@ -1488,13 +1498,10 @@ minutes, C's stale push after B, A's data service and finally A itself
 the rejection and resolution, then the two ended intents. Only a
 real run exercises the EC2 network, boot, SSM and the shutdown timer.
 
-These are individual readings for perf.md 8, 10, 19, 21 and 22.
-Compare the visible in-progress mark with a TCP round trip plus
-500 ms, and the reply with its server timestamp plus 1.5 s. Check
-clock sync first. Count replay traffic only while output remains
-behind after the sample. Ignore clock inversions. Container times
-only exercise collection. The worker delivery request to disappearance
-bounds the close from outside. The agent log also bounds it from
-invoking close to the worker process exiting on the same clock. The release has no internal probe at
-the sidecar write. This short run supplies neither percentiles nor
-the large-set performance verdict.
+The raw readings for perf.md 8, 10, 19, 21 and 22 include the guest
+TCP round trip and a separate request to A through the management
+tunnel. Count replay traffic only if output remains behind after the
+sample. Ignore clock inversions. Container times only test collection.
+Delivery to disappearance and, on one clock, the close request to
+worker exit bound the close from outside. The release has no internal
+probe at the sidecar write. These readings give no performance verdict.
