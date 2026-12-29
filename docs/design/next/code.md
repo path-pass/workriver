@@ -610,9 +610,9 @@ green. The Rust tests are not run again. The product path is run once more in th
 `macos` (or `macos-again`)**, on a green run too.
 
 After the page and development build, `bash crates/workriver/tests/product.sh`
-checks the development symbols as a control, checks the product's dependency tree
-and builds `workriver` in its own empty target with no default features. It checks
-the unstripped file's symbols and strings and runs that file by absolute path.
+builds `workriver` in its own empty target with no default features. `no-dev-code.sh` beside it
+then checks the development symbols as a control, the product's dependency tree and
+the unstripped file's symbols and strings. `product.sh` runs that file by absolute path.
 The internal restart case supplies a scripted Claude program and a worker
 claim through the owners' functions. It sets the password on a pseudo-terminal
 and uses the page API for sign-in, project creation, delegation and the agents'
