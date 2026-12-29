@@ -32,7 +32,7 @@ pub struct Gate {
     pub task: Task,
     pub name: String,
     pub project: ProjectId,
-    pub line: Option<Line>,
+    pub line: Line,
     pub since: String,
     /// Its card's message (page.md 7.2: the row opens it where it is).
     pub card: MessageId,
@@ -241,17 +241,15 @@ pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sq
     let waiting = work::waiting_gates(b, view, &open)?;
     let intents = intents_of(b, view, waiting.iter().map(|g| g.task.intent.clone()).collect())?;
     // The gates' lines, read together by their distinct ids.
-    let mut ids: Vec<_> = waiting.iter().filter_map(|g| g.task.line.clone()).collect();
+    let mut ids: Vec<_> = waiting.iter().map(|g| g.task.line.clone()).collect();
     ids.sort();
     ids.dedup();
     let lines: BTreeMap<_, Line> = work::lines_in(b, view, &ids)?.into_iter().map(|l| (l.id.clone(), l)).collect();
     let mut gates = Vec::new();
     for g in waiting {
         let intent = &intents[&g.task.intent];
-        let line = match &g.task.line {
-            Some(l) => Some(lines.get(l).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} names line {l}, which is not here", g.task.id)))?),
-            None => None,
-        };
+        let l = &g.task.line;
+        let line = lines.get(l).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} names line {l}, which is not here", g.task.id)))?;
         gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, card: g.card, task: g.task });
     }
     let now = crate::ids::machine_now();

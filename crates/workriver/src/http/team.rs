@@ -285,10 +285,8 @@ pub(super) struct LineIn {
     purpose: Option<String>,
     #[serde(default)]
     repository: Option<String>,
-    #[serde(default)]
-    branch: Option<String>,
-    #[serde(default)]
-    base: Option<String>,
+    branch: String,
+    base: String,
     #[serde(default)]
     worktree: Option<String>,
 }

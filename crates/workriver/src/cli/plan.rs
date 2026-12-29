@@ -24,8 +24,8 @@ struct Team {
 }
 #[derive(Deserialize)]
 struct Row {
-    id: String, state: String, title: String, repository: Option<String>, handoff: Option<String>,
-    branch: Option<String>, base: Option<String>, worktree: Option<String>, purpose: Option<String>,
+    id: String, state: String, title: String, repository: String, handoff: Option<String>,
+    branch: String, base: String, worktree: Option<String>, purpose: Option<String>,
 }
 
 impl Intent {
@@ -58,11 +58,10 @@ impl Intent {
         }
         budget.finish(&mut out,&format!("intent show {intent}"));
         for l in d.lines.into_iter().flatten() {
-            out += &format!("\nline {} {}",l.id,l.state);
-            if let Some(r) = l.repository { out += &format!(" repository {r}"); }
+            out += &format!("\nline {} {} repository {}",l.id,l.state,l.repository);
             if let Some(m) = l.handoff { out += &format!(" handoff {m}"); }
-            out += &format!(" {}",short(l.title));
-            for (field,value) in [("branch",l.branch),("base",l.base),("worktree",l.worktree),("purpose",l.purpose)] {
+            out += &format!(" {} branch {} base {}",short(l.title),short(l.branch),short(l.base));
+            for (field,value) in [("worktree",l.worktree),("purpose",l.purpose)] {
                 if let Some(s) = value { out += &format!(" {field} {}",short(s)); }
             }
         }
@@ -77,7 +76,7 @@ impl Intent {
 pub enum Line {
     Add {
         intent: Id, #[arg(long)] title: String, #[arg(long)] purpose: Option<String>, #[arg(long)] repository: Option<String>,
-        #[arg(long)] branch: Option<String>, #[arg(long)] base: Option<String>, #[arg(long)] worktree: Option<String>,
+        #[arg(long)] branch: String, #[arg(long)] base: String, #[arg(long)] worktree: Option<String>,
     },
     Edit {
         line: Id, #[arg(long)] title: Option<String>, #[arg(long)] purpose: Option<String>,

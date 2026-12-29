@@ -670,7 +670,7 @@ test('a service of another build stops the page: what is on screen and the draft
   const before = sent.length
   // Code reads on mount. Leave it again so its effect has run, even though a stopped read never settles.
   await tabs.nth(1).click()
-  await expect(page.locator('[data-code], [data-no-code]')).toBeVisible()
+  await expect(page.locator('[data-code], [data-no-line]')).toBeVisible()
   await tabs.nth(0).click()
   await expect(flow).toBeVisible()
   // Nothing comes later either: a retry or a reload on a timer.

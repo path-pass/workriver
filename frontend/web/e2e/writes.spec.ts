@@ -200,16 +200,16 @@ test('W14: abandon an intent', async ({ page, d }) => {
 
 test('W41: end a line with why; its branch is not merged, and its teamlead is told', async ({ page, d }) => {
   const { project, intent } = await idleTeamlead(d)
-  type Of = { id: string; state: string; title: string; branch: string | null; standing?: string; purpose?: string; ended?: { by: string; why?: string } }
+  type Of = { id: string; state: string; title: string; branch: string; standing?: string; purpose?: string; ended?: { by: string; why?: string } }
   const lines = async () => (await d.api.get<{ lines: Of[] }>(`/api/intents/${intent}`)).lines
-  const line = (await lines()).find(l => l.state === 'open' && l.branch !== null)!
+  const line = (await lines()).find(l => l.state === 'open')!
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?view=flow`)
   const entry = page.locator(`[data-line="${line.id}"]`)
   await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', line.standing!)
   await entry.getByRole('button').first().click()
   const strip = page.locator(`[data-picked-line="${line.id}"]`)
-  for (const says of [line.title, line.branch!, line.purpose!]) await expect(strip).toContainText(says)
+  for (const says of [line.title, line.branch, line.purpose!]) await expect(strip).toContainText(says)
   await strip.getByRole('button', { name: 'End this line…' }).click()
   const dialog = page.getByRole('dialog', { name: `End ${line.branch}?` })
   await expect(dialog).toContainText('does not merge its branch')

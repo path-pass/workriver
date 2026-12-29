@@ -60,7 +60,6 @@ const ja: OneForm<typeof en> = {
     output_unavailable: '元のファイルまたはこの行は利用できなくなりました。',
     output_specify_source: 'この行のファイルと起動番号を指定してください。',
     projects_machine_not_registered: 'そのマシンは登録されていません。',
-    diff_no_code: 'このラインはコードを生みません。',
     diff_not_in_line: 'そのコミットはこのラインのものではありません。',
     diff_no_base: 'このラインのブランチはベースと交わりません。',
     diff_not_arrived: 'コードはまだ届いていません。',

@@ -243,7 +243,7 @@ export function Detail({ unit, n, made = {}, finding, onPick, link = '', waits, 
     </div>
   )
   const given = <Given list={n.input.given.filter(g => g.used !== 'review')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
-  const committed = made.own && <Committed task={n.id} made={made.own} under={!!n.output.note || n.output.evidence.length > 0 || n.kind === 'review'} />
+  const committed = made.own && <Committed task={n.id} made={made.own} under={!!n.output.note || n.output.evidence.length > 0 || n.kind === 'review'} awaited={n.its.kind === 'implement'} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of

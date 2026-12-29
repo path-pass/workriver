@@ -621,6 +621,7 @@ struct Case {
 struct Users {
     user: node::Calling,
     project: workriver::ids::ProjectId,
+    repository: workriver::ids::RepositoryId,
     manager: AgentId,
 }
 
@@ -706,8 +707,8 @@ impl Case {
         // is newer than its close.
         w.n.set_life(&w.manager.id, "closed", true);
         let manager = w.manager.id.clone();
-        let World { n, user, project, .. } = w;
-        let users = Some(Users { user, project, manager: manager.clone() });
+        let World { n, user, project, remote: repository, .. } = w;
+        let users = Some(Users { user, project, repository, manager: manager.clone() });
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
         if delegated && c.rt.is_none() {
@@ -929,6 +930,16 @@ impl Case {
     /// The lead's caller, for its present generation.
     fn tl(&self) -> node::Calling {
         self.n.caller_of(&self.n.stand_agent(&self.names.lead))
+    }
+
+    fn line(&self) -> workriver::ids::LineId {
+        let new = node::world::new_line(&self.users.as_ref().unwrap().repository, "feat/x");
+        self.parts().work.add_line(&self.tl(), &self.names.intent, &new).unwrap()
+    }
+
+    /// A task on a new line of the team, to add.
+    fn new_task(&self, title: &str) -> workriver::work::NewTask {
+        node::world::new_task_on(Some(self.line()), workriver::work::Kind::Implement, title)
     }
 
     /// Whether the daemon's queue holds a launch timer of `a`'s generation `g`.
@@ -2049,8 +2060,10 @@ fn x17_x3_gate_and_finish() {
     let tl = c.agent_token(&lead);
     c.until("W12's notice was its first turn", End::Input, || c.given_delegated().then_some(()));
     let task_id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
-    let work = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "implement", "title": "build it", "text": "build it"}))));
-    let gate = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "gate", "subkind": "test", "title": "try it", "text": "try it", "after": [work]}))));
+    let line = json!({"title": "it", "repository": c.users.as_ref().unwrap().repository, "branch": "feat/it", "base": "main"});
+    let line = c.ok("POST", &format!("/api/intents/{id}/lines"), &tl, Some(line))["line"]["id"].clone();
+    let work = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "implement", "title": "build it", "text": "build it", "line": line}))));
+    let gate = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "gate", "subkind": "test", "title": "try it", "text": "try it", "line": line, "after": [work]}))));
     c.settle();
     assert_eq!(c.task_state(&gate), workriver::work::TaskState::Todo, "its task is not delivered");
     c.ok("POST", &format!("/api/tasks/{work}/start"), &tl, None);
@@ -2062,6 +2075,7 @@ fn x17_x3_gate_and_finish() {
     assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
     c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "done"})));
     assert_eq!(c.told("The team is closed: the intent can be done."), 0);
+    c.ok("POST", &format!("/api/lines/{}/close", line.as_str().unwrap()), &tl, Some(json!({"handoff": "what the line did"})));
     let by = close_deadline();
     c.ok("POST", &format!("/api/intents/{id}/finish"), &tl, Some(json!({"handoff": "what the team did"})));
     c.until("the teamlead closed", End::By(by), || (c.state(&lead) == AgentState::Closed).then_some(()));
@@ -2107,7 +2121,7 @@ fn e1s() {
     let c = Case::new();
     let x = c.x();
     let p = c.parts();
-    let task = p.work.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "wired")).unwrap();
+    let task = p.work.add_task(&c.tl(), &c.names.intent, &c.new_task("wired")).unwrap();
     p.work.assign(&c.tl(), &task, &x).unwrap();
     let m: String = c.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'assigned' AND record_id = ?1", [task.as_str()], |r| r.get(0)).unwrap();
     let m = thing(&MessageId::parse(&m).unwrap());

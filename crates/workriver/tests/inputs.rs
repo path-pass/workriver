@@ -94,7 +94,7 @@ fn cast() -> Cast {
     let (x, xc) = w.worker(&t, &model("codex", None));
     let (_, yc) = w.worker(&t, &model("codex", None));
     let implement = w.task(&t, Kind::Implement, None);
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement), ..w.new_task(&t, Kind::Review, "blind review") }).unwrap();
     let (blind, bc) = w.blind_worker(&t, &review, &model("claude", None));
     let (_, other_worker) = w.worker(&o, &model("codex", None));
     let p2 = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "another".into(), manager: model("claude", None), lead: model("codex", None) }).unwrap();
@@ -251,7 +251,7 @@ fn needs_you_reads_its_rows_together_however_many() {
         let doing = w.task(&t, Kind::Implement, None);
         w.work().assign(&t.tl, &doing, &x.id).unwrap();
         w.work().start_task(&xc, &doing).unwrap();
-        let line = w.line(&t, None);
+        let line = w.line(&t, &w.remote);
         let _gate = w.task(&t, Kind::Gate, Some(&line));
         w.pass();
         // And one gone for long, holding a task.
@@ -289,18 +289,18 @@ fn needs_you_reads_its_rows_together_however_many() {
                 });
                 let n = all - walk;
                 assert!(needs.messages.items.is_empty(), "the messages are read");
-                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.gates.iter().filter(|g| g.line.is_some()).count(), needs.halted.stopped.len(), needs.quota.iter().map(|q| q.agents).sum::<u32>());
+                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.halted.stopped.len(), needs.quota.iter().map(|q| q.agents).sum::<u32>());
                 Ok::<_, Error>((n, rows))
             })
             .unwrap()
     };
     add();
     let one = measure();
-    assert_eq!(one.1, (1, 1, 1, 1, 1, 1), "one of each, the request with its agent's task, the gate with its line, the task its agent stopped on, the agent that waits for its quota");
+    assert_eq!(one.1, (1, 1, 1, 1, 1), "one of each, the request with its agent's task, the task its agent stopped on, the agent that waits for its quota");
     add();
     add();
     let three = measure();
-    assert_eq!(three.1, (3, 3, 3, 3, 3, 3));
+    assert_eq!(three.1, (3, 3, 3, 3, 3));
     assert_eq!(three.0, one.0, "as many statements for three rows of each kind as for one");
 }
 
@@ -492,6 +492,7 @@ fn a_review_whose_findings_are_the_users_to_decide_is_one_row_and_counted_once()
     // start, and still nobody but the user decides them; whoever they are said to be.
     lead("working", 0);
     w.n.set_life(&x.id, "closed", false);
+    let _ = w.work().close_line(&t.tl, &w.own_line(&t), "h").unwrap();
     let _ = w.work().finish_team(&t.tl, &t.intent, "handed off").unwrap();
     assert_eq!(rows(), (0, vec![]), "it still runs");
     lead("stopped", 59);
@@ -544,6 +545,7 @@ fn a_teamlead_recorded_as_closed_leaves_its_findings_to_the_user_wherever_it_ran
         w.work().deliver(&xc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![node::world::finding(Level::P2, "x")], reviewed_sha: Some("a".repeat(40)) }).unwrap();
         w.n.set_life(&x.id, "closed", false);
         if team == "finished" {
+            let _ = w.work().close_line(&t.tl, &w.own_line(&t), "h").unwrap();
             let _ = w.work().finish_team(&t.tl, &t.intent, "handed off").unwrap();
         }
         let machine = |here: bool| assert_eq!(w.n.raw().execute("UPDATE machine SET command_table = iif(?1, NULL, 'x'), heard_at = '2026-12-10T12:00:00.000000Z' WHERE id = (SELECT machine_id FROM intent WHERE id = ?2)", (here, t.intent.as_str())).unwrap(), 1);
@@ -725,7 +727,7 @@ fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_chang
     refused(&w.task(&c.t, Kind::Implement, None), GateRefusal::NoTarget);
     // Not waiting: one still `todo` behind a task not delivered, and one dropped.
     let before = w.task(&c.t, Kind::Implement, None);
-    let todo = w.work().add_task(&c.t.tl, &c.t.intent, &NewTask { after: vec![before], ..new_task(Kind::Gate, "later") }).unwrap();
+    let todo = w.work().add_task(&c.t.tl, &c.t.intent, &NewTask { after: vec![before], ..w.new_task(&c.t, Kind::Gate, "later") }).unwrap();
     w.pass();
     assert_eq!(task_now(w, &todo).state, TaskState::Todo);
     refused(&todo, GateRefusal::NotWaiting);
@@ -883,7 +885,7 @@ fn w26_a_gate_takes_a_pick_when_it_offers_options_and_else_done() {
         GateOption { id: "hold".into(), label: "Not yet".into(), needs_note: true },
     ];
     let ask = |offers: bool| {
-        let new = NewTask { subkind: Some("decide".into()), options: if offers { options.clone() } else { vec![] }, ..new_task(Kind::Gate, "which?") };
+        let new = NewTask { subkind: Some("decide".into()), options: if offers { options.clone() } else { vec![] }, ..w.new_task(&c.t, Kind::Gate, "which?") };
         let gate = w.work().add_task(&c.t.tl, &c.t.intent, &new).unwrap();
         w.pass();
         gate

@@ -72,7 +72,7 @@ pub(crate) fn repository(place: &Path) {
     sh(place, &["checkout", "-qb", "feat/x"]);
 }
 
-fn of(branch: &str) -> Definition { Definition { branch: branch.into(), base: Some("main".into()) } }
+fn of(branch: &str) -> Definition { Definition { branch: branch.into(), base: "main".into() } }
 
 fn arrived(line: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: None } }
 fn over_and_arrived(line: &str) -> Outcome { arrived_by(line, "end") }
@@ -884,7 +884,7 @@ fn a_look_over_which_a_list_came_answers_by_that_list_what_it_says_the_same_of()
     r.list(&[(L1, of("feat/x")), (L2, of("feat/x"))]);
     let job = r.take().unwrap();
     // The second line was given another base.
-    let edited = Definition { branch: "feat/x".into(), base: None };
+    let edited = Definition { branch: "feat/x".into(), base: "refs/heads/main".into() };
     r.list(&[(L1, of("feat/x")), (L2, edited.clone())]);
     r.look(job);
     assert_eq!((r.said(), r.pushed()), (vec![(2, arrived(L1))], 1));

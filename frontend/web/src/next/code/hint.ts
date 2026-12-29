@@ -19,7 +19,7 @@ export function useHint(): (line: Line, there: LineCode, shown: string | undefin
     if (of === 'no_git') return api('codes.diff_no_git', { machine, required })
     if (of === 'git_too_old') return api('codes.diff_git_too_old', { machine, found, required })
     const kind = REASONS.find(k => k === of)
-    return kind ? t(`why.${kind}`, { machine, base: line.base ?? 'HEAD', detail }) : t('why.rare')
+    return kind ? t(`why.${kind}`, { machine, base: line.base, detail }) : t('why.rare')
   }
   const say = (line: Line, { copy, failed, machine: m }: LineCode, shown: string | undefined): string | null => {
     const has = copy.state === 'held' || shown !== undefined

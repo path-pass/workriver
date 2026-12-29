@@ -130,10 +130,10 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | Command | Route | Row |
 |---|---|---|
 | `team finish INTENT TEXT` (the handoff) | `POST /api/intents/{id}/finish` | T1 |
-| `line add INTENT --title T [--purpose P] [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--purpose P] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
+| `line add INTENT --title T [--purpose P] --repository R --branch B --base BASE [--worktree W]`, `line edit LINE [--title T] [--purpose P] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE TEXT` (why) | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT [--line L] [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]… [--blocks TASK]` (options: a decide gate's, task-panel.md 2.5; blocks: the task a gate is put before, 2.15, with none of the options from line to require-note) | `POST /api/intents/{id}/tasks` | T5, T5a |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT --line L [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]… [--blocks TASK]` (options: a decide gate's, task-panel.md 2.5; blocks: the task a gate is put before, 2.15, with none of the options from line to require-note) | `POST /api/intents/{id}/tasks` | T5, T5a |
 | `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
@@ -525,8 +525,9 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   `[cut: workriver chat show ID]`, as does a cut predecessor delivery. Any message shown so
   that has files, a task's delivery and a handoff too, ends with `[files: N, workriver chat show ID]`:
   after a new start the brief is all the agent has of it.
-- A repository is printed with its id; a teamlead's brief names the harnesses registered
-  on its machine. Each harness row labels the name to use for `--harness`, the machine
+- A repository is printed with its id. A teamlead's brief lists the `active` ones alone, before
+  the limit is applied: it takes `--repository` from there. The manager's lists the removed ones
+  too, each with its state. A teamlead's brief names the harnesses registered on its machine. Each harness row labels the name to use for `--harness`, the machine
   id and, when known, the version. The manager also sees the project's model settings.
 
 The user confirmed the following limits. The manager settled the order and the

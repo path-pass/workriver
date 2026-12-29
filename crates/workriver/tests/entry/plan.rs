@@ -34,7 +34,7 @@ fn team_plan() {
     let assign = ["task","assign",&t,worker];
     assert_eq!(lead(&assign),format!("task {t} assigned to agent {worker}\n"));
     assert_eq!(task_row(&s,&user,&t)["agent"],worker);
-    let r = made(&lead(&["task","add",i,"--kind","review","--reviews",&t,"--blind","--title","read","--text","review"]),"task ");
+    let r = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","review","--reviews",&t,"--blind","--title","read","--text","review"]),"task ");
     let new = ["task","assign",&r,"--new","another","--harness","claude","--model","chosen","--dir",fx.data.to_str().unwrap()];
     for args in [&["task","assign",&r,worker][..], &["task","assign",&t,"--new","wrong","--harness","claude"]] {
         assert!(run(&mut agent(port,&fx.teamlead,args),1).starts_with("refused: "));

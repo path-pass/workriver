@@ -987,7 +987,7 @@ every value of the present enums has one.** Three states and no fourth:
 | Title, repository, branch, base | same |  |
 | What it is for | step 15 |  |
 | Its kind: code, spike | same | the branch's prefix says it: «种类主要用于确认分支的前缀», «行 spike也要» |
-| Research with no branch | the user's word | 2026-12-10: «所有的都必须挂在线上 不行吗» |
+| Research with no branch | on a line with a branch, as every task | 2026-12-10: «所有的都必须挂在线上 不行吗» |
 | In progress, waiting, can be merged, can be ended | step 15 |  |
 | Merged, by a squash too | same | the merge's result records how |
 | Ended: by whom, when, why | step 15 | `line.ended_by`, `ended_at`, `ended_why` |

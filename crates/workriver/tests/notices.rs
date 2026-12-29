@@ -121,7 +121,7 @@ fn chat_is_told_of_a_message_and_not_of_others() {
 fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
     let commits = Commits::new(w.n.b);
     let notices = heard(|f| workriver::merges::watch(w.n.b, f));

@@ -11,7 +11,7 @@ use workriver::access::{Error, Role};
 use workriver::ids::{LineId, MergeRequestId, RepositoryId};
 use workriver::merges::{self, *};
 use workriver::projects;
-use workriver::work::{Delivery, Kind, NewLine, NewTask};
+use workriver::work::{Delivery, Kind, NewTask};
 use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
@@ -36,7 +36,7 @@ fn shows(v: MergeView) -> Shows {
 
 /// A closed line of the team in `repository`, ready for a request.
 fn closed_line(w: &World, t: &Team, repository: &RepositoryId) -> LineId {
-    let line = w.line(t, Some(repository));
+    let line = w.line(t, repository);
     let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
     line
 }
@@ -134,14 +134,11 @@ fn who_may_do_what_of_a_merge() {
 }
 
 #[test]
-fn a_request_needs_a_closed_line_that_names_a_repository() {
+fn a_request_needs_a_closed_line_and_a_commit() {
     let w = World::new();
     let t = w.team("one");
-    let open = w.line(&t, Some(&w.remote));
+    let open = w.line(&t, &w.remote);
     invalid(w.merges().request(&t.tl, &open, "feat/x", &sha("a1")), "not closed");
-    let plain = w.line(&t, None);
-    let _ = w.work().close_line(&t.tl, &plain, "h").unwrap();
-    invalid(w.merges().request(&t.tl, &plain, "", &sha("a1")), "names no repository");
     let line = closed_line(&w, &t, &w.remote);
     invalid(w.merges().request(&t.tl, &line, "feat/x", " "), "candidate commit is empty");
 }
@@ -152,7 +149,7 @@ fn t12_a_spike_is_never_requested_for_a_merge() {
     let t = w.team("one");
     let requests = || w.n.raw().query_row("SELECT COUNT(*) FROM merge_request", [], |r| r.get::<_, i64>(0)).unwrap();
     // A spike line, closed: refused whatever branch the request names.
-    let spike = w.work().add_line(&t.tl, &t.intent, &NewLine { title: "try".into(), repository: Some(w.remote.clone()), branch: Some("spike/try".into()), ..NewLine::default() }).unwrap();
+    let spike = w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "spike/try")).unwrap();
     let _ = w.work().close_line(&t.tl, &spike, "measured").unwrap();
     invalid(w.merges().request(&t.tl, &spike, "feat/try", &sha("a1")), "spike");
     invalid(w.merges().request(&t.tl, &spike, "spike/try", &sha("a1")), "spike");
@@ -220,7 +217,7 @@ fn an_intents_requests_in_two_repositories_show_together() {
 fn tests_run_on_a_requests_commit_are_told_from_its_reviews() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let (reviewer, rc) = w.worker(&t, &model("codex", None));
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
@@ -247,8 +244,8 @@ fn tests_run_on_a_requests_commit_are_told_from_its_reviews() {
 fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
-    let other = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
+    let other = w.line(&t, &w.remote);
     let (worker, wc) = w.worker(&t, &model("codex", Some("gpt-5")));
     let (reviewer, rc) = w.worker(&t, &model("codex", Some("gpt-5")));
     let implement = w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
@@ -264,7 +261,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     // A review on the implementer's model, of this commit, with a finding; a review of
     // another line with the same commit is not counted.
     w.n.set_runs_model(&reviewer.id, Some("gpt-5-real"));
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), reviews: Some(implement), ..new_task(Kind::Review, "review") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), reviews: Some(implement), ..w.new_task(&t, Kind::Review, "review") }).unwrap();
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
     let found = w
@@ -278,7 +275,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     // Accepted with its fix not delivered: still unhandled; once delivered, handled.
     w.work().decide(&t.tl, &found[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
     w.work().reopen_line(&t.tl, &line).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     let f = shows(shown(&w, &w.mc, &id)).findings;
     assert_eq!((f.accepted, f.unhandled), (1, 1));
     let _ = w.work().assign(&t.tl, &fix, &worker.id).unwrap();
@@ -294,9 +291,9 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     // Code review P2 (T5/T11/R9).
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let (reviewer, rc) = w.worker(&t, &model("codex", None));
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..new_task(Kind::Review, "r") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..w.new_task(&t, Kind::Review, "r") }).unwrap();
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
     let f = w
@@ -304,9 +301,9 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
         .deliver(&rc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
         .unwrap();
     w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
-    let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix") }).unwrap();
+    let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     w.work().drop_task(&t.tl, &first, "not needed").unwrap();
-    let second = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..new_task(Kind::Implement, "fix again") }).unwrap();
+    let second = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix again") }).unwrap();
     let _ = w.work().start_task(&t.tl, &second).unwrap();
     let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
@@ -332,7 +329,7 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
     // Review 2, P2-4: a long line, twenty requests for successive commits.
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let (worker, wc) = w.worker(&t, &model("codex", None));
     for _ in 0..3 {
         w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
@@ -387,7 +384,7 @@ fn a_projects_list_reads_its_lines_together_however_many() {
     let measure = |w: &World| w.n.b.read(|v| Ok::<_, Error>(statements(v, || drop(workriver::views::project_merges(w.n.b, v, &w.mc, &w.project).unwrap())))).unwrap();
     let one = |w: &World, name: &str| {
         let t = w.team(name);
-        let line = w.line(&t, Some(&w.remote));
+        let line = w.line(&t, &w.remote);
         let (worker, wc) = w.worker(&t, &model("codex", None));
         w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
         let _ = w.work().close_line(&t.tl, &line, "h").unwrap();

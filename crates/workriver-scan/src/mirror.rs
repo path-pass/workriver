@@ -71,11 +71,11 @@ pub enum Reason {
     Other { detail: String },
 }
 
-/// A line as its row defines it. A line with no base is read against the repository's `HEAD`.
+/// A line as its row defines it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
     pub branch: String,
-    pub base: Option<String>,
+    pub base: String,
 }
 
 /// Both ends of a line's change, as full commit ids, and the definition they were found by.
@@ -236,7 +236,7 @@ fn look_within(place: &Path, lines: &[Definition], limit: Duration) -> Result<Lo
             });
             continue;
         };
-        let base = of.base.as_deref().unwrap_or("HEAD");
+        let base = of.base.as_str();
         let found = bases.entry(base).or_insert_with(|| base_ids(&ask, &absent, &refs, base)).clone().and_then(|ids| {
             // As `git diff base...branch` takes it, and with an upstream, of the base and it merged:
             // a branch made from a newer `origin/main` than the local `main` has none of its commits.
@@ -499,7 +499,7 @@ fn written(pair: &Pair, format: Format) -> String {
     let Pair { head, base, of } = pair;
     let parents: String = [Some(head), base.as_ref().filter(|b| *b != head)].into_iter().flatten().map(|p| format!("parent {p}\n")).collect();
     let who = "workriver <workriver> 0 +0000";
-    let (branch, from) = (escaped(&of.branch), escaped(of.base.as_deref().unwrap_or_default()));
+    let (branch, from) = (escaped(&of.branch), escaped(&of.base));
     format!("tree {tree}\n{parents}author {who}\ncommitter {who}\n\nhead {head}\nbase {}\nbranch {branch}\nfrom {from}\n", base.as_deref().unwrap_or("none"))
 }
 
@@ -510,7 +510,7 @@ fn read(commit: &[u8], format: Format) -> Option<Pair> {
     let mut field = |name: &str| lines.next()?.strip_prefix(name)?.strip_prefix(' ');
     let head = field("head")?.to_string();
     let base = Some(field("base")?.to_string()).filter(|b| b != "none");
-    let of = Definition { branch: unescaped(field("branch")?)?, base: Some(unescaped(field("from")?)?).filter(|b| !b.is_empty()) };
+    let of = Definition { branch: unescaped(field("branch")?)?, base: unescaped(field("from")?)? };
     let pair = Pair { head, base, of };
     let whole = is_id(&pair.head, format) && pair.base.as_ref().is_none_or(|b| is_id(b, format));
     (whole && written(&pair, format) == commit).then_some(pair)

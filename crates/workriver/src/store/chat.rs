@@ -55,7 +55,8 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
              author TEXT NOT NULL,
              kind TEXT NOT NULL, text TEXT NOT NULL, record_kind TEXT, record_id TEXT,
              recipient TEXT, void_at TEXT,
-             order_no INTEGER, pos INTEGER NOT NULL, draft TEXT, said TEXT);
+             order_no INTEGER, pos INTEGER NOT NULL, draft TEXT, said TEXT,
+             CHECK (order_no IS NOT NULL OR recipient IS NULL OR recipient = 'human'));
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE INDEX message_shown ON message(project_id, intent_id, thread_root, author, recipient) WHERE thread_root IS NOT NULL AND (author = 'human' OR recipient IS NULL OR recipient = 'human');
@@ -595,9 +596,9 @@ mod tests {
     fn channel(c: &Connection, n: i64, mentions: bool) {
         c.execute(
             "WITH RECURSIVE s(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM s WHERE k < ?1)
-             INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, recipient, pos)
+             INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, recipient, order_no, pos)
              SELECT printf('0193a000-0000-7000-8000-%012x', k), '2026-12-01T00:00:00.000Z', ?2, ?4,
-                    'human', 'text', 'hi', CASE WHEN ?3 THEN 'human' ELSE ?5 END, k FROM s",
+                    'human', 'text', 'hi', CASE WHEN ?3 THEN 'human' ELSE ?5 END, CASE WHEN ?3 THEN NULL ELSE 1000 END, k FROM s",
             params![n, P, mentions, I, WORKER],
         )
         .unwrap();

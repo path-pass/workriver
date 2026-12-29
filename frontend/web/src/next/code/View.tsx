@@ -39,16 +39,13 @@ const TREE = 'workriver.next.code.tree'
 let aloneLast = false
 const SELECT = 'h-7 max-w-[22rem] min-w-0 truncate rounded-sm border border-line bg-surface px-1.5 text-xs text-ink'
 
-/** The lines that produce code: those that name a repository and a branch, in the line key's order. */
-export const codeLines = (parts: IntentOne) => (parts.lines ?? []).filter(l => l.repository !== null && l.branch !== null)
-
 export function CodeView({ address, parts }: { address: IntentAddress; parts: IntentOne }) {
   const { t } = useCodeText()
-  const lines = codeLines(parts)
+  const lines = parts.lines ?? []
   // The repositories' names, for the picker: the project's record, no git (as the flow's line key reads them).
   const repos = useLive(`code-repositories:${address.project}`, ['projects'], () => calls.project(address.project).then(r => r.repositories ?? []))
   const [picked, setPicked] = useState<string | undefined>(undefined)
-  if (lines.length === 0) return <p className="px-6 py-8 text-sm text-ink-2" data-no-code="">{t('noCode')}</p>
+  if (lines.length === 0) return <p className="px-6 py-8 text-sm text-ink-2" data-no-line="">{t('noLine')}</p>
   // The line picked, or the first open one, or the first.
   const line = lines.find(l => l.id === picked) ?? lines.find(l => l.state === 'open') ?? lines[0]!
   const names = new Map((repos.data ?? []).map(r => [r.id, r.name]))
@@ -135,7 +132,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
     remember(TREE, shown ? 'shown' : 'hidden')
   }
   const lineName = (l: Line) => {
-    const words = [l.branch!, names.get(l.repository!)].filter(Boolean).join(' · ')
+    const words = [l.branch, names.get(l.repository)].filter(Boolean).join(' · ')
     return l.state === 'open' ? words : `${words} (${t(`lineState.${l.state}`)})`
   }
   const paths = r?.first.paths ?? []

@@ -289,14 +289,14 @@ impl Fx {
         let w = World::new();
         let team = w.team("first");
         let other = w.team("second");
-        let line = w.line(&team, Some(&w.remote));
+        let line = w.own_line(&team);
         let implement = w.task(&team, Kind::Implement, Some(&line));
-        let blind_task = w.work().add_task(&team.tl, &team.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
+        let blind_task = w.work().add_task(&team.tl, &team.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..w.new_task(&team, Kind::Review, "blind review") }).unwrap();
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
         let a = w.merges().request(&team.tl, &line, "feat/a", &sha("a1")).unwrap();
-        let other_line = w.line(&other, Some(&w.remote));
+        let other_line = w.line(&other, &w.remote);
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
         let q = w.merges().request(&other.tl, &other_line, "feat/q", &sha("q1")).unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
@@ -1570,7 +1570,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
             w.work().add_evidence(wc, &t, &format!("check {n}"), "1 passed", None).unwrap();
             w.work().add_note(wc, &t, &format!("note {n}")).unwrap();
         }
-        let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..new_task(Kind::Review, "review") }).unwrap();
+        let r = w.work().add_task(&team.tl, &team.intent, &NewTask { reviews: Some(t.clone()), ..w.new_task(&team, Kind::Review, "review") }).unwrap();
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
         let findings = (0..51).map(|n| finding(Level::P3, &format!("finding {n}"))).collect();
@@ -2188,7 +2188,7 @@ fn copied(fx: &Fx, dir: &Path) {
     copied_of(fx, &copies(fx), dir, &fx.line);
 }
 
-/// [`copied`] of any line on `feat/x` with no base, into the copy under `root`: its pair's id.
+/// [`copied`] of any line on `feat/x` from `main`, into the copy under `root`: its pair's id.
 fn copied_of(fx: &Fx, root: &Path, dir: &Path, line: &LineId) -> String {
     use std::os::unix::fs::DirBuilderExt;
     use workriver_scan::mirror::{self, Definition, Holds, Seen};
@@ -2199,7 +2199,7 @@ fn copied_of(fx: &Fx, root: &Path, dir: &Path, line: &LineId) -> String {
     let id = fx.w.remote.as_str();
     let copy = root.join(format!("{id}.git"));
     let own = pushes.join(dir.file_name().unwrap());
-    let of = [Definition { branch: "feat/x".into(), base: None }];
+    let of = [Definition { branch: "feat/x".into(), base: "main".into() }];
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let look = mirror::look(dir, &of).unwrap();
@@ -2231,8 +2231,7 @@ fn hashes(d: &Value) -> Vec<String> {
 
 /// R17: the line's change against its base (`base...head`: what `main` did since is not
 /// in it), with each file's texts, and the line's commits newest first; the same for the
-/// user, the teamlead and a worker of the intent. A line with no base is against what its
-/// repository's HEAD is.
+/// user, the teamlead and a worker of the intent.
 #[test]
 fn a_lines_diff_is_base_to_head_in_its_repository() {
     let (fx, s, user) = served();
@@ -2341,10 +2340,10 @@ fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
         w.work().reopen_line(&team.tl, &line).unwrap();
         let mine = w.task(team, Kind::Implement, Some(&line));
         let _ = w.work().assign(&team.tl, &mine, &worker.id).unwrap();
-        *made.borrow_mut() = Some((mine, w.task(team, Kind::Implement, None)));
+        *made.borrow_mut() = Some(mine);
     }));
     let r = repo(&fx);
-    let (mine, lineless) = made.into_inner().unwrap();
+    let mine = made.into_inner().unwrap();
     let rows = format!("/api/intents/{}/tasks", fx.team.intent.as_str());
     let linked = || {
         let of = |r: &Value| r.get("linked").map(|l| (r["id"].as_str().unwrap().to_owned(), l.clone()));
@@ -2375,29 +2374,14 @@ fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
         let a = link(&user, &mine, other);
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
     }
-    for task in [&lineless, &fx.gate] {
-        let a = link(&user, task, &r.c1);
-        assert_eq!((a.status, a.code().as_str()), (422, "commit.no_line"), "{}", a.body);
-    }
+    let a = link(&user, &fx.gate, &r.c1);
+    assert_eq!((a.status, a.code().as_str()), (422, "commit.of_gate"), "{}", a.body);
 
     assert_eq!(unlink(&fx.worker, json!({"commit": &r.c2[..9]})).status, 403, "another task's now");
     assert_eq!(ok(unlink(&fx.worker, json!({"commit": &r.c1[..9]}))), json!({"commit": r.c1}));
     assert_eq!(unlink(&user, json!({"commit": r.c2, "task": mine.as_str()})).status, 404, "linked to another since");
     assert_eq!(ok(unlink(&user, json!({"commit": r.c2, "task": fx.implement.as_str()}))), json!({"commit": r.c2}));
     assert_eq!(linked(), []);
-}
-
-/// A line with no repository produces no code, so it has no diff (the page lists no such
-/// line in its picker).
-#[test]
-fn a_line_with_no_repository_has_no_diff() {
-    let made = std::cell::RefCell::new(None);
-    // The records' directory outlives the daemon: dropped first, its sidecars would miss the end.
-    let (_fx, s, user) = serve_fx(Fx::with(|w, team, _| *made.borrow_mut() = Some(w.line(team, None))));
-    let line = made.into_inner().unwrap();
-    let a = get(s.port, &format!("/api/lines/{}/diff", line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.no_code"), "{}", a.body);
-    assert_eq!(a.json()["refused"]["params"]["line"], json!(line.as_str()));
 }
 
 /// R17: a manager never touches code; a blind reviewer and a worker of another intent are
@@ -2964,21 +2948,22 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let lead = ["the teamlead"];
     // T2 line add, line edit.
     let path = format!("/api/intents/{i}/lines");
-    refused_but(&fx, &s, &user, &path, &json!({"title": "l2"}), &lead, "T2");
-    let l = ok(post(s.port, &path, tl, &json!({"title": "l2"})));
+    let new = |title: &str| json!({"title": title, "repository": fx.w.remote, "branch": format!("feat/{title}"), "base": "main"});
+    refused_but(&fx, &s, &user, &path, &new("l2"), &lead, "T2");
+    let l = ok(post(s.port, &path, tl, &new("l2")));
     let l2 = l["line"]["id"].as_str().unwrap().to_string();
     assert_eq!((l["line"]["title"].clone(), l["line"]["state"].clone(), l["line"]["intent"].clone()), (json!("l2"), json!("open"), json!(i)));
     let path = format!("/api/lines/{l2}/edit");
     refused_but(&fx, &s, &user, &path, &json!({"title": "l2b"}), &lead, "T2");
     assert_eq!(ok(post(s.port, &path, tl, &json!({"title": "l2b"})))["line"]["title"], json!("l2b"));
-    refused_in_state(post(s.port, &path, tl, &json!({"branch": "b"})), "a line with no repository has no branch");
+    refused_in_state(post(s.port, &path, tl, &json!({"base": " "})), "the base is empty");
     // T3 line close, line drop.
     let path = format!("/api/lines/{l2}/close");
     refused_but(&fx, &s, &user, &path, &json!({"handoff": "h"}), &lead, "T3");
     let c = ok(post(s.port, &path, tl, &json!({"handoff": "h"})));
     assert_eq!((c["line"]["state"].clone(), c["handoff"].is_string()), (json!("closed"), true), "{c}");
     refused_in_state(post(s.port, &path, tl, &json!({"handoff": "h"})), "not open");
-    let l3 = ok(post(s.port, &format!("/api/intents/{i}/lines"), tl, &json!({"title": "l3"})))["line"]["id"].as_str().unwrap().to_string();
+    let l3 = ok(post(s.port, &format!("/api/intents/{i}/lines"), tl, &new("l3")))["line"]["id"].as_str().unwrap().to_string();
     let path = format!("/api/lines/{l3}/drop");
     let why = json!({"reason": "not needed"});
     refused_but(&fx, &s, &user, &path, &why, &["the teamlead", "the user", "the other intent's teamlead"], "W41,T3");
@@ -2990,7 +2975,9 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     assert_eq!((d["state"].clone(), d["ended"]["by"].clone(), d["ended"]["why"].clone(), d["ended"]["at"].is_string()), (json!("dropped"), json!(fx.team.lead.id.as_str()), json!("not needed"), true), "{d}");
     refused_in_state(post(s.port, &path, tl, &why), "not open");
     // W41: the user's, by the same route; where a line stands is said in its intent's list alone.
-    let l4 = ok(post(s.port, &format!("/api/intents/{i}/lines"), tl, &json!({"title": "l4", "purpose": "what for"})))["line"].clone();
+    let mut l4 = new("l4");
+    l4["purpose"] = json!("what for");
+    let l4 = ok(post(s.port, &format!("/api/intents/{i}/lines"), tl, &l4))["line"].clone();
     assert_eq!((l4["purpose"].clone(), l4["standing"].clone()), (json!("what for"), Value::Null));
     let of = |id: &Value| ok(get(s.port, &format!("/api/intents/{i}"), &user))["lines"].as_array().unwrap().iter().find(|l| l["id"] == *id).unwrap().clone();
     assert_eq!((of(&l4["id"])["standing"].clone(), of(&json!(l2))["standing"].clone()), (json!("working"), Value::Null));
@@ -3008,7 +2995,7 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let t = ok(post(s.port, &path, tl, &new));
     let t1 = t["task"]["id"].as_str().unwrap().to_string();
     assert_eq!((t["task"]["kind"].clone(), t["task"]["state"].clone(), t["task"]["line"].clone(), t["task"]["agent"].clone()), (json!("implement"), json!("todo"), json!(l2), Value::Null));
-    refused_in_state(post(s.port, &path, tl, &json!({"kind": "implement", "title": "b", "text": "x", "blind": true})), "a review, tests, research or design task");
+    refused_in_state(post(s.port, &path, tl, &json!({"kind": "implement", "title": "b", "text": "x", "line": l2, "blind": true})), "a review, tests, research or design task");
     assert_eq!(post(s.port, &path, tl, &json!({"kind": "chore", "title": "b", "text": "x"})).code(), "http.bad_body");
     let path = format!("/api/tasks/{t1}/edit");
     refused_but(&fx, &s, &user, &path, &json!({"title": "t2"}), &lead, "T5");
@@ -3020,7 +3007,7 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     assert_eq!(ok(post(s.port, &path, tl, &json!({"agent": w})))["task"]["agent"], json!(w));
     refused_in_state(post(s.port, &format!("/api/tasks/{}/assign", fx.gate.as_str()), tl, &json!({"agent": w})), "a gate is the user's");
     // T6a task assign --new: a blind review's worker made for it.
-    let review = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "review", "title": "r", "text": "look", "blind": true, "reviews": t1})))["task"]["id"].as_str().unwrap().to_string();
+    let review = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "review", "title": "r", "text": "look", "line": l2, "blind": true, "reviews": t1})))["task"]["id"].as_str().unwrap().to_string();
     let path = format!("/api/tasks/{review}/assign-new");
     let new = json!({"name": "reviewer-two", "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T6a");
@@ -3058,7 +3045,7 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
 fn the_user_drops_a_task_and_adds_to_what_is_asked() {
     let (fx, s, user) = served();
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
-    let t = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "t", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let t = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "t", "text": "x", "line": fx.line})))["task"]["id"].as_str().unwrap().to_string();
     let t = TaskId::parse(&t).unwrap();
     let (drop, notes) = (format!("/api/tasks/{t}/drop"), format!("/api/tasks/{t}/notes"));
     // Who acts is the session's: a request that names someone is no request.
@@ -3096,7 +3083,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     let (fx, s, user) = served();
     let (tl, wk) = (&fx.teamlead, &fx.worker);
     let i = fx.team.intent.as_str();
-    let task = |title: &str| ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": title, "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let task = |title: &str| ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": title, "text": "x", "line": fx.line})))["task"]["id"].as_str().unwrap().to_string();
     let t = task("worked");
     ok(post(s.port, &format!("/api/tasks/{t}/assign"), tl, &json!({"agent": fx.worker_id.as_str()})));
     // T8 task start: the worker's own task; the teamlead takes only its own or an unassigned one.
@@ -3147,7 +3134,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // W36: whose it is comes from the session; a request that names another is no request.
     assert_eq!(f["finding"]["decided_by"], json!(fx.team.lead.id.as_str()));
     assert_eq!(post(s.port, &path, tl, &json!({"decision": "rejected", "note": "x", "decided_by": "user"})).code(), "http.bad_body");
-    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent.as_str()), tl, &json!({"kind": "implement", "title": "fix", "text": "fix it", "causes": [finding]})))["task"]["id"].as_str().unwrap().to_string();
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent.as_str()), tl, &json!({"kind": "implement", "title": "fix", "text": "fix it", "line": fx.line, "causes": [finding]})))["task"]["id"].as_str().unwrap().to_string();
     let f = ok(post(s.port, &path, &user, &json!({"decision": "rejected"})));
     // The teamlead is told which work was made for it and how far it is; the blind reviewer, who
     // reads its review's thread still, finds neither there nor by the message's id.
@@ -3233,7 +3220,7 @@ fn t12_to_t13a_merges_through_http() {
     let r = ok(post(s.port, &path, tl, &new));
     let b = r["merge_request"]["id"].as_str().unwrap().to_string();
     assert_eq!((r["merge_request"]["state"].clone(), r["merge_request"]["head_sha"].clone(), r["merge_request"]["line"].clone()), (json!("requested"), json!(sha("a2")), json!(fx.line.as_str())), "{r}");
-    let open = ok(post(s.port, &format!("/api/intents/{}/lines", fx.team.intent.as_str()), tl, &json!({"title": "open"})))["line"]["id"].as_str().unwrap().to_string();
+    let open = ok(post(s.port, &format!("/api/intents/{}/lines", fx.team.intent.as_str()), tl, &json!({"title": "open", "repository": fx.w.remote, "branch": "feat/open", "base": "main"})))["line"]["id"].as_str().unwrap().to_string();
     refused_in_state(post(s.port, &format!("/api/lines/{open}/merge-requests"), tl, &new), "not closed");
     // T13a merge done, merge failed.
     let path = format!("/api/merge-requests/{b}/done");
@@ -3326,8 +3313,8 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     // A finished team: nothing of T1, T2, T5, T12 or T14 is done for it any more.
     for (path, body) in [
         (format!("/api/intents/{o}/finish"), json!({"handoff": "again"})),
-        (format!("/api/intents/{o}/lines"), json!({"title": "late"})),
-        (format!("/api/intents/{o}/tasks"), json!({"kind": "implement", "title": "late", "text": "x"})),
+        (format!("/api/intents/{o}/lines"), json!({"title": "late", "repository": fx.w.remote, "branch": "feat/late", "base": "main"})),
+        (format!("/api/intents/{o}/tasks"), json!({"kind": "implement", "title": "late", "text": "x", "line": fx.line})),
         (format!("/api/intents/{o}/agents"), json!({"name": "late", "harness": "claude"})),
     ] {
         let a = post(s.port, &path, otl, &body);
@@ -3339,7 +3326,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
 /// so a note of `call` lines is what the teamlead's command line would do.
 fn tell_the_teamlead(fx: &Fx, s: &Serve, calls: &[String]) {
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
-    let t = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "carrier", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let t = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "carrier", "text": "x", "line": fx.line})))["task"]["id"].as_str().unwrap().to_string();
     ok(post(s.port, &format!("/api/tasks/{t}/assign"), tl, &json!({"agent": fx.worker_id.as_str()})));
     ok(post(s.port, &format!("/api/tasks/{t}/start"), &fx.worker, &json!({})));
     ok(post(s.port, &format!("/api/tasks/{t}/deliver"), &fx.worker, &json!({"note": format!("done; now:\n{}", calls.join("\n"))})));
@@ -3506,7 +3493,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let (fx,s,user) = served_up();
     let port = machine_port(&fx,&s);
     let review = ok(post(s.port,&format!("/api/intents/{}/tasks",fx.team.intent),&fx.teamlead,
-        &json!({"kind":"review","title":"review","text":"x","reviews":fx.implement.as_str()})));
+        &json!({"kind":"review","title":"review","text":"x","line":fx.line,"reviews":fx.implement.as_str()})));
     let b = review["task"]["id"].as_str().unwrap();
     let start = format!("/api/tasks/{b}/start");
     assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
@@ -3561,7 +3548,7 @@ fn a_scripted_agents_call_is_authorized_as_that_agent() {
     let (fx, s, user) = served_up();
     let port = machine_port(&fx,&s);
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
-    let free = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "free", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let free = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "free", "text": "x", "line": fx.line})))["task"]["id"].as_str().unwrap().to_string();
     tell_the_teamlead(&fx, &s, &[format!("call POST /api/tasks/{free}/start {{}}"), format!("call POST /api/tasks/{free}/evidence {{\"command\": \"make\", \"result\": \"ok\"}}")]);
     // The teamlead's own token started it, so the task is the teamlead's (T8: an unassigned
     // task becomes its own), and the evidence is by it.
@@ -3580,14 +3567,14 @@ fn is_refused_what_is_not_its_own() {
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
     // A task of the worker's: the teamlead never starts it (T8), nor delivers it (T9); a line
     // of another intent is not its to add (T2). Its note on the task, last, says the calls ran.
-    let theirs = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "theirs", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
+    let theirs = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "theirs", "text": "x", "line": fx.line})))["task"]["id"].as_str().unwrap().to_string();
     ok(post(s.port, &format!("/api/tasks/{theirs}/assign"), tl, &json!({"agent": fx.worker_id.as_str()})));
     let o = fx.other.intent.as_str();
     let lines_before = ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len();
     tell_the_teamlead(&fx, &s, &[
         format!("call POST /api/tasks/{theirs}/start {{}}"),
         format!("call POST /api/tasks/{theirs}/deliver {{\"note\": \"mine\"}}"),
-        format!("call POST /api/intents/{o}/lines {{\"title\": \"not mine\"}}"),
+        format!("call POST /api/intents/{o}/lines {{\"title\": \"not mine\", \"repository\": \"{}\", \"branch\": \"feat/not-mine\", \"base\": \"main\"}}", fx.w.remote),
         format!("call POST /api/tasks/{theirs}/notes {{\"text\": \"tried\"}}"),
     ]);
     let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"].as_array().is_some_and(|n| !n.is_empty()));
@@ -4113,7 +4100,7 @@ fn with_a_fix() -> (Fx, Fix) {
         let findings = [(Level::P1, "it breaks"), (Level::P2, "slow"), (Level::P1, "it breaks again"), (Level::P2, "unclear")].map(|(level, text)| finding(level, text));
         let found = w.work().deliver(&rc, &review, &Delivery { findings: findings.into(), reviewed_sha: Some(sha("abc123")), ..note("four problems") }).unwrap();
         w.work().decide(&team.tl, &found[0], FindingState::Accepted, Some("right")).unwrap();
-        let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { causes: vec![found[0].clone()], blind, ..new_task(kind, "after the finding") }).unwrap();
+        let caused = |kind, blind| w.work().add_task(&team.tl, &team.intent, &NewTask { causes: vec![found[0].clone()], blind, ..w.new_task(&team, kind, "after the finding") }).unwrap();
         let fix = caused(Kind::Implement, false);
         let blind = caused(Kind::Review, true);
         let (_, blind_caller) = w.blind_worker(team, &blind, &model("claude", None));
@@ -4175,7 +4162,7 @@ fn the_findings_that_caused_a_task_are_sent_once() {
     for f in &made {
         ok(post(s.port, &format!("/api/findings/{f}/decide"), tl, &json!({"decision": "accepted", "note": "right"})));
     }
-    let fix = |causes: &[&str]| ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), tl, &json!({"kind": "implement", "title": "fix", "text": "t", "causes": causes})))["task"]["id"].as_str().unwrap().to_string();
+    let fix = |causes: &[&str]| ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), tl, &json!({"kind": "implement", "title": "fix", "text": "t", "line": fx.line, "causes": causes})))["task"]["id"].as_str().unwrap().to_string();
     for (causes, whole, not) in [(&made[..1], "cause_finding", "cause_findings"), (&made[..], "cause_findings", "cause_finding")] {
         let read = get(s.port, &format!("/api/tasks/{}", fix(causes)), &user);
         assert_eq!(["x", "y", "z"].map(|c| read.body.matches(&long(c)).count()), [1, 1, 1], "{whole}");
@@ -4784,7 +4771,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     let team = w.team("first");
     let (worker, wc) = w.worker(&team, &model("codex", None));
     let title = format!("read it {}", "title ".repeat(LONG / 6));
-    let task = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..new_task(Kind::Review, &title) }).unwrap();
+    let task = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..w.new_task(&team, Kind::Review, &title) }).unwrap();
     let _ = w.work().assign(&team.tl, &task, &worker.id).unwrap();
     let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &task)).unwrap().detail.task.thread_root;
     let thread = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
@@ -4847,7 +4834,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     // Many findings of one review, each with a card of its own: the review is read once for them
     // and for its own card, also where no card shows it, and then it is no part of the answer.
     let (second, sc) = w.worker(&team, &model("codex", None));
-    let review = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..new_task(Kind::Review, "read it again") }).unwrap();
+    let review = w.work().add_task(&team.tl, &team.intent, &NewTask { text: "asked ".repeat(LONG / 6), ..w.new_task(&team, Kind::Review, "read it again") }).unwrap();
     let _ = w.work().assign(&team.tl, &review, &second.id).unwrap();
     w.work().start_task(&sc, &review).unwrap();
     let found = (0..25).map(|k| finding(Level::P2, &format!("{k}"))).collect();
@@ -5899,7 +5886,7 @@ fn files_of_a_note_are_read_by_whoever_reads_the_note() {
     let made = ok(send_to(on_finding(), &fx.blind, "its own", &[("b.log", b"bee")]));
     assert_eq!((made["finding"]["id"].as_str(), made["note_made"].is_string()), (Some(f.as_str()), true));
     let _ = ok(post(s.port, &format!("/api/findings/{f}/decide"), &fx.teamlead, &json!({"decision": "revised", "note": "with a set"})));
-    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &fx.teamlead, &json!({"kind": "implement", "title": "fix", "text": "t", "causes": [f]})))["task"]["id"].as_str().unwrap().to_string();
+    let fix = ok(post(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &fx.teamlead, &json!({"kind": "implement", "title": "fix", "text": "t", "line": fx.line, "causes": [f]})))["task"]["id"].as_str().unwrap().to_string();
 
     let detail = |t: &str, token: &str| ok(get(s.port, &format!("/api/tasks/{t}"), token))["task"].clone();
     let texts = |v: &Value| v.as_array().map(|a| a.iter().map(|n| format!("{}: {}", n["text"].as_str().unwrap(), n["files"][0]["name"].as_str().unwrap())).collect::<Vec<_>>()).unwrap_or_default();

@@ -152,7 +152,8 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
   user 2026-12-09). Opened, such a store meets the checks of section 4 item 4: a table,
   its columns or its key that differ refuse the open with the table and the difference. An
   index is not among those checks: a store that lacks only an index opens, and a read that
-  names that index fails with SQLite's reason ("no such index").
+  names that index fails with SQLite's reason ("no such index"). Nor is a constraint: a store
+  made before one was added opens and does not hold to it.
 - Each table in the data service's two files is registered with the store per `schema_version`
   ([code.md](code.md) sections 4.1 and 4.5). The store checks from that registry and holds
   no business rule.
@@ -162,6 +163,10 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
 A table has an `id`, its key, and `created_at` (UTC, RFC 3339); a table whose key is
 something else says so. `+u` marks a table with `updated_at`. Types are `TEXT` unless said;
 `?` is nullable. Column names are **[two-way]**.
+
+**What the rows of one table must keep to is held by the table**, as `NOT NULL`, `CHECK` or a
+unique index, and no read looks for it again: a write that breaks it is refused. "The table
+holds it" below marks these.
 
 ### 6.1 The main file
 
@@ -259,14 +264,14 @@ project with one repository is a list of one, with no special case. **[one-way]*
 
 | Column | |
 |---|---|
-| `project_id`, `no` INTEGER | Display number, unique within the project among intents that have no successor. A successor takes the number of the intent it supersedes. A split gets a new number |
+| `project_id`, `no` INTEGER | Display number, unique within the project among intents that have no successor. A successor takes the number of the intent it supersedes. A split gets a new number. The table holds it with two unique indexes: `project_id`, `no` among the intents that supersede none, and `supersedes`, so that an intent has one successor |
 | `title`, `goal` | |
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | Order within the project. A rank a request sets (W11) is within 2^52 either way, refused beyond (`rank.out_of_range`): the page reads it exactly, and one above the highest, as an append takes, never overflows |
 | `size?` | `S` / `M` / `L`. From the to-do the intent was started from, or set on the intent (decision 130) |
-| `machine_id?` | The machine it is delegated to; not changed after (section 2) |
+| `machine_id?` | The machine it is delegated to; not changed after (section 2). An intent `delegated` or `done` has one: the table holds it |
 | `brief?` | The delegation note |
-| `lead_harness?`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
+| `lead_harness`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
 | `supersedes?`, `split_from?` | |
 | `start_try` INTEGER | Raised by `intent start-again`, the user's or the manager's. `team.tried` is the request last taken up |
 | `findings` | Who decides its findings: `teamlead`, unless the user said `user` |
@@ -285,7 +290,7 @@ There is no range of worker models: a worker's harness and model are the teamlea
 | `rank` INTEGER | Its place in the order of the project's to-dos, bounded as an intent's (W18 as W11); a new or restored to-do is ranked one above the highest open one |
 | `added_by` | `human`, or the manager's agent id |
 | `state` | `open` / `started` / `archived` (decision 132: a to-do that leaves the list without being started is archived, never "dropped"); `archived` → `open` by `todo restore` (decision 135) |
-| `intent_id?` | Set with `started`: the intent it became |
+| `intent_id?` | Set with `started` and with no other state (the table holds it): the intent it became |
 
 The project's to-dos are the `open` rows, in rank order. **Starting one is one
 transaction**: it makes an intent as `intent add` does (`draft`), with the to-do's `title`,
@@ -311,13 +316,16 @@ the open ones.
 | `fail_reason?` | Why the last start of its teamlead failed, written as `start_error` is; emptied when the next start is claimed. With `failed`: why the team did not start. With `working`: why its teamlead's new start failed (the team stays `working`) |
 | `handoff_message_id?` | Set by `team finish` only |
 
-**`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id?`** (which repository it is
-in), `branch?`, `base?`, `worktree?`. **Every line names a repository, a branch and a base**
+**`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id`** (which repository it is
+in), `branch`, `base`, `worktree?`. **Every line names a repository, a branch and a base**
 (the user, 2026-12-10: «所有的都必须挂在线上 不行吗», «无代码的线-》我不理解。这个为什么是事先决定
 不是事后决定», «可以»): no line is declared ahead as one that produces no code; whether a line
 has code is seen afterwards from its branch's commits, and a line with none has nothing to
-merge and is closed. **Not built yet**: the schema still allows the three empty. **Not
-decided**: whether a project may have no repository at all, and what a line is there.
+merge and is closed. A line's `no` is unique in its intent, a task's in its intent and a
+finding's in its task: the tables hold it, and that the three are there. **A project may have no
+repository in use** (none added, or all removed), and then takes no new line: the teamlead's brief
+lists none, and `line add` without one is refused, saying to ask the user to add one, which only
+the user can (W3).
 Its other columns:
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only, emptied by a reopening: the message stays in the channel),
 `purpose?` (one or two sentences on what it is for),
@@ -337,7 +345,7 @@ it is worked out from its tasks and findings in the read ([task-panel.md](task-p
 
 | Column | |
 |---|---|
-| `intent_id`, `no`, `line_id?` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind. **Not built yet**: the column still allows empty |
+| `intent_id`, `no`, `line_id` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind: `task add` without one is refused, saying how to make one. A gate put before a task is on that task's |
 | `kind` | `implement` / `review` / `tests` / `gate` / `design` / `research` |
 | `subkind?` | A review's or a gate's own kind, as its name: `code-review` (when none is given), `security-review`, `architecture-review`; `deploy`, `test`, `decide`. A text that `work` checks against its list when the task is made (`work/kinds.rs`), with no closed column here, so that a longer list changes no data (the user, 2026-12-26: «种类在代码里，再分能用外部定义», after the cutover). Set at `task add` and not edited |
 | `made_by`, `started_at?`, `delivered_at?` | Who made it (`human` or an agent's id, as `start_by`), when it was started and when it was first delivered, each written by the update that changes the state. When it was made is `created_at` |
@@ -395,8 +403,8 @@ its document is there is read from `task_output` and only shown: nothing takes i
 `command`, `result`, `outcome?` (`passed` or `failed`, by the word of the agent that ran it; empty when
 its command line did not say: never made up, and nothing is concluded from it), `commit?`. **`commit` is the head of the task's line when the task was
 delivered** (the user's decision of 2026-12-06): written by `task deliver` on each piece
-of the task's evidence that has none; a piece added later gets the head as it is then;
-empty for a task with no line. It is recorded and shown, and nothing is concluded from it:
+of the task's evidence that has none; a piece added later gets the head as it is then.
+It is recorded and shown, and nothing is concluded from it:
 no rule calls evidence stale when the line moves on. A file attached to it comes with
 attachments, not in N1; no column is kept for it now.
 
@@ -470,7 +478,7 @@ set at that start. **A role's row is made `closed`, with `generation` 0**, and w
 manager's is the always-on machine, the id the data service reads from its configuration,
 [services.md](services.md) section 10). **A start is one fact**: every claim writes it
 whole (`harness`, `model`, `dir`, `started_by`), on the machine that claims it; a row has
-none of it before its first start and all of it after, read as one value. A role's `dir` is
+none of it before its first start and all of it after (the table holds it), read as one value. A role's `dir` is
 not carried from one start to the next: the claiming machine derives it from its own data
 directory and the project ([runtime.md](runtime.md) section 7), so a manager moved to another
 machine (W2a) works there in that machine's folder. A teamlead's claim writes its
@@ -479,7 +487,7 @@ it that is not ended ([runtime.md](runtime.md) section 12.4). A role's row is wr
 
 | Column | |
 |---|---|
-| `project_id`, `intent_id?` | A manager has no intent; a teamlead and a worker have one. The role and its intent are one fact, read together: a row that pairs them otherwise is broken |
+| `project_id`, `intent_id?` | A manager has no intent; a teamlead and a worker have one. The role, its intent and its machine are one fact, read together, and the table holds it: a manager has a machine, a teamlead has one from its first start, a worker always |
 | `role` | `manager` / `teamlead` / `worker` |
 | `machine_id?` | The machine it runs on, and the one that claims its starts (X10, X12): no other machine starts it. A manager's is the one place that holds it: set by the user (W2a), the always-on machine by default (section 2). A teamlead's and a worker's is its intent's; a teamlead's is written by its first start |
 | `blind_task_id?` | **The blind task this worker was made for.** Written with the row by `task assign --new` ([permissions.md](permissions.md) T6a) and never changed or emptied, by a new start, a resume, the task's delivery or its drop. Empty for every other agent. It is what makes the agent a blind worker: the column identifies its principal and names the task whose thread it can read, and no other task can be assigned to it |

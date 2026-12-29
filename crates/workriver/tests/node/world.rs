@@ -4,6 +4,7 @@
 use workriver::access::{AgentRef, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
 use workriver::projects::{self, Here, Model, NewProject, Source};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use workriver::agents::looks::Looks;
@@ -29,9 +30,15 @@ pub fn new_intent(title: &str) -> NewIntent {
     NewIntent { title: title.into(), goal: format!("the goal of {title}"), lead: None, size: None }
 }
 
-pub fn new_task(kind: Kind, title: &str) -> NewTask {
+/// A line in `repository`, from `main`.
+pub fn new_line(repository: &RepositoryId, branch: &str) -> NewLine {
+    NewLine { title: "a line".into(), purpose: None, repository: Some(repository.clone()), branch: branch.into(), base: "main".into(), worktree: None }
+}
+
+/// A task on `line`: a gate put before a task alone has none.
+pub fn new_task_on(line: Option<LineId>, kind: Kind, title: &str) -> NewTask {
     let subkind = (kind == Kind::Gate).then(|| "test".to_string());
-    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None }
+    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None }
 }
 
 /// `--findings` as a review writes it: each a level and a problem, with what else it needs.
@@ -68,6 +75,14 @@ pub struct Team {
     pub intent: IntentId,
     pub lead: AgentRef,
     pub tl: Calling,
+    /// [`World::own_line`]'s.
+    line: OnceLock<LineId>,
+}
+
+impl Team {
+    pub fn new(intent: IntentId, lead: AgentRef, tl: Calling) -> Team {
+        Team { intent, lead, tl, line: OnceLock::new() }
+    }
 }
 
 impl World {
@@ -122,7 +137,7 @@ impl World {
         self.n.set_life(&lead, "running", false);
         let lead = self.n.stand_agent(&lead);
         let tl = self.n.caller_of(&lead);
-        Team { intent, lead, tl }
+        Team::new(intent, lead, tl)
     }
 
     /// One pass of the daemon's one consumer over this world, as "rows changed" runs it
@@ -191,14 +206,24 @@ impl World {
     }
 
     /// An open line of the team in `repository`.
-    pub fn line(&self, t: &Team, repository: Option<&RepositoryId>) -> LineId {
-        let branch = repository.map(|_| "feat/x".to_string());
-        self.work().add_line(&t.tl, &t.intent, &NewLine { title: "a line".into(), repository: repository.cloned(), branch, ..NewLine::default() }).unwrap()
+    pub fn line(&self, t: &Team, repository: &RepositoryId) -> LineId {
+        self.work().add_line(&t.tl, &t.intent, &new_line(repository, "feat/x")).unwrap()
     }
 
-    /// A task of the team, made by its teamlead.
+    /// The line of the team's tasks that a test does not put on one: made when first asked for.
+    pub fn own_line(&self, t: &Team) -> LineId {
+        t.line.get_or_init(|| self.line(t, &self.remote)).clone()
+    }
+
+    /// A task on the team's own line, to add.
+    pub fn new_task(&self, t: &Team, kind: Kind, title: &str) -> NewTask {
+        new_task_on(Some(self.own_line(t)), kind, title)
+    }
+
+    /// A task of the team, made by its teamlead: on `line`, or on the team's own.
     pub fn task(&self, t: &Team, kind: Kind, line: Option<&LineId>) -> TaskId {
-        let new = NewTask { line: line.cloned(), ..new_task(kind, "a task") };
+        let line = line.cloned().unwrap_or_else(|| self.own_line(t));
+        let new = new_task_on(Some(line), kind, "a task");
         self.work().add_task(&t.tl, &t.intent, &new).unwrap()
     }
 

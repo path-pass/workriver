@@ -412,15 +412,15 @@ struct BriefPreview { id: String, #[serde(flatten)] preview: BriefText }
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefLine {
-    id: LineId, title: Short, state: work::LineState, repository: Option<RepositoryId>,
-    branch: Option<Short>, handoff: Option<BriefPreview>,
+    id: LineId, title: Short, state: work::LineState, repository: RepositoryId,
+    branch: Short, handoff: Option<BriefPreview>,
 }
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefTask {
     id: TaskId, title: Short, kind: work::Kind, state: work::TaskState,
-    agent: Option<String>, blind: bool, line: Option<LineId>, delivery: Option<BriefPreview>,
+    agent: Option<String>, blind: bool, line: LineId, delivery: Option<BriefPreview>,
 }
 
 #[derive(Serialize, TS)]
@@ -472,7 +472,7 @@ impl LeadBrief {
             source:l.source.as_deref().map(body), repositories, local:path(&dir.join(".local")),
             harnesses:list(l.harnesses.iter(), harness), team:l.team.state,
             lines:list(l.lines,|r| BriefLine { id:r.id, title:Short::new(&r.title), state:r.state,
-                repository:r.repository, branch:r.branch.as_deref().map(Short::new), handoff:r.handoff.map(preview) }),
+                repository:r.repository, branch:Short::new(&r.branch), handoff:r.handoff.map(preview) }),
             tasks:list(l.tasks,|t| BriefTask { id:t.id,title:Short::new(&t.title),kind:t.kind,state:t.state,
                 agent:t.agent.map(|a| a.to_string()),blind:t.blind,line:t.line,delivery:t.delivery.map(preview) }),
             decider:i.findings,findings:list(l.findings,|f| BriefFinding { id:f.id.to_string(),task:f.task,level:f.level,body:body(&f.text) }),

@@ -512,7 +512,7 @@ fn a_question_not_waited_for_is_a_card_to_the_user_where_its_agent_is() {
     let task = w.task(&team, workriver::work::Kind::Implement, None);
     w.work().assign(&team.tl, &task, &doing.id).unwrap();
     w.work().start_task(&dc, &task).unwrap();
-    let review = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { blind: true, reviews: Some(task.clone()), ..node::world::new_task(workriver::work::Kind::Review, "review") }).unwrap();
+    let review = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { blind: true, reviews: Some(task.clone()), ..w.new_task(&team, workriver::work::Kind::Review, "review") }).unwrap();
     let (blind, _) = w.blind_worker(&team, &review, &node::world::model("codex", None));
     let root = |t: &workriver::ids::TaskId| w.n.raw().query_row("SELECT thread_root FROM task WHERE id = ?1", [t.as_str()], |r| r.get::<_, String>(0)).unwrap();
     let intent = Some(team.intent.to_string());

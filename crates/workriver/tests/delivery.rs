@@ -594,7 +594,7 @@ fn blind_reviewer(k: &Keeper, c: &Crew) -> (AgentId, workriver::ids::TaskId) {
     let w = &k.w;
     let xc = w.n.caller_of(&c.x);
     let implement = w.delivered(&c.team, TaskKind::Implement, None, &c.x.id, &xc, None);
-    let new = NewTask { blind: true, reviews: Some(implement), ..node::world::new_task(TaskKind::Review, "review it") };
+    let new = NewTask { blind: true, reviews: Some(implement), ..w.new_task(&c.team, TaskKind::Review, "review it") };
     let review = w.work().add_task(&c.team.tl, &c.team.intent, &new).unwrap();
     let (reviewer, _) = w.blind_worker(&c.team, &review, &node::world::model("codex", None));
     (reviewer.id, review)

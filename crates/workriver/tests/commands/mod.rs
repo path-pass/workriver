@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use workriver_unit::{Backend, Fault, new_id};
 use crate::{access, http, projects, work, node as daemon};
 use crate::link::server::Server;
-use node::world::{World, model, new_task};
+use node::world::{World, model};
 
 pub(crate) struct Rig {
     data: daemon::DataDir,
@@ -337,7 +337,7 @@ fn blind_refusal_stays_in_the_review_thread() {
     let r = Rig::new();
     let t = r.w.team("team");
     let first = r.w.task(&t, work::Kind::Implement, None);
-    let review = r.w.work().add_task(&t.tl, &t.intent, &work::NewTask { blind: true, reviews: Some(first), ..new_task(work::Kind::Review,"review") }).unwrap();
+    let review = r.w.work().add_task(&t.tl, &t.intent, &work::NewTask { blind: true, reviews: Some(first), ..r.w.new_task(&t, work::Kind::Review,"review") }).unwrap();
     let (a, _) = r.w.blind_worker(&t, &review, &model("claude", None));
     let root = r.w.n.b.read(|v| work::blind_task(r.w.n.b, v, &review)).unwrap().thread_root;
     let mut h = r.head(1);

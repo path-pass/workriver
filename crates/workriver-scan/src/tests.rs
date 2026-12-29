@@ -86,7 +86,7 @@ fn a_code_views_first_page_is_eight_gits_with_the_fixed_words() {
         sh(&repo, &["commit", "-q", "-am", "two"]);
         mirror::make(root, "copy", Format::Sha1).unwrap();
         let copy = root.join("copy.git");
-        let (look, calls) = calls_of(root, 0, || mirror::look(&repo, &[Definition { branch: "f".into(), base: Some("main".into()) }]).unwrap());
+        let (look, calls) = calls_of(root, 0, || mirror::look(&repo, &[Definition { branch: "f".into(), base: "main".into() }]).unwrap());
         // Where they meet is asked of commits by their ids: a branch may move between two calls.
         let met: Vec<_> = calls.iter().filter_map(|c| c.split_once(" merge-base --end-of-options ")).collect();
         assert!(met.len() == 1 && met[0].1.split(' ').all(|id| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit())), "{calls:#?}");
@@ -349,7 +349,7 @@ fn rev(repo: &Path, r: &str) -> String {
 
 /// Where `branch` meets `main`, as the look of a line's machine finds it for the copy.
 fn met(repo: &Path, branch: &str) -> String {
-    let of = mirror::Definition { branch: branch.into(), base: Some("main".into()) };
+    let of = mirror::Definition { branch: branch.into(), base: "main".into() };
     let mirror::Seen::Pair(pair) = mirror::look(repo, &[of]).unwrap().lines.remove(0) else { panic!("no pair for {branch}") };
     pair.base.unwrap()
 }

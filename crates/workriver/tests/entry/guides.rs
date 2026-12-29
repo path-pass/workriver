@@ -5,7 +5,7 @@ use clap::Subcommand;
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
     ("chat", 250, 4), ("task", 385, 11), ("manager-work", 400, 6),
-    ("plan", 480, 13), ("review", 300, 7), ("merge", 350, 5),
+    ("plan", 540, 13), ("review", 300, 7), ("merge", 350, 5),
 ];
 
 fn tree() -> clap::Command {
@@ -244,6 +244,19 @@ fn teamlead_is_guided_to_delegate_implementation() {
     assert!(lead.contains("Give implement tasks to workers you start."));
     assert!(!lead.contains("Never implement changes yourself."));
     assert!(run(&mut cli(&["guide","plan"]),0).contains("Assign every implement task to a worker you start."));
+}
+
+#[test]
+fn every_task_is_guided_onto_a_line() {
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    assert!(plan.contains("Every task is on a line, research, design and a gate too"),"{plan}");
+    assert!(plan.contains("If the project has no repository, ask the user to add one: only the user can."),"{plan}");
+    for name in ["plan","review","task"] {
+        let guide = run(&mut cli(&["guide",name]),0);
+        let adds: Vec<_> = guide.lines().filter(|l| l.starts_with("workriver task add ")).collect();
+        assert!(!adds.is_empty());
+        for add in adds { assert!(add.contains("--line \"$L\"") || add.contains("--blocks "),"{name}: {add}"); }
+    }
 }
 
 #[test]

@@ -153,7 +153,7 @@ export type BriefHarness = { machine: string, harness: Short, version: Short | n
 
 export type BriefIntent = { id: string, title: Short, state: IntentState, machine: string | null, cut_off: boolean | null, };
 
-export type BriefLine = { id: LineId, title: Short, state: LineState, repository: RepositoryId | null, branch: Short | null, handoff: BriefPreview | null, };
+export type BriefLine = { id: LineId, title: Short, state: LineState, repository: RepositoryId, branch: Short, handoff: BriefPreview | null, };
 
 export type BriefList<T> = { items: Array<T>, more: number, };
 
@@ -183,7 +183,7 @@ export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
 
 export type BriefSource = { "kind": "remote", url: Short, } | { "kind": "local", path: Short, machine: string, };
 
-export type BriefTask = { id: TaskId, title: Short, kind: TaskKind, state: TaskState, agent: string | null, blind: boolean, line: LineId | null, delivery: BriefPreview | null, };
+export type BriefTask = { id: TaskId, title: Short, kind: TaskKind, state: TaskState, agent: string | null, blind: boolean, line: LineId, delivery: BriefPreview | null, };
 
 export type BriefTodo = { id: TodoId, title: Short, };
 
@@ -567,7 +567,7 @@ subkind?: string,
 /**
  * It offers options.
  */
-choice: boolean, title: string, intent: string, project: string, line: Line | null, since: string, card: string, };
+choice: boolean, title: string, intent: string, project: string, line: Line, since: string, card: string, };
 
 /**
  * One option: what is recorded of a pick, and the words the user reads, the asker's.
@@ -707,7 +707,7 @@ export type LeadNeed = { intent: string, no: number, title: string, project: str
  */
 tries: number | null, since_ms: number, };
 
-export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, 
+export type Line = { id: LineId, intent: string, no: number, title: string, repository: string, branch: string, base: string, worktree: string | null, state: LineState, 
 /**
  * In an intent's list, of an open line: where it stands.
  */
@@ -766,7 +766,7 @@ why?: string, };
  */
 export type LineId = string;
 
-export type LineIn = { title: string, purpose?: string | null, repository?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
+export type LineIn = { title: string, purpose?: string | null, repository?: string | null, branch: string, base: string, worktree?: string | null, };
 
 /**
  * A line after a write (R6).
@@ -1529,7 +1529,7 @@ more?: Array<HandedIn>,
 /**
  * The versions the teamlead gave it, by document, then version; absent when there is none.
  */
-given?: Array<GivenOutput>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+given?: Array<GivenOutput>, id: TaskId, intent: string, no: number, line: LineId, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */
@@ -1634,7 +1634,7 @@ name?: string, names?: Names, };
  * flow, the agents view, a thread's head and `@` completion read of it. Everything else is
  * the detail's ([`TaskDetail`], `GET /api/tasks/{id}`).
  */
-export type TaskRow = { id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, 
+export type TaskRow = { id: TaskId, intent: string, no: number, line: LineId, kind: TaskKind, 
 /**
  * A review's or a gate's own kind.
  */

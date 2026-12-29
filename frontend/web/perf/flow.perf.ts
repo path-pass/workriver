@@ -301,7 +301,7 @@ test.fixme('item 15: row update to node drawn and the reads it made (commit to f
   const xs = await samples(50, async k => {
     // A task of the teamlead's own, made and started first (a task that arrives is news everywhere).
     const title = `perf item 15, ${k}`
-    expect((await post(`call POST /api/intents/${large.intent}/tasks {"kind": "implement", "title": "${title}", "text": "x"}`)).status).toBe(200)
+    expect((await post(`call POST /api/intents/${large.intent}/tasks {"kind": "implement", "line": "${parts.lines[0].id}", "title": "${title}", "text": "x"}`)).status).toBe(200)
     await expect(page.locator('.fnode', { hasText: title })).toBeVisible({ timeout: 60_000 })
     const id = (await page.locator('.fnode', { hasText: title }).getAttribute('data-task'))!
     expect((await post(`call POST /api/tasks/${id}/start {}`)).status).toBe(200)

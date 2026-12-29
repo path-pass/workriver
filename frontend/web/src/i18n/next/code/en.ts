@@ -1,7 +1,7 @@
 // An intent's code (src/next/code/): the line picker, the commit picker, the tree, the diff,
 // picked lines (page.md 5.2).
 const en = {
-  noCode: 'No line of this intent produces code.',
+  noLine: 'This intent has no line yet.',
   line: 'Line',
   lineState: { closed: 'closed', dropped: 'dropped' },
   commit: 'Commit',

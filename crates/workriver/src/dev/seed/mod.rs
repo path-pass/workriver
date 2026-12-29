@@ -763,16 +763,20 @@ impl Gen {
         for w in 0..plan.workers {
             workers.push(self.new_agent(x, &project, RoleScope::Worker(intent.clone()), &format!("worker-{}", w + 1), AgentState::Idle, None)?);
         }
-        // Lines, in the project's repositories (a local one only on its machine).
-        let mut lines: Vec<(LineId, Option<RepositoryId>)> = Vec::new();
-        for l in 0..plan.lines {
+        // Lines, one in each of the project's repositories and then a spike in its first; where a
+        // repository is a local one of another machine, a spike too.
+        let mut lines: Vec<(LineId, bool)> = Vec::new();
+        for l in 0..plan.lines.max(1) {
             let repo = match repos.get(l % (repos.len() + 1)) {
-                Some(r) if self.usable(r, x)? => Some(r.clone()),
+                Some(r) if self.usable(r, x)? => Some(r),
                 _ => None,
             };
-            let branch = repo.as_ref().map(|_| format!("feat/{}-{l}", self.r.u32(1000..9999)));
-            let new = NewLine { title: words::title(&mut self.r), purpose: Some(words::sentence(&mut self.r.clone(), 12)), repository: repo.clone(), branch, base: None, worktree: None };
-            lines.push((m("line add", self.machines[x].work().add_line(&tl.c, &intent, &new))?, repo));
+            let branch = match repo {
+                Some(_) => format!("feat/{}-{l}", self.r.u32(1000..9999)),
+                None => format!("spike/{}-{l}", self.r.clone().u32(1000..9999)),
+            };
+            let new = NewLine { title: words::title(&mut self.r), purpose: Some(words::sentence(&mut self.r.clone(), 12)), repository: Some(repo.unwrap_or(&repos[0]).clone()), branch, base: "main".into(), worktree: None };
+            lines.push((m("line add", self.machines[x].work().add_line(&tl.c, &intent, &new))?, repo.is_none()));
         }
         self.tasks(plan, x, &intent, &tl, &workers, &lines)?;
         self.chatter(plan, x, &intent, &tl, &workers)?;
@@ -803,7 +807,7 @@ impl Gen {
 
     /// The tasks of an intent: implements, each reviewed; the reviews find the findings,
     /// which are decided; a live intent leaves its last ones open.
-    fn tasks(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member], lines: &[(LineId, Option<RepositoryId>)]) -> anyhow::Result<()> {
+    fn tasks(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member], lines: &[(LineId, bool)]) -> anyhow::Result<()> {
         let (pairs, open_from) = plan.pairs();
         let reviews = split(plan.findings, open_from.max(1));
         let project = self.machines[x].b.read(|v| work::intent_project(self.machines[x].b, v, intent))?.ok_or_else(|| anyhow!("no project"))?;
@@ -815,7 +819,7 @@ impl Gen {
                 causes = self.pick(x, intent)?;
             }
             self.minutes(20);
-            let line = lines.get(k % lines.len().max(1)).map(|l| l.0.clone());
+            let line = Some(lines[k % lines.len()].0.clone());
             let w = &workers[k % workers.len()];
             let reviewer = &workers[(k + 1) % workers.len()];
             let mx = &self.machines[x];
@@ -875,7 +879,7 @@ impl Gen {
         }
         // An odd task: a design, tests or research, in turn.
         if plan.tasks % 2 == 1 || plan.tasks == 1 {
-            let new = NewTask { kind: [Kind::Design, Kind::Tests, Kind::Research][self.odd % 3], subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 20), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
+            let new = NewTask { kind: [Kind::Design, Kind::Tests, Kind::Research][self.odd % 3], subkind: None, title: words::title(&mut self.r), text: words::sentence(&mut self.r, 20), line: Some(lines[0].0.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
             self.odd += 1;
             let mx = &self.machines[x];
             let research = m("research add", mx.work().add_task(&tl.c, intent, &new))?;
@@ -888,7 +892,7 @@ impl Gen {
         }
         if plan.gate {
             let mx = &self.machines[x];
-            let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
+            let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: Some(lines[0].0.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
             let gate = m("gate add", mx.work().add_task(&tl.c, intent, &new))?;
             ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
             let _ = gate;
@@ -987,7 +991,7 @@ impl Gen {
 
     /// The end of a team: lines closed and merged, workers closed, the team finished (or,
     /// abandoned, its team stopped), the teamlead closed.
-    fn end_team(&mut self, x: usize, tl: &Member, workers: &[Member], intent: &IntentId, lines: &[(LineId, Option<RepositoryId>)], merge: bool) -> anyhow::Result<()> {
+    fn end_team(&mut self, x: usize, tl: &Member, workers: &[Member], intent: &IntentId, lines: &[(LineId, bool)], merge: bool) -> anyhow::Result<()> {
         for w in workers {
             self.settle(x, &w.a.id, 0)?;
         }
@@ -998,11 +1002,11 @@ impl Gen {
             self.close_agent(w, None)?;
         }
         let mut requests = Vec::new();
-        for (line, repo) in lines {
+        for (line, spike) in lines {
             self.minutes(10);
             let mx = &self.machines[x];
             let _ = m("line close", mx.work().close_line(&tl.c, line, &words::sentence(&mut self.r, 14)))?;
-            if merge && repo.is_some() {
+            if merge && !spike {
                 let sha = words::sha(&mut self.r);
                 let branch = format!("feat/{}", line.as_str().get(30..).unwrap_or("x"));
                 requests.push(m("merge request", self.machines[x].merges().request(&tl.c, line, &branch, &sha))?);

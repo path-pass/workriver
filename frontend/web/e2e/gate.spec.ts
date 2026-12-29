@@ -13,9 +13,9 @@ interface Whole {
 
 /** A gate that waits, in an intent whose teamlead does nothing by itself. */
 async function waits(d: Daemon, asks: object = {}) {
-  const { project, intent } = await idleTeamlead(d)
+  const { project, intent, line } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
-  const body = JSON.stringify({ kind: 'gate', subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```', ...asks })
+  const body = JSON.stringify({ kind: 'gate', line, subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```', ...asks })
   expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
   const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
   await expect.poll(async () => (await made())?.state).toBe('waiting')
@@ -217,13 +217,13 @@ test('a file dropped beside the form is not opened in the page\'s place', async 
 })
 
 test('a gate shows the design it asked about, not the one delivered while it waits, before and after the answer', async ({ page, d }) => {
-  const { project, intent } = await idleTeamlead(d)
+  const { project, intent, line } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
   interface Row { id: string; title: string; state: string }
   const find = async (title: string) => (await d.api.get<{ items: Row[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
   const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
   const add = async (title: string, state: string, more: object) => {
-    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', ...more })
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', line, ...more })
     await expect.poll(async () => (await find(title))?.state).toBe(state)
     return (await find(title))!.id
   }

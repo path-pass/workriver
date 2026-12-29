@@ -11,7 +11,7 @@ use crate::files;
 use crate::ids::{AgentId, MessageId, IntentId, ProjectId};
 use crate::inputs::Approval;
 use crate::merges::{self, MergeView};
-use crate::projects::{self, ProjectView, Repository, Todo};
+use crate::projects::{self, ProjectView, Repository, RepositoryState, Todo};
 use crate::store::Sqlite;
 use crate::work::{self, Intent, Task};
 
@@ -104,7 +104,9 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
             if handoff { return source.map(Brief::Handoff).ok_or_else(no_handoff) }
             let team = work::show_team(b,v,c,i)?.ok_or_else(missing)?;
             let project = projects::project(b,v,id)?.ok_or_else(missing)?.title;
-            let repositories = projects::repositories(b,v,c,id)?;
+            // Those a line can be added in: what `--repository` is taken from.
+            let mut repositories = projects::repositories(b,v,c,id)?;
+            repositories.retain(|r| r.state == RepositoryState::Active);
             let harnesses = agents::harnesses(b,v,c,&team.machine)?;
             let lines = work::lines(b,v,c,i)?;
             let rows = work::tasks(b,v,c,i)?;

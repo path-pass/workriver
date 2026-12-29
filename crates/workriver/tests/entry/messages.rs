@@ -197,7 +197,7 @@ fn an_agent_is_told_of_a_messages_files() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("run.log");
     std::fs::write(&log,"a run").unwrap();
-    let t = made(&run(&mut agent(port,&fx.teamlead,&["task","add",i,"--kind","research","--title","find","--text","x"]),0),"task ");
+    let t = made(&run(&mut agent(port,&fx.teamlead,&["task","add",i,"--line",fx.line.as_str(),"--kind","research","--title","find","--text","x"]),0),"task ");
     run(&mut agent(port,&fx.teamlead,&["task","assign",&t,fx.worker_id.as_str()]),0);
     run(&mut agent(port,&fx.worker,&["task","start",&t]),0);
     run(&mut agent(port,&fx.worker,&["task","deliver",&t,"--text","found it","--attach",log.to_str().unwrap()]),0);

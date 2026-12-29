@@ -28,11 +28,11 @@ export function useUnread() {
   return (line: Line, { error, there }: Unread) => (there ? hint(line, { ...there, copy: { state: 'none' } }, undefined) ?? failure(error) : t('io.notRead'))
 }
 
-/** What of them is drawn: as they are now until something is `under` them; then what came waits. `list`: takes the focus from `redraw`. `not`: the line that says why they are not there, else `now`. */
-function useCommitRows(made: Made, under: boolean) {
+/** What of them is drawn: as they are now until something is `under` them; then what came waits. `list`: takes the focus from `redraw`. `not`: the line that says why they are not there, else `now`; that no code has arrived only where it is `awaited`. */
+function useCommitRows(made: Made, under: boolean, awaited = true) {
   const words = useUnread()
   const read = made.list && !('error' in made.list) ? made.list : undefined
-  const why = made.list && 'error' in made.list ? words(made.line, made.list) : null
+  const why = made.list && 'error' in made.list && (awaited || !made.list.there) ? words(made.line, made.list) : null
   // The room of what it said stays until the commits that came are taken: what stands under it would move.
   const said = useRef(why)
   if (why || !under) said.current = why
@@ -55,11 +55,12 @@ export function CommitLine({ c, children }: { c: Commit; children?: ReactNode })
   )
 }
 
-export function Committed({ task, made, under }: { task: string; made: Made; under: boolean }) {
+/** `awaited`: the task is to change code, so that none has arrived is said. */
+export function Committed({ task, made, under, awaited }: { task: string; made: Made; under: boolean; awaited: boolean }) {
   const { t } = useIntentText()
   const { t: code } = useCodeText()
   const act = useAct()
-  const kept = useCommitRows(made, under)
+  const kept = useCommitRows(made, under, awaited)
   const unlink = async (hash: string) => { if (await act.run(() => calls.unlinkCommit(hash, task))) kept.own(hash, 'goes') }
   const not = kept.not()
   return (
