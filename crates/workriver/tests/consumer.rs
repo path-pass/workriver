@@ -3033,7 +3033,9 @@ fn on_the_real_daemon_a_unit_that_fails_for_ever_hangs_up_its_own_sidecar_alone_
     assert_eq!(bindings(&t, &x), 1, "x stays bound on its one binding");
     assert!(hung(&t).is_empty(), "the consumer was never begun again");
     t.k.things.fails.0.store(0, std::sync::atomic::Ordering::SeqCst);
-    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded, and nothing keeps failing", || t.state(&a).0 == State::NotDone && t.failing.since(SystemTime::now()).is_none());
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded, nothing keeps failing, and the page is told", || {
+        t.state(&a).0 == State::NotDone && t.failing.since(SystemTime::now()).is_none() && told.load(Relaxed) > 1
+    });
     assert_eq!(told.load(Relaxed), 2);
     assert_eq!(bindings(&t, &x), 1, "x still on its one binding");
     d.stop().unwrap();
@@ -3056,10 +3058,9 @@ fn on_the_real_daemon_a_unit_that_panics_for_ever_begins_the_consumer_again_and_
     assert_ne!(t.state(&a).0, State::NotDone, "the frame that panicked recorded nothing");
     assert!(t.failing.since(SystemTime::now()).is_some(), "a panic is a failure of its event");
     t.k.things.panics.0.store(0, std::sync::atomic::Ordering::SeqCst);
-    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded and both are bound", || {
-        t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager)
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded, both are bound, and nothing keeps failing", || {
+        t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager) && t.failing.since(SystemTime::now()).is_none()
     });
-    assert_eq!(t.failing.since(SystemTime::now()), None);
     d.stop().unwrap();
 }
 
@@ -3766,15 +3767,18 @@ fn an_opening_that_fails_at_every_link_keeps_failing_through_the_beginnings_betw
         opened(node::B);
         begun(&d, n + 1, Duration::from_secs(10), "the consumer begins again");
     }
-    // Each is handled before the pass after it.
+    // Each is handled before the pass after it. Two passes: a beginning is counted before the
+    // pass it ends with, so the first one seen can be that.
     let handled = |m: &str| {
-        let passes = d.passes();
         opened(m);
-        d.changed();
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while d.passes() == passes {
-            assert!(std::time::Instant::now() < until, "no pass");
-            std::thread::sleep(ms(1));
+        for _ in 0..2 {
+            let passes = d.passes();
+            d.changed();
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while d.passes() == passes {
+                assert!(std::time::Instant::now() < until, "no pass");
+                std::thread::sleep(ms(1));
+            }
         }
         t.failing.since(SystemTime::now())
     };

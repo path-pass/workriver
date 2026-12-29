@@ -1615,12 +1615,15 @@ fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
         let answer = slow.now_by(Some(asked + Duration::from_millis(limit)));
         assert!(answer.is_err(), "limit {limit} ms: an answer that ended at 135 ms was taken at {} ms", asked.elapsed().as_millis());
     }
-    let quick = Daemon::read(|| {
-        std::thread::sleep(Duration::from_millis(10));
-        Ok(daemon_id())
-    })
-    .stalled(|_| std::thread::sleep(Duration::from_millis(185)));
-    assert_eq!(quick.now_by(Some(Instant::now() + Duration::from_millis(400))), Ok(daemon_id()), "a read that ended in time");
+    // The caller resumes 185 ms after asking. Only the read's end at 10 ms counts.
+    let ms = Duration::from_millis;
+    let asked = Instant::now() - ms(185);
+    let mut quick = Daemon::fixed(Ok(daemon_id())).stalled(move |cutoff| {
+        assert_eq!(cutoff, asked + ms(100));
+        assert!(Instant::now() > cutoff);
+    });
+    quick.completed_at = Some(asked + ms(10));
+    assert_eq!(quick.within_at(asked, Some(asked + ms(400)), None), Some(Ok(daemon_id())), "a read that ended in time");
 }
 
 // --- The ancestry walk reads every account's rows -------------------------------------

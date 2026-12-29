@@ -18,6 +18,7 @@ export type Hold = (typeof HOLDS)[number]
 
 /** The work of a case, which its stand-in reads: what differs from one case to another. */
 export interface Story {
+  drill?: 'A' | 'B' | 'C'
   /** The branch's and the worktree's name; without one, each intent's own title in lower case. */
   name?: string
   repository: string
