@@ -37,6 +37,8 @@ def simple(words):
         if name in ("env", "command", "exec") or re.match(r"^[a-zA-Z_]\w*=", word):
             continue
         if name in ("sh", "bash", "zsh") and i + 2 < len(words) and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i + 1]):
+            if any("workriver" in arg for arg in words[i + 3:]):
+                raise ValueError("workriver in shell positional arguments")
             return invocations(words[i + 2])
         if name == "workriver":
             return 1

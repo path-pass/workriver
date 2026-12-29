@@ -231,6 +231,8 @@ def inspect_peers(path, data, until):
         if instance not in live:
             raise RuntimeError(f"{name}: missing live instance {instance}")
         machine = live[instance]
+        if not any(d.get("Ebs", {}).get("VolumeId") for d in machine["BlockDeviceMappings"]):
+            raise RuntimeError(f"{name}: missing root disk")
         behavior = aws("ec2", "describe-instance-attribute", "--instance-id", instance,
                        "--attribute", "instanceInitiatedShutdownBehavior")
         if (behavior["InstanceInitiatedShutdownBehavior"]["Value"] != "terminate"

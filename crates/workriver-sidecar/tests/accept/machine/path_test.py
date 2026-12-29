@@ -151,6 +151,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "cat > n.md <<'EOF'\nit's done\nEOF\nworkriver task deliver t1",
         malformed,
         "workriver brief; echo $(workriver brief)",
+        """workriver brief; sh -c 'exec "$@"' _ workriver guide worker""",
         "printf '%s' ';' workriver brief",
         'printf "%s" "&&" workriver brief',
         r"printf '%s' \; workriver brief",

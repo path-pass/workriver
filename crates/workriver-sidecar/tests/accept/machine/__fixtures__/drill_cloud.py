@@ -44,6 +44,8 @@ def respond(state, service, op, args, account, err):
                     "BlockDeviceMappings": [{"Ebs": {"VolumeId": "vol-" + logical, "DeleteOnTermination": True}}],
                     "NetworkInterfaces": [{"NetworkInterfaceId": "eni-" + logical}],
                 }
+                if logical == os.getenv("MISSING_DISK"):
+                    state["instances"][physical]["BlockDeviceMappings"] = []
             if logical == os.getenv("CUT_AFTER"):
                 state["stack"]["StackStatus"] = "CREATE_IN_PROGRESS"
                 break

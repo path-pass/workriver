@@ -158,6 +158,10 @@ class Drill(unittest.TestCase):
         self.cloud.write_text(json.dumps({**state, "Volumes": [{"VolumeId": "vol-A"}]}))
         self.call("verify", "Volumes remain")
 
+    def test_missing_disk_blocks_readiness_but_not_cleanup(self):
+        self.call("create", "A: missing root disk", MISSING_DISK="A")
+        self.clean()
+
     def test_zone_and_tags(self):
         self.call("create", ZONES="us-east-1e")
         state = json.loads(self.cloud.read_text())
