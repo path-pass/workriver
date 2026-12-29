@@ -33,7 +33,7 @@ pub(super) fn flush_settings(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// One writer per database file. Reads beside it use independent connections.
+/// One writer per database file. Reads beside it use connections of their own ([`ReadHandle`]).
 pub(crate) struct Store {
     writer: Option<Writer>,
     version: i64,
@@ -48,7 +48,9 @@ struct Writer {
 }
 
 impl Store {
+    /// The reads' connections first: the last to close, the writer folds the log into the file.
     pub(super) fn close(&mut self) {
+        self.read.close();
         self.writer = None;
     }
 
@@ -88,7 +90,7 @@ impl Store {
         for n in stored + 1..=schema.latest() {
             migrate(&conn, &guard, schema, n)?;
         }
-        let read = ReadHandle { path: path.into() };
+        let read = ReadHandle::new(path)?;
         let writer = Some(Writer { conn, guard, _lock: writer });
         Ok(Store { writer, version: schema.latest(), read })
     }
@@ -123,6 +125,12 @@ impl Store {
         #[cfg(feature = "stand-in")]
         if let Some((us, start)) = timing { *us = start.elapsed().as_micros(); }
         Ok((out, changed))
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

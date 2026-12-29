@@ -14,8 +14,11 @@ pub enum Error {
     /// One write connection per database.
     #[error("another write connection holds this database")]
     WriterHeld,
-    #[error("the database writer is closed")]
+    #[error("the database is closed")]
     Closed,
+    /// Every read connection stayed in use, or none could be opened, for as long as a read waits.
+    #[error("no read connection: {0}")]
+    NoReader(#[from] r2d2::Error),
     /// Readers and the writer need write-ahead logging to work side by side.
     #[error("the database could not be put in WAL mode (it is in {0:?})")]
     NotWal(String),
@@ -76,7 +79,7 @@ fn kind(e: &Error) -> FaultKind {
         Error::Sql(e) => sql_kind(e),
         Error::Io(e) if matches!(e.kind(), std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::InvalidInput) => Refused,
         // It did not happen; the same call may succeed later (e.g. after a restart).
-        Error::Io(_) | Error::WriterHeld | Error::Closed | Error::TransactionLost => Unavailable,
+        Error::Io(_) | Error::WriterHeld | Error::Closed | Error::NoReader(_) | Error::TransactionLost => Unavailable,
         // The database is not one this code can use as it is.
         Error::NotWal(_) | Error::BadMeta(_) | Error::Registry(_) | Error::SchemaTooNew { .. } | Error::Schema { .. } => Broken,
     }

@@ -20,6 +20,11 @@ fn agent(port: u16, token: &str, args: &[&str]) -> Command {
     cmd
 }
 
+#[test]
+fn version_is_the_packages() {
+    assert_eq!(outcome(cli(&["--version"]).output().unwrap(), 0, ""), format!("workriver {}\n", env!("CARGO_PKG_VERSION")));
+}
+
 fn outcome(out: Output, code: i32, secret: &str) -> String {
     let (text, error) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
     assert!(secret.is_empty() || (!text.contains(secret) && !error.contains(secret)), "credential printed");

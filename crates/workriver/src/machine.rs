@@ -47,8 +47,11 @@ pub struct Machine {
 impl Machine {
     /// The machine entry in both builds. Only the development entry
     /// lets its caller choose the port of the sidecar listener.
+    /// Its sidecars run this version of the program: macOS names the installer's link to it, and
+    /// an upgrade moves that link while this service still runs.
     pub fn open(data: &DataDir, port: u16) -> anyhow::Result<Arc<Self>> {
-        Self::open_with(data, port, vec![std::env::current_exe()?.into_os_string(), "host".into()])
+        let program = std::env::current_exe()?.canonicalize()?;
+        Self::open_with(data, port, vec![program.into_os_string(), "host".into()])
     }
 
     pub fn open_with(data: &DataDir, port: u16, command: Vec<std::ffi::OsString>) -> anyhow::Result<Arc<Self>> {
