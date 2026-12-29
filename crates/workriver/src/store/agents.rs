@@ -52,7 +52,12 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
             state TEXT NOT NULL, state_since TEXT NOT NULL, unusable_reason TEXT, unusable_since TEXT, started_by TEXT,
             closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER, harness_error TEXT,
-            up_since TEXT, short_runs INTEGER NOT NULL DEFAULT 0);
+            up_since TEXT, short_runs INTEGER NOT NULL DEFAULT 0,
+            CHECK (CASE WHEN generation = 0 THEN harness IS NULL AND dir IS NULL AND started_by IS NULL AND model IS NULL
+                        ELSE harness IS NOT NULL AND dir IS NOT NULL AND started_by IS NOT NULL END),
+            CHECK (CASE role WHEN 'manager' THEN intent_id IS NULL AND machine_id IS NOT NULL
+                             WHEN 'teamlead' THEN intent_id IS NOT NULL AND (machine_id IS NULL) = (generation = 0)
+                             ELSE intent_id IS NOT NULL AND machine_id IS NOT NULL AND generation > 0 END));
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(machine_id, state);
@@ -213,24 +218,13 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
     };
     let machine = opt_text(T, &v[1])?.map(|m| MachineId::parse(&m).map_err(|_| broken(T, "a machine that is not one"))).transpose()?;
     let generation = u32_of(T, int(T, &v[12])?)?;
-    // The start is one fact: its columns are all there or none (data.md 6.1), none only at
-    // generation 0; a role's machine as `Agent::machine` says.
+    // The start is one fact: its columns are all there or none (data.md 6.1). That there is none
+    // only at generation 0, and a role's machine as `Agent::machine` says, the table holds.
     let start = match (opt_text(T, &v[6])?, opt_text(T, &v[7])?, opt_text(T, &v[8])?, opt_text(T, &v[18])?) {
         (Some(harness), model, Some(dir), Some(started_by)) => Some(Start { harness, model, dir, started_by: by(T, &started_by)? }),
         (None, None, None, None) => None,
         _ => return Err(broken(T, "a start with some of its columns")),
     };
-    if (generation == 0) != start.is_none() {
-        return Err(broken(T, "a start that does not match its generation"));
-    }
-    let machine_ok = match scope {
-        RoleScope::Manager => machine.is_some(),
-        RoleScope::Teamlead(_) => machine.is_some() == start.is_some(),
-        RoleScope::Worker(_) => machine.is_some() && start.is_some(),
-    };
-    if !machine_ok {
-        return Err(broken(T, "a machine its role does not have"));
-    }
     Ok(Agent {
         id: id(T, &text(T, &v[0])?, AgentId::parse)?,
         machine,

@@ -414,10 +414,11 @@ fn a_failed_read_of_the_pass_s_rows_after_its_reactions_runs_the_pass_again() {
     raw.execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
     raw.execute_batch(&format!(
         "CREATE TRIGGER unreadable AFTER UPDATE ON agent WHEN NEW.id = '{m}' AND NEW.generation = 2 BEGIN
-            INSERT OR IGNORE INTO agent SELECT 'not an id', created_at, updated_at, project_id, intent_id, 'worker', machine_id, name, harness, model, dir,
+            INSERT OR IGNORE INTO agent SELECT 'not an id', created_at, updated_at, project_id, '{}', 'worker', machine_id, name, harness, model, dir,
                 runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by,
                 closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error, up_since, short_runs FROM agent WHERE id = NEW.id;
-         END"
+         END",
+        t.crew.team.intent
     ))
     .unwrap();
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed, t.clock.get());

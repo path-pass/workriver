@@ -676,47 +676,7 @@ fn r3_machines_are_listed_by_name_not_by_when_they_were_registered() {
     assert_eq!(names, ["b", "c"]);
 }
 
-
 // --- a role's row, made with its project (data.md 6.1) ---
-
-/// data.md 6.1: a start is one fact, read whole or not at all; a row has none only at
-/// generation 0, and a manager's row always names its machine. A row that says otherwise is
-/// a broken store, never read as a role half started.
-#[test]
-fn an_agents_start_reads_whole_or_not_at_all() {
-    let n = Node::new(A);
-    let p = projects::add_project(n.b, &n.here(), &n.user_caller(), &workriver::agents::RoleRows(n.b), &new_project("one")).unwrap();
-    let m = n.b.read(|v| workriver::agents::role(n.b, v, &p, None)).unwrap().expect("the manager's row").id;
-    let read = || n.b.read(|v| workriver::agents::agent(n.b, v, &m)).map(|a| a.expect("the row"));
-    let set = |sql: &str| n.raw().execute(sql, [m.as_str()]).unwrap();
-    set("UPDATE agent SET harness = 'claude' WHERE id = ?1");
-    assert!(read().unwrap_err().to_string().contains("a start with some of its columns"));
-    set("UPDATE agent SET dir = '/x', started_by = 'workriver' WHERE id = ?1");
-    assert!(read().unwrap_err().to_string().contains("a start that does not match its generation"));
-    set("UPDATE agent SET generation = 1 WHERE id = ?1");
-    let start = read().unwrap().start.expect("a start, whole");
-    assert_eq!((start.harness.as_str(), start.model, start.dir.as_str()), ("claude", None, "/x"));
-    set("UPDATE agent SET machine_id = NULL WHERE id = ?1");
-    assert!(read().unwrap_err().to_string().contains("a machine its role does not have"));
-}
-
-/// data.md 6.1: a role and what it serves are one fact: a manager its project alone, a
-/// teamlead and a worker an intent. A row that pairs them otherwise is a broken store, never
-/// read as a role its callers would pass over. Red: both rows read.
-#[test]
-fn an_agents_role_reads_with_its_scope_or_not_at_all() {
-    let n = Node::new(A);
-    let p = projects::add_project(n.b, &n.here(), &n.user_caller(), &workriver::agents::RoleRows(n.b), &new_project("one")).unwrap();
-    let m = n.b.read(|v| workriver::agents::role(n.b, v, &p, None)).unwrap().expect("the manager's row").id;
-    let read = |a: &workriver::ids::AgentId| n.b.read(|v| workriver::agents::agent(n.b, v, a)).map(|a| a.expect("the row"));
-    let i = IntentId::new();
-    n.raw().execute("UPDATE agent SET intent_id = ?1 WHERE id = ?2", [i.as_str(), m.as_str()]).unwrap();
-    assert!(read(&m).unwrap_err().to_string().contains("a role with another's scope"), "a manager with an intent");
-    n.raw().execute("UPDATE agent SET intent_id = NULL, role = 'teamlead', machine_id = NULL, generation = 0 WHERE id = ?1", [m.as_str()]).unwrap();
-    assert!(read(&m).unwrap_err().to_string().contains("a role with another's scope"), "a teamlead without one");
-    n.raw().execute("UPDATE agent SET intent_id = ?1 WHERE id = ?2", [i.as_str(), m.as_str()]).unwrap();
-    assert_eq!(read(&m).unwrap().intent(), Some(&i), "a teamlead of its intent");
-}
 
 /// W1 makes the project's manager's row in its unit: `closed` at start 0, on the project's
 /// machine, with no harness, directory or starter; a row that cannot be written fails the

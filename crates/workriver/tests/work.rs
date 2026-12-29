@@ -1207,6 +1207,48 @@ fn found(w: &World, t: &node::world::Team, levels: &[Level]) -> (TaskId, Vec<Fin
     (review, ids, rc)
 }
 
+/// data.md 6.1: the tables themselves refuse a row that a read would refuse from then on, or
+/// that would give one number to two. Each statement here writes one, and none is taken.
+#[test]
+fn the_tables_refuse_a_row_that_breaks_their_rules() {
+    let w = World::new();
+    let t = w.team("one");
+    let (two, _) = (w.intent("two"), w.intent("three"));
+    let (worker, _) = w.worker(&t, &model("codex", None));
+    let (review, findings, _) = found(&w, &t, &[Level::P1, Level::P2]);
+    let _ = (w.task(&t, Kind::Implement, None), w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let todo = projects::add_todo(w.n.b, &w.mc, &w.project, &projects::NewTodo { title: "later".into(), text: String::new(), size: None }).unwrap();
+    let raw = w.n.raw();
+    let refused = |what: &str, sql: &str, id: &str| {
+        let e = raw.execute(sql, [id]).expect_err(what);
+        assert_eq!(e.sqlite_error_code(), Some(workriver::store::rusqlite::ErrorCode::ConstraintViolation), "{what}: {e}");
+    };
+    // An agent's start is one fact, there from generation 1 on.
+    refused("a start with some of its columns", "UPDATE agent SET dir = NULL WHERE id = ?1", worker.id.as_str());
+    refused("a start at generation 0", "UPDATE agent SET generation = 0 WHERE id = ?1", worker.id.as_str());
+    // A role, what it serves and its machine are one fact.
+    refused("a manager with an intent", "UPDATE agent SET intent_id = 'x' WHERE id = ?1", w.manager.id.as_str());
+    refused("a manager on no machine", "UPDATE agent SET machine_id = NULL WHERE id = ?1", w.manager.id.as_str());
+    refused("a teamlead of no intent", "UPDATE agent SET intent_id = NULL WHERE id = ?1", t.lead.id.as_str());
+    refused("a teamlead started on no machine", "UPDATE agent SET machine_id = NULL WHERE id = ?1", t.lead.id.as_str());
+    refused("a worker of no intent", "UPDATE agent SET intent_id = NULL WHERE id = ?1", worker.id.as_str());
+    refused("a worker on no machine", "UPDATE agent SET machine_id = NULL WHERE id = ?1", worker.id.as_str());
+    // A to-do names its intent once it is started, and only then.
+    refused("a to-do started as nothing", "UPDATE todo SET state = 'started' WHERE id = ?1", todo.as_str());
+    refused("an open to-do with an intent", "UPDATE todo SET intent_id = 'x' WHERE id = ?1", todo.as_str());
+    refused("an intent delegated to no machine", "UPDATE intent SET machine_id = NULL WHERE id = ?1", t.intent.as_str());
+    refused("an intent done on no machine", "UPDATE intent SET state = 'done' WHERE id = ?1", two.as_str());
+    refused("an intent whose teamlead has no harness", "UPDATE intent SET lead_harness = NULL WHERE id = ?1", two.as_str());
+    refused("a message to an agent with no order", "UPDATE message SET order_no = NULL WHERE recipient LIKE ?1", "agent:%");
+    // A number names one thing in its place.
+    refused("two intents of a number", "UPDATE intent SET no = 1 WHERE id = ?1", two.as_str());
+    refused("two successors of an intent", "UPDATE intent SET supersedes = 'x' WHERE id <> ?1", two.as_str());
+    refused("two lines of a number", "UPDATE line SET no = 1 WHERE intent_id = ?1", t.intent.as_str());
+    refused("two tasks of a number", "UPDATE task SET no = 1 WHERE intent_id = ?1", t.intent.as_str());
+    refused("two findings of a number", "UPDATE finding SET no = 1 WHERE task_id = ?1", review.as_str());
+    assert_eq!(findings.len(), 2);
+}
+
 /// W36: the user decides any finding and changes any decision; whose it is follows from the
 /// caller alone; the teamlead is told what it changes and what was already made for it.
 #[test]
