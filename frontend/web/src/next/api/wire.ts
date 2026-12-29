@@ -397,6 +397,12 @@ export type External = { system: string, key: string, url?: string, };
 export type Failed = { said: Said, card: string | null, };
 
 /**
+ * The data service keeps failing at the same thing: the machine it runs on, where its log is,
+ * and since when.
+ */
+export type Failing = { machine: string, since_ms: number, };
+
+/**
  * A changed file with git's patch of it, or `omitted` with none.
  */
 export type FilePatch = { path: string, 
@@ -845,12 +851,13 @@ copies?: CodeCopies, items: Array<Listed>, complete: boolean, incomplete?: Array
 
 export type MachineRefusal = { at_ms: number, reason: Refused, };
 
-/**
- * The same, with its machine: "needs you"'s row.
- */
-export type MachineSignIn = { machine: string, harness: string, since_ms: number, agents: number, };
-
 export type MachineState = "active" | "removed";
+
+/**
+ * A machine's harness that agents there cannot use now, for the reason its list says ("needs
+ * you"): since when, and how many agents.
+ */
+export type MachineUnusable = { machine: string, harness: string, since_ms: number, agents: number, };
 
 /**
  * R3: the machines, and which is this one.
@@ -929,7 +936,11 @@ recipient: string | null, created_at: string, pos: number,
 /**
  * A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
  */
-replies: number | null, replies_shown: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
+replies: number | null, replies_shown: number | null, 
+/**
+ * Whether the user has unread replies there (chat.md 3.3): said to the user alone, when so.
+ */
+replies_unread?: boolean, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
 
 /**
  * A list of messages with the names its texts use.
@@ -969,9 +980,14 @@ export type Names = { [key in string]: Name };
 
 /**
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
- * expired sign-ins, the machines cut off with work waiting.
+ * expired sign-ins, the quotas used up, the machines cut off with work waiting, and whether
+ * the service itself keeps failing.
  */
-export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, cut_off: Array<MachineCutOff>, };
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineUnusable>, 
+/**
+ * The quotas used up, of the agents a message waits for alone.
+ */
+quota: Array<MachineUnusable>, cut_off: Array<MachineCutOff>, failing?: Failing, };
 
 /**
  * The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.

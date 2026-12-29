@@ -28,14 +28,19 @@ const machines: Machine[] = [
 let root: ReturnType<typeof createRoot>
 afterEach(() => { act(() => root.unmount()); vi.mocked(editIntent).mockClear() })
 
-async function settings(manager: Model = { harness: 'codex', model: null }, row: Parameters<typeof ProjectSettings>[0]['manager'] = { machine: 'here', state: 'working' }) {
-  const project: Project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null } }
+const placed = { machine: 'here', state: 'working' } as const
+let project: Project
+let row: Parameters<typeof ProjectSettings>[0]['manager']
+const draw = (p: Project) => act(async () => root.render(
+  <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+    <ProjectSettings open project={p} machines={machines} manager={row} onOpenChange={() => {}} />
+  </LiveContext.Provider>,
+))
+async function settings(manager: Model = { harness: 'codex', model: null }, at: typeof row = placed) {
+  project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null } }
+  row = at
   root = createRoot(document.createElement('div'))
-  await act(async () => root.render(
-    <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-      <ProjectSettings open project={project} machines={machines} manager={row} onOpenChange={() => {}} />
-    </LiveContext.Provider>,
-  ))
+  await draw(project)
   return document.querySelector('[role="dialog"]')!
 }
 
@@ -67,17 +72,38 @@ it('W2a names the machine of the last start for what stays behind', async () => 
   expect(move.textContent).toContain('Work that hasn’t been pushed stays on laptop.')
 })
 
-it('W2 preserves a remote-only manager and model on a title edit', async () => {
+it('W2 sends only what was changed since it opened or was last saved: not a model another window saved meanwhile', async () => {
   const manager = { harness: 'remote', model: 'saved' }
   const dialog = await settings(manager)
   expect(dialog.querySelector('[role="combobox"]')!.textContent).toBe('remote')
-  const title = dialog.querySelector<HTMLInputElement>('input[required]')!
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Renamed')
-    title.dispatchEvent(new Event('input', { bubbles: true }))
+  const [title, managers] = [...dialog.querySelectorAll<HTMLInputElement>('section input')]
+  const type = (field: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await act(async () => dialog.querySelector<HTMLButtonElement>('section button:not([role="combobox"])')!.click())
-  expect(editProject).toHaveBeenCalledWith('p', expect.objectContaining({ title: 'Renamed', manager }))
+  const save = () => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  vi.mocked(editProject).mockClear()
+  await save()
+  expect(editProject).not.toHaveBeenCalled()
+  // Another window saves a model: it is read, and not taken back.
+  await draw({ ...project, manager: { harness: 'remote', model: 'theirs' } })
+  type(title, 'Renamed')
+  await save()
+  expect(editProject).toHaveBeenLastCalledWith('p', { title: 'Renamed' })
+  type(managers, 'mine')
+  await save()
+  expect(editProject).toHaveBeenLastCalledWith('p', { manager: { harness: 'remote', model: 'mine' } })
+  // Back to what it opened with: a change of what was saved.
+  type(title, 'First')
+  await save()
+  expect(editProject).toHaveBeenLastCalledWith('p', { title: 'First' })
+  // A refused one is still to be saved.
+  vi.mocked(editProject).mockRejectedValueOnce(new Error('made up'))
+  type(title, 'Second')
+  await save()
+  await save()
+  expect(editProject).toHaveBeenCalledTimes(5)
+  expect(editProject).toHaveBeenLastCalledWith('p', { title: 'Second' })
 })
 
 it.each([

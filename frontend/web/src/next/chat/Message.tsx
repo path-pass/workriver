@@ -219,6 +219,7 @@ function Reply({ m, open }: { m: Message; open: (root: string) => void }) {
   return (
     <button type="button" className="mt-0.5 text-xs text-ink-2 hover:text-ink hover:underline" onClick={() => open(m.id)} data-reply="" data-replies={n}>
       {n > 0 ? t('replies', { count: n }) : t('reply')}
+      {m.replies_unread && <span className="text-you-ink" data-unread="">{t('unread')}</span>}
     </button>
   )
 }

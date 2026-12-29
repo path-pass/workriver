@@ -99,9 +99,10 @@ pub trait Port: Backend {
     /// The latest messages across these threads, roots included, newest first.
     fn threads(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId], n: u32, cut: Cut) -> Result<Vec<Message>, Fault>;
 
-    /// For each root of the channel among `roots`, how many replies its thread has, and how
-    /// many of them are not between agents ([`Message::between_agents`]); roots with none are
-    /// left out. One read for the batch.
+    /// For each root of the channel among `roots`, how many replies its thread has, how many of
+    /// them are not between agents ([`Message::between_agents`]), and whether one to the user
+    /// lies after the user's read position there; roots with none are left out. One read for
+    /// the batch.
     fn replies(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, Replies)>, Fault>;
 
     /// Up to `n` messages for the user in a place, after the user's read position there and

@@ -1,4 +1,5 @@
 // A message's row (page.md 7.1) and the page's drawing of the ids in its text (3.4).
+import i18n from 'i18next'
 import { act, type ContextType } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -165,6 +166,27 @@ describe('a message (7.1)', () => {
     expect(opened).toEqual(['m1'])
     await draw(message({ place: { channel: { kind: 'intent', id: I }, root: 'r' } }), {}, r => void opened.push(r))
     expect(host.querySelector('[data-reply]')).toBeNull()
+  })
+})
+
+describe('unread replies (7.1)', () => {
+  const said: [string, string][] = [['en', '3 replies · unread'], ['zh-CN', '3 条回复 · 有未读'], ['ja', '返信 3 件 · 未読あり']]
+  it.each(said)('are said beside the count, in %s, and nothing of the last reply', async (lng, words) => {
+    await i18n.changeLanguage(lng)
+    try {
+      const opened: string[] = []
+      await draw(message({ replies: 3, replies_shown: 3, replies_unread: true }), {}, r => void opened.push(r))
+      const b = host.querySelector('[data-reply]') as HTMLButtonElement
+      expect(b.textContent).toBe(words)
+      b.click()
+      expect(opened).toEqual(['m1'])
+      // Read: the count alone.
+      await draw(message({ replies: 3, replies_shown: 3 }), {}, () => {})
+      expect(host.querySelector('[data-reply]')!.textContent).toBe(words.split(' · ')[0])
+      expect(host.querySelector('[data-unread]')).toBeNull()
+    } finally {
+      await i18n.changeLanguage('en')
+    }
   })
 })
 

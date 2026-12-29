@@ -358,7 +358,7 @@ pub struct MachineParts {
     /// The user's alone, as "needs you" is (permissions.md R3): per harness, while an agent
     /// there, not closed, carries an expired sign-in, since when and how many agents (page.md
     /// 6.2, 14.1), earliest first. None in an agent's answer.
-    pub sign_in: Option<Vec<needs::SignIn>>,
+    pub sign_in: Option<Vec<needs::Unusable>>,
     /// The user's: the sweeps a removed machine left without an answer.
     pub unanswered: Vec<inputs::Sweep>,
 }

@@ -259,6 +259,11 @@ fn needs_you_reads_its_rows_together_however_many() {
         let held = w.task(&t, Kind::Implement, None);
         w.work().assign(&t.tl, &held, &gone.id).unwrap();
         w.n.raw().execute("UPDATE agent SET state = 'stopped', state_since = '2026-01-01T00:00:00.000000Z' WHERE id = ?1", [gone.id.as_str()]).unwrap();
+        // And one out of quota, what it was assigned waiting for it.
+        let (out, _) = w.worker(&t, &model("codex", None));
+        let given = w.task(&t, Kind::Implement, None);
+        w.work().assign(&t.tl, &given, &out.id).unwrap();
+        w.n.raw().execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-01T00:00:00.000000Z' WHERE id = ?1", [out.id.as_str()]).unwrap();
         let id = w.n.ask_offer(&x.id, x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
         answer(&w, &w.user, &id, Answer::Option("accept".into())).unwrap();
         let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap().messages.items;
@@ -284,18 +289,18 @@ fn needs_you_reads_its_rows_together_however_many() {
                 });
                 let n = all - walk;
                 assert!(needs.messages.items.is_empty(), "the messages are read");
-                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.halted.stopped.len());
+                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.halted.stopped.len(), needs.quota.iter().map(|q| q.agents).sum::<u32>());
                 Ok::<_, Error>((n, rows))
             })
             .unwrap()
     };
     add();
     let one = measure();
-    assert_eq!(one.1, (1, 1, 1, 1), "one of each, the request with its agent's task, the task its agent stopped on");
+    assert_eq!(one.1, (1, 1, 1, 1, 1), "one of each, the request with its agent's task, the task its agent stopped on, the agent that waits for its quota");
     add();
     add();
     let three = measure();
-    assert_eq!(three.1, (3, 3, 3, 3));
+    assert_eq!(three.1, (3, 3, 3, 3, 3));
     assert_eq!(three.0, one.0, "as many statements for three rows of each kind as for one");
 }
 

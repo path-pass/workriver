@@ -281,8 +281,8 @@ impl<B: ChatStore, P> Chat<B, P> {
     }
 
     /// The messages of a page as a reader gets them: a long text as its beginning, and each
-    /// root of the channel with its count of replies.
-    fn finish(&self, read: &B::View<'_>, key: &ChannelKey, mut got: Vec<Message>) -> Result<Vec<Message>> {
+    /// root of the channel with its count of replies, and for the user whether one is unread.
+    fn finish(&self, read: &B::View<'_>, scope: &Scope, key: &ChannelKey, mut got: Vec<Message>) -> Result<Vec<Message>> {
         for m in &mut got {
             if m.long {
                 m.text = text::beginning(&m.text);
@@ -292,7 +292,8 @@ impl<B: ChatStore, P> Chat<B, P> {
         if !roots.is_empty() {
             let counts = self.b.replies(OWN, read, key, &roots)?;
             for m in got.iter_mut().filter(|m| m.place.root.is_none()) {
-                m.replies = Some(counts.iter().find(|(r, _)| *r == m.id).map_or_else(Replies::default, |(_, n)| *n));
+                let n = counts.iter().find(|(r, _)| *r == m.id).map_or_else(Replies::default, |(_, n)| *n);
+                m.replies = Some(Replies { unread: n.unread && scope.who == Who::Human, ..n });
             }
         }
         Ok(got)
@@ -312,7 +313,7 @@ impl<B: ChatStore, P> Chat<B, P> {
     pub fn read_older_than(&self, read: &B::View<'_>, scope: &Scope, place: Place, at: MessageId, limit: u32) -> Result<Page> {
         let key = self.open(read, scope, &place)?;
         let m = self.anchor(read, scope, &key, &place, at)?;
-        self.back(read, key, place, Some(Cursor(Mark::Back(m.pos))), limit)
+        self.back(read, scope, key, place, Some(Cursor(Mark::Back(m.pos))), limit)
     }
 
     /// One page of a place, oldest first: at most `limit` messages before `before` by `pos`
@@ -320,10 +321,10 @@ impl<B: ChatStore, P> Chat<B, P> {
     /// `older` a page gave; a forward cursor is refused.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>, limit: u32) -> Result<Page> {
         let key = self.open(read, scope, &place)?;
-        self.back(read, key, place, before, limit)
+        self.back(read, scope, key, place, before, limit)
     }
 
-    fn back(&self, read: &B::View<'_>, key: ChannelKey, place: Place, before: Option<Cursor>, limit: u32) -> Result<Page> {
+    fn back(&self, read: &B::View<'_>, scope: &Scope, key: ChannelKey, place: Place, before: Option<Cursor>, limit: u32) -> Result<Page> {
         let limit = limit.clamp(1, MOST_PER_PAGE);
         let upto = match &before {
             None => Pos::MAX,
@@ -338,7 +339,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         let reached = Cursor(Mark::Forward(got.first().map_or(if upto == Pos::MAX { 0 } else { upto }, |m| m.pos)));
         let newer = before.is_some().then(|| reached.clone());
         got.reverse();
-        Ok(Page { messages: self.finish(read, &key, got)?, older, newer, upto: reached })
+        Ok(Page { messages: self.finish(read, scope, &key, got)?, older, newer, upto: reached })
     }
 
     /// A page around `at`, wherever it is in the place's order (chat.md 4): about half the page
@@ -361,7 +362,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         got.reverse();
         got.push(m);
         got.extend(newer.into_iter().take(take_new));
-        Ok(Page { messages: self.finish(read, &key, got)?, older: older_cursor, newer: more.then(|| upto.clone()), upto })
+        Ok(Page { messages: self.finish(read, scope, &key, got)?, older: older_cursor, newer: more.then(|| upto.clone()), upto })
     }
 
     /// A page forward from `after`, a `newer` or an `upto` a page gave (chat.md 4): the
@@ -376,7 +377,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         let upto = Cursor(Mark::Forward(got.last().map_or(from, |m| m.pos)));
         // Where its first message stands, back: reading from it may find nothing older.
         let older = got.first().map(|m| Cursor(Mark::Back(m.pos)));
-        Ok(Page { messages: self.finish(read, &key, got)?, older, newer: more.then(|| upto.clone()), upto })
+        Ok(Page { messages: self.finish(read, scope, &key, got)?, older, newer: more.then(|| upto.clone()), upto })
     }
 
     /// The last messages of several threads of one channel in publication order.
@@ -390,7 +391,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         }
         let mut got = self.b.threads(OWN, read, &key, roots, limit.clamp(1, MOST_PER_PAGE), CUT)?;
         got.reverse();
-        self.finish(read, &key, got)
+        self.finish(read, scope, &key, got)
     }
 
     /// One message, whole.
@@ -446,7 +447,7 @@ impl<B: ChatStore, P> Chat<B, P> {
         }
         let mut seen: Vec<Message> = Vec::new();
         for (key, ms) in kept {
-            seen.extend(self.finish(read, &key, ms)?);
+            seen.extend(self.finish(read, scope, &key, ms)?);
         }
         Ok(messages.iter().filter_map(|id| seen.iter().find(|m| &m.id == id).cloned()).collect())
     }
@@ -582,7 +583,7 @@ impl<B: ChatStore, P> Chat<B, P> {
             while let Some((_, _, m)) = rows.next_if(|(p, _, _)| *p == place) {
                 group.push(m);
             }
-            messages.extend(self.finish(read, &key, group)?);
+            messages.extend(self.finish(read, scope, &key, group)?);
         }
         Ok(Unreads { messages, next })
     }

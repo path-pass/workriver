@@ -2,8 +2,9 @@
 //! column's numbers, from the owners' reads in one view.
 //!
 //! The kinds built here: a gate waiting (`work`), an approval pending (`inputs`), an unread
-//! message to the user (chat, A3a), a sign-in expired (`agents`), a machine cut off for two
-//! minutes while work waits for it (`projects`, `agents`), a task its agent stopped on and an
+//! message to the user (chat, A3a), a sign-in expired (`agents`), a quota used up while messages
+//! wait for it (`agents`, `delivery`), a machine cut off for two minutes while work waits for it
+//! (`projects`, `agents`), a task its agent stopped on and an
 //! intent whose teamlead does not run, a manager not started again ([`halted`]): never stored, worked out at each read; and a
 //! review whose findings are the user's to decide ([`ToDecide`]).
 
@@ -17,7 +18,8 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use super::Messages;
 use super::halted::{self, Halted};
 use crate::access::{self, Action, Caller, Error, Target, authorize};
-use crate::agents::{self, Agent};
+use crate::agents::{self, Agent, AgentState};
+use crate::delivery;
 use crate::ids::{AgentId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::inputs;
 use crate::projects;
@@ -49,10 +51,10 @@ pub struct Pending {
     pub since: String,
 }
 
-/// One row per machine and harness while an agent there, not closed, cannot use its harness
-/// because its sign-in expired: since when (the earliest), how many agents.
+/// One row per machine and harness while an agent there, not closed, cannot use its harness for
+/// one reason: since when (the earliest), how many agents.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SignIn {
+pub struct Unusable {
     pub machine: MachineId,
     pub harness: String,
     pub since: SystemTime,
@@ -112,7 +114,7 @@ fn to_decide(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, undecided:
     Ok(out)
 }
 
-/// "Needs you": gates, approvals and sign-ins whole, oldest first; the unread messages' first page and
+/// "Needs you": gates, approvals, sign-ins and quotas whole, oldest first; the unread messages' first page and
 /// where the next starts, a position of the `unread` list over every place (page.md 21.2
 /// rule 4).
 pub struct Needs {
@@ -124,7 +126,8 @@ pub struct Needs {
     pub findings: Vec<ToDecide>,
     pub messages: Messages,
     pub next: Option<UnreadAt>,
-    pub sign_in: Vec<SignIn>,
+    pub sign_in: Vec<Unusable>,
+    pub quota: Vec<Unusable>,
     pub cut_off: Vec<CutOff>,
 }
 
@@ -155,44 +158,55 @@ fn intents_of(b: &Sqlite, view: &View<'_>, mut ids: Vec<IntentId>) -> Result<BTr
 
 /// The sign-in rows: every machine's agents not closed whose reason is `sign_in`, by machine
 /// and harness, earliest first.
-fn sign_ins(b: &Sqlite, view: &View<'_>) -> Result<Vec<SignIn>, Error> {
-    grouped(agents::signed_out(b, view)?)
+fn sign_ins(b: &Sqlite, view: &View<'_>) -> Result<Vec<Unusable>, Error> {
+    grouped(agents::unusable_for(b, view, agents::SIGN_IN)?)
+}
+
+/// The quota rows: as the sign-in rows, of the agents a message waits for. A sidecar asks its
+/// harness, or tries, only while one waits (delivery.md 5): with none the fact stays after the
+/// quota is back, and nobody waits for it. The message it is tried with counts as waiting.
+/// One whose process ended has no sidecar to ask: its row is that of what stopped (`halted`).
+fn quotas(b: &Sqlite, view: &View<'_>) -> Result<Vec<Unusable>, Error> {
+    let mut out = agents::unusable_for(b, view, agents::QUOTA)?;
+    out.retain(|a| a.state != AgentState::Stopped);
+    let waits = delivery::message_waits(b, view, &out.iter().map(|a| a.id.clone()).collect::<Vec<_>>())?;
+    grouped(out.into_iter().filter(|a| waits.contains(&a.id)).collect())
 }
 
 /// One machine's sign-in rows: a write's receipt of that machine, which reads only its own.
-pub fn sign_ins_on(b: &Sqlite, view: &View<'_>, machine: &MachineId) -> Result<Vec<SignIn>, Error> {
+pub fn sign_ins_on(b: &Sqlite, view: &View<'_>, machine: &MachineId) -> Result<Vec<Unusable>, Error> {
     grouped(agents::unusable_on(b, view, machine)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)).collect())
 }
 
 /// Every machine's sign-in rows, by machine and harness, in one read: the machines' list
 /// shows each machine its own. The user's alone, as "needs you" is (permissions.md R3).
-pub fn sign_ins_by_machine(b: &Sqlite, view: &View<'_>) -> Result<BTreeMap<String, Vec<SignIn>>, Error> {
-    let mut by: BTreeMap<String, Vec<SignIn>> = BTreeMap::new();
+pub fn sign_ins_by_machine(b: &Sqlite, view: &View<'_>) -> Result<BTreeMap<String, Vec<Unusable>>, Error> {
+    let mut by: BTreeMap<String, Vec<Unusable>> = BTreeMap::new();
     for r in sign_ins(b, view)? {
         by.entry(r.machine.as_str().to_string()).or_default().push(r);
     }
     Ok(by)
 }
 
-/// Agents whose sign-in expired, as one row per machine and harness: since the earliest, how
-/// many; earliest first.
-fn grouped(agents: Vec<Agent>) -> Result<Vec<SignIn>, Error> {
-    let mut rows: BTreeMap<(String, String), SignIn> = BTreeMap::new();
+/// Agents whose harness cannot be used, as one row per machine and harness: since the earliest,
+/// how many; earliest first.
+fn grouped(agents: Vec<Agent>) -> Result<Vec<Unusable>, Error> {
+    let mut rows: BTreeMap<(String, String), Unusable> = BTreeMap::new();
     for a in agents {
-        let (machine, harness, since) = signed_out(&a)?;
-        let row = rows.entry((machine.as_str().to_string(), harness.clone())).or_insert(SignIn { machine, harness, since, agents: 0 });
+        let (machine, harness, since) = unusable(&a)?;
+        let row = rows.entry((machine.as_str().to_string(), harness.clone())).or_insert(Unusable { machine, harness, since, agents: 0 });
         row.since = row.since.min(since);
         row.agents += 1;
     }
-    let mut out: Vec<SignIn> = rows.into_values().collect();
+    let mut out: Vec<Unusable> = rows.into_values().collect();
     out.sort_by_key(|r| r.since);
     Ok(out)
 }
 
-/// An agent's machine, harness and since when its sign-in expired: a row that carries the
-/// reason was started, so it has all three (data.md 6.1).
-fn signed_out(a: &Agent) -> Result<(MachineId, String, SystemTime), Fault> {
-    let broken = |what: &str| Fault::new(FaultKind::Broken, format!("agent {} carries an expired sign-in and no {what}", a.id));
+/// An agent's machine, harness and since when it cannot use it: a row that carries the reason
+/// was started, so it has all three (data.md 6.1).
+fn unusable(a: &Agent) -> Result<(MachineId, String, SystemTime), Fault> {
+    let broken = |what: &str| Fault::new(FaultKind::Broken, format!("agent {} cannot use its harness and has no {what}", a.id));
     Ok((a.machine.clone().ok_or_else(|| broken("machine"))?, a.start.as_ref().ok_or_else(|| broken("start"))?.harness.clone(), a.unusable_since.ok_or_else(|| broken("time"))?))
 }
 
@@ -244,7 +258,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sq
     let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, cut_off: cut_off(b, view, now)? })
+    Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, quota: quotas(b, view)?, cut_off: cut_off(b, view, now)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an
