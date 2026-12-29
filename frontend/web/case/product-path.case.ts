@@ -109,6 +109,8 @@ test('the product path', async ({ page, beside, c }) => {
     await expect(i1).toHaveAccessibleName(new RegExp(`^${head}( ${state} ${machine})?$`))
   }
   const view = (name: string) => middle.getByRole('tab', { name }).click()
+  /** The line's entry in the key. Where it stands and its merge's result are read by their attributes: the entry holds every word it can say, unseen, for their room. */
+  const line = middle.locator('[data-line]')
   const task = (name: string) => middle.getByRole('button', { name: new RegExp(`^${name} `) })
   /** A line under the agents' "closed" fold. */
   const closed = middle.locator('[data-closed]').getByRole('listitem')
@@ -296,7 +298,9 @@ test('the product path', async ({ page, beside, c }) => {
     // The worker may have delivered by now: the gate then waits already. The edge takes the gate's state: not done, neutral.
     await expect(async () => expect([GATE.notStarted, GATE.waiting]).toContainEqual(await drawn(task('i1#2')))).toPass()
     await expect.poll(() => lineOf(middle.getByLabel('i1#2 comes after i1#1'))).toBe('--flow-line')
-    await expect(middle.locator('[data-line]')).toContainText(/feat\/second-line\s*notes\s*open/)
+    await expect(line).toContainText(/feat\/second-line\s*notes/)
+    // As the gate above: once the worker has delivered, it waits for the user (step 13).
+    await expect(line.locator('[data-stands]')).toHaveAttribute('data-stands', /^(working|waiting)$/)
     await expect(message('Implement: Add the second line')).toContainText(/i1#1.*assigned to w-impl/)
   })
 
@@ -314,6 +318,7 @@ test('the product path', async ({ page, beside, c }) => {
   await step(13, 'the gate waits for the user', TURN, async () => {
     await says('i1 Second line S 1', 'Needs you', 'case-host')
     await expect.poll(() => drawn(task('i1#2'))).toEqual(GATE.waiting)
+    await expect(line.locator('[data-stands]')).toHaveAttribute('data-stands', 'waiting')
     await openNeeds()
     await expect(right.locator('[data-group="blocking"]')).toContainText(/Blocking\s*1/)
     await expect(right.getByRole('listitem')).toContainText(/i1#2\s*Manual test\s*Read notes\.txt/)
@@ -354,14 +359,16 @@ test('the product path', async ({ page, beside, c }) => {
   let commit = ''
 
   await step(16, 'the line closed, a merge asked', TURN, async () => {
-    await view('Flow')
-    await expect(middle.locator('[data-line]')).toContainText(/feat\/second-line\s*notes\s*closed\s*requested/)
     await toMerges()
     await expect(merge).toHaveCount(1)
     await expect(merge).toContainText(/notes\s*feat\/second-line\s*[0-9a-f]{8}\s*no result yet/)
     await expect(merge).toContainText('no review of this commit')
     commit = /feat\/second-line\s*([0-9a-f]{8})/.exec(await merge.innerText())![1]!
     await i1.click()
+    // Opened after the request is there: one that comes while the key is drawn waits until it is drawn again.
+    await view('Flow')
+    await expect(line.locator('[data-stands]')).toHaveAttribute('data-stands', 'closed')
+    await expect(line.locator('[data-result]')).toHaveAttribute('data-result', 'requested')
   })
 
   await step(17, 'the manager says to merge', TURN, async () => {

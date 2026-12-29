@@ -603,19 +603,21 @@ The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么tas
 
 ### 2.16 The line
 
-**The line is the present version's unit** (section 1, 10). `line` gets back what the unit has:
+**PRESENT, built.** The line is the present version's unit (section 1, 10), and `line` has back what the unit has. The rules stand in
+page.md 5.1, data.md (`line`), permissions.md (T3, W41) and agents-cli.md:
 
 | | |
 |---|---|
 | `purpose?` | One or two sentences on what it is for. `line add --purpose`, `line edit` |
 | Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **ready** (everything delivered and decided): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
-| Ready for long | Since the last change of its tasks and findings; after the present 24 hours the teamlead is told once, and with no teamlead running it is a row of "needs you" |
-| Who ended it, when, why | `ended_by`, `ended_at`, `ended_why` (2.12): `line drop LINE TEXT`; a closed line's words are its handoff |
-| **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. A row beside T3, `line.end` · user; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
-| Files that another open line changes too | Of the same repository in the project; "also changed by <branch>", here and on the file in the code view |
+| Who ended it, when, why | `ended_by`, `ended_at`, `ended_why` (2.12): `line drop LINE --text WHY`; a closed line's words are its handoff |
+| **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. An action of its own, `line.drop`, since a close needs a handoff: the teamlead's in T3, the user's in W41; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
 
 **On the page**: the line's entry in the key says where it stands, in place of "open". With a line
-picked, a strip under the key has the title, the purpose, the branch and its base, what it shares with others, a closed line's handoff (3.4), and "End this line…" (PROPOSED: where; screen 10).
+picked, a strip under the key has the title, the purpose, the branch and its base, who ended it, when and why, a closed line's handoff (3.4), and "End this line…" at its right end.
+
+**Not carried** (the user, 2026-12-29): that a line has been ready for more than 24 hours, told to the teamlead or in "needs you" (the page goes on
+saying "can be merged"); the files that another open line changes too (git says so at the merge).
 
 A line is not given what the user decided otherwise: a kind of its own (decision 131: «种类主要用于确认分支的前缀 应该是绑到unit上的», «行 spike也要，现在经常用»),
 a line with no branch (2026-12-10: «所有的都必须挂在线上 不行吗», «可以»), a count of review rounds (decision 75: «去掉，自己数一下就知道的东西»).
@@ -680,7 +682,7 @@ is answered; so a request's card in the conversation is the same thing in the ne
 | No manager runs and work is under way | The choice of a manager | By item (1), the intent's teamlead does not run: the intent's agents |
 | A message to the user; an answer in a task's discussion | The conversation; the task | The message in its place |
 | A commit of no task (2.14) | Its node | Later (2.14): its node and panel |
-| A line ready for long, or merged by a squash, with no manager running | The unit | The line, picked, with its strip (2.16) |
+| A line ready for long, or merged by a squash, with no manager running | The unit | **Not carried** (the user, 2026-12-29; 2.16): the line's entry says "can be merged", and its merge's result how |
 | A chore | Unfolds, "done" | Item (2): a message to the user, or a gate |
 | A machine past a threshold | The machines | Not of a task; not looked at here. The new version's rows of a machine cut off and an expired sign-in open the machine, as today |
 
@@ -811,9 +813,9 @@ lines count as new in section 9, and as known.
 
 | | |
 |---|---|
-| Nearly as code | `progress` and `ready_since` of a unit; the texts of the messages about a decision and a batch |
+| Nearly as code | `progress` of a unit; the texts of the messages about a decision and a batch |
 | **The present rule, written again** | The four decisions and who may make them; put off, together, dropped; a drop with its reason; additions; a corrected delivery; options and what may follow them; kinds and which may have findings; a gate put before a task |
-| **To be thought out for the new model** | Files on a record and who may read them; the user's rows of the permissions beside the teamlead's; a commit read through the mirror; the lines' shared files; what the right column folds |
+| **To be thought out for the new model** | Files on a record and who may read them; the user's rows of the permissions beside the teamlead's; a commit read through the mirror; what the right column folds |
 
 ### 5.3 The tests
 
@@ -986,9 +988,9 @@ every value of the present enums has one.** Three states and no fourth:
 | In progress, waiting, can be merged, can be ended | step 15 |  |
 | Merged, by a squash too | same | the merge's result records how |
 | Ended: by whom, when, why | step 15 | `line.ended_by`, `ended_at`, `ended_why` |
-| Ready for a day and not merged: said | step 15 |  |
+| Ready for a day and not merged: said | **Not carried** | the user, 2026-12-29 (2.16) |
 | The branches it was on before | **Not carried** | the user, 2026-12-29 (2.14) |
-| Files another open unit changes too | step 15 |  |
+| Files another open unit changes too | **Not carried** | the user, 2026-12-29 (2.16) |
 | More work reopens an ended one | same |  |
 | A machine of its own | the user's word | «这个定过 1个intent都在1个机器上» (2026-12-26): a team as a whole is on one machine |
 | How many rounds of review | the user's word | decision 75: «去掉，自己数一下就知道的东西» |
@@ -1047,7 +1049,7 @@ column". Section 2 of this file becomes **5.1a**.
 
 Section 6's table and section 7's rule, "every notice is a message with an @", **stand as they
 are** but for one row: a finding is no longer written as a message, since it is a notice to nobody and its row has it (2.12). New rows, each to the teamlead: the user decided a finding, dropped a task, ended a
-line, wants put-off findings done; a line is ready for long. Three sentences change about drawing: section 1's "A task's text, its worker's questions, its delivery, its findings
+line, wants put-off findings done. Three sentences change about drawing: section 1's "A task's text, its worker's questions, its delivery, its findings
 are replies there" loses its text and findings as seen on the page ("the messages of its
 making and delivery are in its thread, its findings are not messages; the page draws them as one line or not at
 all, page.md 8.1"); section 7's "The page draws it as a card" becomes "The page draws it by
@@ -1062,7 +1064,7 @@ page.md 8"; section 9's last paragraph names `assigned` with the folded ones. wi
 | inputs.md 2.2 | The three results, the note, the option, the files |
 | permissions.md | T2, T3 (purpose; a reason), T5 (kinds, causes, `--blocks` by the agent that is stuck; edited only before the start; options only before the gate waits), T6 and T6a (blind kinds), T7 (a reason), T9 and T10 (files, `outcome`), T11 (a reason, `revise`), T20 (owners), a row for `finding note` and for `commit link`. **The user's rows**: decide a finding, drop a task, add to a task or a finding, end a line, link a commit, `intent.findings`, put-off findings together or dropped. W26 (option), R16 ("whoever may read the record it belongs to") |
 | agents-cli.md 2.2, 2.4 | `task add`, `task edit`, `task drop`, `task deliver`, `task evidence`, `task note`, `finding decide`, `finding note`, `finding drop`, `commit link`, `commit unlink`, `line add`, `line drop` |
-| runtime.md section 6 | The worker of a design whose gate is not answered; a line ready for long |
+| runtime.md section 6 | The worker of a design whose gate is not answered |
 | machines.md section 6 | The other owners' files |
 | README.md, code.md | The term "task"; the template library is "after the cutover", as the user put it, not "not in the new model". README 5.3 (the line is the unit), 5.5 (the user decides too), limit 15 ("There is no history of a row") stands: the rows say who, when and why the last time |
 | `guides/` | What changes a task is `task note`, what the user has to know is written to the user: the user does not see what agents write to each other (3.4). `plan.md`: the kinds and when to use each, options and that a pick is no go-ahead, a design's gate, `--blocks`, the four decisions and that the user may change one. `review.md`: the reviewers. `task.md`: `--passed` / `--failed`, `--attach`, the findings' JSON, `--amend`, the `Task:` trailer, which files an agent can open (2.4). `merge.md`: "wait for the user to pass the gate" becomes "to answer the gate done" |
@@ -1262,7 +1264,7 @@ spec; this file is removed by whichever lands last.**
 - Rust, what a task is given (2.15): who may name what and until when; the message of each answer; the reminder held until the answer; `--blocks` by the agent
   stuck, refused to another.
 - Rust, commits: the trailer of another intent's task passed over; a link and its later one; one taken back.
-- Rust, the line: the present cases of `progress`; `purpose`; a file two open lines change; the user's end.
+- Rust, the line: the present cases of `progress`; `purpose`; the user's end.
 - Unit: "Undo" within three seconds sends nothing, also with the panel closed meanwhile; the buttons of a decision in
   each state and for each who; an addition by the user reads "You added".
 - Unit: a dropped task's line for an agent and for the user.

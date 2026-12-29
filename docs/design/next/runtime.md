@@ -618,7 +618,7 @@ workriver chat post [--project ID | --intent ID] [--thread MESSAGE] [--to RECIPI
 workriver chat read (--project ID | --intent ID) [--thread MESSAGE] [--before POS] [--limit N]
 workriver intent add | edit | rank | delegate --machine M | start-again | abandon | supersede | split | done   # the manager
 workriver team finish INTENT TEXT                                       # the teamlead
-workriver line add INTENT --title T [--repository R] | edit | close LINE TEXT | reopen | drop   # the teamlead
+workriver line add INTENT --title T [--purpose P] [--repository R] | edit | close LINE TEXT | reopen | drop LINE TEXT   # the teamlead
 workriver task add | edit | assign TASK AGENT | start | deliver TASK TEXT | drop | show | list
 workriver task evidence TASK --command C --result R (--passed | --failed) | note TASK TEXT
 workriver task assign TASK --new NAME --harness H [--model M] [--dir D]      # the teamlead, for a blind review: makes its worker

@@ -1,7 +1,7 @@
 // The user's actions on the left column, one test per row of page.md 10 (W1 to W17 but W7,
 // which is the machines' view, P7). Each goes through the page to the service and checks
 // what the service recorded or refused, and what the page shows after.
-import { act, choose, enter, expect, idleManager, launchTest, managersRestarted, pick, rewrite, row, test } from './fixtures'
+import { act, choose, enter, expect, idleManager, idleTeamlead, launchTest, managersRestarted, pick, rewrite, row, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 test('the left column draws the supplied words and offers only the supplied acts', async ({ page, d }) => {
@@ -196,6 +196,34 @@ test('W14: abandon an intent', async ({ page, d }) => {
   await expect(row(page, 'i12')).toHaveCount(0)
   const harbor = await project(d, 'harbor')
   expect(harbor.intents.map(i => i.no)).not.toContain(12)
+})
+
+test('W41: end a line with why; its branch is not merged, and its teamlead is told', async ({ page, d }) => {
+  const { project, intent } = await idleTeamlead(d)
+  type Of = { id: string; state: string; title: string; branch: string | null; standing?: string; purpose?: string; ended?: { by: string; why?: string } }
+  const lines = async () => (await d.api.get<{ lines: Of[] }>(`/api/intents/${intent}`)).lines
+  const line = (await lines()).find(l => l.state === 'open' && l.branch !== null)!
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?view=flow`)
+  const entry = page.locator(`[data-line="${line.id}"]`)
+  await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', line.standing!)
+  await entry.getByRole('button').first().click()
+  const strip = page.locator(`[data-picked-line="${line.id}"]`)
+  for (const says of [line.title, line.branch!, line.purpose!]) await expect(strip).toContainText(says)
+  await strip.getByRole('button', { name: 'End this line…' }).click()
+  const dialog = page.getByRole('dialog', { name: `End ${line.branch}?` })
+  await expect(dialog).toContainText('does not merge its branch')
+  await dialog.getByLabel('Why end it').fill('we buy it instead')
+  await dialog.getByRole('button', { name: 'End', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(strip).toContainText(/Ended by you, .* · we buy it instead/)
+  await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', 'dropped')
+  const now = (await lines()).find(l => l.id === line.id)!
+  expect([now.state, now.ended!.by, now.ended!.why]).toEqual(['dropped', 'user', 'we buy it instead'])
+  // Its teamlead is written to, with the reason, in the intent's conversation.
+  const { messages } = await d.api.get<{ messages: { recipient: string | null; text: string }[] }>(`/api/chat?place=intent:${intent}`)
+  const told = messages.filter(m => m.text.startsWith(`The user ended line ${line.id} at `))
+  expect(told.map(m => [m.recipient, m.text.split('\n\n').at(-1)])).toEqual([['teamlead', 'we buy it instead']])
 })
 
 test('W15: supersede an intent', async ({ page, d }) => {

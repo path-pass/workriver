@@ -53,6 +53,7 @@ pub enum Action {
     TeamFinish,
     LineWrite,
     LineEnd,
+    LineDrop,
     LineReopen,
     TaskWrite,
     /// A gate put before a task: the target is that task.
@@ -152,6 +153,7 @@ impl Action {
             TeamFinish => "team.finish",
             LineWrite => "line.write",
             LineEnd => "line.end",
+            LineDrop => "line.drop",
             LineReopen => "line.reopen",
             TaskWrite => "task.write",
             TaskBlock => "task.block",
@@ -565,10 +567,11 @@ static INVENTORY: &[Row] = &[
     row("W38", UserAndManagers, &[A::TaskDrop], USER),
     row("W39", UserAndManagers, &[A::TaskNote], USER),
     row("W40", UserAndManagers, &[A::TaskCommit], USER),
+    row("W41", UserAndManagers, &[A::LineDrop], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
-    row("T3", TeamMachine, &[A::LineEnd], TEAMLEAD),
+    row("T3", TeamMachine, &[A::LineEnd, A::LineDrop], TEAMLEAD),
     row("T4", TeamMachine, &[A::LineReopen], TEAMLEAD),
     row("T5", TeamMachine, &[A::TaskWrite], TEAMLEAD),
     row("T5a", TeamMachine, &[A::TaskBlock], &[(Worker, &[S::OwnTask]), (Teamlead, INTENT)]),

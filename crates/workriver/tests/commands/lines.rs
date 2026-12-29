@@ -1295,7 +1295,7 @@ fn a_list_names_each_end_and_the_same_one_alike() {
     s.ends_again();
     let second = r.end(&s.line).unwrap();
     assert_ne!(first, second);
-    r.w.work().drop_line(&s.t.tl, &s.other).unwrap();
+    r.w.work().drop_line(&s.t.tl, &s.other, "not needed").unwrap();
     r.lists(&mirrors, later());
     assert_eq!(ends(&list(&mut peer)), HashMap::from([(s.line.as_str(), Some(second.as_str())), (s.other.as_str(), Some("dropped"))]));
 }

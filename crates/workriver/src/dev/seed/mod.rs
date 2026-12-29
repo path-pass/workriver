@@ -771,7 +771,7 @@ impl Gen {
                 _ => None,
             };
             let branch = repo.as_ref().map(|_| format!("feat/{}-{l}", self.r.u32(1000..9999)));
-            let new = NewLine { title: words::title(&mut self.r), repository: repo.clone(), branch, base: None, worktree: None };
+            let new = NewLine { title: words::title(&mut self.r), purpose: Some(words::sentence(&mut self.r.clone(), 12)), repository: repo.clone(), branch, base: None, worktree: None };
             lines.push((m("line add", self.machines[x].work().add_line(&tl.c, &intent, &new))?, repo));
         }
         self.tasks(plan, x, &intent, &tl, &workers, &lines)?;
