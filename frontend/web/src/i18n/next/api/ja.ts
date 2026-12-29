@@ -22,6 +22,8 @@ const ja: OneForm<typeof en> = {
     work_team_ended: 'チームは終了しています。',
     work_teamlead_not_ended: 'teamlead はまだ動いています。',
     work_no_team_yet: 'この intent にはまだチームがありません。',
+    work_end_without_reason: '「終了する理由」に理由を書いてください。',
+    work_line_over: 'このラインは終了しています。',
     projects_not_open: 'このプロジェクトはアーカイブ済みです。',
     projects_archived: 'このプロジェクトはアーカイブ済みです。',
     projects_manager_same_machine: 'manager はすでにこのマシンにいます。',

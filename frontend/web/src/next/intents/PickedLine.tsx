@@ -18,21 +18,22 @@ export function PickedLine({ project, line, ends }: { project: string; line: Lin
   const { t } = useIntentText()
   const [first] = useState(line)
   const [ending, setEnding] = useState(false)
-  // The end it was picked with stands below, whole; when the line is opened again its room stays.
+  // The end it was picked with stands below, whole, with its handoff; when the line is opened again their room stays.
   const same = line.ended?.at === first.ended?.at
+  const from = visible([line.branch, line.base].filter(Boolean).join(' ← '))
   return (
     <>
       <div className="flex max-h-[40%] flex-none flex-col gap-1 overflow-y-auto border-b border-line px-5 py-2 text-xs text-ink-2" data-picked-line={line.id}>
         <div className="flex h-6 items-center gap-2">
-          <b className="min-w-0 truncate font-semibold text-ink" lang={contentLang(line.title)} title={visible(line.title)}>{visible(line.title)}</b>
-          {line.branch && <span className="min-w-0 truncate font-mono" title={visible(line.branch)}>{visible(line.branch)}{line.base && ` ← ${visible(line.base)}`}</span>}
+          <b className="max-w-1/2 flex-none truncate font-semibold text-ink" lang={contentLang(line.title)} title={visible(line.title)}>{visible(line.title)}</b>
+          {line.branch && <span className="min-w-0 truncate font-mono" title={from}>{from}</span>}
           <span className="ml-auto" />
           {line.ended ? !same && <Ended {...line.ended} className="min-w-0 truncate" /> : ends && <Button type="button" variant="ghost" size="xs" className="flex-none rounded-sm" onClick={() => setEnding(true)} data-end-line="">{t('line.end')}</Button>}
         </div>
         {first.purpose && <p className="whitespace-pre-line wrap-anywhere text-ink" lang={contentLang(first.purpose)}>{visible(first.purpose)}</p>}
         {first.ended && <Ended {...first.ended} className={cn('whitespace-pre-line wrap-anywhere', !same && 'invisible')} />}
       </div>
-      {first.handoff && <Handoff project={project} message={first.handoff} of="line" />}
+      {first.handoff && <div className={cn('contents', !same && 'invisible')}><Handoff project={project} message={first.handoff} of="line" /></div>}
       {ending && <EndLine line={line} over={line.state !== 'open' ? t('line.over') : ends ? null : t('task.late.team')} onClose={() => setEnding(false)} />}
     </>
   )

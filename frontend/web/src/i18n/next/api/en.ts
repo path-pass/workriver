@@ -20,6 +20,8 @@ const en = {
     work_team_ended: 'The team has ended.',
     work_teamlead_not_ended: 'The teamlead is still running.',
     work_no_team_yet: 'This intent has no team yet.',
+    work_end_without_reason: 'Give a reason under “Why end it”.',
+    work_line_over: 'This line has ended.',
     projects_not_open: 'This project is archived.',
     projects_archived: 'This project is archived.',
     projects_manager_same_machine: 'The manager is already on this machine.',

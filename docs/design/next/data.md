@@ -303,7 +303,7 @@ has code is seen afterwards from its branch's commits, and a line with none has 
 merge and is closed. **Not built yet**: the schema still allows the three empty. **Not
 decided**: whether a project may have no repository at all, and what a line is there.
 Its other columns:
-`state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only),
+`state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only, emptied by a reopening: the message stays in the channel),
 `purpose?` (one or two sentences on what it is for),
 `ended_by?` (`human` or an agent's id), `ended_why?` (a drop's reason; a closed line's is its handoff),
 `ended_at?` (when the data service recorded the close or the drop. Not

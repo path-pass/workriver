@@ -728,6 +728,51 @@ for (const lang of LANGS)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 
+for (const width of [1440, 970])
+  live(`a spike is closed and opened again elsewhere (${width} px): the line beside it stays, and what it taught is said once the key is drawn again`, async ({ page, d }) => {
+    const { project, intent } = await idleTeamlead(d)
+    await workersStopped(d, { project, id: intent })
+    const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+    type Of = { id: string; branch: string | null; repository: string | null; state: string }
+    const lines = async () => (await d.api.get<{ lines: Of[] }>(`/api/intents/${intent}`)).lines
+    const spike = async () => (await lines()).find(l => l.branch === 'spike/a')
+    const beside = (await lines()).find(l => l.repository && l.state === 'open')!
+    await lead(`/api/intents/${intent}/lines`, { title: 'try it', repository: beside.repository, branch: 'spike/a' })
+    await expect.poll(async () => (await spike()) !== undefined).toBe(true)
+    const { id } = (await spike())!
+    // The two alone, the spike first.
+    await page.route(`**/api/intents/${intent}`, r => rewrite(r, b => {
+      b.lines = [id, beside.id].map((x, n) => ({ ...b.lines.find((l: Of) => l.id === x), no: n + 1 }))
+    }))
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?view=flow`)
+    const flow = page.locator('[data-flow]')
+    const entry = flow.locator(`[data-line="${id}"]`)
+    const learned = entry.getByText('Learned: a queue is enough')
+    await expect(entry).toBeVisible()
+    await settled(page)
+    const key = flow.locator('[data-line-key]')
+    let before = await places(key)
+    const read = page.waitForResponse(r => /\/api\/messages\?ids=/.test(r.url()) && r.ok())
+    await lead(`/api/lines/${id}/close`, { handoff: 'a queue is enough\nNothing else was tried.' })
+    await expect(entry.locator('[data-stands]')).toHaveAttribute('data-stands', 'closed')
+    await (await read).finished()
+    await settled(page)
+    // once: the places at one instant, after the summary was read.
+    expect(await moved(key, before)).toEqual([])
+    await expect(learned).toHaveCount(0)
+    await key.locator('[data-fold]').click()
+    await key.getByRole('button').click()
+    await expect(learned).toBeVisible()
+    before = await places(key)
+    await lead(`/api/lines/${id}/reopen`, {})
+    await expect(entry).toHaveAttribute('data-line-state', 'open')
+    await expect(learned).toBeHidden()
+    await expect.poll(() => moved(key, before)).toEqual([])
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
 // 970 px: the panel is narrower than the width at which input and output stand side by side.
 for (const [width, height] of [[1440, 900], [1440, 640], [970, 900]] as const)
   live(`a note added to a gate is seen in its open panel, and moves nothing that can be pressed (${width} x ${height} px)`, async ({ page, d }) => {

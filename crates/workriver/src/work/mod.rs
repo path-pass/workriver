@@ -975,8 +975,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.b.end_line(O, unit, id, LineState::Dropped, &by.by(), None, Some(why))?;
             if user {
                 let at = self.b.line(O, B::view(unit), id)?.and_then(|l| l.ended).ok_or_else(|| broken(format!("line {id} was ended and does not say when")))?.at;
-                let branch = line.branch.as_ref().map(|b| format!(" ({b})")).unwrap_or_default();
-                let text = format!("The user ended line {id}{branch} at {at}. Its branch is not merged. Its tasks stay as they are: drop those no longer needed.\n\n{why}");
+                let text = format!("The user ended line {id} at {at}. This does not merge its branch. Its tasks stay as they are: drop those no longer needed. The user's reason:\n\n{why}");
                 self.posts.lead_told(unit, &system()?, &channel(&intent), &intent.id, &text)?;
             }
             Ok(())
@@ -990,6 +989,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state).into()));
             }
             line.state = LineState::Open;
+            // The message stays in the channel; it is no longer what this line was closed with.
+            line.handoff = None;
             self.b.update_line(O, unit, &line)?;
             Ok(())
         })

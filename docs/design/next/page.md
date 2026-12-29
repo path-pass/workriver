@@ -464,11 +464,12 @@ everywhere (section 3.4).
     (W41), while the intent is under way and its team works.
   - **They move nothing** (10): an entry keeps the room of the longest word it can say. In the strip an end that comes while the
     line is picked is one cut line in the button's place; what it is for, the end whole and the handoff are drawn when the line is picked again.
-    Of one opened again meanwhile the end's room stays, empty.
+    Of one opened again meanwhile the room of its end and its handoff stays, empty.
+  - **Too narrow for an entry**: its branch and repository are cut, never where it stands; a hint has each whole, and in the strip the branch with its base.
 - **A spike** (decision 131): a line whose branch is `spike/…`. Its entry says so in words,
   "实验 · 不合并", in place of merge results; it never has a merge request and never appears
   in the project's merges. When it is closed its entry shows the start of its handoff
-  ("学到的："). Its nodes are drawn as any line's. A line's kind is its branch prefix and
+  ("学到的："): of one closed while the key is drawn, once the reader folds it, opens it or comes back, so that the entries beside it stay. Its nodes are drawn as any line's. A line's kind is its branch prefix and
   nothing else: `feat/`, `fix/`, `chore/`, `spike/`; an intent has no kind.
 - **The product's refusals are shown as it gives them.** `line add` and `line edit` (a
   branch that is its base, or one without `feat/`, `fix/`, `chore/` or `spike/` and a

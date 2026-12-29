@@ -222,7 +222,7 @@ test('W41: end a line with why; its branch is not merged, and its teamlead is to
   expect([now.state, now.ended!.by, now.ended!.why]).toEqual(['dropped', 'user', 'we buy it instead'])
   // Its teamlead is written to, with the reason, in the intent's conversation.
   const { messages } = await d.api.get<{ messages: { recipient: string | null; text: string }[] }>(`/api/chat?place=intent:${intent}`)
-  const told = messages.filter(m => m.text.startsWith(`The user ended line ${line.id} (${line.branch})`))
+  const told = messages.filter(m => m.text.startsWith(`The user ended line ${line.id} at `))
   expect(told.map(m => [m.recipient, m.text.split('\n\n').at(-1)])).toEqual([['teamlead', 'we buy it instead']])
 })
 

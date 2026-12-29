@@ -432,7 +432,11 @@ fn a_line_says_who_ended_it_when_and_why_until_it_is_opened_again() {
     let e = ended(&closed).unwrap();
     assert_eq!((e.by, e.why, e.at.is_empty()), (By::Agent(t.lead.id.clone()), None, false), "why is its handoff");
     w.work().reopen_line(&t.tl, &closed).unwrap();
-    assert_eq!(ended(&closed), None);
+    assert_eq!((ended(&closed), line_of(&w, &t, &closed).handoff), (None, None), "neither its end nor what it was closed with is now's");
+    w.work().drop_line(&t.tl, &closed, "not after all").unwrap();
+    let l = line_of(&w, &t, &closed);
+    assert_eq!((l.ended.unwrap().why.as_deref(), l.handoff), (Some("not after all"), None), "the reason stands alone");
+    assert_eq!(w.n.posted("line_closed").iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["the handoff"], "the message stays in the channel");
     w.work().drop_line(&t.tl, &dropped, " done in the other line\n").unwrap();
     let e = ended(&dropped).unwrap();
     assert_eq!((e.by, e.why.as_deref()), (By::Agent(t.lead.id.clone()), Some("done in the other line")));
@@ -453,7 +457,8 @@ fn a_line_says_who_ended_it_when_and_why_until_it_is_opened_again() {
     let told = w.n.posted("intent_ended");
     assert_eq!(told.iter().map(|m| (m.author.as_str(), m.recipient.as_deref(), m.intent.as_ref(), m.root.as_ref(), m.record.as_deref())).collect::<Vec<_>>(),
         [("system", Some("teamlead"), Some(&t.intent), None, Some(t.intent.as_str()))]);
-    assert!(told[0].text.starts_with(&format!("The user ended line {users} (feat/x) at {}.", e.at)) && told[0].text.contains("not merged") && told[0].text.ends_with("\n\nwe buy it instead"), "{}", told[0].text);
+    // The branch is the teamlead's words, so workriver's own do not say it; nor whether it is merged now. The user's are named as theirs.
+    assert_eq!(told[0].text, format!("The user ended line {users} at {}. This does not merge its branch. Its tasks stay as they are: drop those no longer needed. The user's reason:\n\nwe buy it instead", e.at));
     assert_eq!(task_of(&w, &w.user, &task).unwrap().task.state, TaskState::Todo, "its tasks stay");
     // Sent again after an answer that did not arrive: done already, told once. Another reason, or another's: refused.
     w.work().drop_line(&w.user, &users, "we buy it instead ").unwrap();

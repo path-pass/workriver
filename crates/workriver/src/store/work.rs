@@ -965,7 +965,7 @@ impl Port for Sqlite {
         let n = unit
             .conn()
             .execute(
-                &format!("UPDATE line SET updated_at = {NOW}, state = ?2, ended_by = ?3, ended_at = {NOW}, ended_why = ?4, handoff_message_id = coalesce(?5, handoff_message_id) WHERE id = ?1"),
+                &format!("UPDATE line SET updated_at = {NOW}, state = ?2, ended_by = ?3, ended_at = {NOW}, ended_why = ?4, handoff_message_id = ?5 WHERE id = ?1"),
                 params![id.as_str(), text(LINE_STATES, to), by_text(by), why, handoff.map(|m| m.as_str())],
             )
             .map_err(fault)?;

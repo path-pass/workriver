@@ -63,11 +63,16 @@ function Key({ project, lines, requests, picked, pick }: KeyProps) {
   const [whole, setWhole] = useState(false)
   const ordered = useMemo(() => [...lines].sort((a, b) => a.no - b.no), [lines])
   const fold = (f: boolean) => {
+    again()
     setFolded(f)
     remember(FOLDED, f ? '1' : '0')
   }
   const repos = useRepositories(project)
-  const learned = useLearned(project, ordered)
+  const read = useLearned(project, ordered)
+  // As the row was drawn with it: what is read later, of a spike closed meanwhile, waits until the reader draws the row again.
+  const [learned, setLearned] = useState(read)
+  if (!learned && read) setLearned(read)
+  const again = () => setLearned(read ?? learned)
   const pickedLine = picked ? ordered.find(l => l.id === picked) : undefined
   if (ordered.length === 0) return null
   if (folded)
@@ -80,13 +85,17 @@ function Key({ project, lines, requests, picked, pick }: KeyProps) {
         </button>
       </div>
     )
-  const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id)} learned={l.handoff ? learned.get(l.handoff) : undefined} picked={l.id === picked} pick={pick} />)
-  if (whole) return <Whole lines={ordered} entries={entries} close={() => setWhole(false)} />
-  return <Row lines={ordered} repos={repos} learned={learned} entries={entries} openWhole={() => setWhole(true)} fold={() => fold(true)} />
+  const entries = (ls: Line[]) => ls.map(l => <Entry key={l.id} project={project} repos={repos} line={l} requests={requests.filter(r => r.line === l.id)} learned={learned?.get(l.id)} picked={l.id === picked} pick={pick} />)
+  const show = (w: boolean) => {
+    again()
+    setWhole(w)
+  }
+  if (whole) return <Whole lines={ordered} entries={entries} close={() => show(false)} />
+  return <Row lines={ordered} repos={repos} learned={learned} entries={entries} openWhole={() => show(true)} fold={() => fold(true)} />
 }
 
 /** One row: the entries that fit, then "+ N more" and "fold". `repos` and `learned`: read apart, and an entry is wider with them. */
-function Row({ lines, repos, learned, entries, openWhole, fold }: { lines: Line[]; repos: Repository[] | undefined; learned: Map<string, string>; entries: (ls: Line[]) => React.ReactNode; openWhole: () => void; fold: () => void }) {
+function Row({ lines, repos, learned, entries, openWhole, fold }: { lines: Line[]; repos: Repository[] | undefined; learned: Taught | undefined; entries: (ls: Line[]) => React.ReactNode; openWhole: () => void; fold: () => void }) {
   const { t } = useIntentText()
   const row = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(lines.length)
@@ -168,36 +177,37 @@ function useResultWords() {
   }
 }
 
-function Entry({ project, repos, line, requests, learned, picked, pick }: { project: string; repos: Repository[] | undefined; line: Line; requests: MergeRequest[]; learned: string | undefined; picked: boolean; pick: (line: string) => void }) {
+function Entry({ project, repos, line, requests, learned, picked, pick }: { project: string; repos: Repository[] | undefined; line: Line; requests: MergeRequest[]; learned: { of: string; text: string } | undefined; picked: boolean; pick: (line: string) => void }) {
   const { t } = useIntentText()
   const words = useResultWords()
   const repo = line.repository ? repos?.find(r => r.id === line.repository)?.name : undefined
   const spike = isSpike(line)
   return (
     <span
-      className={cn('inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-[6px] border bg-surface py-px pr-2', picked ? 'border-ink shadow-[inset_0_0_0_1px_var(--ink)]' : 'border-line')}
+      className={cn('inline-flex max-w-full flex-none items-center gap-1.5 whitespace-nowrap rounded-[6px] border bg-surface py-px pr-2', picked ? 'border-ink shadow-[inset_0_0_0_1px_var(--ink)]' : 'border-line')}
       data-line={line.id}
       data-line-state={line.state}
     >
-      <button type="button" className="inline-flex items-center gap-1.5 py-px pl-2 hover:text-ink" aria-pressed={picked} onClick={() => pick(line.id)}>
-        <span className={cn(line.branch ? 'font-mono' : '', 'text-ink')} lang={line.branch ? undefined : contentLang(line.title)}>
+      {/* Too narrow for all: the names are cut, never where it stands, and what is beside them only then. */}
+      <button type="button" className={cn('inline-grid shrink-999 items-center gap-1.5 py-px pl-2 hover:text-ink', repo ? 'grid-cols-[minmax(0,auto)_minmax(0,auto)_auto]' : 'grid-cols-[minmax(0,auto)_auto]')} aria-pressed={picked} onClick={() => pick(line.id)}>
+        <span className={cn(line.branch && 'font-mono', 'truncate text-ink')} lang={line.branch ? undefined : contentLang(line.title)} title={visible(lineName(line))}>
           {visible(lineName(line))}
         </span>
         {/* An id that the project read does not name (the read not back yet) shows nothing. */}
-        {repo && <span className="text-ink-2">{visible(repo)}</span>}
+        {repo && <span className="truncate text-ink-2" title={visible(repo)}>{visible(repo)}</span>}
         <Stands line={line} />
       </button>
       {spike ? (
         <>
-          <span className="text-ink-2 italic">{t('key.spike')}</span>
-          {learned && <Learned text={learned} />}
+          <span className="min-w-0 truncate text-ink-2 italic">{t('key.spike')}</span>
+          {learned && <Learned text={learned.text} over={line.handoff !== learned.of} />}
         </>
       ) : (
         requests.map(r => (
           <button
             key={r.id}
             type="button"
-            className={cn('underline decoration-dotted underline-offset-[3px]', r.result && 'merged' in r.result.outcome ? 'text-water-ink' : 'text-ink-2')}
+            className={cn('min-w-0 truncate underline decoration-dotted underline-offset-[3px]', r.result && 'merged' in r.result.outcome ? 'text-water-ink' : 'text-ink-2')}
             onClick={() => go({ kind: 'project', project, view: 'merges' })}
           >
             {words(r)}
@@ -214,23 +224,29 @@ function useRepositories(project: string): Repository[] | undefined {
   return live.data?.repositories
 }
 
+/** The first line of a closed spike's handoff, and which message it is of; by line. */
+type Taught = ReadonlyMap<string, { of: string; text: string }>
+
 /**
- * The first lines of the closed spikes' handoffs, by message: one read for the key (in batches of
+ * The first lines of the closed spikes' handoffs, undefined until they are read: one read for the key (in batches of
  * the API's limit, calls.beginnings), of the ids it shows; an entry reads nothing itself, and
  * folding or opening the key reads nothing again. A message does not change: no kind of notice.
  */
-function useLearned(project: string, lines: Line[]): Map<string, string> {
+function useLearned(project: string, lines: Line[]): Taught | undefined {
   const ids = useMemo(() => [...new Set(lines.filter(l => isSpike(l) && l.state === 'closed' && l.handoff).map(l => l.handoff!))].sort(), [lines])
   const live = useLive(`flow-handoffs:${project}:${ids.join(',')}`, [], () => (ids.length ? calls.beginnings(ids) : Promise.resolve([])))
-  return useMemo(() => new Map((live.data ?? []).map(m => [m.id, m.text.split('\n').find(s => s.trim()) ?? ''])), [live.data])
+  return useMemo(() => {
+    const first = new Map(live.data?.map(m => [m.id, m.text.split('\n').find(s => s.trim()) ?? '']))
+    return live.data && new Map(lines.flatMap(l => (l.handoff && first.has(l.handoff) ? [[l.id, { of: l.handoff, text: first.get(l.handoff)! }] as const] : [])))
+  }, [live.data, lines])
 }
 
-/** The start of a closed spike's handoff: "学到的：…". */
-function Learned({ text }: { text: string }) {
+/** The start of a closed spike's handoff: "学到的：…". `over`: the line was opened again since; its room stays. */
+function Learned({ text, over }: { text: string; over: boolean }) {
   const { t } = useIntentText()
   if (!text) return null
   return (
-    <span className="max-w-[32ch] truncate text-ink-2" lang={contentLang(text)} title={visible(text)}>
+    <span className={cn('min-w-0 max-w-[32ch] truncate text-ink-2', over && 'invisible')} lang={contentLang(text)} title={visible(text)} data-learned="">
       {t('key.learned', { text: visible(text) })}
     </span>
   )

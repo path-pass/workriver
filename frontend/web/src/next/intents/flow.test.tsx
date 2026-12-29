@@ -12,6 +12,7 @@ import '@/i18n/next'
 import type { Line, TaskRow } from '../api/wire'
 import { look, shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
+import { Refused } from '../api/client'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, LayouterContext, useLaidOut, WorkerLayouter, type Layouter, type LayoutState } from './laid'
@@ -23,7 +24,7 @@ import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './node
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // The key's reads: the project's repositories (one, `r1`), and no message.
-const read = vi.hoisted(() => ({ beginnings: [] as string[][], messages: [] as string[], dropped: [] as string[][] }))
+const read = vi.hoisted(() => ({ beginnings: [] as string[][], messages: [] as string[], dropped: [] as string[][], refusal: null as Error | null }))
 vi.mock('../api/calls', () => ({
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', project: 'p', name: 'app', source: { kind: 'remote', url: 'x' }, state: 'active' }] }),
   beginnings: async (ids: string[]) => {
@@ -34,7 +35,10 @@ vi.mock('../api/calls', () => ({
     read.messages.push(id)
     return { message: { id, text: `handed over in ${id}` } }
   },
-  dropLine: async (id: string, why: string) => void read.dropped.push([id, why]),
+  dropLine: async (id: string, why: string) => {
+    if (read.refusal) throw read.refusal
+    read.dropped.push([id, why])
+  },
 }))
 const live = new Live({ hidden: () => false }, () => 0)
 const withLive = (n: React.ReactNode) => <LiveContext.Provider value={live}>{n}</LiveContext.Provider>
@@ -518,6 +522,17 @@ describe('the line key (page.md 5.1)', () => {
     await draw(lines, 'l2', false)
     expect([dialog()!.querySelector('[data-invalid]')!.textContent, end().disabled]).toEqual(['The team is not working', true])
     await draw(lines, 'l2')
+    // Refused by the service: said in the page's words, in each language, and never by a command only an agent runs.
+    const said = { 'work.end_without_reason': ['Give a reason under “Why end it”.', '请在「为什么结束」里写明原因。', '「終了する理由」に理由を書いてください。'], 'work.line_over': ['This line has ended.', '这条线已经结束。', 'このラインは終了しています。'] }
+    for (const [code, words] of Object.entries(said))
+      for (const [n, lng] of ['en', 'zh-CN', 'ja'].entries()) {
+        read.refusal = new Refused(422, { kind: 'invalid', code, params: {}, message: 'run `workriver line drop`' })
+        await act(async () => void (await i18n.changeLanguage(lng)))
+        await act(async () => end().click())
+        expect(dialog()!.querySelector('[role=alert] span')!.textContent, `${code} in ${lng}`).toBe(words[n])
+      }
+    read.refusal = null
+    await act(async () => void (await i18n.changeLanguage('en')))
     await act(async () => end().click())
     expect(read.dropped).toEqual([['l2', 'we buy it instead']])
     expect(dialog()).toBeNull()
@@ -544,6 +559,44 @@ describe('the line key (page.md 5.1)', () => {
     // And ended once more: that end, in the button's place.
     await draw([{ ...over, ended: { by: 'lead', at: '2026-12-30T01:00:00Z', why: 'no longer needed' } }], 'l2')
     expect([...strip()!.querySelectorAll('[data-ended]:not(.invisible)')].map(e => [e.classList.contains('truncate'), e.textContent!.split(' · ')[1]])).toEqual([[true, 'no longer needed']])
+  })
+
+  it('a handoff is shown while the close it is of stands; its room stays when the line is opened again and ended with a reason', async () => {
+    read.messages = []
+    const closed: Line = { ...lines[1]!, handoff: 'h3', ended: { by: 'lead', at: '2026-12-29T01:00:00Z' } }
+    const handoff = () => host.querySelector('[data-handoff="line"]')
+    await draw([closed], 'l1')
+    await vi.waitFor(() => expect(handoff()!.textContent).toContain('handed over in h3'))
+    expect(handoff()!.closest('.invisible')).toBeNull()
+    for (const after of [{ ...closed, state: 'open', handoff: null, ended: undefined }, { ...closed, state: 'dropped', handoff: null, ended: { by: 'user', at: '2026-12-30T01:00:00Z', why: 'not after all' } }, { ...closed, handoff: 'h4', ended: { by: 'lead', at: '2026-12-31T01:00:00Z' } }] satisfies Line[]) {
+      await draw([after], 'l1')
+      expect(handoff()!.closest('.invisible'), after.state).not.toBeNull()
+    }
+    expect(read.messages, 'the later one is read when the line is picked again').toEqual(['h3'])
+  })
+
+  it('what a spike taught that comes while the key is drawn waits until the reader draws it again', async () => {
+    const spike = (o: Partial<Line>): Line => ({ ...lines[1]!, branch: 'spike/a', ...o })
+    const learned = () => [...host.querySelectorAll('[data-learned]')].map(e => [e.textContent, e.classList.contains('invisible')])
+    const fold = async () => {
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-line-key] button')!.click())
+    }
+    const old: Line = { ...lines[0]!, id: 'l3', no: 3, branch: 'spike/b', state: 'closed', handoff: 'm7' }
+    await draw([spike({ state: 'open', standing: 'ready' }), old], null)
+    await act(async () => {})
+    expect(learned(), 'closed before the key was drawn').toEqual([['Learned: what m7 taught', false]])
+    await draw([spike({ handoff: 'm8' }), old], null)
+    await act(async () => {})
+    expect(learned(), 'one closed meanwhile waits, and the other stays').toEqual([['Learned: what m7 taught', false]])
+    await fold()
+    expect(learned()).toEqual([['Learned: what m8 taught', false], ['Learned: what m7 taught', false]])
+    // Opened again: it is said no more, and its room stays until then too.
+    await draw([spike({ state: 'open', standing: 'ready' }), old], null)
+    await act(async () => {})
+    expect(learned()).toEqual([['Learned: what m8 taught', true], ['Learned: what m7 taught', false]])
+    await fold()
+    expect(learned()).toEqual([['Learned: what m7 taught', false]])
   })
 
   it('one_read_for_the_handoffs_of_120_closed_spikes_and_none_on_unfolding', async () => {
