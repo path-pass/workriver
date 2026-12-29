@@ -714,8 +714,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   on it. It is the data service's copy, as in the code view, whatever machine the line is on ([machines.md](machines.md) 5): a commit
   is there once its turn has ended and its code arrived, and **a line merged keeps the commits it had**, for the copy keeps the last ones with a change to show
   ([machines.md](machines.md) 5.5). Commits made and merged between two looks of the machine are not among them.
-- **No code of a line has arrived**: its tasks' panels say what the code view says in the code's place ([machines.md](machines.md) 5.6), never
-  that there are no commits. Over what was handed in or in a review's Input the room of those words stays until the commits that came are taken; what is said in it is by
+- **No code of a line has arrived**: the Output of an `implement` task on it, and the Input of a review of a task on it, say what the code view says in the code's place
+  ([machines.md](machines.md) 5.6), never that there are no commits. The Output of any other task says nothing of it: it is not to change code. Commits of it are shown as any. Over what was handed in or in a review's Input the room of those words stays until the commits that came are taken; what is said in it is by
   what was read last ("No changes yet", or nothing).
 - **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the repository's copy does not have it, unchecked, and
   the command says so. One the copy has, by whatever line, is checked, though the task's own line has no code yet. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
