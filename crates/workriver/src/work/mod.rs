@@ -2627,6 +2627,34 @@ pub fn led_to<B: WorkStore>(b: &B, view: &B::View<'_>, t: &TaskDetail) -> Result
     Ok(out)
 }
 
+/// Whether `t`, given by [`show_task`], is a delivered review that no gate comes after: said to its teamlead,
+/// who makes the user's gates, and to nobody else. What follows a task is put after it, reviews it, is given an
+/// output of it or answers a finding of it, and what follows that; a dropped gate asks nobody.
+pub fn no_gate_after<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, t: &Task) -> Result<bool, Error> {
+    if c.principal(view)?.who() != Who::Teamlead || t.kind != Kind::Review || t.state != TaskState::Delivered {
+        return Ok(false);
+    }
+    let all: HashMap<TaskId, Task> = b.tasks(O, view, &t.intent)?.into_iter().map(|t| (t.id.clone(), t)).collect();
+    let ids: Vec<TaskId> = all.keys().cloned().collect();
+    let found: HashMap<FindingId, TaskId> = b.findings_of(O, view, &ids)?.into_iter().map(|f| (f.id, f.task)).collect();
+    let handed: HashMap<MessageId, TaskId> = b.outputs_of(O, view, &ids)?.into_iter().map(|o| (o.id, o.task)).collect();
+    // Each task with one it follows, then by the one followed.
+    let mut follow: Vec<(TaskId, TaskId)> = b.deps_of(O, view, &ids)?.into_iter().map(|(task, before, _)| (task, before)).collect();
+    follow.extend(b.given_to(O, view, &ids)?.into_iter().filter_map(|(task, output, _)| Some((task, handed.get(&output)?.clone()))));
+    follow.extend(all.values().flat_map(|t| t.reviews.iter().chain(t.causes.iter().filter_map(|f| found.get(f))).map(|before| (t.id.clone(), before.clone()))));
+    let mut later = by_task(follow, |(_, before)| Some(before));
+    let mut left = vec![t.id.clone()];
+    while let Some(before) = left.pop() {
+        for (next, _) in later.remove(&before).unwrap_or_default() {
+            if all.get(&next).is_some_and(|t| t.kind == Kind::Gate && t.state != TaskState::Dropped) {
+                return Ok(false);
+            }
+            left.push(next);
+        }
+    }
+    Ok(true)
+}
+
 /// What follows each of these intents (decision 81), in one read: the intents that supersede
 /// it or were split from it, by id, and whether one supersedes it (it is an earlier attempt).
 /// An intent nothing follows has no entry.

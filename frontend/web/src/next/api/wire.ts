@@ -1610,9 +1610,13 @@ export type TaskNow = { task: TaskDetail, agent?: string, findings_made?: Array<
  */
 export type TaskOne = { task: TaskDetail, 
 /**
- * `i14#9`, which its commits' messages name; absent for a blind worker.
+ * `i14#9`, which its commits' messages may name; absent for a blind worker.
  */
-name?: string, names?: Names, };
+name?: string, 
+/**
+ * To its teamlead: a delivered review that no gate comes after.
+ */
+no_gate_after?: boolean, names?: Names, };
 
 /**
  * A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the

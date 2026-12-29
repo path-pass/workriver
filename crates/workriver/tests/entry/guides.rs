@@ -189,7 +189,50 @@ fn all_guides_parse() {
 #[test]
 fn manager_leaves_the_users_check_to_the_gate() {
     let guide = run(&mut cli(&["guide","manager-work"]),0);
-    assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer."));
+    assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer. \
+        A gate is a task the user answers on the page, and workriver gives the answer to the teamlead. Do not have the teamlead report to you in its place."),"{guide}");
+}
+
+/// Every role is told where a reply goes and which language it writes in; the recipes say how, and none of
+/// their examples answers in the channel.
+#[test]
+fn replies_stay_in_their_thread_and_agents_write_english() {
+    for role in ["manager","teamlead","worker"] {
+        let guide = run(&mut cli(&["guide",role]),0);
+        assert!(guide.contains("Reply with `workriver chat post`, in the message's thread; only new topics go to the channel."),"{guide}");
+        assert!(guide.contains("Write to the user in the language the user writes in. Gates too. Between agents, in tasks, deliveries and commits, write English."),"{guide}");
+    }
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("When it names no thread, the thread is that message's id. A new topic has no --thread."),"{chat}");
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(manager.contains("For a merge request, tell the teamlead in its thread to wait or merge now."),"{manager}");
+    for name in ["chat","manager-work"] {
+        for post in run(&mut cli(&["guide",name]),0).lines().filter(|l| l.starts_with("workriver chat post ")) {
+            assert!(post.contains(" --thread \"$ROOT\" "),"{name}: {post}");
+        }
+    }
+}
+
+/// A notice of workriver's gives a place and no recipient, and a post without one is refused: every role
+/// is told to choose it then, and the recipe among whom.
+#[test]
+fn a_reply_line_without_a_recipient_leaves_it_to_the_agent() {
+    for role in ["manager","teamlead","worker"] {
+        let guide = run(&mut cli(&["guide",role]),0);
+        assert!(guide.contains("and `reply:`, the place and `--to` to answer with. Without `--to`, choose one: --to nobody prompts no one."),"{guide}");
+    }
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("When it names no recipient, and for a new topic, choose --to: human for the user, manager or teamlead for a role, agent:ID for one agent, or nobody to prompt no one."),"{chat}");
+}
+
+/// What the words saved must not cost: when a recipe is read, what a note is on, and that a commit is not
+/// rewritten for its line.
+#[test]
+fn shorter_sentences_keep_their_conditions() {
+    let start = run(&mut cli(&["guide","worker"]),0);
+    assert!(start.contains("`workriver guide` lists recipes. Read one before its first use."),"{start}");
+    let task = run(&mut cli(&["guide","task"]),0);
+    assert!(task.contains("What changes the task, or what you learn later about your finding, is a note on that task or finding, never only a message."),"{task}");
 }
 
 /// The examples of a guide, each the lines of one fence.
@@ -280,12 +323,13 @@ fn guide_responsibilities() {
     assert!(merge.contains("wait for the user to answer the pending approvals"));
 }
 
-/// Which task a commit is of is read from its message, so the guide asks for the line there, and
-/// says what to do when it was forgotten: by the full id, for its code arrives after the turn.
+/// A commit may name its task, which shows it with the task: the guide says what the line is for and asks
+/// nobody for it. One without it is linked by its full id, for its code arrives after the turn.
 #[test]
-fn a_task_is_guided_to_name_itself_in_its_commits() {
+fn a_commit_may_name_its_task() {
     let task = run(&mut cli(&["guide","task"]),0);
-    assert!(task.contains("End each commit's message with the Task line `task show` gives; one made without it you link by its full id, not rewrite."));
+    assert!(task.contains("A commit's message may end with the Task line `task show` gives: the page then shows it under the task. Or link it later by its full id, never rewrite it."),"{task}");
+    assert!(!task.contains("End each commit's message"));
     assert!(task.contains("workriver commit link \"$SHA\" \"$T\"\n"));
 }
 
