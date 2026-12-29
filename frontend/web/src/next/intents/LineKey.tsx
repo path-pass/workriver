@@ -179,10 +179,11 @@ function Whole({ lines, entries, close }: { lines: Line[]; entries: (ls: Line[])
 function Result({ project, request: r }: { project: string; request: MergeRequest }) {
   const { t } = useIntentText()
   const sha = r.result && 'merged' in r.result.outcome ? r.result.outcome.merged.sha : null
+  const now = sha ? 'merged' : r.result ? 'failed' : r.state
   const merged = <Slot text={t('key.merged', { sha: SLOT })}><span className="font-mono">{(sha ?? '0000000').slice(0, 7)}</span></Slot>
   return (
-    <button type="button" className={cn('inline-grid min-w-0 text-left', sha ? 'text-water-ink' : 'text-ink-2')} onClick={() => go({ kind: 'project', project, view: 'merges' })} data-merge="">
-      {inRoom({ requested: t('key.requested'), withdrawn: t('key.withdrawn'), failed: t('key.failed'), merged }, sha ? 'merged' : r.result ? 'failed' : r.state, 'truncate underline decoration-dotted underline-offset-[3px]')}
+    <button type="button" className={cn('inline-grid min-w-0 text-left', sha ? 'text-water-ink' : 'text-ink-2')} onClick={() => go({ kind: 'project', project, view: 'merges' })} data-result={now}>
+      {inRoom({ requested: t('key.requested'), withdrawn: t('key.withdrawn'), failed: t('key.failed'), merged }, now, 'truncate underline decoration-dotted underline-offset-[3px]')}
     </button>
   )
 }

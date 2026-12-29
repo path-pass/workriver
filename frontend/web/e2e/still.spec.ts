@@ -759,7 +759,7 @@ for (const lang of LANGS)
       await settled(page)
     }
     const left = () => beside.evaluate(e => e.getBoundingClientRect().left)
-    const asked = key.locator('[data-merge]')
+    const asked = key.locator('[data-result]')
     let [before, at] = [await places(key), await left()]
     await elsewhere({})
     // once: the places at one instant, after the request was read.

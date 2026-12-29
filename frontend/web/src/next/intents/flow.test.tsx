@@ -602,13 +602,13 @@ describe('the line key (page.md 5.1)', () => {
   it('a merge asked for while the key is drawn waits until the reader draws it again; one that is there changes its word in its own room', async () => {
     const ask = (id: string, o: Partial<MergeRequest> = {}): MergeRequest => ({ id, line: 'l2', intent: 'i', repository: 'r', branch: 'feat/pdf-fonts', head_sha: 'c'.repeat(40), state: 'requested', result: null, shows: { implementations: [], reviews: [], findings: {} } as never, ...o })
     const result = (outcome: NonNullable<MergeRequest['result']>['outcome']) => ({ result: { repository: 'r', request_sha: 'c'.repeat(40), outcome } })
-    const said = () => [...host.querySelectorAll('[data-merge]')].map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent).join())
+    const said = () => [...host.querySelectorAll('[data-result]')].map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent).join())
     await draw(lines, null, true, [ask('m1')])
     expect(said(), 'asked for before the key was drawn').toEqual(['requested'])
     for (const [now, word] of [[result({ merged: { sha: 'd4958ffd00', how: 'other' } }), 'merged d4958ff'], [result({ failed: { note: 'a conflict' } }), 'failed'], [{ state: 'withdrawn' }, 'withdrawn']] as [Partial<MergeRequest>, string][]) {
       await draw(lines, null, true, [ask('m1', now), ask('m2')])
       expect(said()).toEqual([word])
-      expect(host.querySelector('[data-merge]')!.children, 'the room of each it can say').toHaveLength(4)
+      expect(host.querySelector('[data-result]')!.children, 'the room of each it can say').toHaveLength(4)
     }
     act(() => host.querySelector<HTMLButtonElement>('[data-fold]')!.click())
     act(() => host.querySelector<HTMLButtonElement>('[data-line-key] button')!.click())
