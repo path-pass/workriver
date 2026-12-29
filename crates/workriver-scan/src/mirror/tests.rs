@@ -1616,6 +1616,44 @@ fn a_repository_cloned_anew_is_pushed_over_a_pair_whose_head_it_does_not_have() 
     });
 }
 
+/// The one that was cloned anew gives way to the one of before, kept aside until then, and so on:
+/// neither has the other's head, and a pair that comes again has the id it had.
+#[test]
+fn a_repository_put_back_is_pushed_over_the_one_cloned_anew() {
+    alone("a_repository_put_back_is_pushed_over_the_one_cloned_anew", &[], stands_in, |dir| {
+        let far = far(dir);
+        for ssh in [false, true] {
+            let rig = Rig::new();
+            let (other, aside) = (rig.path("other"), rig.path("aside"));
+            sh(rig.tmp.path(), &["clone", "-q", "--no-local", "--single-branch", "--branch", "main", rig.place.to_str().unwrap(), other.to_str().unwrap()]);
+            sh(&other, &["checkout", "-qb", "work"]);
+            commit(&other, "a.txt", "anew");
+            let swap = || {
+                for (from, to) in [(&rig.place, &aside), (&other, &rig.place), (&aside, &other)] {
+                    std::fs::rename(from, to).unwrap();
+                }
+            };
+            let push = |expected: Option<&str>| {
+                let pair = seen(&rig.place, &def("work", "main"));
+                let id = done(if ssh { over(&far, &rig, L1, &pair, expected) } else { rig.push(L1, &pair, expected) });
+                assert_eq!(held(&rig.mirror, L1), Held { id: id.clone(), pair });
+                id
+            };
+            let before = push(None);
+            swap();
+            let anew = push(Some(&before));
+            swap();
+            assert_eq!(push(Some(&anew)), before, "over ssh: {ssh}");
+            swap();
+            assert_eq!(push(Some(&before)), anew);
+            commit(&rig.place, "a.txt", "and on");
+            let on = push(Some(&anew));
+            swap();
+            assert_eq!(push(Some(&on)), before);
+        }
+    });
+}
+
 fn other_words(words: &str) -> Reason { Reason::Other { detail: words.into() } }
 
 #[test]

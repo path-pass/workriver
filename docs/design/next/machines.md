@@ -776,8 +776,11 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
 - **A repository that was removed and cloned anew** may not have the head of the pair the mirror holds.
   Git reads that head before a push, to tell whether the push only goes forward, and ends where it
   cannot. So each push first asks whether the head is there. Where it is not, the new pair stands in
-  for the expected one (`git replace`) in `<data>/pushes/`, and that push alone reads what stands in.
-  The lease is the same, and so is what is sent. With the head there the push is as above.
+  for the expected one (`git replace`) in `<data>/pushes/`, under
+  `refs/workriver-replacements/<the expected pair>/`. That push alone reads what stands in, and only
+  there: a repository put back later makes two pairs stand in for each other, and git ends where it
+  reads both. These refs are kept. The lease is the same, and so is what is sent. With the head there
+  the push is as above.
 - **workriver takes nothing away**, not here and not among the mirrors. A directory is made under a
   name nothing has, `.unfinished-<its name>.<a number>`, and renamed when it is whole. **A crash, or
   a making that fails, leaves it there**, beside where it was to be: in the mirrors' directory (one
