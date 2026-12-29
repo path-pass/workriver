@@ -265,6 +265,30 @@ fn a_commit_that_has_not_arrived_is_linked_by_its_full_id_alone() {
     assert_eq!(ok(link(&c3)), json!({"commit": c3, "checked": true}));
 }
 
+/// The repository's copy has the commit, by another line, and nothing yet of the task's own: it
+/// is checked as any that arrived, and the link it has stays.
+#[test]
+fn a_commit_of_another_line_is_not_linked_to_a_task_whose_line_has_no_code_yet() {
+    let made = std::cell::RefCell::new(None);
+    let fx = Fx::with(|w, team, _| {
+        let line = w.line(team, Some(&w.remote));
+        *made.borrow_mut() = Some(w.task(team, Kind::Implement, Some(&line)));
+    });
+    let (fx, mut s, user) = serve_fx(fx);
+    let other = made.into_inner().unwrap();
+    cut(&mut s, &user, &fx.line);
+    let r = repo(&fx);
+    let link = |task: &TaskId, commit: &str| post(s.port, &format!("/api/tasks/{task}/commits"), &user, &json!({"commit": commit}));
+    assert_eq!(ok(link(&fx.implement, &r.c2)), json!({"commit": r.c2, "checked": true}));
+    assert_eq!(refusal(&link(&other, &r.c2)), (404, "diff.not_in_line".into()));
+    let rows = ok(get(s.port, &format!("/api/intents/{}/tasks", fx.team.intent), &user));
+    let linked = |task: &TaskId| rows["items"].as_array().unwrap().iter().find(|t| t["id"] == task.as_str()).unwrap()["linked"].clone();
+    assert_eq!((linked(&fx.implement), linked(&other)), (json!([r.c2]), Value::Null));
+    // One the copy does not have at all is taken unchecked, as on any line.
+    let unknown = "0".repeat(40);
+    assert_eq!(ok(link(&other, &unknown)), json!({"commit": unknown, "checked": false}));
+}
+
 /// Three ways a copy is there and gives no pair of commits: its line's ref is another commit,
 /// its place is of another make, and the directory the user named is away. None is read as
 /// code, and none is "not arrived".

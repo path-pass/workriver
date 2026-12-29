@@ -71,6 +71,34 @@ describe('whose a commit is', () => {
     expect(commitsOf(rows[0], all, owner)).toEqual({ items: [], more: false })
     expect(looseOf(all, owner).map(c => c.hash)).toEqual(['c8'])
   })
+
+  describe('one linked by hand counts where the line of the task it was linked to has it', () => {
+    const [a, b] = [task(1, { line: 'l1', linked: ['c1'] }), task(2, { line: 'l2' })]
+    const whose = (lines: Record<string, Commit[] | Refused>, rows: TaskRow[] = [a, b]) => {
+      const [all, owner] = [read(lines), ownersOf(rows, 14)]
+      const of = (t: TaskRow) => { const made = commitsOf(t, all, owner); return made && 'items' in made ? made.items.map(c => [c.hash, c.byHand]) : made && 'error' }
+      return { of: rows.map(of), loose: looseOf(all, owner).map(c => c.hash) }
+    }
+
+    it('not where another line alone has it: there it is whose its message says, or no task’s', () => {
+      expect(whose({ l1: [], l2: [commit('c1')] })).toEqual({ of: [[], []], loose: ['c1'] })
+      expect(whose({ l1: [commit('c3', 'i14#1')], l2: [commit('c1', 'i14#2')] })).toEqual({ of: [[['c3', false]], [['c1', false]]], loose: [] })
+    })
+
+    it('nor while its own line cannot be read', () => {
+      expect(whose({ l1: refused('diff.not_arrived'), l2: [commit('c1')] })).toEqual({ of: ['error', []], loose: ['c1'] })
+    })
+
+    it('of lines that stand on one another, whichever is read first', () => {
+      const stacked = { l1: [commit('c1')], l2: [commit('c2', 'i14#2'), commit('c1')] }
+      expect(whose(stacked)).toEqual({ of: [[['c1', true]], [['c2', false]]], loose: [] })
+      expect(whose(stacked, [task(1, { line: 'l1' }), task(2, { line: 'l2', linked: ['c1'] })])).toEqual({ of: [[], [['c1', true], ['c2', false]]], loose: [] })
+    })
+
+    it('a line that was not read, as a closed one is not for the flow, says nothing against it', () => {
+      expect(whose({ l2: [commit('c1')] })).toEqual({ of: [undefined, []], loose: [] })
+    })
+  })
 })
 
 describe('when they are read', () => {

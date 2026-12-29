@@ -1093,6 +1093,16 @@ describe('its commits', () => {
     }
   })
 
+  it('the first code that has none of the reviewed task’s says so, in the place of what was said before', async () => {
+    const review = whole({ kind: 'review', reviews: ID(2) })
+    await draw(review, { on, commits: none({ state: 'connected' }) })
+    await draw(review, { on, commits: given([commit('c1', { task: 'i14#3' })]) })
+    const said = input().querySelector('[data-changed]')!
+    const unseen = [...said.querySelectorAll('.invisible')].map(e => e.textContent)
+    expect([said.textContent!.replace(unseen.join(''), ''), unseen]).toEqual(['No changes yet', ['No code has arrived yet.']])
+    expect(redraw()).toBeNull()
+  })
+
   it('until they are read nothing is drawn that they would move, for no longer than a moment', async () => {
     await draw(done, { on })
     expect(host.querySelector('[data-placeholder]')).not.toBeNull()

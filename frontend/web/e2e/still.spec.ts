@@ -673,15 +673,32 @@ for (const kind of ['implement', 'review'] as const)
       await page.setViewportSize({ width, height: 900 })
       await signIn(page, d, { port: net.port })
       const t = kind === 'review' ? review : made
+      // A review that is still open says so of code that has none of its task's.
+      const other = kind === 'review' && !first
+      if (other) await page.route(`**/api/tasks/${t.id}`, async r => {
+        const got = await r.fetch()
+        const one = await got.json() as { task: object }
+        await r.fulfill({ response: got, json: { ...one, task: { ...one.task, state: 'doing' } } })
+      })
       await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?task=${t.id}`)
       const panel = page.locator(`[data-task-panel="${t.id}"]`)
       await expect(panel).toContainText(!first ? machine : kind === 'review' ? 'src/1.ts' : 'the change 1')
       await settled(page)
       const before = await places(panel)
+      const readAgain = async () => {
+        net.cut()
+        await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+        net.restore()
+      }
+      if (other) {
+        commits = [{ ...commit(3), task: 'no task of this intent' }]
+        await readAgain()
+        await expect(panel.getByText('No changes yet')).toBeVisible()
+        await expect(panel.locator('[data-changed]').getByText(machine)).toBeHidden()
+        await expect.poll(() => moved(panel, before)).toEqual([])
+      }
       commits = [commit(2), commit(1)]
-      net.cut()
-      await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
-      net.restore()
+      await readAgain()
       const came = panel.locator('[data-act="redraw"]')
       await expect(came).toBeVisible()
       await expect.poll(() => moved(panel, before)).toEqual([])

@@ -176,13 +176,18 @@ pub fn commit_of(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, task:
         return Err(which());
     }
     let full = matches!(begins.len(), 40 | 64);
-    let (mut found, absent) = match code.held(mirrors)? {
-        None => (vec![], full),
-        Some((_, from, to)) => {
-            let repo = &code.copy(mirrors)?;
-            let found = scan::begin_with(repo, &from, &to, begins).map_err(|e| code.unreadable(e))?;
-            let absent = full && found.is_empty() && !scan::has(repo, begins).map_err(|e| code.unreadable(e))?;
-            (found, absent)
+    let held = code.held(mirrors)?;
+    let repo = &code.copy(mirrors)?;
+    let mut found = match held {
+        None => vec![],
+        Some((_, from, to)) => scan::begin_with(repo, &from, &to, begins).map_err(|e| code.unreadable(e))?,
+    };
+    // Of the repository's copy, whichever line brought it there; with no copy it is in none.
+    let absent = full && found.is_empty() && match mirror::format_of(repo) {
+        Err(Reason::NoMirror) => true,
+        there => {
+            there.map_err(|why| code.unreadable(why.into()))?;
+            !scan::has(repo, begins).map_err(|e| code.unreadable(e))?
         }
     };
     match found.len() {

@@ -209,7 +209,7 @@ impl Rig {
     }
 
     fn decides(&self, job: &Job, l: &Asked, pair: &Pair) {
-        self.code.step(job, l, pair, Format::Sha1, &mut false, self.now.get(), &mut None);
+        self.code.step(job, l, pair, None, Format::Sha1, &mut false, self.now.get(), &mut None);
     }
 
     fn pushed(&self) -> usize { self.pushes.lock().unwrap().len() }
@@ -293,6 +293,59 @@ fn back_to_an_earlier_commit_is_pushed_with_no_list_between() {
     r.code.turn_ended();
     r.looks();
     assert_eq!(r.pushed(), 3);
+}
+
+/// A turn that commits more, takes the base into the branch or not, and has the branch merged,
+/// all between two looks: what the copy had to show stays, until there is more to show.
+#[test]
+fn a_branch_merged_with_commits_that_no_look_saw_keeps_what_the_copy_had() {
+    for base_first in [false, true] {
+        let mut r = Rig::new();
+        r.make();
+        let p = r.place();
+        commit(&p, "one");
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        let had = r.pair(L1).unwrap();
+        if base_first {
+            sh(&p, &["checkout", "-q", "main"]);
+            sh(&p, &["commit", "-q", "--allow-empty", "-m", "the base moves on"]);
+            sh(&p, &["checkout", "-q", "feat/x"]);
+            sh(&p, &["merge", "-q", "--no-edit", "main"]);
+        } else {
+            commit(&p, "two");
+        }
+        sh(&p, &["branch", "-qf", "main", "feat/x"]);
+        for _ in 0..2 {
+            r.code.turn_ended();
+            r.looks();
+            assert_eq!((r.pair(L1).as_ref(), r.pushed()), (Some(&had), 1), "the base first: {base_first}");
+        }
+        assert_eq!(r.said(), [(1, arrived(L1))]);
+        // The branch goes on.
+        let three = commit(&p, "three");
+        r.code.turn_ended();
+        r.looks();
+        assert_eq!(r.holds(L1), Some(three));
+    }
+}
+
+/// Moved back to its base, with what was on it nowhere in its history: it has nothing to show.
+#[test]
+fn a_branch_moved_back_to_its_base_shows_nothing_of_before() {
+    let mut r = Rig::new();
+    r.make();
+    let p = r.place();
+    commit(&p, "one");
+    r.list(&[(L1, of("feat/x"))]);
+    r.looks();
+    sh(&p, &["reset", "-q", "--hard", "main"]);
+    r.code.turn_ended();
+    r.looks();
+    let base = sh(&p, &["rev-parse", "main"]);
+    let now = r.pair(L1).unwrap();
+    assert_eq!((now.base, now.head), (Some(base.clone()), base));
+    assert_eq!(r.said(), [(1, arrived(L1)), (1, arrived(L1))]);
 }
 
 #[test]

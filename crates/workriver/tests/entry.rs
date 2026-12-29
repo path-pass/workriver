@@ -2192,7 +2192,7 @@ fn copied_of(fx: &Fx, root: &Path, dir: &Path, line: &LineId) -> String {
         let made = mirror::make(root, id, look.format);
         let held = mirror::pair(&copy, line.as_str());
         let expected = match held {
-            Ok(Holds::Pair(held)) if !pair.replaces(Some(&held.pair)) => return held.id,
+            Ok(Holds::Pair(held)) if !pair.replaces(Some(&held.pair), None) => return held.id,
             Ok(Holds::Pair(ref held)) => Some(held.id.as_str()),
             _ => None,
         };

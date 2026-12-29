@@ -276,7 +276,7 @@ fn twenty_changes_of_the_list_with_no_new_commit_ask_for_no_push() {
         assert_eq!(list.number, n);
         let entry = list.repositories[0].lines.iter().find(|l| l.line == line.as_str()).unwrap();
         let Holds::Pair(holds) = &entry.held else { panic!("{entry:?}") };
-        assert!(!held.pair.replaces(Some(&holds.pair)));
+        assert!(!held.pair.replaces(Some(&holds.pair), None));
     }
 }
 

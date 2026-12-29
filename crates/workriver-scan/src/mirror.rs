@@ -254,6 +254,13 @@ fn look_within(place: &Path, lines: &[Definition], limit: Duration) -> Result<Lo
     Ok(Look { format, lines: seen })
 }
 
+/// Whether the commit `old` is in the history of `new` in the repository at `place`. One that is
+/// not there is in none.
+pub fn within(place: &Path, old: &str, new: &str) -> Result<bool, Reason> {
+    let ask = |args: &[&str]| run(runner::command(place, args), b"", LOOK_LIMIT, &[1]).map(|out| out.status.success());
+    Ok(ask(&["cat-file", "-e", "--end-of-options", old])? && ask(&["merge-base", "--is-ancestor", "--end-of-options", old, new])?)
+}
+
 /// The commit `base` names, and its upstream's when it has one. **An upstream that cannot be read
 /// is a failure**, never taken for a base without one: the change would be another.
 fn base_ids(ask: &dyn Fn(&[&str], &[i32]) -> Result<Output, Reason>, absent: &dyn Fn(&str) -> Result<(), Reason>, refs: &HashMap<&str, (&str, &str)>, base: &str) -> Result<Vec<String>, Reason> {
@@ -807,13 +814,19 @@ impl Reason {
 }
 
 impl Pair {
-    /// Whether this pair, just seen, is to be pushed over `held`. Not when it is the same. Nor
-    /// when the branch has met its base at its own head since (a merge) and `held` is the same
-    /// head under the same definition with a change to show: the last change seen stays. Two
-    /// histories that never met had none to show.
-    pub fn replaces(&self, held: Option<&Pair>) -> bool {
+    /// Whether this pair shows nothing where `held`, of the same definition, has a change to
+    /// show: the branch has met its base at its own head since. Two histories that never met had
+    /// none to show.
+    pub fn empties(&self, held: &Pair) -> bool {
         let empty = |p: &Pair| p.base.as_ref() == Some(&p.head);
-        held.is_none_or(|h| h != self && !(empty(self) && h.base.is_some() && !empty(h) && h.head == self.head && h.of == self.of))
+        empty(self) && held.base.is_some() && !empty(held) && held.of == self.of
+    }
+
+    /// Whether this pair, just seen, is to be pushed over `held`. Not when it is the same. Nor
+    /// when it empties it with held's head in its own history (`past`, by [`within`], or its very
+    /// head): merged, and the last change seen stays. A branch moved back to its base is not that.
+    pub fn replaces(&self, held: Option<&Pair>, past: Option<&str>) -> bool {
+        held.is_none_or(|h| h != self && !(self.empties(h) && (h.head == self.head || past == Some(&h.head))))
     }
 }
 

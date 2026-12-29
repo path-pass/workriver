@@ -690,10 +690,11 @@ the present page's panel: the same order, words and marks, on what the new recor
 
 ### 5.1b A task's commits, and a commit of no task
 
-- **Whose a commit is**: the task it was linked to by hand; else the one its message's trailer names, `Task: i14#9`, in the
+- **Whose a commit is**: the task it was linked to by hand, where that task's line has it (of a line that was not read, as a closed one is not
+  for the flow, the link is taken as it is); else the one its message's trailer names, `Task: i14#9`, in the
   line's own intent; else no task's. A merge that names no task is not counted among those: git writes its message, and
   each merge of the base would be one. The page works it out from the tasks' rows (`linked`) and the
-  commits read (`task`), so a link shows with the tasks' read, and no git is run for it.
+  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow, the panels and "Unregistered".
 - **In the panel**, at the head of Output, the oldest first: its subject, how many files, lines added and removed; "linked by hand" and
   "Unlink" of one that was. In the Input of a review, the files the reviewed task's commits changed, each once, merges aside; none
   while the review is open: "No changes yet", said by the counts of what was read last, whatever waits behind "list changed" or
@@ -708,11 +709,13 @@ the present page's panel: the same order, words and marks, on what the new recor
 - **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line with a branch, one after another, when the flow opens,
   on a notice of `code` or `projects` (14.3), and when a line comes or changes its branch or base; of a closed line, by the panel of a task
   on it. It is the data service's copy, as in the code view, whatever machine the line is on ([machines.md](machines.md) 5): a commit
-  is there once its turn has ended and its code arrived, and **a line merged keeps the commits it had**, for the copy keeps the last ones with a change to show.
+  is there once its turn has ended and its code arrived, and **a line merged keeps the commits it had**, for the copy keeps the last ones with a change to show
+  ([machines.md](machines.md) 5.5). Commits made and merged between two looks of the machine are not among them.
 - **No code of a line has arrived**: its tasks' panels say what the code view says in the code's place ([machines.md](machines.md) 5.6), never
-  that there are no commits. Over what was handed in or in a review's Input the line it is said on stays, empty, until the commits that came are taken.
-- **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the copy does not have it, unchecked, and
-  the command says so. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
+  that there are no commits. Over what was handed in or in a review's Input the room of those words stays until the commits that came are taken; what is said in it is by
+  what was read last ("No changes yet", or nothing).
+- **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the repository's copy does not have it, unchecked, and
+  the command says so. One the copy has, by whatever line, is checked, though the task's own line has no code yet. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
   meant stays "Unregistered".
 
 ### 5.2 Code (decision 128)

@@ -424,7 +424,11 @@ impl Code {
                 Seen::NoBranch => { self.say(job, l, Some(Seen::NoBranch), l.arrived()); continue }
                 Seen::Failed(reason) => { self.say(job, l, None, Outcome::Failed { line: l.line.clone(), reason }); continue }
             };
-            match self.step(job, l, &pair, look.format, &mut asked, now(), &mut wake) {
+            let past = match self.past(job, l, &pair) {
+                Ok(past) => past,
+                Err(reason) => { self.say(job, l, None, Outcome::Failed { line: l.line.clone(), reason }); continue }
+            };
+            match self.step(job, l, &pair, past.as_deref(), look.format, &mut asked, now(), &mut wake) {
                 Next::Nothing => {}
                 Next::Say(told) => send(told),
                 Next::Push { expected, limit, by } => {
@@ -440,9 +444,20 @@ impl Code {
         wake
     }
 
-    /// `named`: the look has asked for the mirror, of the repository's `format`, already.
+    /// The head the mirror holds for the line, where `pair` would empty it and has it in its own
+    /// history: what [`Pair::replaces`] is to know. Git is asked for no other line.
+    fn past(&self, job: &Job, asked: &Asked, pair: &Pair) -> Result<Option<String>, Reason> {
+        let head = match self.state.lock().unwrap().line(job, asked).map(|l| &l.held) {
+            Some(Holds::Pair(held)) if pair.empties(&held.pair) && held.pair.head != pair.head => held.pair.head.clone(),
+            _ => return Ok(None),
+        };
+        Ok(mirror::within(&job.place, &head, &pair.head)?.then_some(head))
+    }
+
+    /// `past`: of [`Code::past`]. `named`: the look has asked for the mirror, of the repository's
+    /// `format`, already.
     #[allow(clippy::too_many_arguments)]
-    fn step(&self, job: &Job, asked: &Asked, pair: &Pair, format: Format, named: &mut bool, now: Instant, wake: &mut Option<Instant>) -> Next {
+    fn step(&self, job: &Job, asked: &Asked, pair: &Pair, past: Option<&str>, format: Format, named: &mut bool, now: Instant, wake: &mut Option<Instant>) -> Next {
         let mut state = self.state.lock().unwrap();
         let (by, push) = (state.list, state.pushes + 1);
         if state.line(job, asked).is_none() { return Next::Nothing }
@@ -454,7 +469,7 @@ impl Code {
             Holds::Unreadable { id } => (None, Some(id.clone())),
         };
         if l.lost { return Next::Nothing }
-        if !pair.replaces(held) {
+        if !pair.replaces(held, past) {
             l.pause = None;
             return Next::Say(state.tell(job, asked, Some(Seen::Pair(pair.clone())), asked.arrived()));
         }

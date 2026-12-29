@@ -18,24 +18,36 @@ export type Commits = ReadonlyMap<string, { items: Commit[]; more: boolean } | U
 export type TaskCommit = Commit & { byHand: boolean }
 export interface TaskCommits { items: TaskCommit[]; more: boolean }
 export type LooseCommit = Commit & { line: string }
+/** `without`: the lines read that do not have it, or could not be read. */
+type Read = LooseCommit & { without: ReadonlySet<string> }
 
-type Owner = (c: Commit) => { task: string; byHand: boolean } | null
+type Owner = (c: Commit & Partial<Pick<Read, 'without'>>) => { task: string; byHand: boolean } | null
 
-/** Whose a commit is among the tasks of their intent, and whether by hand; null: no task's. */
+/**
+ * Whose a commit is among the tasks of their intent, and whether by hand; null: no task's. A link
+ * is recorded before its commit arrived too, unchecked: it counts only where the task's line has it.
+ */
 export function ownersOf(rows: readonly TaskRow[], intentNo: number): Owner {
-  const linked = new Map(rows.flatMap(r => (r.linked ?? []).map(hash => [hash, r.id] as const)))
+  const linked = new Map(rows.flatMap(r => (r.linked ?? []).map(hash => [hash, r] as const)))
   const named = new Map(rows.map(r => [taskName(intentNo, r), r.id]))
   return c => {
-    const task = linked.get(c.hash) ?? named.get(c.task ?? '')
-    return task === undefined ? null : { task, byHand: linked.has(c.hash) }
+    const by = linked.get(c.hash)
+    if (by && !c.without?.has(by.line ?? '')) return { task: by.id, byHand: true }
+    const task = named.get(c.task ?? '')
+    return task === undefined ? null : { task, byHand: false }
   }
 }
 
 /** Every commit read, once, as the first line that has it gives it; each line's oldest first. */
-function all(commits: Commits): LooseCommit[] {
-  const each = [...commits].flatMap(([line, r]) => ('error' in r ? [] : r.items).map(c => ({ ...c, line })).reverse())
-  const seen = new Set<string>()
-  return each.filter(c => !seen.has(c.hash) && seen.add(c.hash))
+function all(commits: Commits): Read[] {
+  const found = new Map<string, Read & { without: Set<string> }>()
+  for (const [line, r] of commits) {
+    for (const c of 'error' in r ? [] : [...r.items].reverse()) {
+      if (!found.has(c.hash)) found.set(c.hash, { ...c, line, without: new Set(commits.keys()) })
+      found.get(c.hash)!.without.delete(line)
+    }
+  }
+  return [...found.values()]
 }
 
 /** A task's commits, oldest first; undefined while its line is not read. */

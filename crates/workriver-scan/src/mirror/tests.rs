@@ -565,15 +565,34 @@ fn names_are_names_and_never_options() {
 fn a_merged_line_keeps_the_last_change_that_was_seen() {
     let pair = |head: &str, base: Option<&str>, branch: &str| Pair { head: head.into(), base: base.map(Into::into), of: def(branch, "main") };
     let (work, merged) = (pair("h", Some("b"), "work"), pair("h", Some("h"), "work"));
-    assert!(work.replaces(None) && merged.replaces(None));
-    assert!(!work.replaces(Some(&work)) && !merged.replaces(Some(&merged)));
-    assert!(!merged.replaces(Some(&work)), "merged: the change of before stays");
-    assert!(merged.replaces(Some(&pair("h", None, "work"))), "there was no change to keep");
-    assert!(work.replaces(Some(&merged)));
-    // More work, or another definition, is not that case.
-    assert!(pair("h2", Some("h2"), "work").replaces(Some(&work)));
-    assert!(pair("h", Some("h"), "other").replaces(Some(&work)));
-    assert!(pair("h", Some("b2"), "work").replaces(Some(&work)));
+    let replaces = |new: &Pair, held: &Pair| new.replaces(Some(held), None);
+    assert!(work.replaces(None, None) && merged.replaces(None, None));
+    assert!(!replaces(&work, &work) && !replaces(&merged, &merged));
+    assert!(!replaces(&merged, &work), "merged: the change of before stays");
+    assert!(replaces(&merged, &pair("h", None, "work")), "there was no change to keep");
+    assert!(replaces(&work, &merged));
+    // Merged with more on it: the head of before is in the history of the new one. Of a branch
+    // moved back to its base it is not.
+    let further = pair("h2", Some("h2"), "work");
+    assert!(!further.replaces(Some(&work), Some("h")));
+    assert!(replaces(&further, &work) && further.replaces(Some(&work), Some("h0")));
+    // More to show, or another definition, is not that case.
+    assert!(pair("h2", Some("h"), "work").replaces(Some(&work), Some("h")));
+    assert!(pair("h2", Some("h2"), "other").replaces(Some(&work), Some("h")));
+    assert!(replaces(&pair("h", Some("h"), "other"), &work));
+    assert!(replaces(&pair("h", Some("b2"), "work"), &work));
+}
+
+#[test]
+fn a_commit_is_within_the_history_of_those_after_it() {
+    let rig = Rig::new();
+    let p = &rig.place;
+    let first = sh(p, &["rev-parse", "HEAD"]);
+    let next = commit(p, "next.txt", "next");
+    for (old, new, is) in [(&first, &next, true), (&next, &next, true), (&next, &first, false), (&"0".repeat(40), &next, false)] {
+        assert_eq!(within(p, old, new), Ok(is), "{old} in {new}");
+    }
+    assert!(within(&p.join("nothing here"), &first, &next).is_err());
 }
 
 #[test]
@@ -590,7 +609,7 @@ fn histories_joined_later_are_shown_as_they_are_then() {
     sh(p, &["merge", "-q", "--allow-unrelated-histories", "-m", "joined", "-X", "ours", "alone"]);
     let now = seen(p, &of);
     assert_eq!((&now.head, now.base.as_ref()), (&first.head, Some(&first.head)));
-    assert!(now.replaces(Some(&held(&rig.mirror, L1).pair)));
+    assert!(now.replaces(Some(&held(&rig.mirror, L1).pair), Some(&first.head)));
     done(rig.push(L1, &now, Some(&id)));
     assert_eq!(held(&rig.mirror, L1).pair, now);
 }

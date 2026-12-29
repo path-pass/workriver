@@ -28,15 +28,15 @@ export function useUnread() {
   return (line: Line, { error, there }: Unread) => (there ? hint(line, { ...there, copy: { state: 'none' } }, undefined) ?? failure(error) : t('io.notRead'))
 }
 
-/** What of them is drawn: as they are now until something is `under` them; then what came waits. `list`: takes the focus from `redraw`. `not`: why they are not there. */
+/** What of them is drawn: as they are now until something is `under` them; then what came waits. `list`: takes the focus from `redraw`. `not`: the line that says why they are not there, else `now`. */
 function useCommitRows(made: Made, under: boolean) {
   const words = useUnread()
   const read = made.list && !('error' in made.list) ? made.list : undefined
   const why = made.list && 'error' in made.list ? words(made.line, made.list) : null
-  // Its line stays, unseen, until the commits that came are taken: what stands under it would move.
+  // The room of what it said stays until the commits that came are taken: what stands under it would move.
   const said = useRef(why)
   if (why || !under) said.current = why
-  const not = said.current && <span className={why ? undefined : 'invisible'}>{said.current}</span>
+  const not = (now?: ReactNode) => why ?? (said.current ? <span className="grid *:col-start-1 *:row-start-1"><span className="invisible">{said.current}</span><span>{now}</span></span> : now)
   const items = read?.items ?? NONE
   const { shown, own, again, ...lists } = useKept(items, c => c.hash, under ? '' : items.map(c => c.hash).join())
   const list = useRef<HTMLDivElement>(null)
@@ -61,9 +61,10 @@ export function Committed({ task, made, under }: { task: string; made: Made; und
   const act = useAct()
   const kept = useCommitRows(made, under)
   const unlink = async (hash: string) => { if (await act.run(() => calls.unlinkCommit(hash, task))) kept.own(hash, 'goes') }
+  const not = kept.not()
   return (
     <div ref={kept.list} tabIndex={-1} className="outline-none">
-      {kept.not && <div className="text-xs text-ink-2">{kept.not}</div>}
+      {not && <div className="text-xs text-ink-2">{not}</div>}
       {kept.shown.map(({ row: c }) => (
         <CommitLine key={c.hash} c={c}>
           {c.byHand && <> · {t('io.linked')} · <button type="button" className={LINK} disabled={act.busy} onClick={() => void unlink(c.hash)}>{t('io.unlink')}</button></>}
@@ -86,7 +87,7 @@ export function Changed({ made, over }: { made: Made; over: boolean }) {
   // By what was read last, and by its counts: a path may be left out, and what came may wait.
   const { read } = kept
   const some = read?.items.some(c => c.changed && !c.changed.merge && c.changed.files > 0)
-  const none = kept.not ?? (read && made.line.state === 'open' && !read.more && !over && !some && t('io.noChanges'))
+  const none = kept.not(read && made.line.state === 'open' && !read.more && !over && !some && t('io.noChanges'))
   return (
     <div ref={kept.list} tabIndex={-1} className="outline-none">
       {paths.length > 0 || cut ? <div className="font-mono text-xs text-ink-2" data-changed="">{paths.map(visible).join(t('io.sep'))}{cut && ' …'}</div> : <div className="min-h-4 text-xs text-ink-2" data-changed="">{none}</div>}
