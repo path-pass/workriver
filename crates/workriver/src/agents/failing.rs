@@ -41,7 +41,10 @@ impl Same {
     pub fn of(event: &Event, bound: impl Fn(Conn) -> Option<AgentId>) -> Same {
         let on = |conn: &Conn| bound(*conn).map(|a| a.to_string()).unwrap_or_default();
         match event {
-            Event::Changed | Event::LinkOpened { .. } => Same("pass", String::new()),
+            Event::Changed => Same("pass", String::new()),
+            // Not a pass's: the one after a restart, which finds the machine not connected yet,
+            // does nothing of its opening.
+            Event::LinkOpened { machine } => Same("opened", machine.to_string()),
             Event::Connected { agent, .. } | Event::OtherProtocol { agent, .. } => Same("hello", agent.to_string()),
             // Said again from its position, or by its entry's id.
             Event::Frame { conn, frame: ToDaemon::Entry(e) } => Same("entry", format!("{} {}", on(conn), e.id)),

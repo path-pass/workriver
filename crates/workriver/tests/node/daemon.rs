@@ -53,6 +53,8 @@ pub struct Machine {
     pub processes: Mutex<Option<workriver::agents::Seen>>,
     pub children: AtomicU64,
     pub panic_observe: Mutex<Option<AgentId>>,
+    /// The next look at the machines connected panics, once.
+    pub panic_connected: std::sync::atomic::AtomicBool,
     pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
     pub last_launch: Mutex<Option<Launch>>,
     pub spawn_error: Mutex<Option<Fail>>,
@@ -87,6 +89,9 @@ impl Machine {
 
 impl agents::reads::Machines for Machine {
     fn connected(&self) -> Vec<workriver::ids::MachineId> {
+        if self.panic_connected.swap(false, Ordering::SeqCst) {
+            panic!("the test's machine was told to panic as the machines connected are read");
+        }
         self.links.get().unwrap().to_vec()
     }
     fn data(&self, _: &workriver::ids::MachineId) -> Option<PathBuf> { None }

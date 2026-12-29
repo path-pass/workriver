@@ -216,7 +216,7 @@ impl Changes {
         let c = Arc::clone(self);
         handle.on_notice(Box::new(move |kind| {
             c.publish(kind);
-            c.look_again();
+            if kind == "agents" { c.look_again() }
         }));
     }
 }
@@ -347,6 +347,22 @@ mod tests {
         assert!(sub.pending.lock().unwrap().is_empty());
         let next = tokio::time::timeout(std::time::Duration::from_millis(200), events.next()).await;
         assert!(next.is_err(), "a second notice for joined commits");
+    }
+
+    /// Of the notices with no write, only the one of what keeps failing wakes the timer; the page
+    /// is told of each.
+    #[tokio::test]
+    async fn a_notice_of_another_kind_leaves_the_timer_asleep() {
+        use futures_util::FutureExt;
+        let (changes, handle) = (Arc::new(Changes::default()), crate::agents::Handle::new());
+        changes.on_consumer(&handle);
+        let mut events = Box::pin(events(changes.subscribe("s").unwrap(), "{}".into(), |_| Ok(true)));
+        assert!(events.next().await.is_some(), "the first event");
+        for (kind, woken) in [("code", false), ("projects", false), ("agents", true)] {
+            handle.notice(kind);
+            assert_eq!(changes.machines.notified().now_or_never().is_some(), woken, "{kind}");
+            assert_eq!(next_notice(&mut events).await, json!({"kinds": [kind]}));
+        }
     }
 
     /// What keeps failing and does not come again went by with no event and no write: the timer

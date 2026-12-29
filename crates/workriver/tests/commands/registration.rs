@@ -104,6 +104,22 @@ fn last_opening_notice_sees_the_binding() {
     assert_eq!(notices.try_iter().last(), Some(true));
 }
 
+/// The warnings `f` logs.
+fn warned(f: impl FnOnce()) -> String {
+    use std::io::Seek;
+    let mut log = tempfile::tempfile().unwrap();
+    let subscriber = tracing_subscriber::fmt().without_time().with_target(false).with_ansi(false)
+        .with_max_level(tracing::Level::WARN).with_writer(log.try_clone().unwrap()).finish();
+    // Other tests hit these same sites without a subscriber. Keep both
+    // dispatchers registered so tracing checks interest per thread.
+    let _silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::subscriber::with_default(subscriber, f);
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    text
+}
+
 #[test]
 fn heard_lifecycle() {
     for paused in [false, true] {
@@ -145,6 +161,11 @@ fn heard_lifecycle() {
         if paused {
             assert_eq!(access::pending_restarts(b).len(), 1);
             crate::agents::remove_machine(b, &r.w.user, &mid(A), &mid(B)).unwrap();
+            // One that fails says why in the log, where "needs you" sends the user.
+            db.execute_batch("CREATE TRIGGER fail_write BEFORE UPDATE ON machine BEGIN SELECT RAISE(ROLLBACK,'full'); END").unwrap();
+            let said = warned(|| assert_eq!(r.w.pass_failing(&r.w.here).len(), 1));
+            assert!(said.contains("full"), "{said:?}");
+            db.execute_batch("DROP TRIGGER fail_write").unwrap();
             r.w.pass();
             assert!(access::pending_restarts(b).is_empty());
             assert_eq!(r.heard(A), Some(cut));

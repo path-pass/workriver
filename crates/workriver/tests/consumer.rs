@@ -3748,6 +3748,40 @@ fn lift(t: &T) {
     t.no_failures();
 }
 
+/// The same machine's link fails at every opening, and each time the consumer begins again
+/// before it is back: a beginning's pass finds nothing to do, which does not make the opening
+/// done. Neither does another machine's opening; its own does.
+#[test]
+fn an_opening_that_fails_at_every_link_keeps_failing_through_the_beginnings_between() {
+    let t = T::new();
+    t.m.links.set([node::C, node::C].map(node::mid)).unwrap();
+    let ms = std::time::Duration::from_millis;
+    let mut d = real_daemon(&t, ms(20), ms(200));
+    begun(&d, 1, Duration::from_secs(10), "the first beginning");
+    let opened = |m: &str| d.put(Event::LinkOpened { machine: node::mid(m) });
+    for n in 1..=u64::from(agents::failing::KEEPS) {
+        assert_eq!(t.failing.since(SystemTime::now()), None);
+        t.m.panic_connected.store(true, std::sync::atomic::Ordering::SeqCst);
+        opened(node::B);
+        begun(&d, n + 1, Duration::from_secs(10), "the consumer begins again");
+    }
+    // Each is handled before the pass after it.
+    let handled = |m: &str| {
+        let passes = d.passes();
+        opened(m);
+        d.changed();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while d.passes() == passes {
+            assert!(std::time::Instant::now() < until, "no pass");
+            std::thread::sleep(ms(1));
+        }
+        t.failing.since(SystemTime::now())
+    };
+    assert!(handled(node::A).is_some(), "another machine's opening");
+    assert_eq!(handled(node::B), None);
+    d.stop().unwrap();
+}
+
 /// While paused, what a machine did is put back on purpose for the lift, however often it is
 /// said again: nothing keeps failing.
 #[test]

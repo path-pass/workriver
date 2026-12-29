@@ -279,6 +279,7 @@ impl Consumer {
                 _ => return out,
             }
         } else if matches!(event, Event::Changed | Event::LinkOpened { .. }) && let Err(e) = ag.resume_openings() {
+            tracing::warn!(error = %e, "a machine's restart put off by the pause was not taken up; it is tried again after a pause");
             out.failures.push(e.to_string());
             out.pass_again = true;
             return out;
