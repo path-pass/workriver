@@ -201,6 +201,9 @@ struct Message {
     /// turn are of this one alone. None until one names it: then only the write's error, the
     /// harness's death or a close ends it.
     turn: Option<String>,
+    /// Whether the model's output in that turn is its evidence. For one put into a running turn
+    /// only from its echo on: until then the turn goes on with what it had (5.3).
+    read: bool,
 }
 
 /// The statements waiting for room in the window, in the order they were made: one per id,

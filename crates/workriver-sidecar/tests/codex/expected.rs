@@ -37,6 +37,8 @@ const INTO: &[Entry] = &[
     ("m22_a_message_into_a_running_turn", "the rest of what the model was saying is dropped", Found, Checked),
     ("m22_a_message_into_a_running_turn", "a message while the model sleeps: the sleep ends, the next request has both", Found, Checked),
     ("m22_a_message_into_a_running_turn", "a message while a command runs: the command runs to its end, the next request has both", Found, Checked),
+    ("t13_a_message_asked_for_into_the_turn", "T13 the question itself is the effect of the message that began the turn", Found, Checked),
+    ("t13_a_message_asked_for_into_the_turn", "T13 a message the agent asked for goes into its running turn, and is effect once, at the model's first item after its echo", Found, Checked),
 ];
 
 /// The points `case` expects of `version`, in order; `None` when the version is not known.

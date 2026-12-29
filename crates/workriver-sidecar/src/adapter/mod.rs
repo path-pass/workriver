@@ -146,7 +146,8 @@ pub enum Fact {
     Model(String),
     /// It refused its handshake or its session's start.
     Failed { reason: String },
-    /// A harness turn runs. It is no prompt's turn: only `Echo` says which turn a prompt is in.
+    /// A harness turn runs. It is no prompt's turn: only `Accepted` and `Echo` say which turn a
+    /// prompt is in.
     TurnStarted { turn: String },
     /// `usage` and `diff`: the last of each the harness gave for that turn.
     TurnEnded { turn: String, how: HarnessEnd, usage: Option<Value>, diff: Option<Value> },
@@ -155,10 +156,12 @@ pub enum Fact {
     Reverted { turn: String },
     /// A diagnostic for the host log alone.
     Log(String),
-    /// A frame of the harness that names the turn of the prompt with entry id `entry`: its
-    /// echo, the harness's own item that carries the id, or the harness's answer to the
-    /// prompt's write that names a turn (for Codex the success reply to `turn/start`, 5.2).
-    /// The first of them names the harness turn the prompt is in; it ends nothing.
+    /// The harness's answer to the write of the prompt with entry id `entry` names a turn (for
+    /// Codex the success reply to `turn/start`, 5.2). The first of this and `Echo` names the
+    /// harness turn the prompt is in; neither ends anything.
+    Accepted { entry: String, turn: String },
+    /// The prompt's echo, the harness's own item that carries the id: the harness took it into
+    /// what it gives the model, so output after it was made having read it (5.3).
     Echo { entry: String, turn: String },
     /// The model began output in that harness turn (a message, reasoning or a tool call,
     /// including one the harness reports only as a request). The first output in the

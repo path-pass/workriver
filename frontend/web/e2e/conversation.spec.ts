@@ -202,6 +202,9 @@ test('a question the agent does not wait for is answered on its card, once, whil
   await expect(card.locator('[data-text]')).toContainText('What should it say?')
   await expect(card.locator('[data-text]')).toContainText('Save')
   await expect(send).toHaveCount(0)
+  // The turn it asked in runs until stopped: the answer goes into it.
+  await expect(card.locator('[data-state="took_effect"]')).toBeVisible()
+  await expect(card.locator('[data-state]')).toHaveText('took effect')
   const id = (await page.locator('[data-conversation-list] [data-message]', { has: page.locator('[data-card="question"]') }).getAttribute('data-message'))!
   const answers = (await newest(d, `intent:${b.intent}`, id)).filter(m => m.id !== id)
   // once: the card shows the answer, so it is written: one message of the user's to that agent, in the card's thread.

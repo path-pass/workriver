@@ -180,8 +180,9 @@ impl Core {
     /// entry to do whose message is void ends `taken_back` (R3: however it came to be to do
     /// and void: made so, put back, or a take-back while to do), and every other entry to do
     /// whose condition holds is begun, in the order of R4. A close, a stop and an
-    /// answer are held behind nothing (N5); a message is begun when the agent is free, the
-    /// first by the two numbers, one at a time. While the note stands, an ask or a try that
+    /// answer are held behind nothing (N5); a message is begun when the agent is free, or, one
+    /// the agent asked for, in its running turn ([`Core::takes_asked_for`]), the first by the
+    /// two numbers, one at a time. While the note stands, an ask or a try that
     /// is due is made (8.2). Then the harness is started, once, after the first `give` and
     /// unless a close was read.
     pub(super) fn look(&mut self) {
@@ -202,7 +203,7 @@ impl Core {
                     let answer = answer.clone();
                     self.answer(&id, generation, request, &answer)
                 }
-                // A message waits for "free", below.
+                // A message is begun below.
                 What::Prompt { .. } => {}
             }
         }
@@ -211,9 +212,14 @@ impl Core {
         {
             self.ask_or_try(&reason);
         }
-        if self.free()
-            && let Some((id, text)) = self.first_message()
-        {
+        let next = if self.free() {
+            self.first_message(false)
+        } else if self.takes_asked_for() {
+            self.first_message(true)
+        } else {
+            None
+        };
+        if let Some((id, text)) = next {
             self.begin_message(&id, text);
         }
         if self.given && !self.closing && self.harness == Harness::NotStarted {
@@ -236,6 +242,19 @@ impl Core {
         self.harness == Harness::Up && self.recorded && !self.closing && !self.under_way()
     }
 
+    /// The harness's turn runs and nothing but it holds a message back: one the agent asked for
+    /// goes into it (delivery.md section 5). Not once its interrupt is written.
+    fn takes_asked_for(&self) -> bool {
+        self.harness == Harness::Up
+            && self.recorded
+            && !self.closing
+            && self.unusable.is_none()
+            && self.running.is_some()
+            && !self.waited_on()
+            && self.message.is_none()
+            && self.span.as_ref().is_some_and(|s| s.interrupt.is_none())
+    }
+
     /// This start's harness process is gone, or a close is ending it.
     fn process_gone(&self) -> bool {
         self.closing || matches!(self.harness, Harness::Ending | Harness::Gone)
@@ -253,10 +272,11 @@ impl Core {
         self.entries.get(id).expect("an id of the live index is an entry's")
     }
 
-    /// The first to-do message by the two numbers (R4), and its text.
-    fn first_message(&self) -> Option<(String, String)> {
+    /// The first to-do message by the two numbers (R4), or the first of those the agent asked
+    /// for, and its text.
+    fn first_message(&self, asked: bool) -> Option<(String, String)> {
         self.live.iter().map(|(_, _, id)| self.live_entry(id)).filter(|e| e.state == EntryState::Todo).find_map(|e| match e.asks() {
-            What::Prompt { text } => Some((e.id.clone(), text.clone())),
+            What::Prompt { text, asked_for } => (*asked_for || !asked).then(|| (e.id.clone(), text.clone())),
             What::Stop { .. } | What::Answer { .. } | What::Close { .. } => None,
         })
     }
@@ -336,7 +356,7 @@ impl Core {
             body["guide"] = json!(g.hash);
         }
         self.row("prompt", body);
-        self.message = Some(Message { id: id.to_owned(), guided: guide.is_some(), turn: None });
+        self.message = Some(Message { id: id.to_owned(), guided: guide.is_some(), turn: None, read: self.running.is_none() });
         self.update_state();
         let turn = self.span.as_ref().expect("the span").turn;
         let generation = self.launch.generation;
@@ -351,7 +371,7 @@ impl Core {
     /// read for the reason, where it has one; else the first to-do message is tried, when the
     /// agent is free but for the note. Nothing is asked while no message is to do.
     fn ask_or_try(&mut self, reason: &str) {
-        let Some((first, text)) = self.first_message() else { return };
+        let Some((first, text)) = self.first_message(false) else { return };
         if self.harness != Harness::Up {
             return;
         }

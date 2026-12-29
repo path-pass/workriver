@@ -60,7 +60,8 @@ pub mod fake {
     //! again, written only when it is made with one, [`Fake::reads`]).
     //!
     //! From the harness: `up {session, model, version}`; `fail {reason}`; `started {turn}`;
-    //! `ended {turn, how}`; `echo {id, turn}`; `refused {id, error}`; `output {turn}` (the
+    //! `ended {turn, how}`; `accepted {id, turn}` (the reply to a prompt's write); `echo {id,
+    //! turn}`; `refused {id, error}`; `output {turn}` (the
     //! model's output: a message row and the fact that it began); `request {req, turn?,
     //! kind, options, holds?, expires_ms?}` (`holds`: true unless said; `expires_ms`: a
     //! limit; the adapter numbers these lines 1, 2, ... in the order it reads them); `strange
@@ -220,6 +221,7 @@ pub mod fake {
                     usage: v.get("usage").cloned(),
                     diff: v.get("diff").cloned(),
                 },
+                "accepted" => Fact::Accepted { entry: s("id"), turn: s("turn") },
                 "echo" => Fact::Echo { entry: s("id"), turn: s("turn") },
                 "refused" => Fact::Refused { entry: s("id"), error: s("error") },
                 // The model's output in that turn: its row, then the fact that it began.
@@ -282,8 +284,12 @@ pub mod fake {
                         _ => panic!("an unusable line names the write or the turn that failed so: {v}"),
                     },
                 },
-                // A row of the output as an adapter writes it: its kind and body whole.
-                "row" => Fact::Output(Event { kind: s("kind"), body: v["body"].clone() }),
+                // A row of the output as an adapter writes it: its kind and body whole. One that
+                // names a turn is the model's output in it.
+                "row" => {
+                    let began = o("turn").map(|turn| Fact::ModelOutput { turn });
+                    return [Fact::Output(Event { kind: s("kind"), body: v["body"].clone() })].into_iter().chain(began).collect();
+                }
                 "usable" => Fact::Usable,
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
@@ -399,6 +405,11 @@ pub fn given(id: &str, kind: &str, what: Value, order_no: u32, no: i64) -> Given
 /// A message from the user, written `no`-th.
 pub fn prompt(id: &str, no: i64, text: &str) -> Given {
     given(id, "prompt", json!({"prompt": {"text": text}}), 1000, no)
+}
+
+/// The user's answer to what the agent asked without waiting: a message it asked for.
+pub fn asked_for(id: &str, no: i64, text: &str) -> Given {
+    given(id, "prompt", json!({"prompt": {"text": text, "asked_for": true}}), 1000, no)
 }
 
 pub fn stop(id: &str, generation: u32, turn: u32) -> Given {
@@ -1325,7 +1336,7 @@ pub mod program {
     /// input and lives on), `silent` (it reads the prompt and says nothing of it), `ask` (a
     /// turn that opens a request with the options `accept` and `decline`, says something of
     /// the answer it reads, then ends), `aside` and `asides` (one that asks one question or two
-    /// and does not wait, then runs as `hold`), `late` (it reads the prompt and says nothing until the file
+    /// and does not wait, then runs as `hold`, and says something of an answer that comes), `late` (it reads the prompt and says nothing until the file
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
     /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
     /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
@@ -1454,6 +1465,13 @@ pub mod program {
                     if std::env::var("FAKE_SPAWN").is_ok_and(|f| Path::new(&format!("{f}.now")).exists()) {
                         spawn(&session);
                     }
+                }
+                // One that comes while its turn runs is read in it, as Codex does (5.3).
+                "prompt" if running.lock().unwrap().is_some() => {
+                    let t = running.lock().unwrap().clone();
+                    say(json!({"t": "accepted", "id": v["id"], "turn": t}));
+                    say(json!({"t": "echo", "id": v["id"], "turn": t}));
+                    say(json!({"t": "output", "turn": t, "text": "read"}));
                 }
                 "prompt" => {
                     n += 1;
@@ -1749,7 +1767,7 @@ pub mod program {
                             say(json!({"t": "echo", "id": id, "turn": t}));
                             let two = [json!({"title": "Which colour should the button be?", "options": ["red", "blue"]}), json!({"title": "What should it say?"})];
                             let (text, asked) = if script == "aside" { ("Which colour should the button be?\n- red\n- blue", &two[..1]) } else { ("Which colour should the button be?\n- red\n- blue\n\nWhat should it say?", &two[..]) };
-                            say(json!({"t": "row", "kind": "message", "body": {"item": format!("q{n}"), "text": text, "phase": "final_answer", "questions": asked}}));
+                            say(json!({"t": "row", "turn": t, "kind": "message", "body": {"item": format!("q{n}"), "text": text, "phase": "final_answer", "questions": asked}}));
                             *running.lock().unwrap() = Some(t);
                         }
                         // A turn that makes an offer nobody waits on, with a limit of 300 ms, and

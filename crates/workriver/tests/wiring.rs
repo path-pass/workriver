@@ -103,7 +103,7 @@ fn keeper() -> Keeper {
 fn hand_over(k: &Keeper, agent: &AgentId) -> Option<(MessageId, String)> {
     let generation = k.w.n.stand_agent(agent).generation;
     let g = k.w.n.b.read(|v| k.d().given(v, agent)).unwrap().into_iter().find(|g| !g.void)?;
-    let What::Prompt { text } = g.what.clone() else { panic!("a message is given as a prompt: {g:?}") };
+    let What::Prompt { text, .. } = g.what.clone() else { panic!("a message is given as a prompt: {g:?}") };
     let n = TURNS.fetch_add(1, Ordering::Relaxed);
     for state in [State::Begun, State::Effect] {
         let st = Statement { id: g.id.clone(), state, reason: None, generation: Some(generation), turn: Some(n) };
@@ -252,7 +252,7 @@ fn a_delivery_says_what_came_of_its_checks() {
         let _ = w.work().deliver(&wc, &task, &work::Delivery { findings, reviewed_sha: (kind == Kind::Review).then(|| sha("abc")), ..note("[workriver] Evidence: 9 passed, 0 failed.") }).unwrap();
         let given = || {
             let g = w.n.b.read(|v| k.d().given(v, &t.lead.id)).unwrap().into_iter().find(|g| !g.void).unwrap();
-            let What::Prompt { text } = g.what else { panic!("a prompt") };
+            let What::Prompt { text, .. } = g.what else { panic!("a prompt") };
             text
         };
         let before = given();

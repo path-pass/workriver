@@ -352,6 +352,31 @@ fn t4_a_prompt_that_joins_a_turn_codex_started_takes_effect_at_its_next_item() {
     }
 }
 
+/// 5.3 (Lines; M22's order): a message the agent asked for is written into its running turn.
+/// The reply names that turn at once, while the request before still speaks; the echo comes
+/// when Codex takes the message into the next one. Red: `effect` at what the request before
+/// said after the reply; the message held for the turn's end.
+#[test]
+fn a_message_asked_for_joins_the_turn_and_is_effect_after_its_echo() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("p1", "work");
+    l.started_as("t1");
+    l.line(echo("started", "p1", "t1"));
+    l.line(spoke("t1"));
+    l.r.give(vec![workriver_sidecar::testing::asked_for("p2", 2, "blue")]);
+    assert_eq!(l.calls("turn/start").len(), 2);
+    l.started_as("t1");
+    l.line(item("started", "t1", json!({"type": "commandExecution", "id": "c1", "command": "ls"})));
+    assert_eq!(l.state("p2"), "begun", "of the request before");
+    l.line(echo("started", "p2", "t1"));
+    l.line(echo("completed", "p2", "t1"));
+    assert_eq!(l.state("p2"), "begun");
+    l.line(spoke("t1"));
+    assert_eq!(l.r.states("p2"), vec!["begun", "effect"]);
+    assert_eq!(l.r.last("p2").unwrap().turn, Some(1), "in the running turn's span");
+}
+
 /// 5.2 (Lines; the order chosen here): the evidence is of the harness turn the message is in.
 /// The reply and the echo name `t1` for `p1`; Codex then starts `t2` (5.4). `t2`'s first item,
 /// its error of the list and its failed end leave `p1` begun; `t1`'s first item is `p1`'s

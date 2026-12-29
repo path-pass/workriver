@@ -231,6 +231,12 @@ struct History {
     unwritten: HashSet<String>,
     /// The stops whose interrupt was written.
     stop_writes: HashSet<String>,
+    /// The turn whose interrupt was written last.
+    interrupted: Option<String>,
+    /// The messages the agent asked for, and those of them put into a turn that ran and not
+    /// echoed since.
+    asked_for: HashSet<String>,
+    unread: HashSet<String>,
     /// The message begun and not ended or put back.
     message: Option<String>,
     /// The input being given: its write of an entry, or a request's `resolved` (K6).
@@ -364,6 +370,9 @@ impl History {
             ended,
             unwritten: HashSet::new(),
             stop_writes: HashSet::new(),
+            interrupted: None,
+            asked_for: HashSet::new(),
+            unread: HashSet::new(),
             message: None,
             word: Word::Other,
             done: None,
@@ -413,6 +422,7 @@ impl History {
         }
         self.close_begun |= matches!(i, Input::Signal | Input::Frame(FromDaemon::Refused { .. }));
         let flush = matches!(i, Input::Timer(Timer::Flush));
+        let connected = i == Input::Connected;
         self.word = match &i {
             Input::Written { entry } => Word::Written(entry.clone()),
             Input::Line(l) if serde_json::from_slice::<Value>(l).is_ok_and(|v| v["t"] == "resolved") => Word::Resolved,
@@ -457,6 +467,10 @@ impl History {
         }
         if flush {
             self.durable = true;
+        }
+        // Before the next input: a limit that comes due in it is a row `hello` cannot have said.
+        if connected {
+            self.check_hello();
         }
         // A sidecar that exits on its connection before its close's time is up has been told
         // that every frame it handed was sent, its last notice included.
@@ -834,10 +848,19 @@ impl History {
         self.no += 1;
         let g = self.generation;
         let id = self.next_id;
-        let d = match self.rng.u8(..20) {
+        // Half of what comes while an interrupted turn still runs is asked for: chance seldom
+        // gets there.
+        let aimed = self.h.running.is_some() && self.h.running == self.interrupted && self.rng.bool();
+        let d = match if aimed { 0 } else { self.rng.u8(..20) } {
             0..=9 => {
                 let text = if self.focus || self.rng.bool() { "p".repeat(self.rng.usize(70_000..200_000)) } else { "p".into() };
-                prompt(&format!("prompt:m{id}/human"), self.no, &text)
+                let id = format!("prompt:m{id}/human");
+                if aimed || self.rng.u8(..3) == 0 {
+                    self.asked_for.insert(id.clone());
+                    asked_for(&id, self.no, &text)
+                } else {
+                    prompt(&id, self.no, &text)
+                }
             }
             10..=13 => {
                 let turn = self.rng.u32(0..=self.h.turns.max(1) + 1);
@@ -885,7 +908,6 @@ impl History {
 
     fn connect(&mut self) {
         self.input(Input::Connected);
-        self.check_hello();
         self.connected = true;
         self.since = self.r.sent.len();
         let set = self.not_ended();
@@ -1094,6 +1116,13 @@ impl History {
         if !self.h.up || !self.h.leader {
             return;
         }
+        // It read a message put into its turn, and speaks on before it echoes it.
+        if let (Some(id), Some(t)) = (self.h.unconfirmed.first().filter(|id| self.unread.contains(*id)).cloned(), self.h.running.clone())
+            && self.rng.bool()
+        {
+            self.line(json!({"t": "accepted", "id": id, "turn": t}));
+            return self.line(json!({"t": "output", "turn": t, "text": "of before"}));
+        }
         match self.rng.u8(..20) {
             0 => {
                 if self.h.running.is_none() {
@@ -1102,12 +1131,18 @@ impl History {
             }
             1..=3 => {
                 if !self.h.unconfirmed.is_empty() {
-                    let p = self.h.unconfirmed.remove(0);
                     let t = match self.h.running.clone() {
                         Some(t) => t,
                         None => self.new_turn(),
                     };
-                    self.line(json!({"t": "echo", "id": p, "turn": t}));
+                    // The reply to its write, some time before its echo.
+                    if self.rng.u8(..3) == 0 {
+                        self.line(json!({"t": "accepted", "id": self.h.unconfirmed[0], "turn": t}));
+                    } else {
+                        let p = self.h.unconfirmed.remove(0);
+                        self.unread.remove(&p);
+                        self.line(json!({"t": "echo", "id": p, "turn": t}));
+                    }
                 }
             }
             4 => {
@@ -1265,6 +1300,10 @@ impl History {
                             if self.message.as_ref() == Some(id) {
                                 self.message = None;
                             }
+                            // One put into a running turn: not before its echo (5.3).
+                            if *result == EntryResult::Effect && self.unread.contains(id) {
+                                self.violate("read", &format!("{id} took effect before its echo"));
+                            }
                             // A stop whose interrupt was written is never "not done".
                             if matches!(result, EntryResult::NotDone(_)) && self.stop_writes.contains(id) {
                                 self.violate("stop", &format!("{id} ended {result:?}, and its interrupt was written"));
@@ -1295,14 +1334,20 @@ impl History {
                     }
                     if v["t"] == "prompt" {
                         // Free (delivery.md section 5): no turn runs and no request the
-                        // harness waits on is open.
+                        // harness waits on is open. One the agent asked for goes into a turn
+                        // that runs and was not interrupted.
                         let holding = self.holding();
-                        if self.h.running.is_some() || !holding.is_empty() {
+                        let into = self.h.running.is_some() && self.asked_for.contains(id) && self.h.running != self.interrupted;
+                        if into {
+                            self.unread.insert(id.clone());
+                        }
+                        if self.h.running.is_some() && !into || !holding.is_empty() {
                             self.violate("busy", &format!("{id} written while {:?} runs and {holding:?} are open", self.h.running));
                         }
                     }
                     if v["t"] == "stop" {
                         self.stop_writes.insert(id.clone());
+                        self.interrupted = v["turn"].as_str().map(str::to_owned);
                     }
                 }
             }

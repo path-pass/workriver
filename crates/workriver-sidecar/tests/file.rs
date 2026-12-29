@@ -264,7 +264,7 @@ fn a_new_start_loads_no_body_of_an_ended_entry() {
     drop(w);
     let (_, loaded) = Writer::open(&path, 3).unwrap();
     let held = loaded.entries.iter().find(|e| e.id == "prompt:held/human").unwrap();
-    assert_eq!(held.what, Some(What::Prompt { text: "keep me".into() }));
+    assert_eq!(held.what, Some(What::Prompt { text: "keep me".into(), asked_for: false }));
 }
 
 #[test]
@@ -600,7 +600,7 @@ fn an_entry_survives_a_reopen_whatever_start_wrote_it() {
     assert_eq!(
         loaded.entries,
         vec![
-            Entry { id: "prompt:m1/human".into(), kind: EntryKind::Prompt, what: Some(What::Prompt { text: "prompt:m1/human".into() }), order_no: 1000, no: 1, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
+            Entry { id: "prompt:m1/human".into(), kind: EntryKind::Prompt, what: Some(What::Prompt { text: "prompt:m1/human".into(), asked_for: false }), order_no: 1000, no: 1, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
             Entry { id: "stop:s1".into(), kind: EntryKind::Stop, what: Some(What::Stop { generation: 1, turn: 1 }), order_no: 1000, no: 2, void: true, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
             Entry { id: "answer:r1".into(), kind: EntryKind::Answer, what: Some(What::Answer { generation: 1, request: 9, answer: json!({"option": "accept"}) }), order_no: 1000, no: 3, void: false, state: EntryState::Todo, generation: None, turn: None, at: "t".into() },
         ],

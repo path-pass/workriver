@@ -12,7 +12,7 @@ use workriver_sidecar::file::Row;
 use workriver_sidecar::launch::Guide;
 use workriver_sidecar::core::{Input, Timer};
 use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, ToDaemon};
-use workriver_sidecar::testing::prompt;
+use workriver_sidecar::testing::{asked_for, prompt};
 
 use super::home::Home;
 use super::point::{Point, Seen, broken};
@@ -272,6 +272,65 @@ pub fn judge_t2(g: &Got, entry: &str) -> Point {
     p.trigger("an item of the model", Seen::Yes(String::new()))
         .part("ended once, effect", Seen::is(Some(ended.len() == 1 && matches!(ended[0].0.state, EntryState::Ended { result: EntryResult::Effect, .. })), format!("{ended:?}")))
         .part("stated at the model's first item", Seen::is(ended.first().map(|(_, at)| *at == item + 1), format!("the item at line {item}, {ended:?}")))
+}
+
+// ---- T13 --------------------------------------------------------------------------------
+
+const T13: &str = "T13 a message the agent asked for goes into its running turn, and is effect once, at the model's first item after its echo";
+
+/// T13, Real (M22's given, with two commands in one answer of the model). The agent asks and does
+/// not wait, which is the model's output: the message that began the turn has its effect, so the
+/// next one is not held behind it. The user's answer comes while the first command runs. Expected (5.3): it is written at
+/// once and Codex takes it into that turn; the second command, which the model asked for before
+/// it, is no evidence; it is `effect` once, at the model's first item after its echo, in the
+/// span of the turn. Red: held for the turn's end; `effect` at the second command.
+pub fn t13_a_message_asked_for_into_the_turn(case: &Case) {
+    let q = stream::Queue::new();
+    q.push(stream::items("resp_ask", vec![stream::function("call_q", "request_user_input_async", json!({"questions": crate::async_questions()}))]));
+    q.push(stream::items("resp_two", vec![stream::command("call_1", "sleep 2; echo one"), stream::command("call_2", "echo two")]));
+    q.push(stream::items("resp_next", vec![stream::message("msg_next", "blue it is")]));
+    let (_s, home) = run_stream(case, q.script(), "", "", "");
+    let mut p = Product::start(case, &home, launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
+    p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+    p.give(prompt("act-a", 1, "work"));
+    p.needs("the question", |g| g.rows.iter().any(|r| r.kind == "message" && !r.body["questions"].is_null()));
+    case.point(judge_asked(&p.got, "act-a"));
+    p.needs("a command runs", |g| g.frames.iter().any(|f| method(f) == "item/started" && f.pointer("/params/item/type").and_then(Value::as_str) == Some("commandExecution")));
+    p.give(asked_for("act-b", 2, "blue"));
+    p.needs("the turn ended", |g| g.rows.iter().any(|r| r.kind == "turn" && r.body["phase"] == "ended"));
+    case.point(judge_t13(&p.close(), "act-b"));
+}
+
+const T13_ASKED: &str = "T13 the question itself is the effect of the message that began the turn";
+
+/// What `got` holds up to the question's row.
+pub fn judge_asked(g: &Got, entry: &str) -> Point {
+    let states: Vec<_> = statements(g, entry).into_iter().map(|(e, _)| e.state.clone()).collect();
+    let effect = matches!(states.last(), Some(EntryState::Ended { result: EntryResult::Effect, .. }));
+    Point::new(T13_ASKED).part("effect by then", Seen::is((!states.is_empty()).then_some(effect), format!("{states:?}")))
+}
+
+/// An item of the model starts.
+fn model_item(f: &Value) -> bool {
+    method(f) == "item/started" && f.pointer("/params/item/type").and_then(Value::as_str).is_some_and(|t| MODEL.contains(&t))
+}
+
+pub fn judge_t13(g: &Got, entry: &str) -> Point {
+    let p = Point::new(T13);
+    let echo = g.frames.iter().position(|f| method(f) == "item/started" && f.pointer("/params/item/clientId").and_then(Value::as_str) == Some(entry));
+    let Some(echo) = echo else {
+        return p.trigger("its echo", Seen::NotSeen("none".into())).part("-", Seen::NotSeen(String::new()));
+    };
+    let written = g.written.iter().zip(&g.at).find(|(w, _)| w.pointer("/params/clientUserMessageId").and_then(Value::as_str) == Some(entry)).map(|(_, at)| *at);
+    let between = written.map(|w| g.frames[w..echo].iter().filter(|f| model_item(f)).count());
+    let next = g.frames.iter().enumerate().skip(echo).find(|(_, f)| model_item(f)).map(|(i, _)| i);
+    let ended: Vec<(&Entry, usize)> = statements(g, entry).into_iter().filter(|(e, _)| matches!(e.state, EntryState::Ended { .. })).collect();
+    let turns = g.frames.iter().filter(|f| method(f) == "turn/started").count();
+    p.trigger("its echo", Seen::Yes(format!("at line {echo}")))
+        .trigger("an item of the model between its write and its echo", Seen::is(between.map(|n| n > 0), format!("{between:?}")))
+        .part("one harness turn, one span", Seen::is(Some(turns == 1 && ended.first().is_some_and(|(e, _)| e.turn == Some(1))), format!("{turns} turns, {ended:?}")))
+        .part("ended once, effect", Seen::is(Some(ended.len() == 1 && matches!(ended[0].0.state, EntryState::Ended { result: EntryResult::Effect, .. })), format!("{ended:?}")))
+        .part("stated at the first item after the echo", Seen::is(next.zip(ended.first()).map(|(n, (_, at))| *at == n + 1), format!("the item at {next:?}, {ended:?}")))
 }
 
 // ---- T7 ---------------------------------------------------------------------------------
@@ -556,6 +615,34 @@ pub fn counters() -> Vec<crate::Counter> {
     row("t2", n, "the result at the echo", base, judge_t2(&g(vec![(EntryResult::Effect, 2)], true), "a").verdict(), NotFound);
     row("t2", n, "the result at the reply", base, judge_t2(&g(vec![(EntryResult::Effect, 1)], true), "a").verdict(), NotFound);
     row("t2", n, "a second result", base, judge_t2(&g(vec![(EntryResult::Effect, 3), (EntryResult::Effect, 3)], true), "a").verdict(), NotFound);
+    // T13: the state of the turn's own message at the question.
+    let v = |sent: Vec<ToDaemon>| judge_asked(&made(vec![], vec![], vec![], sent, false), "a").verdict();
+    let base_t13 = v(vec![stated(None), stated(Some(EntryResult::Effect))]);
+    row("t13", T13_ASKED, "still begun at the question", base_t13, v(vec![stated(None)]), NotFound);
+    row("t13", T13_ASKED, "nothing stated", base_t13, v(vec![]), Unknown);
+    // Two commands of one answer, the message written after the first.
+    let cmd = |id: &str| json!({"method": "item/started", "params": {"item": {"type": "commandExecution", "id": id}}});
+    let v = |echoed: bool, turns: usize, ends: &[usize]| {
+        let mut frames = vec![json!({"method": "turn/started"}); turns];
+        frames.extend([cmd("1"), cmd("2")]);
+        if echoed {
+            frames.push(echo.clone());
+        }
+        frames.push(first.clone());
+        let mut g = made(frames, vec![json!({"params": {"clientUserMessageId": "a"}})], vec![], vec![stated(None)], false);
+        g.at = vec![turns + 1];
+        for at in ends {
+            g.sent.push(stated(Some(EntryResult::Effect)));
+            g.sent_at.push(*at);
+        }
+        judge_t13(&g, "a").verdict()
+    };
+    let base_t13 = v(true, 1, &[5]);
+    row("t13", T13, "the result at an item before its echo", base_t13, v(true, 1, &[3]), NotFound);
+    row("t13", T13, "a turn of its own", base_t13, v(true, 2, &[6]), NotFound);
+    row("t13", T13, "a second result", base_t13, v(true, 1, &[5, 5]), NotFound);
+    row("t13", T13, "no echo", base_t13, v(false, 1, &[4]), Unknown);
+
     row("t2", n, "no item of the model", base, judge_t2(&g(vec![], false), "a").verdict(), Unknown);
 
     // The order of the prompt's turn, in T2 and T7: the lines as 0.174.0 sent them, then each
