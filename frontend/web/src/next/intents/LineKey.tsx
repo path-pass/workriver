@@ -1,7 +1,7 @@
 // The line key (page.md 5.1): one entry per line, in the order the lines were made, the one
-// place of a line's facts: its branch (a line with no repository, its title), its repository,
-// where it stands and its merge requests' results, each a link to the project's merges. A spike says
-// so in place of results, and once closed shows the start of its handoff. Lines have no colour.
+// place of a line's facts: its branch, its repository, where it stands and its merge requests'
+// results, each a link to the project's merges. A spike says so in place of results, and once
+// closed shows the start of its handoff. Lines have no colour.
 // A picked line has a strip under the key (PickedLine.tsx).
 //
 // A click on an entry picks the line: its nodes are marked and the rest dimmed (Flow); a second
@@ -25,11 +25,8 @@ import { useIntentText } from './text'
 
 const FOLDED = 'workriver.next.line-key-folded'
 
-/** What a line is called on the page: its branch, or its title when it has none. */
-export const lineName = (l: Line) => l.branch ?? l.title
-
 /** A spike is a line whose branch is `spike/…` (decision 131): never merged. */
-export const isSpike = (l: Line) => l.branch?.startsWith('spike/') ?? false
+export const isSpike = (l: Line) => l.branch.startsWith('spike/')
 
 type KeyProps = { project: string; lines: Line[]; requests: MergeRequest[]; picked: string | null; pick: (line: string) => void }
 
@@ -51,7 +48,7 @@ const inRoom = (says: Record<string, ReactNode>, now: string | undefined, classN
 /** Where a line stands (task-panel.md 2.16): open, as its read worked it out; one that is never merged is ready to close. */
 function Stands({ line }: { line: Line }) {
   const { t } = useIntentText()
-  const ready = isSpike(line) || !line.branch ? 'readyClose' : 'ready'
+  const ready = isSpike(line) ? 'readyClose' : 'ready'
   const now = line.state !== 'open' ? line.state : line.standing === 'ready' ? ready : line.standing
   return (
     <span className={cn('inline-grid text-left', now === ready ? 'text-water-ink' : 'text-ink-2')} data-stands={now}>
@@ -88,7 +85,7 @@ function Key({ project, lines, requests, picked, pick }: KeyProps) {
         <button type="button" className="inline-flex items-center gap-1 rounded-sm border border-dashed border-line-2 px-2 py-0.5 text-ink" onClick={() => fold(false)}>
           <ChevronRight aria-hidden size={12} />
           {t('key.folded', { count: ordered.length })}
-          {pickedLine && <span className="text-ink-2"> · {t('key.only', { line: visible(lineName(pickedLine)) })}</span>}
+          {pickedLine && <span className="text-ink-2"> · {t('key.only', { line: visible(pickedLine.branch) })}</span>}
         </button>
       </div>
     )
@@ -153,7 +150,7 @@ function Whole({ lines, entries, close }: { lines: Line[]; entries: (ls: Line[])
   const { t } = useIntentText()
   const [filter, setFilter] = useState('')
   const f = filter.trim().toLowerCase()
-  const shown = f ? lines.filter(l => lineName(l).toLowerCase().includes(f)) : lines
+  const shown = f ? lines.filter(l => l.branch.toLowerCase().includes(f)) : lines
   return (
     <div className="flex max-h-[40%] flex-none flex-col gap-1.5 overflow-auto border-b border-line px-5 py-1.5 text-xs" data-line-key="" data-whole="">
       <div className="flex items-center gap-2">
@@ -190,7 +187,7 @@ function Result({ project, request: r }: { project: string; request: MergeReques
 
 function Entry({ project, repos, line, requests, learned, picked, pick }: { project: string; repos: Repository[] | undefined; line: Line; requests: MergeRequest[]; learned: { of: string; text: string } | undefined; picked: boolean; pick: (line: string) => void }) {
   const { t } = useIntentText()
-  const repo = line.repository ? repos?.find(r => r.id === line.repository)?.name : undefined
+  const repo = repos?.find(r => r.id === line.repository)?.name
   const spike = isSpike(line)
   return (
     <span
@@ -200,9 +197,7 @@ function Entry({ project, repos, line, requests, learned, picked, pick }: { proj
     >
       {/* Too narrow for all: the names are cut, never where it stands, and what is beside them only then. */}
       <button type="button" className={cn('inline-grid shrink-999 items-center gap-1.5 py-px pl-2 hover:text-ink', repo ? 'grid-cols-[minmax(0,auto)_minmax(0,auto)_auto]' : 'grid-cols-[minmax(0,auto)_auto]')} aria-pressed={picked} onClick={() => pick(line.id)}>
-        <span className={cn(line.branch && 'font-mono', 'truncate text-ink')} lang={line.branch ? undefined : contentLang(line.title)} title={visible(lineName(line))}>
-          {visible(lineName(line))}
-        </span>
+        <span className="truncate font-mono text-ink" title={visible(line.branch)}>{visible(line.branch)}</span>
         {/* An id that the project read does not name (the read not back yet) shows nothing. */}
         {repo && <span className="truncate text-ink-2" title={visible(repo)}>{visible(repo)}</span>}
         <Stands line={line} />

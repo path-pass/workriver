@@ -342,7 +342,8 @@ fn closed_sender(run: &mut Run, root: &Path, x: Agent, lead: Agent, gate: UnixLi
         assert!(result["refused"].as_str().is_some_and(|s|s.contains("closed")),"{result}");
     } else { assert_eq!(Case::response(caller),(200,x.check_post(1,"first post"))); }
     let add = format!("/api/intents/{}/tasks",x.intent);
-    let (status,result) = Case::response(lead.request(&add,Some(json!({"kind":"implement","title":"next","text":"make"}))));
+    let line: String = ro(data).query_row("SELECT id FROM line",[],|r| r.get(0)).unwrap();
+    let (status,result) = Case::response(lead.request(&add,Some(json!({"kind":"implement","title":"next","text":"make","line":line}))));
     assert_eq!(status,200);
     assert_eq!(result,lead.kept(2)["outcome"]);
     assert_eq!(result["recorded"],ro(data).query_row("SELECT id FROM task WHERE title='next'",[],|r|r.get::<_,String>(0)).unwrap());

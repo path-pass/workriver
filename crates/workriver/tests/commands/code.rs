@@ -47,7 +47,7 @@ impl Both {
         crate::projects::project_dir(self.r.data.path(), &self.r.w.project).join("app")
     }
 
-    fn line(&self) -> LineId { self.r.w.line(&self.t, Some(&self.r.w.remote)) }
+    fn line(&self) -> LineId { self.r.w.line(&self.t, &self.r.w.remote) }
 
     fn mirror(&self) -> PathBuf { self.copies.join(format!("{}.git", self.r.w.remote)) }
 
@@ -148,7 +148,7 @@ fn a_line_added_edited_and_closed_while_the_machine_was_away_is_copied_as_its_ro
     b.start();
     b.arrives(&line, &last);
     let base = sh(&b.place(), &["rev-parse", "main"]);
-    assert_eq!(b.pair(&line), Some(Pair { head: last, base: Some(base), of: Definition { branch: "feat/y".into(), base: Some("main".into()) } }));
+    assert_eq!(b.pair(&line), Some(Pair { head: last, base: Some(base), of: Definition { branch: "feat/y".into(), base: "main".into() } }));
 }
 
 #[test]

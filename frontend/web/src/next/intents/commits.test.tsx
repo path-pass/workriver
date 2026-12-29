@@ -121,8 +121,8 @@ describe('when they are read', () => {
     await new Promise(r => setTimeout(r, 230))
   })
 
-  it('the lines with a branch, once their tasks are read; again when code arrives or a line’s branch or base changes, not when a task changes', async () => {
-    const lines = [line('l1'), line('l2', { branch: null }), line('l3', { repository: null })]
+  it('the lines, once their tasks are read; again when code arrives or a line’s branch or base changes, not when a task changes', async () => {
+    const lines = [line('l1')]
     await draw(lines, undefined)
     expect(got.asked).toEqual([])
     got.lines.l1 = [commit('c1')]
@@ -143,9 +143,9 @@ describe('when they are read', () => {
   })
 
   it('with no line to read there are none, once the tasks are read', async () => {
-    await draw([line('l1', { branch: null })], undefined)
+    await draw([], undefined)
     expect(seen).toBeUndefined()
-    await draw([line('l1', { branch: null })], [task(1)])
+    await draw([], [task(1)])
     expect(seen).toEqual(new Map())
     expect(got.asked).toEqual([])
   })

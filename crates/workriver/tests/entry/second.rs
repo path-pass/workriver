@@ -275,8 +275,9 @@ fn other_project_stays_private() {
     }
 
     let lead = |args:&[&str]| run(&mut agent(pb,&token,args),0);
-    let task = made(&lead(&["task","add",&i,"--kind","implement","--title","private work","--text","private work"]),"task ");
-    let review = made(&lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read me"]),"task ");
+    let l = line(pb,&token,&i,&repository(&s,&user,project));
+    let task = made(&lead(&["task","add",&i,"--line",&l,"--kind","implement","--title","private work","--text","private work"]),"task ");
+    let review = made(&lead(&["task","add",&i,"--line",&l,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read me"]),"task ");
     let who = made(&lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
     let (_,reader) = remote.launch(&s,&user,&who,&dir);
     // What is added to its own task is part of what it asks; to another's, not here.
@@ -307,8 +308,9 @@ fn second_machine_roles_cannot_delegate_or_read_another_project() {
     let dir = projects::project_dir(&remote.data,&workriver::ids::ProjectId::parse(project).unwrap());
     let (pb,lead) = remote.launch(&s,&user,&id,&dir);
     let run_lead = |args:&[&str]| run(&mut agent(pb,&lead,args),0);
-    let task = made(&run_lead(&["task","add",&i,"--kind","implement","--title","own","--text","own"]),"task ");
-    let review = made(&run_lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read"]),"task ");
+    let l = line(pb,&lead,&i,&repository(&s,&user,project));
+    let task = made(&run_lead(&["task","add",&i,"--line",&l,"--kind","implement","--title","own","--text","own"]),"task ");
+    let review = made(&run_lead(&["task","add",&i,"--line",&l,"--kind","review","--reviews",&task,"--blind","--title","Check","--text","read"]),"task ");
     let w = made(&run_lead(&["agent","start",&i,"author","--harness","codex"]),"agent ");
     let (_,worker) = remote.launch(&s,&user,&w,&dir);
     let r = made(&run_lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
@@ -356,7 +358,7 @@ fn second_machine_roles_cannot_delegate_or_read_another_project() {
             }
         }
         for args in [
-            &["task","add",local,"--kind","research","--title","x","--text","x"][..],
+            &["task","add",local,"--line",fx.line.as_str(),"--kind","research","--title","x","--text","x"][..],
             &["agent","start",local,"spy","--harness","codex"],
             &["intent","delegate",local,"--machine",B],
             &["intent","add",other,"--title","x","--text","x"],
@@ -507,8 +509,9 @@ fn two_links_one_cut() {
     let dir = projects::project_dir(&remote.data,&fx.w.project);
     let (pb,token) = remote.launch(&s,&user,&id,&dir);
     let local = fx.team.intent.as_str();
+    let far = line(pb,&token,&i,fx.w.remote.as_str());
     let add = |port,who:&str,intent:&str,title:&str,code| run(&mut agent(port,who,
-        &["task","add",intent,"--kind","research","--title",title,"--text","search"]),code);
+        &["task","add",intent,"--line",if intent == local { fx.line.as_str() } else { &far },"--kind","research","--title",title,"--text","search"]),code);
     let port = s.port;
     let manager = &fx.teamlead;
     let (a,b) = std::thread::scope(|scope| {
@@ -518,7 +521,7 @@ fn two_links_one_cut() {
     });
     assert_ne!(a,b);
     assert!(kept(pa,manager,&["1"],0).contains(&a));
-    assert!(kept(pb,&token,&["1"],0).contains(&b));
+    assert!(kept(pb,&token,&["2"],0).contains(&b));
     assert_eq!(task_row(&s,&user,&a)["title"],"first on A");
     assert_eq!(task_row(&s,&user,&b)["title"],"first on B");
     let read = send_request(port,"GET",&format!("/api/machines/{B}/processes"),&[("Authorization",&format!("Bearer {user}"))],None);
@@ -541,7 +544,7 @@ fn two_links_one_cut() {
     let mut raw = Vec::new();
     (&read).read_to_end(&mut raw).unwrap();
     assert_ne!(parse(&raw).status,200);
-    assert!(add(pb,&token,&i,"while cut",4).contains("number 2"));
+    assert!(add(pb,&token,&i,"while cut",4).contains("number 3"));
     add(pa,manager,local,"A still up",0);
     drop(block);
     assert_eq!(s.stdout.recv_timeout(by).unwrap(),format!("bound {B}"));
@@ -549,7 +552,7 @@ fn two_links_one_cut() {
     drop(held);
     let db = workriver::store::rusqlite::Connection::open(remote.data.join("agents/machine.sqlite")).unwrap();
     let recorded = |seq:i64| db.query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=?1",[seq],|r|r.get::<_,bool>(0)).unwrap();
-    until("B's saved command",|| recorded(2));
+    until("B's saved command",|| recorded(3));
     let list = |port,who:&str,intent:&str| run(&mut agent(port,who,&["task","list",intent]),0);
     assert_eq!(list(pb,&token,&i).matches("while cut").count(),1);
     assert_eq!(agent_row(&s,&user,&id)["generation"],1);
@@ -568,12 +571,22 @@ fn two_links_one_cut() {
     assert_eq!(list(pa,manager,local).matches("A still up").count(),1);
     s.pair.child.kill().unwrap();
     s.pair.child.wait().unwrap();
-    assert!(add(pb,&next,&i,"data down B",4).contains("number 3"));
+    assert!(add(pb,&next,&i,"data down B",4).contains("number 4"));
     assert!(add(pa,manager,local,"data down A",4).contains("number 5"));
     s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
-    until("both machines reconnected",|| recorded(3) && commands(&fx).query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=5",[],|r|r.get::<_,bool>(0)).unwrap());
+    until("both machines reconnected",|| recorded(4) && commands(&fx).query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=5",[],|r|r.get::<_,bool>(0)).unwrap());
     assert_eq!(list(pb,&next,&i).matches("data down B").count(),1);
     assert_eq!(list(pa,manager,local).matches("data down A").count(),1);
+}
+
+fn repository(s:&Serve,user:&str,project:&str) -> String {
+    let made = ok(post(s.port,&format!("/api/projects/{project}/repositories"),user,&json!({"name":"remote","source":{"kind":"remote","url":"https://example.org/remote.git"}})));
+    made["repository"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A line of the intent, made by its teamlead.
+pub(super) fn line(port:u16,token:&str,intent:&str,repository:&str) -> String {
+    made(&run(&mut agent(port,token,&["line","add",intent,"--title","work","--repository",repository,"--branch","feat/x","--base","main"]),0),"line ")
 }
 
 fn to_lead(s:&Serve,user:&str,intent:&str,text:&str) -> String {
@@ -653,8 +666,9 @@ fn removal_ends_the_second_team_and_leaves_its_kept_command_there() {
     let dir = projects::project_dir(&remote.data,&fx.w.project);
     let (pb,lead) = remote.launch(&s,&user,&id,&dir);
     let by_lead = |args:&[&str]| run(&mut agent(pb,&lead,args),0);
-    let task = made(&by_lead(&["task","add",&i,"--kind","implement","--title","work","--text","work"]),"task ");
-    let review = made(&by_lead(&["task","add",&i,"--kind","review","--reviews",&task,"--blind","--title","check","--text","check"]),"task ");
+    let l = line(pb,&lead,&i,fx.w.remote.as_str());
+    let task = made(&by_lead(&["task","add",&i,"--line",&l,"--kind","implement","--title","work","--text","work"]),"task ");
+    let review = made(&by_lead(&["task","add",&i,"--line",&l,"--kind","review","--reviews",&task,"--blind","--title","check","--text","check"]),"task ");
     let worker = made(&by_lead(&["agent","start",&i,"author","--harness","codex"]),"agent ");
     remote.launch(&s,&user,&worker,&dir);
     let blind = made(&by_lead(&["task","assign",&review,"--new","reader","--harness","codex"]),&format!("task {review} assigned to agent "));
@@ -665,8 +679,8 @@ fn removal_ends_the_second_team_and_leaves_its_kept_command_there() {
         .any(|m|m["id"]==B && m["connected"]==false));
     let add = ["agent","start",&i,"pending","--harness","codex"];
     let kept = run(&mut agent(pb,&lead,&add),4);
-    assert!(kept.contains("number 5"),"{kept}");
-    let receipt = || ok(get(pb,"/api/kept/5",&lead));
+    assert!(kept.contains("number 6"),"{kept}");
+    let receipt = || ok(get(pb,"/api/kept/6",&lead));
     let before = receipt();
     assert!(before["outcome"].is_null());
     for who in [&id,&worker,&blind] {
@@ -677,7 +691,7 @@ fn removal_ends_the_second_team_and_leaves_its_kept_command_there() {
     until("B learnt of removal",|| get(pb,"/api/agents",&lead).status==410);
     assert_eq!(receipt(),before);
     assert_eq!(post(pb,&format!("/api/intents/{i}/agents"),&lead,&json!({"name":"late","harness":"codex"})).status,410);
-    assert_eq!(get(pb,"/api/kept/6",&lead).status,404);
+    assert_eq!(get(pb,"/api/kept/7",&lead).status,404);
     let db = store(&fx);
     for who in [&id,&worker,&blind] {
         let a = agent_row(&s,&user,who);
@@ -688,7 +702,7 @@ fn removal_ends_the_second_team_and_leaves_its_kept_command_there() {
     }
     assert_eq!(db.query_row("SELECT count(*) FROM agent WHERE intent_id=?1",[&i],|r|r.get::<_,i64>(0)).unwrap(),3);
     assert_eq!(post(s.port,&format!("/api/intents/{i}/start-again"),&user,&json!({})).code(),"work.machine_removed");
-    let a = run(&mut agent(machine_port(&fx,&s),&fx.teamlead,&["task","add",fx.team.intent.as_str(),"--kind","research","--title","on A","--text","still here"]),0);
+    let a = run(&mut agent(machine_port(&fx,&s),&fx.teamlead,&["task","add",fx.team.intent.as_str(),"--line",fx.line.as_str(),"--kind","research","--title","on A","--text","still here"]),0);
     assert_eq!(task_row(&s,&user,&made(&a,"task "))["title"],"on A");
 }
 

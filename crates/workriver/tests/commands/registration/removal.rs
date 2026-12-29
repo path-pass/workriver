@@ -355,7 +355,7 @@ fn a_worker_start_waits_for_its_link() {
     r.w.installed(&["claude"]);
     let first = r.w.task(&t, work::Kind::Implement, None);
     let review = r.w.work().add_task(&t.tl, &t.intent, &work::NewTask {
-        blind: true, reviews: Some(first), ..new_task(work::Kind::Review, "review")
+        blind: true, reviews: Some(first), ..r.w.new_task(&t, work::Kind::Review, "review")
     }).unwrap();
     let (worker, _) = r.w.worker(&t, &model("claude", None));
     r.w.n.set_life(&worker.id, "stopped", false);

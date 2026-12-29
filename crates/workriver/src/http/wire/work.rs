@@ -95,9 +95,9 @@ pub struct Line {
     pub intent: String,
     pub no: i64,
     pub title: String,
-    pub repository: Option<String>,
-    pub branch: Option<String>,
-    pub base: Option<String>,
+    pub repository: String,
+    pub branch: String,
+    pub base: String,
     pub worktree: Option<String>,
     pub state: LineState,
     /// In an intent's list, of an open line: where it stands.
@@ -133,7 +133,7 @@ impl From<&work::Line> for Line {
             intent: l.intent.to_string(),
             no: l.no,
             title: l.title.clone(),
-            repository: l.repository.as_ref().map(ToString::to_string),
+            repository: l.repository.to_string(),
             branch: l.branch.clone(),
             base: l.base.clone(),
             worktree: l.worktree.clone(),
@@ -268,7 +268,7 @@ pub struct TaskRow {
     pub id: TaskId,
     pub intent: String,
     pub no: i64,
-    pub line: Option<LineId>,
+    pub line: LineId,
     pub kind: Kind,
     /// A review's or a gate's own kind.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -104,7 +104,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     }
 
     /// T12 `merge request`: the teamlead; the team working; the line closed (so it has a
-    /// handoff) and naming a repository; never a spike (its line's branch or the one named).
+    /// handoff); never a spike (its line's branch or the one named).
     /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
     /// manager in the intent's channel. Returns the request.
     pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<MergeRequestId, Error> {
@@ -120,13 +120,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if l.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", l.no, l.state).into()));
             }
-            let Some(repository) = l.repository.clone() else {
-                return Err(Error::Invalid(format!("{row}: line {} names no repository: it has nothing to merge", l.no).into()));
-            };
             nonempty("the branch", branch)?;
             work::require_commit("the candidate commit", head_sha)?;
             // A spike is an experiment: never merged, by its line's branch or the one named.
-            if let Some(spike) = [l.branch.as_deref(), Some(branch)].into_iter().flatten().find(|b| work::is_spike(b)) {
+            if let Some(spike) = [l.branch.as_str(), branch].into_iter().find(|b| work::is_spike(b)) {
                 return Err(Error::Invalid(format!("{row}: {spike} is a spike's branch; a spike is never merged").into()));
             }
             let request = MergeRequest {
@@ -134,7 +131,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 line: line.clone(),
                 intent: intent.id.clone(),
                 project: intent.project.clone(),
-                repository,
+                repository: l.repository,
                 branch: branch.to_string(),
                 head_sha: head_sha.to_string(),
                 state: RequestState::Requested,
@@ -285,14 +282,12 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
     // Each line's implementations and each commit's reviews, indexed once, in their order.
     let mut by_line: HashMap<&LineId, Vec<Ran>> = HashMap::new();
     for t in &implementations {
-        if let Some(l) = &t.line {
-            by_line.entry(l).or_default().push(ran(t));
-        }
+        by_line.entry(&t.line).or_default().push(ran(t));
     }
     let mut by_commit: HashMap<(&LineId, &str), Vec<Ran>> = HashMap::new();
     for t in &reviews {
-        if let (Some(l), Some(sha)) = (&t.line, t.reviewed_sha.as_deref()) {
-            by_commit.entry((l, sha)).or_default().push(ran(t));
+        if let Some(sha) = t.reviewed_sha.as_deref() {
+            by_commit.entry((&t.line, sha)).or_default().push(ran(t));
         }
     }
     Ok(list

@@ -3248,7 +3248,19 @@
    {
     "card": "01a26018-5538-765a-96b0-955fdaa57f66",
     "intent": "01a26018-54e4-754c-b466-5bf63493ee7b",
-    "line": null,
+    "line": {
+     "id": "01a26018-54e4-754c-b466-00000000000a",
+     "intent": "01a26018-54e4-754c-b466-5bf63493ee7b",
+     "no": 1,
+     "title": "a line",
+     "repository": "01a26018-54e4-754c-b466-00000000000b",
+     "branch": "feat/x",
+     "base": "main",
+     "worktree": null,
+     "state": "open",
+     "standing": "waiting",
+     "handoff": null
+    },
     "name": "i1#3",
     "project": "01a26018-54cf-726e-ab81-efce48514b1b",
     "since": "2026-12-10T13:15:37.145Z",

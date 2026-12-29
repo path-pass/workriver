@@ -115,13 +115,15 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
         "CREATE TABLE intent(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL,
-            rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT, lead_model TEXT,
+            rank INTEGER NOT NULL, machine_id TEXT, brief TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
             supersedes TEXT, split_from TEXT, start_try INTEGER NOT NULL, start_by TEXT, close_note TEXT,
-            size TEXT, findings TEXT NOT NULL);
+            size TEXT, findings TEXT NOT NULL,
+            CHECK (machine_id IS NOT NULL OR state NOT IN ('delegated', 'done')));
+         CREATE UNIQUE INDEX intent_no ON intent(project_id, no) WHERE supersedes IS NULL;
          CREATE INDEX intent_project ON intent(project_id, no);
          CREATE INDEX intent_rank ON intent(project_id, rank, no, id);
          CREATE INDEX intent_machine ON intent(machine_id, state);
-         CREATE INDEX intent_supersedes ON intent(supersedes);
+         CREATE UNIQUE INDEX intent_supersedes ON intent(supersedes);
          CREATE INDEX intent_split_from ON intent(split_from);
          CREATE TABLE team(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -130,21 +132,21 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE UNIQUE INDEX team_intent ON team(intent_id);
          CREATE TABLE line(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT,
-            branch TEXT, base TEXT, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, purpose TEXT,
+            intent_id TEXT NOT NULL, no INTEGER NOT NULL, title TEXT NOT NULL, repository_id TEXT NOT NULL,
+            branch TEXT NOT NULL, base TEXT NOT NULL, worktree TEXT, state TEXT NOT NULL, handoff_message_id TEXT, purpose TEXT,
             ended_by TEXT, ended_at TEXT, ended_why TEXT, left_behind INTEGER NOT NULL DEFAULT 0);
-         CREATE INDEX line_intent ON line(intent_id, no, id);
+         CREATE UNIQUE INDEX line_intent ON line(intent_id, no);
          CREATE INDEX line_ended ON line(ended_at);
          CREATE INDEX line_repository ON line(repository_id, state);
          CREATE TABLE task(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL,
+            intent_id TEXT NOT NULL, no INTEGER NOT NULL, line_id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
             text TEXT NOT NULL, state TEXT NOT NULL, agent_id TEXT, blind INTEGER NOT NULL, thread_root TEXT NOT NULL,
             reviews TEXT, reviewed_sha TEXT, asked_harness TEXT, asked_model TEXT, ran_model TEXT,
             delivery_message_id TEXT, result TEXT, answer_id TEXT, card_message_id TEXT,
             subkind TEXT, made_by TEXT NOT NULL, started_at TEXT, delivered_at TEXT, counted TEXT,
             dropped_by TEXT, dropped_at TEXT, dropped_why TEXT, options TEXT, picked TEXT, blocks TEXT);
-         CREATE INDEX task_intent ON task(intent_id, no, id);
+         CREATE UNIQUE INDEX task_intent ON task(intent_id, no);
          CREATE INDEX task_agent ON task(agent_id, blind, state);
          CREATE INDEX task_line ON task(line_id, kind, no, id);
          CREATE INDEX task_reviewed ON task(line_id, reviewed_sha, state);
@@ -174,7 +176,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             task_id TEXT NOT NULL, no INTEGER NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL,
             decided_note TEXT, decided_by TEXT, decided_at TEXT, decided_before TEXT, impact TEXT NOT NULL, places TEXT NOT NULL, suggestion TEXT, external TEXT);
-         CREATE INDEX finding_task ON finding(task_id, no, id);
+         CREATE UNIQUE INDEX finding_task ON finding(task_id, no);
          CREATE TABLE note(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL,
             intent_id TEXT NOT NULL, task_id TEXT, finding_id TEXT, agent_id TEXT, text TEXT NOT NULL);
@@ -196,7 +198,7 @@ fn machine(table: &str, s: &str) -> Result<MachineId, Fault> {
 }
 
 fn text<T: Copy + PartialEq>(pairs: &[(T, &'static str)], v: T) -> &'static str {
-    pairs.iter().find(|(k, _)| *k == v).map(|(_, s)| *s).unwrap_or_default()
+    pairs.iter().find(|(k, _)| *k == v).map(|(_, s)| *s).expect("a value with no text")
 }
 
 fn from_text<T: Copy>(table: &str, what: &str, pairs: &[(T, &'static str)], s: &str) -> Result<T, Fault> {
@@ -249,7 +251,7 @@ struct IntentRow {
     rank: i64,
     machine: Option<String>,
     brief: Option<String>,
-    lead_harness: Option<String>,
+    lead_harness: String,
     lead_model: Option<String>,
     supersedes: Option<String>,
     split_from: Option<String>,
@@ -297,7 +299,7 @@ fn intent(r: IntentRow) -> Result<Intent, Fault> {
         size: r.size.map(|x| Size::parse(&x).ok_or_else(|| broken(T, "a size"))).transpose()?,
         machine: r.machine.map(|m| machine(T, &m)).transpose()?,
         brief: r.brief,
-        lead: Model { harness: r.lead_harness.ok_or_else(|| broken(T, "no teamlead's harness"))?, model: r.lead_model },
+        lead: Model { harness: r.lead_harness, model: r.lead_model },
         supersedes: opt(T, r.supersedes, IntentId::parse)?,
         split_from: opt(T, r.split_from, IntentId::parse)?,
         start_try: r.start_try,
@@ -348,7 +350,7 @@ fn team(r: TeamRow) -> Result<Team, Fault> {
 
 const LINE_COLUMNS: &str = "id, intent_id, no, title, repository_id, branch, base, worktree, state, handoff_message_id, purpose, ended_by, ended_at, ended_why";
 
-type LineRow = (String, String, i64, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<String>, (Option<String>, Option<String>, Option<String>));
+type LineRow = (String, String, i64, String, String, String, String, Option<String>, String, Option<String>, Option<String>, (Option<String>, Option<String>, Option<String>));
 
 fn line_row(r: &Row<'_>) -> SqlResult<LineRow> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, (r.get(11)?, r.get(12)?, r.get(13)?)))
@@ -362,7 +364,7 @@ fn line(r: LineRow) -> Result<Line, Fault> {
         intent: id(T, &intent, IntentId::parse)?,
         no,
         title,
-        repository: opt(T, repository, RepositoryId::parse)?,
+        repository: id(T, &repository, RepositoryId::parse)?,
         branch,
         base,
         worktree,
@@ -387,7 +389,7 @@ struct TaskRow {
     id: String,
     intent: String,
     no: i64,
-    line: Option<String>,
+    line: String,
     kind: String,
     title: String,
     text: String,
@@ -460,7 +462,7 @@ fn task(r: TaskRow) -> Result<Task, Fault> {
         id: id(T, &r.id, TaskId::parse)?,
         intent: id(T, &r.intent, IntentId::parse)?,
         no: r.no,
-        line: opt(T, r.line, LineId::parse)?,
+        line: id(T, &r.line, LineId::parse)?,
         kind: from_text(T, "a kind", KINDS, &r.kind)?,
         title: r.title,
         text: r.text,
@@ -673,7 +675,6 @@ const STANDINGS: &str = "SELECT l.id, CASE
 const COPIED_LINES: &str = "SELECT l.id, l.intent_id, l.no, l.title, l.repository_id, l.branch, l.base, l.worktree, l.state, l.handoff_message_id, l.purpose, l.ended_by, l.ended_at, l.ended_why
      FROM line l JOIN intent i ON i.id = l.intent_id
      WHERE i.machine_id = ?1 AND (l.ended_at IS NULL OR l.ended_at > ?2) AND NOT l.left_behind
-       AND l.repository_id IS NOT NULL AND l.branch IS NOT NULL
      ORDER BY l.repository_id, l.id";
 
 /// An intent's tasks.
@@ -935,7 +936,7 @@ impl Port for Sqlite {
                     l.intent.as_str(),
                     l.no,
                     l.title,
-                    l.repository.as_ref().map(|r| r.as_str()),
+                    l.repository.as_str(),
                     l.branch,
                     l.base,
                     l.worktree,
@@ -1015,7 +1016,7 @@ impl Port for Sqlite {
                     t.id.as_str(),
                     t.intent.as_str(),
                     t.no,
-                    t.line.as_ref().map(|x| x.as_str()),
+                    t.line.as_str(),
                     text(KINDS, t.kind),
                     t.title,
                     t.text,
@@ -1059,7 +1060,7 @@ impl Port for Sqlite {
                 ),
                 params![
                     t.id.as_str(),
-                    t.line.as_ref().map(|x| x.as_str()),
+                    t.line.as_str(),
                     t.title,
                     t.text,
                     text(TASK_STATES, t.state),
@@ -1421,6 +1422,13 @@ impl Port for Sqlite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A value left out of its table of texts is a mistake of this code, and stops where it is met.
+    #[test]
+    #[should_panic(expected = "a value with no text")]
+    fn a_value_left_out_of_its_texts_is_not_written() {
+        text(&KINDS[1..], Kind::Implement);
+    }
 
     /// The query plan of `sql`: its detail lines, over `work`'s tables alone (a gate's card is
     /// its task's column, not a read of chat's).

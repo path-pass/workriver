@@ -10,7 +10,7 @@ fn with_gates() -> (Fx, Serve, String, Vec<TaskId>) {
     let (fx,s,user) = serve_fx(Fx::with(|w,t,_| {
         let options = ["now","later"].map(|o| workriver::work::GateOption { id:o.into(),label:format!("Do it {o}"),needs_note:false }).to_vec();
         for options in [options.clone(),options,vec![]] {
-            gates.push(w.work().add_task(&t.tl,&t.intent,&NewTask { subkind:Some("decide".into()),options,..new_task(Kind::Gate,"when \"to\" do it") }).unwrap());
+            gates.push(w.work().add_task(&t.tl, &t.intent, &NewTask { subkind:Some("decide".into()),options,..w.new_task(&t, Kind::Gate,"when \"to\" do it") }).unwrap());
         }
         w.pass();
     }));
@@ -27,7 +27,7 @@ fn listed_and_shown() {
     let dir = tempfile::tempdir().unwrap();
     let shot = dir.path().join("shot.png");
     std::fs::write(&shot,"a shot").unwrap();
-    let t = made(&lead(&["task","add",i,"--kind","design","--title","sign \"in\"","--text","x"],0),"task ");
+    let t = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","design","--title","sign \"in\"","--text","x"],0),"task ");
     lead(&["task","start",&t],0);
     let long = format!("first\n{}last","line\n".repeat(4000));
     let text = dir.path().join("design.md");
@@ -65,7 +65,7 @@ fn listed_and_shown() {
         assert!(lead(&["task","show",gate.as_str()],0).contains(&format!("\nOutput: d{} v1, workriver output show {}\n",n+2,id(n+1))));
     }
     // The page draws the ids in a text by their names; an agent reads the text alone.
-    let list = made(&lead(&["task","add",i,"--kind","research","--title","index","--text","x"],0),"task ");
+    let list = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","research","--title","index","--text","x"],0),"task ");
     lead(&["task","start",&list],0);
     lead(&["task","deliver",&list,"--text",&format!("see {t}")],0);
     let whole = |token: &str| ok(get(s.port,&format!("/api/outputs/{}",ok(get(s.port,&format!("/api/tasks/{list}"),&user))["task"]["output"]["id"].as_str().unwrap()),token));
@@ -104,7 +104,7 @@ fn read_by_role() {
     };
     ok(post(s.port,&format!("/api/tasks/{}/start",fx.blind_task),&fx.blind,&json!({})));
     let own = deliver(&fx.blind_task,&fx.blind,json!({"reviewed_sha":sha("x")}));
-    let t = made(&run(&mut agent(machine_port(&fx,&s),&fx.teamlead,&["task","add",fx.team.intent.as_str(),"--kind","implement","--title","hidden title","--text","x"]),0),"task ");
+    let t = made(&run(&mut agent(machine_port(&fx,&s),&fx.teamlead,&["task","add",fx.team.intent.as_str(),"--line",fx.line.as_str(),"--kind","implement","--title","hidden title","--text","x"]),0),"task ");
     let t = TaskId::parse(&t).unwrap();
     start(&t,&fx.teamlead);
     let id = deliver(&t,&fx.teamlead,json!({}));
@@ -133,12 +133,12 @@ fn what_a_task_is_given() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
-    let add = |more: &[&str]| made(&lead(&[&["task","add",i,"--title","build it","--text","x"],more].concat(),0),"task ");
+    let add = |more: &[&str]| made(&lead(&[&["task","add",i,"--line",fx.line.as_str(),"--title","build it","--text","x"],more].concat(),0),"task ");
     let dir = tempfile::tempdir().unwrap();
     let shot = dir.path().join("v7-shot.png");
     std::fs::write(&shot,"a shot").unwrap();
     let hand = |title: &str, text: &str| {
-        let t = made(&lead(&["task","add",i,"--kind","design","--title",title,"--text","x"],0),"task ");
+        let t = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","design","--title",title,"--text","x"],0),"task ");
         lead(&["task","start",&t],0);
         lead(&["task","deliver",&t,"--text",text,"--attach",shot.to_str().unwrap()],0);
         let id = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["output"]["id"].as_str().unwrap().to_owned();
@@ -162,7 +162,7 @@ fn what_a_task_is_given() {
     lead(&["task","edit",&t,"--no-input"],0);
     assert!(shown(&t).contains("\nInput: the text alone\n"));
     assert!(lead(&["task","edit",&t,"--input",&t1],1).contains(&format!("output {t1}")));
-    assert!(lead(&["task","add",i,"--title","x","--text","y","--kind","design","--reviews",&one],1).contains("only a review reviews"));
+    assert!(lead(&["task","add",i,"--line",fx.line.as_str(),"--title","x","--text","y","--kind","design","--reviews",&one],1).contains("only a review reviews"));
 
     let review = add(&["--kind","review","--reviews",&one,"--input",&two]);
     assert!(shown(&review).contains(&format!("{}{}\n",first("Reviews"),second("Input"))),"{}",shown(&review));
@@ -245,7 +245,7 @@ fn a_design_is_changed_and_its_next_version_is_what_follows_names() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
-    let add = |more: &[&str]| lead(&[&["task","add",i,"--title","sign in","--text","x"],more].concat(),0);
+    let add = |more: &[&str]| lead(&[&["task","add",i,"--line",fx.line.as_str(),"--title","sign in","--text","x"],more].concat(),0);
     let shown = |t: &str| lead(&["task","show",t],0);
     let listed = |t: &str| lead(&["output","list",i,"--task",t],0);
     let ids = |t: &str| listed(t).lines().map(|l| l.rsplit(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
@@ -306,7 +306,7 @@ fn several_documents_by_one_command() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
-    let task = |more: &[&str]| { let t = made(&lead(&[&["task","add",i,"--kind","design","--title","sign in","--text","x"],more].concat(),0),"task "); lead(&["task","start",&t],0); t };
+    let task = |more: &[&str]| { let t = made(&lead(&[&["task","add",i,"--line",fx.line.as_str(),"--kind","design","--title","sign in","--text","x"],more].concat(),0),"task "); lead(&["task","start",&t],0); t };
     let handed = |t: &str| ok(get(s.port,&format!("/api/intents/{i}/outputs?task={t}"),&user))["items"].as_array().unwrap().clone();
     let hand = |text: &str| { let t = task(&[]); lead(&["task","deliver",&t,"--text",text],0); handed(&t)[0]["id"].as_str().unwrap().to_owned() };
     let (one,two) = (hand("one"),hand("two"));

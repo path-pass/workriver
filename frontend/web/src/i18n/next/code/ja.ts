@@ -2,7 +2,7 @@ import type { OneForm } from '@/i18n/en'
 import type en from './en'
 
 const ja: OneForm<typeof en> = {
-  noCode: 'この intent にはコードを生むラインがありません。',
+  noLine: 'この intent にはまだラインがありません。',
   line: 'ライン',
   lineState: { closed: '終了', dropped: '破棄' },
   commit: 'コミット',

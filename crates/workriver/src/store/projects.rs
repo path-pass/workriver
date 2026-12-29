@@ -65,7 +65,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE TABLE todo(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, size TEXT,
-            rank INTEGER NOT NULL, added_by TEXT NOT NULL, state TEXT NOT NULL, intent_id TEXT);
+            rank INTEGER NOT NULL, added_by TEXT NOT NULL, state TEXT NOT NULL, intent_id TEXT,
+            CHECK ((state = 'started') = (intent_id IS NOT NULL)));
          CREATE INDEX todo_open ON todo(project_id, rank, id) WHERE state = 'open';
          CREATE INDEX todo_state ON todo(project_id, state, updated_at, id);",
     )
@@ -202,10 +203,6 @@ fn todo(row: TodoRow) -> Result<Todo, Fault> {
         a => AddedBy::Agent(AgentId::parse(a).map_err(|_| broken(T, "an author that is neither the user nor an agent"))?),
     };
     let intent = intent.map(|i| id(T, &i, IntentId::parse)).transpose()?;
-    // A started to-do names its intent, and only a started one does.
-    if (state == TodoState::Started) != intent.is_some() {
-        return Err(broken(T, "a state that does not fit its intent"));
-    }
     Ok(Todo { id: id(T, &id_, TodoId::parse)?, project: id(T, &project, ProjectId::parse)?, title, text, size, rank, added_by, state, intent, created_at, updated_at })
 }
 

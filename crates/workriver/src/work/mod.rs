@@ -390,16 +390,15 @@ pub struct IntentEdit {
     pub findings: Option<Decider>,
 }
 
-/// What `line add` makes. As built, a line that produces no code names no repository, and
-/// then no branch, base or worktree. Not built yet: the user decided (2026-12-10) that every
-/// line names a repository, a branch and a base (data.md, `line`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What `line add` makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewLine {
     pub title: String,
     pub purpose: Option<String>,
+    /// None is refused, with what to do first.
     pub repository: Option<RepositoryId>,
-    pub branch: Option<String>,
-    pub base: Option<String>,
+    pub branch: String,
+    pub base: String,
     pub worktree: Option<String>,
 }
 
@@ -423,6 +422,7 @@ pub struct NewTask {
     pub subkind: Option<String>,
     pub title: String,
     pub text: String,
+    /// None only of a gate put before a task (`blocks`), which is on that task's.
     pub line: Option<LineId>,
     /// Done blind: its agent reaches its own task and thread only, for its whole life.
     /// Fixed when the task is made.
@@ -838,8 +838,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     // --- lines (T2-T4) ---
 
     /// T2 `line add`: the teamlead; the team working. A line names its repository, which
-    /// must be of the intent's project and active, and for a local path on this machine; a
-    /// line with no repository produces no code and names no branch, base or worktree.
+    /// must be of the intent's project and active, and for a local path on this machine; its
+    /// branch and the base that is made from.
     pub fn add_line(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewLine) -> Result<LineId, Error> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
@@ -851,24 +851,23 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             require_on_machine(&p, i.target_machine()?, row)?;
             self.working(view, row, &i)?;
             nonempty("the title", &new.title)?;
-            match &repository {
-                Some(r) => {
-                    self.usable(row, i.target_machine()?, r)?;
-                    if let Some(branch) = &new.branch {
-                        own_branch(row, branch, new.base.as_deref(), true)?;
-                    }
-                }
-                None if new.branch.is_some() || new.base.is_some() || new.worktree.is_some() => {
-                    return Err(Error::Invalid(format!("{row}: a line with no repository produces no code and has no branch, base or worktree").into()));
-                }
-                None => {}
-            }
+            let Some(r) = &repository else {
+                let some = projects::repositories(self.b, view, c, &i.project)?.iter().any(|r| r.state == RepositoryState::Active);
+                return Err(Error::Invalid(format!("{row}: {}", if some {
+                    "a line is in a repository: give it with --repository; `workriver brief` lists the project's"
+                } else {
+                    "a line is in a repository and this project has none: ask the user to add one to the project, which only the user can, then add the line"
+                }).into()));
+            };
+            self.usable(row, i.target_machine()?, r)?;
+            nonempty("the base", &new.base)?;
+            own_branch(row, &new.branch, &new.base, true)?;
             let line = Line {
                 id: LineId::new(),
                 intent: intent.clone(),
                 no: next(self.b.last_line_no(O, view, intent)?, "the intent's line number")?,
                 title: new.title.clone(),
-                repository: new.repository.clone(),
+                repository: r.id.clone(),
                 branch: new.branch.clone(),
                 base: new.base.clone(),
                 worktree: new.worktree.clone(),
@@ -925,20 +924,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// still be usable here.
     pub fn edit_line(&self, c: &Caller<'_, B>, id: &LineId, edit: &LineEdit) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineWrite, |unit, _, row, intent, mut line| {
-            match &line.repository {
-                Some(r) => {
-                    self.usable(row, intent.target_machine()?, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?;
-                    // Against the line as it would be after the edit; a branch kept as it is
-                    // is not named again.
-                    if let Some(branch) = edit.branch.as_ref().or(line.branch.as_ref()).filter(|_| edit.branch.is_some() || edit.base.is_some()) {
-                        own_branch(row, branch, edit.base.as_deref().or(line.base.as_deref()), edit.branch.is_some())?;
-                    }
-                }
-                None if edit.branch.is_some() || edit.base.is_some() || edit.worktree.is_some() => {
-                    return Err(Error::Invalid(format!("{row}: a line with no repository has no branch, base or worktree").into()));
-                }
-                None => {}
-            }
+            let r = &line.repository;
+            self.usable(row, intent.target_machine()?, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?;
             if let Some(title) = &edit.title {
                 nonempty("the title", title)?;
                 line.title = title.clone();
@@ -946,8 +933,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(purpose) = &edit.purpose {
                 line.purpose = said(purpose);
             }
-            line.branch = edit.branch.clone().or(line.branch);
-            line.base = edit.base.clone().or(line.base);
+            line.branch = edit.branch.clone().unwrap_or(line.branch);
+            line.base = edit.base.clone().unwrap_or(line.base);
+            nonempty("the base", &line.base)?;
+            // A branch kept as it is is not named again.
+            own_branch(row, &line.branch, &line.base, edit.branch.is_some())?;
             line.worktree = edit.worktree.clone().or(line.worktree);
             self.b.update_line(O, unit, &line)?;
             Ok(())
@@ -1033,9 +1023,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 of_intent("the task it is put before", &t.intent)?;
                 may_hold(row, new, t)?;
             }
-            if let Some(l) = &new.line {
-                of_intent("the line", &found("line", l, self.b.line(O, view, l)?)?.intent)?;
-            }
+            let line = match (&held, &new.line) {
+                (Some(t), _) => t.line.clone(),
+                (None, Some(l)) => {
+                    of_intent("the line", &found("line", l, self.b.line(O, view, l)?)?.intent)?;
+                    l.clone()
+                }
+                (None, None) => return Err(Error::Invalid(format!("{row}: a task is on a line: give it with --line; `workriver line add` makes one").into())),
+            };
             let subkind = new.kind.subkind(new.subkind.as_deref()).map_err(|why| Error::Invalid(format!("{row}: {why}").into()))?;
             if new.blind && !new.kind.may_be_blind() {
                 return Err(Error::Invalid(format!("{row}: blind is for looking at work without being told about it: a review, tests, research or design task").into()));
@@ -1079,7 +1074,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 id: id.clone(),
                 intent: intent.clone(),
                 no,
-                line: held.as_ref().map_or(&new.line, |t| &t.line).clone(),
+                line,
                 kind: new.kind,
                 subkind,
                 title: new.title.clone(),
@@ -2365,13 +2360,11 @@ fn said(purpose: &str) -> Option<String> {
 /// The kinds a line's branch is named by (README section 5.3, permissions.md T2).
 const BRANCH_PREFIXES: [&str; 4] = ["feat/", "fix/", "chore/", "spike/"];
 
-/// T2: a line's branch, when written, is its own: never its base nor the base's upstream
+/// T2: a line's branch is its own: never its base nor the base's upstream
 /// (everyone's commits on it would count as the line's), and, when `named` now, one of
 /// [`BRANCH_PREFIXES`] and a name. The refusal says how to name it.
-fn own_branch(row: &Row, branch: &str, base: Option<&str>, named: bool) -> Result<(), Error> {
-    if let Some(base) = base
-        && (branch == base || base.strip_prefix("origin/") == Some(branch))
-    {
+fn own_branch(row: &Row, branch: &str, base: &str, named: bool) -> Result<(), Error> {
+    if branch == base || base.strip_prefix("origin/") == Some(branch) {
         return Err(Error::Invalid(format!("{row}: a line's branch must not be its base ({base}): create the line's own branch from {base} (git switch -c feat/<name> {base}) and give that").into()));
     }
     let named_with = |p: &str| branch.strip_prefix(p).is_some_and(|rest| !rest.is_empty());
@@ -2610,8 +2603,7 @@ pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others
 
 /// The line whose commits can be linked to a task: its own, when it is no gate.
 fn linkable(task: &Task) -> Result<&LineId, Error> {
-    let line = task.line.as_ref().filter(|_| task.kind != Kind::Gate);
-    line.ok_or_else(|| Error::Invalid(Why::new("commit.no_line", "a commit is linked to a task of its line, and to no gate")))
+    if task.kind == Kind::Gate { Err(Error::Invalid(Why::new("commit.of_gate", "a commit is linked to no gate"))) } else { Ok(&task.line) }
 }
 
 /// T21, W40: the line whose commits the caller may link to the task.

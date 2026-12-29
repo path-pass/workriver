@@ -76,7 +76,7 @@ fn repository(dir: &Path, format: &str) -> PathBuf {
 }
 
 fn def(branch: &str, base: &str) -> Definition {
-    Definition { branch: branch.into(), base: Some(base.into()) }
+    Definition { branch: branch.into(), base: base.into() }
 }
 
 /// The pair a look sees of `of`.
@@ -421,17 +421,15 @@ fn the_ends_are_those_the_code_view_reads() {
     sh(p, &["checkout", "-q", "--orphan", "alone"]);
     commit(p, "z.txt", "no history shared");
     sh(p, &["checkout", "-q", "main"]);
-    let none = Definition { branch: "late".into(), base: None };
-    let lines = [def("late", "main"), def("alone", "main"), def("late", "gone"), none.clone(), def("nope", "main"), def("late", "origin/main")];
+    let lines = [def("late", "main"), def("alone", "main"), def("late", "gone"), def("nope", "main"), def("late", "origin/main")];
     let got = look(p, &lines).unwrap();
     assert_eq!(got.format, Format::Sha1);
     let head = sh(p, &["rev-parse", "late"]);
     assert_eq!(got.lines[0], Seen::Pair(Pair { head: head.clone(), base: Some(ahead.clone()), of: lines[0].clone() }));
     assert_eq!(got.lines[1], Seen::Pair(Pair { head: sh(p, &["rev-parse", "alone"]), base: None, of: lines[1].clone() }));
     assert_eq!(got.lines[2], Seen::Failed(Reason::NoBase));
-    assert_eq!(got.lines[3], Seen::Pair(Pair { head: head.clone(), base: Some(ahead.clone()), of: none }));
-    assert_eq!(got.lines[4], Seen::NoBranch);
-    assert_eq!(got.lines[5], Seen::Pair(Pair { head, base: Some(ahead), of: lines[5].clone() }));
+    assert_eq!(got.lines[3], Seen::NoBranch);
+    assert_eq!(got.lines[4], Seen::Pair(Pair { head, base: Some(ahead), of: lines[4].clone() }));
     // With no shared history, both sides still arrive and are read as such.
     let Seen::Pair(alone) = &got.lines[1] else { unreachable!() };
     done(rig.push(L1, alone, None));
@@ -465,7 +463,7 @@ fn a_broken_ref_is_a_failure_and_never_an_absent_one() {
     let tip = sh(p, &["rev-parse", "work"]);
     let good = |base: &str| Seen::Pair(Pair { head: tip.clone(), base: Some(base.into()), of: def("work", "main") });
     let main = sh(p, &["rev-parse", "main"]);
-    let lines = [def("work", "main"), def("absent", "main"), def("broken", "main"), Definition { branch: "work".into(), base: None }];
+    let lines = [def("work", "main"), def("absent", "main"), def("broken", "main"), def("work", "HEAD")];
     let look = || look(p, &lines).unwrap().lines;
     // Named, and not there: a remote whose branch was deleted. Then as it should be.
     assert_eq!(look()[..3], [good(&main), Seen::NoBranch, Seen::NoBranch]);
@@ -483,7 +481,7 @@ fn a_broken_ref_is_a_failure_and_never_an_absent_one() {
     write(&upstream, &format!("{tip}\n"));
     std::fs::set_permissions(&upstream, std::fs::Permissions::from_mode(0)).unwrap();
     assert_eq!(look()[0], broken);
-    // Without a base, that of the branch checked out.
+    // The same of the branch checked out, when the base is that.
     sh(p, &["checkout", "-q", "main"]);
     assert_eq!(look()[3], broken);
 }
@@ -621,7 +619,7 @@ fn a_pair_has_one_spelling_and_one_id() {
     for format in ["sha1", "sha256"] {
         let rig = Rig::of(format);
         let (head, base) = (sh(&rig.place, &["rev-parse", "work"]), sh(&rig.place, &["rev-parse", "main"]));
-        let of = Definition { branch: "a b%\n名/x-1._".into(), base: Some("é\"".into()) };
+        let of = Definition { branch: "a b%\n名/x-1._".into(), base: "é\"".into() };
         let one = Pair { head: head.clone(), base: Some(base.clone()), of };
         let id = done(rig.push(L1, &one, None));
         assert_eq!(done(rig.push(L2, &one, None)), id);
@@ -631,9 +629,9 @@ fn a_pair_has_one_spelling_and_one_id() {
         let text = format!("tree {tree}\nparent {head}\nparent {base}\nauthor {who}\ncommitter {who}\n\nhead {head}\nbase {base}\nbranch a%20b%25%0A%E5%90%8D/x-1._\nfrom %C3%A9%22\n");
         assert_eq!(plain(&rig.mirror, &["cat-file", "commit", &id]).output().unwrap().stdout, text.as_bytes());
         assert_eq!(held(&rig.mirror, L1), Held { id: id.clone(), pair: one });
-        // No base name, and no base: said so, and not taken for each other.
-        for (base, of) in [(None, Definition { branch: "w".into(), base: None }), (Some(head.clone()), def("w", "main"))] {
-            let p = Pair { head: head.clone(), base, of };
+        // No commit in common: said so.
+        for base in [None, Some(head.clone())] {
+            let p = Pair { head: head.clone(), base, of: def("w", "main") };
             let before = held(&rig.mirror, L1).id;
             done(rig.push(L1, &p, Some(&before)));
             assert_eq!(held(&rig.mirror, L1).pair, p);

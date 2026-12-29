@@ -981,6 +981,11 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
         }
         let list = cols.iter().map(|n| match (t, n.as_str()) {
             ("task", "kind") => "CASE WHEN kind IN ('design','tests') THEN 'research' ELSE kind END".to_string(),
+            // Every line has a repository, a branch and a base, and every task a line: a spike had
+            // none of the first two, a gate and an odd task no line.
+            ("line", "repository_id" | "branch") => format!("CASE WHEN branch LIKE 'spike/%' THEN NULL ELSE {n} END"),
+            ("line", "base") => "NULL".to_string(),
+            ("task", "line_id") => "CASE WHEN kind IN ('gate', 'design', 'tests') THEN NULL ELSE line_id END".to_string(),
             ("finding", "state") => "CASE WHEN state = 'revised' THEN 'accepted' WHEN state IN ('scheduled', 'done') THEN 'deferred' ELSE state END".to_string(),
             // One picked was last written when it was put off.
             ("finding", "updated_at") => "CASE WHEN state IN ('scheduled', 'done') THEN decided_at ELSE updated_at END".to_string(),

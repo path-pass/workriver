@@ -85,13 +85,13 @@ fn a_worker_s_tasks_and_their_threads() {
             w.work().start_task(&t.tl,&before).unwrap();
             w.work().deliver(&t.tl,&before,&note(&format!("delivery {name}"))).unwrap();
             let id = w.work().add_task(&t.tl,&t.intent,&NewTask {
-                after: vec![before.clone()], ..new_task(Kind::Implement,name)
+                after: vec![before.clone()], ..w.new_task(t,Kind::Implement,name)
             }).unwrap();
             w.work().assign(&t.tl,&id,&worker.0.id).unwrap();
             if name == "alpha" { w.work().start_task(&worker.1,&id).unwrap() }
             pairs.push((id,before,name));
         }
-        let done = w.work().add_task(&t.tl,&t.intent,&new_task(Kind::Implement,"gamma")).unwrap();
+        let done = w.work().add_task(&t.tl, &t.intent, &w.new_task(t,Kind::Implement,"gamma")).unwrap();
         w.work().assign(&t.tl,&done,&worker.0.id).unwrap();
         w.work().start_task(&worker.1,&done).unwrap();
         w.work().deliver(&worker.1,&done,&note("gamma delivered")).unwrap();
@@ -124,7 +124,7 @@ fn blind_stays_blind() {
         let before = w.task(t,Kind::Implement,None);
         let task = w.work().add_task(&t.tl,&t.intent,&NewTask {
             blind:true, after:vec![before.clone()], reviews:Some(before.clone()),
-            text:format!("{exact}終"), ..new_task(Kind::Review,"blind review")
+            text:format!("{exact}終"), ..w.new_task(t,Kind::Review,"blind review")
         }).unwrap();
         let agent = w.blind_worker(t,&task,&model("codex",None)).0.id;
         ids = Some((agent,task,before));
@@ -214,7 +214,7 @@ fn brief_max() {
         for n in 0..31 {
             let id = w.work().add_task(&t.tl,&t.intent,&NewTask {
                 text: if n == 0 { exact.clone() } else { over.clone() },
-                ..new_task(Kind::Research,&format!("mine-{n}"))
+                ..w.new_task(t,Kind::Research,&format!("mine-{n}"))
             }).unwrap();
             w.work().assign(&t.tl,&id,&worker.0.id).unwrap();
             ids.push(id);
@@ -284,7 +284,7 @@ fn brief_edges_across_lists() {
             let id = w.worker(t,&model("codex",None)).0.id;
             w.n.set_life(&id,"closed",false);
             w.n.ask(&worker.0.id,n);
-            let line = w.line(t,Some(&w.remote));
+            let line = w.line(t, &w.remote);
             w.work().close_line(&t.tl,&line,&title).unwrap();
             w.merges().request(&t.tl,&line,&format!("feat/{n}"),&sha("sha")).unwrap();
             w.task(t,Kind::Gate,None);

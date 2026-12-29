@@ -16,7 +16,7 @@ use workriver::access::chat::{self, Channel, Place, Scope};
 use workriver::access::{Action, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MessageId, TaskId};
 use workriver::merges::Way;
-use workriver::work::{self, Delivery, Kind, Level, NewLine, NewTask, Others, Task, TaskDetail, TeamState};
+use workriver::work::{self, Delivery, Kind, Level, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver::delivery::{self as wd, State, Statement, What};
 use workriver_chat::{Author, Message, Recipient};
 use workriver::store::View;
@@ -210,7 +210,7 @@ fn the_message_the_page_copies_is_the_one_the_teamlead_was_given() {
         (vec![], work::Verdict::Problem("no".into())),
         (vec![option("now"), option("later")], work::Verdict::Answered { option: "now".into(), note: Some("today".into()) }),
     ] {
-        let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { inputs: vec![design.clone()], subkind: Some("decide".into()), options, ..new_task(Kind::Gate, "confirm") }).unwrap();
+        let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { inputs: vec![design.clone()], subkind: Some("decide".into()), options, ..w.new_task(&t, Kind::Gate, "confirm") }).unwrap();
         w.pass();
         let _ = handed(&k, &t.lead.id);
         workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, verdict, Ok(&[])).unwrap().receipt.unwrap();
@@ -297,7 +297,7 @@ fn an_addition_to_a_finding_is_handed_over_with_the_findings_name() {
     w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &work::Delivery { findings: vec![finding(work::Level::P2, "it breaks")], reviewed_sha: Some(sha("abc")), ..note("n") }).unwrap().remove(0);
     w.work().decide(&t.tl, &f, work::FindingState::Accepted, Some("right")).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f.clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f.clone()], ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     let _ = w.work().assign(&t.tl, &fix, &fixer.id).unwrap();
     let _ = (handed(&k, &t.lead.id), handed(&k, &fixer.id));
     w.work().add_note_with(&rc, &work::NoteOn::Finding(&f), "[workriver] and here", &[]).unwrap();
@@ -328,18 +328,18 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     w.launched(&intent, Ok(()));
     w.n.set_life(&lead, "running", false);
     let tl = w.n.caller_of(&w.n.stand_agent(&lead));
-    let team = Team { intent: intent.clone(), lead: w.n.stand_agent(&lead), tl: tl.clone() };
+    let team = Team::new(intent.clone(), w.n.stand_agent(&lead), tl.clone());
 
     // The teamlead adds a line and a task and assigns it; the worker delivers it.
-    let line = w.work().add_line(&tl, &intent, &NewLine { title: "a line".into(), repository: Some(w.remote.clone()), branch: Some("feat/x".into()), ..NewLine::default() }).unwrap();
-    let implement = w.work().add_task(&tl, &intent, &NewTask { line: Some(line.clone()), ..new_task(Kind::Implement, "build it") }).unwrap();
+    let line = w.line(&team, &w.remote);
+    let implement = w.work().add_task(&tl, &intent, &new_task_on(Some(line.clone()), Kind::Implement, "build it")).unwrap();
     let (worker, wc) = w.worker(&team, &model("claude", None));
     let _ = w.work().assign(&tl, &implement, &worker.id).unwrap();
     let _ = w.work().start_task(&wc, &implement).unwrap();
     let _ = w.work().deliver(&wc, &implement, &note("built")).unwrap();
 
     // A blind review of it, by a worker made for it, with one finding.
-    let review = w.work().add_task(&tl, &intent, &NewTask { line: Some(line.clone()), blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review it") }).unwrap();
+    let review = w.work().add_task(&tl, &intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task_on(Some(line.clone()), Kind::Review, "review it") }).unwrap();
     let (reviewer, rc) = w.blind_worker(&team, &review, &model("codex", None));
     // Handed over while it holds the blind review: its scope is its thread, and the message
     // to it is in that thread.
@@ -357,7 +357,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
     // A gate after the review waits for the user (X17, in a pass).
-    let gate = w.work().add_task(&tl, &intent, &NewTask { after: vec![review.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
+    let gate = w.work().add_task(&tl, &intent, &NewTask { after: vec![review.clone()], ..new_task_on(Some(line.clone()), Kind::Gate, "try it") }).unwrap();
     w.pass();
 
     // The line closes with its handoff; its merge is requested, the manager answers in the
@@ -459,7 +459,7 @@ fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
     let t = w.team("live");
     // The manager answers a merge request in the channel, twice, to the teamlead, each with
     // its delivery row.
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     let _ = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Merge now.");
@@ -483,7 +483,7 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     let k = keeper();
     let w = &k.w;
     let t = w.team("first");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     let _ = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
@@ -535,6 +535,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     assert_eq!(shown.delivery_note, Some(beginning.clone()));
 
     w.n.set_life(&worker.id, "closed", false);
+    let line = w.work().close_line(&t.tl, &w.own_line(&t), "the line's handoff").unwrap();
     let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
     let team = w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().unwrap();
     let main = all(w, &intent_channel(&t.intent));
@@ -542,7 +543,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     assert_eq!(card(w, m), ("team", team.id.as_str(), Author::Agent(t.lead.id.clone()), Some(Recipient::Manager), true));
     assert_eq!(m.text.as_str(), "what the team did");
     let to_manager: Vec<_> = handed(&k, &w.manager.id).into_iter().map(|(m, _)| m).collect();
-    assert_eq!(to_manager, vec![handoff]);
+    assert_eq!(to_manager, vec![line, handoff]);
 
     // W17: the team finished with its handoff, every agent closed.
     w.n.set_life(&t.lead.id, "closed", false);
@@ -554,7 +555,7 @@ fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat()
     let k = keeper();
     let w = &k.w;
     let t = w.team("taken");
-    let id = w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "mine")).unwrap();
+    let id = w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Implement, "mine")).unwrap();
     let _ = w.work().start_task(&t.tl, &id).unwrap();
     let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
     let lead = Author::Agent(t.lead.id.clone());
@@ -572,7 +573,7 @@ fn a_blind_reviewer_is_handed_its_thread_and_nothing_out_of_it() {
     let w = &k.w;
     let t = w.team("blind");
     let implement = w.task(&t, Kind::Implement, None);
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "review") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..w.new_task(&t, Kind::Review, "review") }).unwrap();
     let (worker, _) = w.blind_worker(&t, &review, &model("codex", None));
     let review_root = task(w, &review).thread_root;
     let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
@@ -601,7 +602,7 @@ fn a_worker_a_message_waits_for_never_becomes_blind() {
     let lead = workriver_chat::Who::Agent { id: t.lead.id.clone(), role: workriver::access::Role::Teamlead };
     let m = k.post_at(&t.intent, None, lead, Recipient::Agent(worker.id.clone()), "in the intent's channel");
     assert_eq!(delivery_of(&k, &m).state, State::Waiting);
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "review") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "review") }).unwrap();
     assert!(w.work().assign(&t.tl, &review, &worker.id).is_err(), "an existing worker is never given a blind review");
     assert_eq!(scope_of(w, &worker.id).read, chat::Places::Intent(t.intent.clone()));
     let got = handed(&k, &worker.id);

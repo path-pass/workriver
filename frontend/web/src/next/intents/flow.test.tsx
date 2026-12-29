@@ -448,8 +448,8 @@ describe("the graph's words to a screen reader (page.md 5.1)", () => {
 
 describe('the line key (page.md 5.1)', () => {
   const lines = [
-    { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: null, branch: 'feat/pdf-fonts', base: 'main', worktree: null, state: 'open' as const, standing: 'waiting' as const, handoff: null, purpose: 'Text in the PDF is searchable.' },
-    { id: 'l1', intent: 'i', no: 1, title: 'offline', repository: null, branch: 'feat/offline-ui', base: null, worktree: null, state: 'closed' as const, handoff: null },
+    { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: 'r1', branch: 'feat/pdf-fonts', base: 'main', worktree: null, state: 'open' as const, standing: 'waiting' as const, handoff: null, purpose: 'Text in the PDF is searchable.' },
+    { id: 'l1', intent: 'i', no: 1, title: 'offline', repository: 'r1', branch: 'feat/offline-ui', base: 'main', worktree: null, state: 'closed' as const, handoff: null },
   ]
 
   it('lists the lines in the order they were made, and a click picks one', () => {
@@ -474,9 +474,9 @@ describe('the line key (page.md 5.1)', () => {
 
   it('says where each line stands: an open one as read, one that is never merged ready to close', async () => {
     const at = (id: string, o: Partial<Line>): Line => ({ ...lines[1]!, id, state: 'open', branch: `feat/${id}`, ...o })
-    await draw([at('a', { standing: 'working' }), at('b', { standing: 'waiting' }), at('c', { standing: 'ready' }), at('d', { standing: 'ready', branch: 'spike/d' }), at('e', { standing: 'ready', branch: null }), at('f', { state: 'closed' }), at('g', { state: 'dropped' })], null)
+    await draw([at('a', { standing: 'working' }), at('b', { standing: 'waiting' }), at('c', { standing: 'ready' }), at('d', { standing: 'ready', branch: 'spike/d' }), at('f', { state: 'closed' }), at('g', { state: 'dropped' })], null)
     const stands = [...host.querySelectorAll<HTMLElement>('[data-stands]')]
-    expect(stands.map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent))).toEqual([['working'], ['waiting'], ['ready to merge'], ['ready to close'], ['ready to close'], ['closed'], ['dropped']])
+    expect(stands.map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent))).toEqual([['working'], ['waiting'], ['ready to merge'], ['ready to close'], ['closed'], ['dropped']])
     // Each holds the room of the longest it can say: what is beside it stays where it is.
     expect(new Set(stands.map(e => e.children.length))).toEqual(new Set([5]))
   })
@@ -616,7 +616,7 @@ describe('the line key (page.md 5.1)', () => {
   })
 
   it('one_read_for_the_handoffs_of_120_closed_spikes_and_none_on_unfolding', async () => {
-    const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: null, branch: `spike/s${k}`, base: null, worktree: null, state: 'closed' as const, handoff: `m${k}` }))
+    const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: 'r1', branch: `spike/s${k}`, base: 'main', worktree: null, state: 'closed' as const, handoff: `m${k}` }))
     read.beginnings = []
     act(() => root.render(withLive(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} ends />)))
     await act(async () => {})

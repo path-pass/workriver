@@ -2,7 +2,7 @@ import type { OneForm } from '@/i18n/en'
 import type en from './en'
 
 const zhCN: OneForm<typeof en> = {
-  noCode: '这个 intent 没有产出代码的线。',
+  noLine: '这个 intent 还没有线。',
   line: '线',
   lineState: { closed: '已关闭', dropped: '已放弃' },
   commit: '提交',

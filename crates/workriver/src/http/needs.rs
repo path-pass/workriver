@@ -47,7 +47,7 @@ pub(super) struct GateNeed {
     title: String,
     intent: String,
     project: String,
-    line: Option<Line>,
+    line: Line,
     since: String,
     card: String,
 }
@@ -185,7 +185,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
                 title: g.task.title.clone(),
                 intent: g.task.intent.to_string(),
                 project: g.project.to_string(),
-                line: g.line.as_ref().map(Line::from),
+                line: (&g.line).into(),
                 since: g.since.clone(),
                 card: g.card.to_string(),
             })

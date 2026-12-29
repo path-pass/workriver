@@ -266,7 +266,7 @@ In the user's words. The numbers are the ones the decisions were recorded under.
 | 128 | «行»; «替换»; «可以»; «可以»; «行 先这么做» | The page's choices. A task's name is its intent's number and its own (`i14#5`). A task's thread replaces the channel in the right column. A third switch, "agents", in the middle. Code shows one line at a time. The other projects' needs-you count stands beside "← 所有项目" | The page's own design (N4) |
 | 129 | «原来的backlog没啥用。 合并成待办吧。 左侧是已经开始了的（包含准备委派） 待办就是原来的roadmap»; «a» | The left column lists the intents that have started: drafts being prepared for delegation, and delegated ones. The project's to-dos are the ordered list of what has not started: the old roadmap, with the old backlog merged into it; the manager's own notes are rows of the same list. A to-do is a light record (a title, a few sentences, its place in the order). The user and the manager add one. "Start" turns it into an intent draft that carries its title and text, and the to-do is gone | Section 5.1; [data.md](data.md) §6.1 `todo`; [permissions.md](permissions.md) W18, W18a, R21 |
 | 130 | «你把intent的size tag丢了»; «标签现在没用» | An intent's size (S, M, L) comes back: on a to-do, carried to the intent at its start, shown on the intent's row on the left. Tags are dropped | Section 5.1; [data.md](data.md) §6.1 |
-| 131 | «种类主要用于确认分支的前缀 应该是绑到unit上的»; «有强制力吗»; «行 spike也要，现在经常用» | An intent has no kind. The kind of work is the prefix of a line's branch, and it is enforced as in the present version: a line that names a repository has a branch that is `feat/`, `fix/` or `chore/` and a name, never its base; a spike's is `spike/` and a name. A spike stays: an experiment whose code is never merged, closed with what was learned | Section 5.3, section 5.6; [permissions.md](permissions.md) T2, T12 |
+| 131 | «种类主要用于确认分支的前缀 应该是绑到unit上的»; «有强制力吗»; «行 spike也要，现在经常用» | An intent has no kind. The kind of work is the prefix of a line's branch, and it is enforced as in the present version: a line has a branch that is `feat/`, `fix/` or `chore/` and a name, never its base; a spike's is `spike/` and a name. A spike stays: an experiment whose code is never merged, closed with what was learned | Section 5.3, section 5.6; [permissions.md](permissions.md) T2, T12 |
 | 132 | «行 ，不要叫丢弃 叫 aarchieve» | The three additions to the to-dos are confirmed: `intent add` stays; a to-do can leave the list without being started; an intent's size can be set on the intent. Leaving the list without starting is **archive**: `todo archive`, state `archived` (not "dropped", which stays the word of a task and a line) | Section 5.1; [data.md](data.md) §6.1; [permissions.md](permissions.md) W18 |
 | 133 | «给agent的，和允许agent发的都长id only比较好吧？ 给agnet选择他会用哪个？»; «行 这都页面机器查表就行了 不会影响后台逻辑对吧» | Agents see and write full ids only: messages given to an agent, command output and arguments. A name such as `i14#5` exists only on the page, which draws ids as chips and turns names the user types into ids at sending; a lookup by the page, nothing in the data service, chat's `post` or the command line changes | [page.md](page.md) section 3.4; [data.md](data.md) section 3 stays |
 | 134 | «行» (to «让manager开始他的时候呢») | Whoever starts a to-do, the user or the manager, one record card is posted in the project channel in the same transaction: "mgr 开始了待办《…》→ i16". It has no recipient: no delivery, not under "needs you". The page picks the new draft only when the user started it | [chat.md](chat.md) section 7; [data.md](data.md) §6.1; [page.md](page.md) 6.1 |
@@ -558,8 +558,8 @@ still to close. The count is shown while it is above zero.
 and stores its id. A merge is not a state of the line.
 
 **A line's branch is checked when it is written** (`line add`, and a `line edit` that
-changes it; decision 131, the rule of the present version). A line that names a repository
-names its branch, and that branch
+changes it; decision 131, the rule of the present version). Every line names a repository, its
+branch and its base ([data.md](data.md) `line`), and that branch
 
 - is not its base (`branch` is `base`, or `base` is `origin/` and `branch`): everyone's
   commits on the base would count as the line's. Refused with "a line's branch must not be
@@ -658,10 +658,7 @@ remote, and the teamlead records what happened.
 | The request, for one candidate commit; its withdrawal | `merge_request` | The teamlead |
 | The result: the resulting commit and how, or that it failed and why | `merge_result` | The teamlead |
 
-- **`merge request`** is refused unless the line is `closed` (so it has a handoff), **names a
-  repository** (as built: the schema still allows a line without one; decided 2026-12-10
-  that every line names a repository and a branch, and a line whose branch has no commits
-  has nothing to merge and is closed; [data.md](data.md) `line`, not built yet), **is not a spike**
+- **`merge request`** is refused unless the line is `closed` (so it has a handoff), **is not a spike**
   (section 5.3; refused with "a spike is never merged: close the line with what was
   learned; work that is to be merged goes on a line whose branch is `feat/`, `fix/` or
   `chore/`"), and the team is working.

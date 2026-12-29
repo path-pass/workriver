@@ -817,10 +817,10 @@ test('what comes to an unfolded finding moves neither its buttons nor its Undo',
 // The service's own record, from the page: held, taken back, sent; then over the teamlead's.
 test('the user decides an open finding with a note, puts one off, and changes a decision of the teamlead', async ({ page, d }) => {
   type F = { id: string; name: string; state: string; decided_by: string | null; decided_before: string | null; decided_note: string | null }
-  const { project, intent } = await idleTeamlead(d)
+  const { project, intent, line } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
   const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
-  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', title: 'try all of it', text: 'all of it' })
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', line, title: 'try all of it', text: 'all of it' })
   const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try all of it')
   await expect.poll(async () => (await made())?.state).toBe('todo')
   const task = (await made())!.id
@@ -865,18 +865,18 @@ test('the user decides an open finding with a note, puts one off, and changes a 
 test('the user adds to a task and to a finding, and marks the task no longer needed', async ({ page, d }) => {
   type Note = { by: string; text: string; files?: { name: string }[] }
   type T = { state: string; dropped?: { by: string; why: string }; notes: Note[]; findings: { id: string; notes: Note[] }[] }
-  const { project, intent } = await idleTeamlead(d)
+  const { project, intent, line } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
   const lead = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
   const made = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
-  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', title: 'try all of it', text: 'all of it' })
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'tests', line, title: 'try all of it', text: 'all of it' })
   await expect.poll(async () => (await made('try all of it'))?.state).toBe('todo')
   const tests = (await made('try all of it'))!.id
   await lead(`/api/tasks/${tests}/start`, {})
   await expect.poll(async () => (await made('try all of it'))!.state).toBe('doing')
   await lead(`/api/tasks/${tests}/deliver`, { note: 'tried', findings: [{ level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'] }] })
   await expect.poll(async () => (await made('try all of it'))!.state).toBe('delivered')
-  await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', title: 'export it', text: 'A button that saves the list.' })
+  await lead(`/api/intents/${intent}/tasks`, { kind: 'implement', line, title: 'export it', text: 'A button that saves the list.' })
   await expect.poll(async () => (await made('export it'))?.state).toBe('todo')
   const task = (await made('export it'))!.id
   const now = async (id: string) => (await d.api.get<{ task: T }>(`/api/tasks/${id}`)).task
@@ -1069,14 +1069,14 @@ for (const [lang, said] of [
   })
 
 test('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => {
-  const { project, intent: id, lead } = await idleTeamlead(d)
+  const { project, intent: id, lead, line } = await idleTeamlead(d)
   const tasks = async () => (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${id}/tasks`)).items
   const before = await tasks()
   // A task of the teamlead's own, made and started by it: the scripted teamlead adds it, then
   // delivers it, as its command line would (A8's `call` lines).
   await workersStopped(d, { project, id })
   const post = (text: string) => d.api.post('/api/chat/post', { place: `intent:${id}`, to: 'teamlead', text })
-  expect((await post(`call POST /api/intents/${id}/tasks {"kind": "implement", "title": "scripted", "text": "x"}`)).status).toBe(200)
+  expect((await post(`call POST /api/intents/${id}/tasks {"kind": "implement", "line": "${line}", "title": "scripted", "text": "x"}`)).status).toBe(200)
   await expect.poll(tasks).toHaveLength(before.length + 1)
   const made = (await tasks()).find(t => t.title === 'scripted')!
   // The graph draws only visible nodes. Open the new task by its address.
@@ -1122,7 +1122,7 @@ for (const lang of ['en', 'zh-CN', 'ja'])
     const i = await busiest(d)
     const [branch, base] = [`feat/${'a'.repeat(64)}`, `release/${'b'.repeat(64)}`]
     await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => {
-      const line = b.lines.find((l: { repository: string | null; state: string }) => l.repository && l.state === 'open')
+      const line = b.lines.find((l: { state: string }) => l.state === 'open')
       b.lines = [{ ...line, title: 'Embed the fonts', branch, base, standing: 'ready' }]
       // Three requests' results stand beside it.
       b.merge_requests = ['x', 'y', 'z'].map(id => ({ id, line: line.id, intent: i.id, repository: line.repository, branch, head_sha: 'a'.repeat(40), state: 'withdrawn', result: null, shows: null }))
@@ -1201,12 +1201,12 @@ test('the flow probe timestamps the delivered node in the page', async ({ page }
 })
 
 test('a line is solid from the main prerequisite and dashed from any other, whatever flows; what flows is thicker; the legend opens on a press and never lies over the graph', async ({ page, d }) => {
-  const { project, intent } = await idleTeamlead(d)
+  const { project, intent, line } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
   const find = async (title: string) => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
   const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
   const add = async (title: string, after: string[]) => {
-    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', kind: 'research', after })
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', kind: 'research', line, after })
     await expect.poll(async () => (await find(title))?.state).toBe('todo')
     return (await find(title))!.id
   }

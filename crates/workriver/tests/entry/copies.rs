@@ -6,7 +6,7 @@ use super::*;
 /// intent on machine B, which never connected.
 fn with_a_line(on_b: bool, setting: impl FnOnce(&Fx)) -> (Fx, Serve, String, LineId) {
     let made = std::cell::RefCell::new(None);
-    let fx = Fx::with(|w, team, _| *made.borrow_mut() = Some(if on_b { a_line_on_b(w) } else { w.line(team, Some(&w.remote)) }));
+    let fx = Fx::with(|w, team, _| *made.borrow_mut() = Some(if on_b { a_line_on_b(w) } else { w.line(team, &w.remote) }));
     setting(&fx);
     let (fx, s, user) = serve_fx(fx);
     (fx, s, user, made.into_inner().unwrap())
@@ -14,7 +14,7 @@ fn with_a_line(on_b: bool, setting: impl FnOnce(&Fx)) -> (Fx, Serve, String, Lin
 
 pub(super) fn a_line_on_b(w: &World) -> LineId {
     let away = w.team("away");
-    let line = w.line(&away, Some(&w.remote));
+    let line = w.line(&away, &w.remote);
     w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::B, away.intent.as_str()]).unwrap();
     line
 }
@@ -79,7 +79,7 @@ fn a_page_that_waits_for_code_is_told_when_it_arrives() {
     assert_eq!(told.next().0, "stream");
     assert_eq!(read(&s, &user, &line, "diff").code(), "diff.not_arrived");
     let r = repo_not_copied(&fx);
-    ok(post(s.port, &format!("/api/lines/{}/edit", line.as_str()), &fx.teamlead, &json!({"base": "main"})));
+    ok(post(s.port, &format!("/api/lines/{}/edit", line.as_str()), &fx.teamlead, &json!({"base": "refs/heads/main"})));
     assert_eq!(diff_once_told(&s, &user, &line, &mut told)["to"], json!(r.c2));
 }
 
@@ -91,7 +91,7 @@ fn a_copy_that_went_away_is_brought_again_after_one_read() {
     let made = std::cell::RefCell::new(None);
     let fx = Fx::with(|w, team, _| {
         assert_eq!(w.n.raw().execute("UPDATE line SET ended_at = '2020-01-01T00:00:00.000Z' WHERE state = 'closed'", []).unwrap(), 2);
-        *made.borrow_mut() = Some(w.line(team, Some(&w.remote)));
+        *made.borrow_mut() = Some(w.line(team, &w.remote));
     });
     let line = made.into_inner().unwrap();
     let r = repo_not_copied(&fx);
@@ -254,7 +254,7 @@ fn a_commit_that_has_not_arrived_is_linked_by_its_full_id_alone() {
     for token in [&fx.manager, &fx.blind, &fx.other_teamlead] {
         assert_eq!(link_to(&fx.implement, token, &unknown).status, 403);
     }
-    assert_eq!(refusal(&link_to(&fx.gate, &user, &unknown)), (422, "commit.no_line".into()));
+    assert_eq!(refusal(&link_to(&fx.gate, &user, &unknown)), (422, "commit.of_gate".into()));
 
     copied(&fx, &r.dir);
     assert_eq!(hashes(&ok(read(&s, &user, &fx.line, "diff?patches=no"))), [c3.as_str(), &r.c2, &r.c1]);
@@ -271,7 +271,7 @@ fn a_commit_that_has_not_arrived_is_linked_by_its_full_id_alone() {
 fn a_commit_of_another_line_is_not_linked_to_a_task_whose_line_has_no_code_yet() {
     let made = std::cell::RefCell::new(None);
     let fx = Fx::with(|w, team, _| {
-        let line = w.line(team, Some(&w.remote));
+        let line = w.line(team, &w.remote);
         *made.borrow_mut() = Some(w.task(team, Kind::Implement, Some(&line)));
     });
     let (fx, mut s, user) = serve_fx(fx);
@@ -352,7 +352,7 @@ fn what_the_machine_said_and_an_older_definition_are_told() {
     // Its place is a folder that is no repository.
     let place = projects::project_dir(&fx.data, &fx.w.project).join("app");
     std::fs::create_dir_all(&place).unwrap();
-    edit(json!({"base": "main"}));
+    edit(json!({"base": "refs/heads/main"}));
     let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "other");
     assert!(!c["failed"]["detail"].as_str().unwrap().is_empty(), "{c}");
     let theirs = code(&s, &fx.teamlead, &line);

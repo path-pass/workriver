@@ -340,7 +340,7 @@ impl Code {
             Err(why) => return Err(self.unreadable(why.into())),
         };
         let Pair { head, base, of } = pair;
-        let from = base.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", of.branch, of.base.as_deref().unwrap_or("HEAD"))).with("line", id)))?;
+        let from = base.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", of.branch, of.base)).with("line", id)))?;
         Ok(Some((name, from, head)))
     }
 
@@ -370,17 +370,14 @@ impl Code {
 }
 
 /// R17 for the line, asked first: nothing else is said of it, or looked at, for one who may not
-/// read its code. A line that names no repository and branch produces none.
+/// read its code.
 fn code(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &LineId) -> Result<Code, Error> {
     let p = c.principal(view)?;
     let line = work::line(b, view, id)?.ok_or_else(|| not_found("line", id))?;
     let intent = work::intent(b, view, &line.intent)?.ok_or_else(|| not_found("intent", &line.intent))?;
     authorize(&p, Action::ReadDiff, &Target::intent(&intent.project, &intent.id))?;
-    let (Some(repository), Some(branch)) = (line.repository, line.branch) else {
-        return Err(Error::Invalid(Why::new("diff.no_code", format!("line {id} produces no code: it names no repository and branch")).with("line", id)));
-    };
     let here = projects::here(b, view)?.map(|m| m.name).unwrap_or_default();
-    Ok(Code { line: line.id, repository, of: Definition { branch, base: line.base }, machine: intent.machine, here })
+    Ok(Code { line: line.id, repository: line.repository, of: Definition { branch: line.branch, base: line.base }, machine: intent.machine, here })
 }
 
 pub(super) fn not_found(what: &str, id: &impl std::fmt::Display) -> Error {

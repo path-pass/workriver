@@ -15,7 +15,6 @@ import { go } from '../../app/route'
 import { useEscape } from '../../lib/escape'
 import { looseOf, ownersOf, type Commits } from '../commits'
 import { taskName } from '../graph'
-import { lineName } from '../LineKey'
 import { useIntentText } from '../text'
 import { CommitLine, useUnread } from './Commits'
 import { HeadEnd, Sides } from './TaskDetail'
@@ -61,7 +60,7 @@ export function LoosePanel({ address, hash, intentNo, lines, rows, commits, narr
           </>}
           output={<>
             <CommitLine c={c} />
-            {line && <div className="mt-1 font-mono text-xs text-ink-2">{visible(lineName(line))}</div>}
+            {line && <div className="mt-1 font-mono text-xs text-ink-2">{visible(line.branch)}</div>}
           </>}
         />
       ) : !commits ? <Placeholder /> : not.length > 0 ? <p className="px-3 text-xs text-ink-2">{not[0]}</p> : <NotHere />}

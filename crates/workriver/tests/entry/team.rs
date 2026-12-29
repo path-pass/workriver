@@ -7,7 +7,7 @@ fn list_lines() {
     let (fx,s,_) = serve_fx(Fx::with(|w,team,_| {
         for n in 0..57 {
             let title = format!("task {n}\n\"{}", "汉字\\\"".repeat(280));
-            w.work().add_task(&team.tl, &team.intent, &new_task(Kind::Research,&title)).unwrap();
+            w.work().add_task(&team.tl, &team.intent, &w.new_task(&team, Kind::Research,&title)).unwrap();
         }
     }));
     let i = fx.team.intent.as_str();
@@ -39,7 +39,7 @@ fn task_files() {
     let port = machine_port(&fx,&s);
     let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
     let i = fx.team.intent.as_str();
-    let t = made(&lead(&["task","add",i,"--kind","tests","--title","try it","--text","all of it"],0),"task ");
+    let t = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","tests","--title","try it","--text","all of it"],0),"task ");
     lead(&["task","start",&t],0);
     let dir = tempfile::tempdir().unwrap();
     let file = |name: &str| { let p = dir.path().join(name); std::fs::write(&p,format!("in {name}")).unwrap(); p.to_str().unwrap().to_owned() };
@@ -76,7 +76,7 @@ fn task_files() {
     let refused = lead(&["finding","decide",f,"revise"],1);
     assert!(refused.contains("revise needs a note saying how it is to be fixed"),"{refused}");
     assert_eq!(lead(&["finding","decide",f,"revise","--text","use a set"],0),format!("finding {f} revised\n"));
-    let fix = made(&lead(&["task","add",i,"--kind","implement","--title","fix","--text","it","--cause",f],0),"task ");
+    let fix = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","implement","--title","fix","--text","it","--cause",f],0),"task ");
     let show = lead(&["task","show",&t,"--full"],0);
     let by = fx.team.lead.id.as_str();
     let row = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
@@ -91,7 +91,7 @@ fn task_files() {
     // Through the machine and its link too, a check's files have a post's budget, not 1 MiB.
     let big = file("big.log");
     std::fs::write(&big,vec![b'x';2 << 20]).unwrap();
-    let other = made(&lead(&["task","add",i,"--kind","tests","--title","again","--text","all of it"],0),"task ");
+    let other = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","tests","--title","again","--text","all of it"],0),"task ");
     lead(&["task","start",&other],0);
     lead(&["task","evidence",&other,"--command","npm test","--result","all","--passed","--attach",&big],0);
     assert_eq!(ok(get(s.port,&format!("/api/tasks/{other}"),&user))["task"]["evidence"][0]["files"][0]["size"],2 << 20);
@@ -131,7 +131,7 @@ fn task_round_trip() {
     let call = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
     let i = fx.team.intent.as_str();
     let text = (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-    let add = ["task","add",i,"--kind","implement","--title","check","--text",&text];
+    let add = ["task","add",i,"--line",fx.line.as_str(),"--kind","implement","--title","check","--text",&text];
     let t = made(&call(&add),"task ");
     let detail = || ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"].take();
     assert_eq!(detail()["text"],text);
@@ -281,7 +281,7 @@ fn task_add_while_cut_off() {
     assert!(runs(&System,pid,start).unwrap());
     s.pair.child.kill().unwrap();
     s.pair.child.wait().unwrap();
-    let args = ["task","add",i,"--kind","research","--title","offline","--text","read me"];
+    let args = ["task","add",i,"--line",fx.line.as_str(),"--kind","research","--title","offline","--text","read me"];
     assert_eq!(run(&mut agent(port,&fx.teamlead,&args),4),
         "kept on this machine as number 1; result not confirmed. Do not repeat it: workriver kept 1\n");
     s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
@@ -338,7 +338,7 @@ fn delivery_beginning() {
     // Up to 1,200 characters, whatever their bytes, and 12 lines it is short, and whole.
     for (text,short) in [("a".repeat(1200),None),("文".repeat(1200),None),(lines(12),None),
         ("a".repeat(1201),Some("a".repeat(1200))),("a".repeat(4100),Some("a".repeat(1200))),(lines(13),Some(lines(12)))] {
-        let t = made(&call(&["task","add",fx.team.intent.as_str(),"--kind","implement","--title","size","--text","check"]),"task ");
+        let t = made(&call(&["task","add",fx.team.intent.as_str(),"--line",fx.line.as_str(),"--kind","implement","--title","size","--text","check"]),"task ");
         call(&["task","start",&t]);
         call(&["task","deliver",&t,"--text",&text]);
         let row = task_row(&s,&user,&t);
@@ -358,7 +358,7 @@ fn a_task_of_each_kind_from_the_command_line() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let call = |args:&[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
-    let add = |more:&[&str],code| call(&[&["task","add",i,"--title","one","--text","read"],more].concat(),code);
+    let add = |more:&[&str],code| call(&[&["task","add",i,"--line",fx.line.as_str(),"--title","one","--text","read"],more].concat(),code);
     for (args,shown) in [
         (&["--kind","design"][..]," todo design "), (&["--kind","tests"]," todo tests "),
         (&["--kind","review"]," todo review code-review "),
@@ -424,7 +424,7 @@ fn an_earlier_command_line_reads_the_new_kinds() {
     let (fx,s,_) = served_up();
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
-    let add = |more:&[&str]| made(&run(&mut agent(port,&fx.teamlead,&[&["task","add",i,"--title","one","--text","read"],more].concat()),0),"task ");
+    let add = |more:&[&str]| made(&run(&mut agent(port,&fx.teamlead,&[&["task","add",i,"--line",fx.line.as_str(),"--title","one","--text","read"],more].concat()),0),"task ");
     let design = add(&["--kind","design"]);
     let made = [
         (add(&["--kind","design","--after",&design]),"design"), (add(&["--kind","tests","--blind"]),"tests"), (add(&["--kind","research"]),"research"),
@@ -451,7 +451,7 @@ fn an_earlier_command_line_reads_one_cause_whole_and_is_told_of_several() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let lead = |args:&[&str]| run(&mut agent(port,&fx.teamlead,args),0);
-    let review = made(&lead(&["task","add",i,"--kind","tests","--title","try it","--text","all"]),"task ");
+    let review = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","tests","--title","try it","--text","all"]),"task ");
     lead(&["task","start",&review]);
     lead(&["task","deliver",&review,"--text","tried","--findings",&findings_file(&fx,&[("P2","it is slow"),("P2","it breaks")])]);
     let read = |t:&str| -> Detail { serde_json::from_value(ok(get(s.port,&format!("/api/tasks/{t}"),&fx.teamlead))["task"].clone()).unwrap() };
@@ -459,14 +459,14 @@ fn an_earlier_command_line_reads_one_cause_whole_and_is_told_of_several() {
     for f in &f { lead(&["finding","decide",f,"accept","--text","real"]); }
     lead(&["finding","note",&f[0],"--text","only at night"]);
     // Asked for as that command line does, and as this one does.
-    let fix = |causes: Value| { let mut b = json!({"kind":"implement","title":"fix","text":"fix"}); b.as_object_mut().unwrap().extend(causes.as_object().unwrap().clone()); ok(post(s.port,&format!("/api/intents/{i}/tasks"),&fx.teamlead,&b))["task"]["id"].as_str().unwrap().to_owned() };
+    let fix = |causes: Value| { let mut b = json!({"kind":"implement","title":"fix","text":"fix","line":fx.line}); b.as_object_mut().unwrap().extend(causes.as_object().unwrap().clone()); ok(post(s.port,&format!("/api/intents/{i}/tasks"),&fx.teamlead,&b))["task"]["id"].as_str().unwrap().to_owned() };
     let one = fix(json!({"cause":f[0]}));
     let shown = read(&one);
     let why = shown.cause_finding.unwrap();
     assert_eq!((shown.cause.as_deref(),why.id.as_str(),why.text.as_str(),why.notes[0].text.as_str()),(Some(f[0].as_str()),f[0].as_str(),"it is slow","only at night"));
     assert_eq!(read(&review).findings.into_iter().map(|f| f.fix_task).collect::<Vec<_>>(),[Some(one.clone()),None]);
     assert!(lead(&["task","show",&one]).contains(&format!("\nCause: finding {}\n",f[0])));
-    let both = made(&lead(&["task","add",i,"--kind","implement","--title","both","--text","fix","--cause",&f[0],"--cause",&f[1]]),"task ");
+    let both = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","implement","--title","both","--text","fix","--cause",&f[0],"--cause",&f[1]]),"task ");
     let shown = read(&both);
     assert!(shown.cause_finding.is_none());
     let told = "(one of 2: this workriver is too old to show them; update it, then read this again)";
@@ -484,7 +484,7 @@ fn a_teamlead_reads_whose_the_findings_are_to_decide() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let lead = |args: &[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
-    let t = made(&lead(&["task","add",i,"--kind","tests","--title","try it","--text","all"],0),"task ");
+    let t = made(&lead(&["task","add",i,"--line",fx.line.as_str(),"--kind","tests","--title","try it","--text","all"],0),"task ");
     lead(&["task","start",&t],0);
     lead(&["task","deliver",&t,"--text","tried","--findings",&findings_file(&fx,&[("P2","it is slow")])],0);
     let f = ok(get(s.port,&format!("/api/tasks/{t}"),&user))["task"]["findings"][0]["id"].as_str().unwrap().to_owned();
@@ -509,7 +509,7 @@ fn a_gate_with_options_from_the_command_line() {
     let port = machine_port(&fx,&s);
     let i = fx.team.intent.as_str();
     let call = |args:&[&str],code| run(&mut agent(port,&fx.teamlead,args),code);
-    let add = |more:&[&str],code| call(&[&["task","add",i,"--title","which?","--text","read"],more].concat(),code);
+    let add = |more:&[&str],code| call(&[&["task","add",i,"--line",fx.line.as_str(),"--title","which?","--text","read"],more].concat(),code);
     let gate = |more:&[&str],code| add(&[&["--kind","gate","--gate","decide"],more].concat(),code);
     for (args,code,says) in [
         (&["--option","merge"][..],2,"--option takes ID=LABEL (e.g. --option 'review=Review again'): merge"),

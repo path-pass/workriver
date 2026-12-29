@@ -36,7 +36,7 @@ use workriver_unit::{Backend, seeded};
 use super::{BEGIN, Gen, m};
 use crate::agents::{self, Agent, AgentState, CloseOutcome, Entry, Found, Listed, ListedAs, Process, RoleScope};
 use crate::delivery::{self, Answer, New, Order, Origin, Sender, State as DState, Statement};
-use crate::ids::{AgentId, ApprovalId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, LineId, TaskId, ThingId};
 use crate::inputs::{self, Choice, Offer, Request, Settled};
 use crate::work::{Intent, IntentState, Kind, NewTask, Phase, TaskState, Verdict};
 
@@ -57,6 +57,8 @@ const KINDS: [Ask; 5] = [Ask::Command, Ask::File, Ask::Permissions, Ask::Questio
 pub(super) struct Live {
     pub(super) intent: Intent,
     pub(super) x: usize,
+    /// Its first line.
+    pub(super) line: LineId,
     pub(super) lead: Agent,
     workers: Vec<Agent>,
     /// A gate of it waits for the user.
@@ -155,14 +157,15 @@ impl Gen {
             for intent in intents.into_iter().filter(|i| i.state == IntentState::Delegated) {
                 let me = intent.machine.clone().ok_or_else(|| anyhow!("delegated intent {} names no machine", intent.id))?;
                 let x = self.machines.iter().position(|mc| mc.me == me).ok_or_else(|| anyhow!("intent {}'s machine is none of the profile's", intent.id))?;
-                let (agents, needs) = a.b.read(|v| -> anyhow::Result<_> {
+                let (agents, needs, line) = a.b.read(|v| -> anyhow::Result<_> {
                     let agents = m("agents", agents::list_agents(a.b, v, &self.user, project, Some(&intent.id), false))?;
                     let tasks = m("tasks", crate::work::tasks(a.b, v, &self.user, &intent.id))?;
-                    Ok((agents, tasks.iter().any(|t| t.task.kind == Kind::Gate && t.task.state == TaskState::Waiting)))
+                    let line = m("lines", crate::work::lines(a.b, v, &self.user, &intent.id))?.swap_remove(0).id;
+                    Ok((agents, tasks.iter().any(|t| t.task.kind == Kind::Gate && t.task.state == TaskState::Waiting), line))
                 })?;
                 let lead = agents.iter().find(|g| matches!(g.scope, RoleScope::Teamlead(_))).cloned().ok_or_else(|| anyhow!("live intent {} has no teamlead", intent.id))?;
                 let workers = agents.into_iter().filter(|g| matches!(g.scope, RoleScope::Worker(_))).collect();
-                out.push(Live { intent, x, lead, workers, needs });
+                out.push(Live { intent, x, line, lead, workers, needs });
             }
         }
         Ok(out)
@@ -270,7 +273,7 @@ impl Gen {
         let tl = mx.caller(&agents::reference(&l.lead))?;
         tick();
         let waits = after.is_empty();
-        let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try it on the staging server".into(), text: "Open the staging page and say whether the new form saves.".into(), line: None, blind: false, after, reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
+        let new = NewTask { kind: Kind::Gate, subkind: Some("test".into()), title: "Try it on the staging server".into(), text: "Open the staging page and say whether the new form saves.".into(), line: Some(l.line.clone()), blind: false, after, reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
         let gate = m("gate add", mx.work().add_task(&tl, &l.intent.id, &new))?;
         if waits {
             super::ran("gate waits", mx.work().make_gates_wait(&mx.me))?;

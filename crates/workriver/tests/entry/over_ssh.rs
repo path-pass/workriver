@@ -320,7 +320,8 @@ fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
     assert_eq!(fs::metadata(ssh.remote.data.join("link.sock")).unwrap().permissions().mode() & 0o777, 0o600);
     let (i, id) = delegate(&s, &user, fx.w.project.as_str());
     let (pb, token) = ssh.remote.launch(&s, &user, &id, &projects::project_dir(&ssh.remote.data, &fx.w.project));
-    let add = |title: &str, code| run(&mut agent(pb, &token, &["task", "add", &i, "--kind", "research", "--title", title, "--text", "search"]), code);
+    let line = super::second::line(pb, &token, &i, fx.w.remote.as_str());
+    let add = |title: &str, code| run(&mut agent(pb, &token, &["task", "add", &i, "--line", &line, "--kind", "research", "--title", title, "--text", "search"]), code);
     made(&add("title 1", 0), "task ");
     let output = workriver::store::rusqlite::Connection::open(s.data.join("output.sqlite")).unwrap();
     until("its output arrives", || output.query_row("SELECT count(*) FROM output WHERE agent_id=?1", [&id], |r| r.get::<_, i64>(0)).unwrap() > 0);
@@ -335,11 +336,11 @@ fn over_ssh_a_machine_works_and_comes_back_by_itself_with_what_it_kept() {
     // The network is away for a while.
     ssh.down();
     offline(&s, &user);
-    for n in 2..=4 { assert!(add(&format!("title {n}"), 4).contains(&format!("number {n}"))) }
+    for n in 2..=4 { assert!(add(&format!("title {n}"), 4).contains(&format!("number {}", n + 1))) }
     ssh.up();
     bound(&s);
     let db = workriver::store::rusqlite::Connection::open(ssh.remote.data.join("agents/machine.sqlite")).unwrap();
-    until("the kept commands", || db.query_row("SELECT count(*) FROM command WHERE outcome IS NOT NULL", [], |r| r.get::<_, i64>(0)).unwrap() == 4);
+    until("the kept commands", || db.query_row("SELECT count(*) FROM command WHERE outcome IS NOT NULL", [], |r| r.get::<_, i64>(0)).unwrap() == 5);
     let mut tasks = store(&fx).prepare("SELECT title FROM task WHERE intent_id=?1 ORDER BY rowid").unwrap()
         .query_map([&i], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
     tasks.retain(|t| t.starts_with("title "));
@@ -357,16 +358,17 @@ fn over_ssh_a_data_service_that_starts_again_keeps_the_ssh() {
     bound(&s);
     let (i, id) = delegate(&s, &user, fx.w.project.as_str());
     let (pb, token) = ssh.remote.launch(&s, &user, &id, &projects::project_dir(&ssh.remote.data, &fx.w.project));
+    let line = super::second::line(pb, &token, &i, fx.w.remote.as_str());
     let before = ssh.started();
     s.pair.child.kill().unwrap();
     s.pair.child.wait().unwrap();
     // It tries in vain, more than once, with its ssh as it is.
     until("a try", || ssh.read("machine.log").contains("cannot open the machine link"));
     std::thread::sleep(3 * workriver::link::RETRY_FIRST);
-    assert!(run(&mut agent(pb, &token, &["task", "add", &i, "--kind", "research", "--title", "while down", "--text", "search"]), 4).contains("number 1"));
+    assert!(run(&mut agent(pb, &token, &["task", "add", &i, "--line", &line, "--kind", "research", "--title", "while down", "--text", "search"]), 4).contains("number 2"));
     s.pair.child = Serve::command(&fx.data).stdout(std::process::Stdio::null()).spawn().unwrap();
     let db = workriver::store::rusqlite::Connection::open(ssh.remote.data.join("agents/machine.sqlite")).unwrap();
-    until("the kept command", || db.query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=1", [], |r| r.get::<_, bool>(0)).unwrap());
+    until("the kept command", || db.query_row("SELECT outcome IS NOT NULL FROM command WHERE seq=2", [], |r| r.get::<_, bool>(0)).unwrap());
     assert_eq!(ssh.started(), before);
     assert!(processes().iter().any(|p| p.0 == before[0]), "the same ssh runs");
 }
@@ -595,7 +597,7 @@ fn over_ssh_why_a_push_ended_is_said_by_this_systems_ssh_and_git() {
     git(&place, &["init", "-q", "-b", "main"]);
     commit(&place, "a.txt", "one", "first");
     make(&ssh.at(""), id.as_str(), Format::Sha1).unwrap();
-    let Seen::Pair(pair) = look(&place, &[Definition { branch: "main".into(), base: None }]).unwrap().lines.remove(0) else { panic!("no branch") };
+    let Seen::Pair(pair) = look(&place, &[Definition { branch: "main".into(), base: "main".into() }]).unwrap().lines.remove(0) else { panic!("no branch") };
     let far = Far::new(NAME.into(), format!("'{}' -o BatchMode=yes", ssh.at("bin/ssh").display())).unwrap();
     let push = |mirror: &str| far.push(&ssh.at("own.git"), &place, &ssh.at(mirror), LineId::new().as_str(), &pair, None, Duration::from_secs(60));
     let (there, said) = (format!("{id}.git"), |end| match end { Pushed::Unknown(Reason::Other { detail }) => detail, other => panic!("{other:?}") });
@@ -626,7 +628,7 @@ fn over_ssh_a_push_outlasts_a_cut_and_not_the_service_nor_the_machines_removal()
     let output = workriver::store::rusqlite::Connection::open(s.data.join("output.sqlite")).unwrap();
     let rows = || output.query_row("SELECT count(*) FROM output", [], |r| r.get::<_, i64>(0)).unwrap();
     let before = rows();
-    made(&run(&mut agent(code.port, &code.token, &["task", "add", &code.intent, "--kind", "research", "--title", "t", "--text", "search"]), 0), "task ");
+    made(&run(&mut agent(code.port, &code.token, &["task", "add", &code.intent, "--line", &one, "--kind", "research", "--title", "t", "--text", "search"]), 0), "task ");
     to_lead(&s, &user, &code.intent, "go on");
     until("output arrives", || rows() > before);
     assert_eq!(code.has(&one), None);

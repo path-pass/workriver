@@ -65,7 +65,7 @@ const worker = (o: Partial<Agent> = {}): Agent => ({
 })
 const lead = worker({ id: 'lead', role: 'teamlead', name: 'lead-14' })
 const note = (n: number, text: string, by = 'lead') => ({ id: `n${n}`, intent: 'i1', task: ID(1), by, text, at: `2026-11-20T1${n}:00:00Z` })
-const line = { id: 'l1', branch: 'feat/a', title: 'a' } as Line
+const line = { id: 'l1', repository: 'r1', branch: 'feat/a', base: 'main', title: 'a', state: 'open' } as Line
 /** The output numbered `doc`, of the task `n`. */
 const version = (doc: number, n = 1, o: Partial<OutputVersion> = {}): OutputVersion => ({ id: `o${doc}`, doc, version: 1, title: `task ${n}`, task: ID(n), task_no: n, gate: false, ...o })
 const NAMES: TaskOne['names'] = { lead: { kind: 'agent', name: 'lead-14' } }
@@ -89,7 +89,7 @@ afterEach(() => {
   host.remove()
 })
 const settle = () => act(async () => await new Promise(r => setTimeout(r, 0)))
-async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = undefined as Commits | undefined, on = line, unread = false } = {}) {
+async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = new Map([['l1', { items: [], more: false }]]) as Commits | undefined, on = line, unread = false } = {}) {
   got.task = answer
   const agents = { byId: read ? new Map([agent, ...(leads ? [leads] : [])].map(a => [a.id, a])) : undefined, error: undefined, retry: () => {} }
   const needs = { data: { approvals } as unknown as AllNeeds, error: undefined, retry: () => {} }
@@ -123,6 +123,12 @@ async function again(answer: unknown) {
 }
 const input = () => host.querySelector('[data-io="input"]')!
 const output = () => host.querySelector('[data-io="output"]')!
+/** The words of `e`, without those that only keep their room. */
+const seen = (e: Element) => {
+  const copy = e.cloneNode(true) as Element
+  copy.querySelectorAll('.invisible').forEach(x => x.remove())
+  return copy.textContent
+}
 const head = () => host.querySelector('[data-panel-head]')!
 const press = (e: Element | null) => act(async () => (e as HTMLElement).click())
 
@@ -427,7 +433,7 @@ describe('its output', () => {
     [{ kind: 'gate', state: 'dropped', agent: null }, ''],
   ] as [Partial<TaskDetail>, string][])('%o', async (o, said) => {
     await draw(whole(o))
-    expect(output().textContent).toBe(`Output${said}`)
+    expect(seen(output())).toBe(`Output${said}`)
   })
 
   it('of a gate that waits: the form, and its checks under it; once answered, the answer with its files, and no form', async () => {
@@ -495,7 +501,7 @@ describe('its output', () => {
   it('of a review: its findings, then its note, then its checks; what each led to, by the read', async () => {
     const f = (o: object) => ({ id: 'f1', task: ID(1), no: 1, name: 'P1-1', level: 'p1', text: 'it breaks', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: 'right', fix_task: ID(2), leads_to: [ID(2), ID(3)], ...o })
     await draw(whole({ kind: 'review', state: 'delivered', delivery_note: 'the note', findings: [f({}), f({ id: 'f2', no: 2, name: 'P3-1', level: 'p3', state: 'open', leads_to: [] })], evidence: [{ id: 'e1', command: 'npm test', result: '3 passed' }] } as unknown as Partial<TaskDetail>))
-    expect(output().textContent).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
+    expect(seen(output())).toMatch(/^OutputP11P1-1it breaksAccepted by the teamlead· Leads toi14#2 .*i14#3 .*P31P3-1it breaks.*The teamlead decidesthe notenpm test3 passed$/)
   })
 
   it('names every finding it answers, of each review, and opens that one', async () => {
@@ -996,7 +1002,7 @@ describe('what the user does with it', () => {
 })
 
 describe('its commits', () => {
-  const on = { ...line, repository: 'r1', state: 'open' } as Line
+  const on = line
   const commit = (hash: string, o: Partial<Commit> = {}): Commit => ({ hash, subject: `subject ${hash}`, author: 'a', date: '', task: 'i14#1', changed: { merge: false, files: 2, add: 1200, del: 3, paths: ['src/a.rs', `src/${hash}.rs`] }, ...o })
   const given = (items: Commit[], more = false): Commits => new Map([['l1', { items, more }]])
   const unread = (code: string, there?: LineCode): Commits => new Map([['l1', { error: new Refused(422, { kind: 'invalid', code, message: code } as never), there }]])
@@ -1093,6 +1099,23 @@ describe('its commits', () => {
     }
   })
 
+  it('a task that is not to change code never says that none has arrived; commits of it are shown as any', async () => {
+    const said = 'No code has arrived yet.'
+    for (const kind of ['research', 'design', 'tests', 'review'] as const)
+      for (const state of ['todo', 'delivered'] as const) {
+        const t = whole({ kind, state, ...(state === 'delivered' && { delivery: 'm5', delivery_note: 'All of it' }) })
+        await draw(t, { on, commits: none({ state: 'connected' }) })
+        expect(output().textContent, `${kind}, ${state}`).not.toContain(said)
+        act(() => root.render(null))
+        await draw(t, { on, commits: given([commit('c1')]) })
+        expect(lines(), `${kind}, ${state}`).toHaveLength(1)
+        act(() => root.render(null))
+        await draw(t, { on, commits: unread('diff.unreadable') })
+        expect(output().textContent, `${kind}, ${state}`).toContain('The commits could not be read.')
+        act(() => root.render(null))
+      }
+  })
+
   it('the first code that has none of the reviewed task’s says so, in the place of what was said before', async () => {
     const review = whole({ kind: 'review', reviews: ID(2) })
     await draw(review, { on, commits: none({ state: 'connected' }) })
@@ -1104,7 +1127,7 @@ describe('its commits', () => {
   })
 
   it('until they are read nothing is drawn that they would move, for no longer than a moment', async () => {
-    await draw(done, { on })
+    await draw(done, { on, commits: new Map() })
     expect(host.querySelector('[data-placeholder]')).not.toBeNull()
     await act(() => new Promise(r => setTimeout(r, 2050)))
     expect(output().textContent).toContain('All of it')

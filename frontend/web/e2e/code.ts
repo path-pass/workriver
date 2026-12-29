@@ -21,18 +21,17 @@ export interface CodeLine {
   dir: string
 }
 
-/** The first open line of an intent on this machine, with no base and a repository to clone: the store in `data` is only read, served or not. */
+/** The first open line of an intent on this machine, in a repository to clone: the store in `data` is only read, served or not. */
 export function codeLine(data: string): CodeLine {
   const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
     const found = db.prepare(`
       SELECT intent.project_id AS project, intent.id AS intent, line.id AS line, line.branch, repository.name
       FROM line JOIN intent ON intent.id = line.intent_id JOIN machine ON machine.id = intent.machine_id JOIN repository ON repository.id = line.repository_id
-      WHERE machine.local = 1 AND line.state = 'open' AND line.branch IS NOT NULL AND line.base IS NULL AND repository.source_kind = 'remote'
-        AND NOT EXISTS (SELECT 1 FROM line AS before WHERE before.intent_id = line.intent_id AND before.no < line.no
-          AND before.state = 'open' AND before.repository_id IS NOT NULL AND before.branch IS NOT NULL)
+      WHERE machine.local = 1 AND line.state = 'open' AND repository.source_kind = 'remote'
+        AND NOT EXISTS (SELECT 1 FROM line AS before WHERE before.intent_id = line.intent_id AND before.no < line.no AND before.state = 'open')
       ORDER BY intent.project_id, intent.no LIMIT 1`).get() as (Omit<CodeLine, 'dir'> & { name: string }) | undefined
-    if (!found) throw new Error('the seed has no open line with a repository and a branch on this machine')
+    if (!found) throw new Error('the seed has no open line on this machine in a repository to clone')
     const { name, ...c } = found
     return { ...c, dir: join(data, 'repos', c.project, name) }
   } finally {

@@ -10,6 +10,7 @@ use node::*;
 use workriver::access::{Caller, Error, Role};
 use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, MessageId, TaskId};
 use workriver::projects::{self, Here, NewProject};
+use workriver::views::brief;
 use workriver::work::{self, *};
 use workriver_unit::Backend;
 
@@ -163,7 +164,8 @@ fn w15_superseding_is_one_unit_and_the_new_teamlead_reads_the_old_intent() {
     let wc = w.n.caller_of(&worker);
     not_allowed(w.n.b.read(|v| work::show_intent(w.n.b, v, &wc, &old.intent)));
     w.launched(&new, Ok(()));
-    let task = w.work().add_task(&tl, &new, &new_task(Kind::Research, "retry")).unwrap();
+    let line = w.work().add_line(&tl, &new, &new_line(&w.remote, "feat/retry")).unwrap();
+    let task = w.work().add_task(&tl, &new, &new_task_on(Some(line), Kind::Research, "retry")).unwrap();
     assert_eq!(task_of(&w, &tl, &task).unwrap().task.no, 1);
     assert_ne!(task, first_task);
     let split = w.work().split(&w.mc, &new, &new_intent("part")).unwrap();
@@ -311,46 +313,93 @@ fn x2_stops_the_team_of_an_abandoned_intent_and_closes_its_agents() {
 fn t2_a_line_names_its_repository_and_a_local_path_only_on_its_machine() {
     let w = World::new();
     let t = w.team("one");
-    let remote = w.line(&t, Some(&w.remote));
-    let local = w.line(&t, Some(&w.local_here));
-    let plain = w.line(&t, None);
+    let remote = w.line(&t, &w.remote);
+    let local = w.line(&t, &w.local_here);
     let lines = w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &t.intent)).unwrap();
     assert_eq!(lines.iter().map(|l| (l.id.clone(), l.no, l.repository.clone())).collect::<Vec<_>>(), vec![
-        (remote, 1, Some(w.remote.clone())),
-        (local, 2, Some(w.local_here.clone())),
-        (plain, 3, None)
+        (remote, 1, w.remote.clone()),
+        (local, 2, w.local_here.clone()),
     ]);
     // A local path of another machine: refused, with the reason.
-    let new = NewLine { title: "infra".into(), repository: Some(w.local_b.clone()), ..NewLine::default() };
-    invalid(w.work().add_line(&t.tl, &t.intent, &new), "local path on machine");
-    // A line that produces no code names no branch.
-    let new = NewLine { title: "x".into(), branch: Some("b".into()), ..NewLine::default() };
-    invalid(w.work().add_line(&t.tl, &t.intent, &new), "no repository");
+    invalid(w.work().add_line(&t.tl, &t.intent, &new_line(&w.local_b, "feat/x")), "local path on machine");
     // A repository of another project: outside the teamlead's scope.
     let other = other_project(&w);
     let theirs = projects::add_repository(w.n.b, &w.user, &other, "app", &projects::Source::Remote { url: "https://example.org/b.git".into() }).unwrap();
-    not_allowed(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), repository: Some(theirs), ..NewLine::default() }));
+    not_allowed(w.work().add_line(&t.tl, &t.intent, &new_line(&theirs, "feat/x")));
     // Only the teamlead.
     let (_, wc) = w.worker(&t, &model("codex", None));
     for c in [&w.user, &w.mc, &wc] {
-        not_allowed(w.work().add_line(c, &t.intent, &NewLine { title: "x".into(), ..NewLine::default() }));
+        not_allowed(w.work().add_line(c, &t.intent, &new_line(&w.remote, "feat/x")));
     }
+}
+
+/// T5: every task is on a line, whatever its kind; a gate put before a task is on that task's.
+#[test]
+fn t5_every_task_is_on_a_line() {
+    let w = World::new();
+    let t = w.team("one");
+    for kind in [Kind::Implement, Kind::Review, Kind::Tests, Kind::Gate, Kind::Design, Kind::Research] {
+        invalid(w.work().add_task(&t.tl, &t.intent, &new_task_on(None, kind, "x")), "a task is on a line: give it with --line; `workriver line add` makes one");
+    }
+}
+
+/// T2: a line is in a repository. Only the user adds one to a project, so the teamlead of a project
+/// that has none is told to ask for it.
+#[test]
+fn t2_a_line_is_in_a_repository_and_a_project_with_none_needs_the_user() {
+    let w = World::new();
+    let t = w.team("one");
+    let new = NewLine { repository: None, ..new_line(&w.remote, "feat/x") };
+    invalid(w.work().add_line(&t.tl, &t.intent, &new), "a line is in a repository: give it with --repository; `workriver brief` lists the project's");
+    for r in [&w.remote, &w.local_here, &w.local_b] {
+        projects::remove_repository(w.n.b, &w.user, r, |_, _| Ok(false)).unwrap();
+    }
+    invalid(w.work().add_line(&t.tl, &t.intent, &new), "a line is in a repository and this project has none: ask the user to add one to the project, which only the user can, then add the line");
+}
+
+/// The brief is where the teamlead takes `--repository` from: a removed one is never among the
+/// first rows, which are all it prints.
+#[test]
+fn r18_a_teamleads_brief_lists_the_repositories_that_take_a_line() {
+    let w = World::new();
+    let t = w.team("one");
+    let listed = || {
+        let brief = w.n.b.read(|v| brief::read(w.n.b, v, w.n.chat, &t.tl, false)).unwrap();
+        let brief::Brief::Lead(l) = brief else { panic!("not the teamlead's") };
+        l.repositories.into_iter().map(|r| r.id).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(), [w.remote.clone(), w.local_here.clone(), w.local_b.clone()]);
+    let remove = |r: &workriver::ids::RepositoryId| projects::remove_repository(w.n.b, &w.user, r, |_, _| Ok(false)).unwrap();
+    let add = |i: usize| projects::add_repository(w.n.b, &w.user, &w.project, &format!("r{i}"), &projects::Source::Remote { url: "https://example.org/r.git".into() }).unwrap();
+    for r in [&w.remote, &w.local_here, &w.local_b] {
+        remove(r);
+    }
+    for i in 3..brief::ROWS {
+        remove(&add(i));
+    }
+    assert_eq!(listed(), []);
+    let new = |repository| NewLine { repository, ..new_line(&w.remote, "spike/x") };
+    invalid(w.work().add_line(&t.tl, &t.intent, &new(None)), "ask the user to add one");
+    let one = add(brief::ROWS);
+    assert_eq!(listed(), [one.clone()]);
+    w.work().add_line(&t.tl, &t.intent, &new(Some(one))).unwrap();
 }
 
 #[test]
 fn t2_a_lines_branch_is_its_own_and_named_by_its_kind() {
     let w = World::new();
     let t = w.team("one");
-    let line = |branch: &str, base: Option<&str>| NewLine { title: "x".into(), repository: Some(w.remote.clone()), branch: Some(branch.into()), base: base.map(str::to_string), ..NewLine::default() };
-    // add: never its base (nor the base's upstream), and feat/, fix/, chore/ or spike/ and a name.
-    invalid(w.work().add_line(&t.tl, &t.intent, &line("main", Some("main"))), "must not be its base");
-    invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/a", Some("origin/feat/a"))), "must not be its base");
-    for bad in ["topic", "feat/", "feature/a", "main"] {
-        invalid(w.work().add_line(&t.tl, &t.intent, &line(bad, None)), "feat/, fix/, chore/ or spike/");
+    let line = |branch: &str, base: &str| NewLine { base: base.into(), ..new_line(&w.remote, branch) };
+    // add: from a base; never its base (nor the base's upstream), and feat/, fix/, chore/ or spike/ and a name.
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/a", " ")), "the base is empty");
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("main", "main")), "must not be its base");
+    invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/a", "origin/feat/a")), "must not be its base");
+    for bad in ["topic", "feat/", "feature/a", " "] {
+        invalid(w.work().add_line(&t.tl, &t.intent, &line(bad, "main")), "feat/, fix/, chore/ or spike/");
     }
     let mut made = Vec::new();
     for good in ["feat/a", "fix/b", "chore/c", "spike/d"] {
-        made.push(w.work().add_line(&t.tl, &t.intent, &line(good, Some("main"))).unwrap());
+        made.push(w.work().add_line(&t.tl, &t.intent, &line(good, "main")).unwrap());
     }
     // edit: the same, against the line's base as it would be after the edit.
     let l = &made[0];
@@ -359,20 +408,20 @@ fn t2_a_lines_branch_is_its_own_and_named_by_its_kind() {
     invalid(w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("wip".into()), ..LineEdit::default() }), "feat/, fix/, chore/ or spike/");
     w.work().edit_line(&t.tl, l, &LineEdit { branch: Some("fix/a".into()), base: Some("develop".into()), ..LineEdit::default() }).unwrap();
     let now = w.n.b.read(|v| work::show_line(w.n.b, v, &t.tl, l)).unwrap();
-    assert_eq!((now.branch.as_deref(), now.base.as_deref()), (Some("fix/a"), Some("develop")));
+    assert_eq!((now.branch.as_str(), now.base.as_str()), ("fix/a", "develop"));
 }
 
 #[test]
 fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let open_line = |v: &<workriver::store::Sqlite as Backend>::View<'_>, r: &workriver::ids::RepositoryId| work::open_line_in(w.n.b, v, r);
     invalid(projects::remove_repository(w.n.b, &w.user, &w.remote, open_line), "is open");
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     projects::remove_repository(w.n.b, &w.user, &w.remote, open_line).unwrap();
     // A removed repository takes no new line, and an existing line's edit is refused.
-    invalid(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), repository: Some(w.remote.clone()), ..NewLine::default() }), "removed");
+    invalid(w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "feat/x")), "removed");
     w.work().reopen_line(&t.tl, &line).unwrap();
     invalid(w.work().edit_line(&t.tl, &line, &LineEdit { branch: Some("b2".into()), ..LineEdit::default() }), "removed");
 }
@@ -381,8 +430,8 @@ fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
 fn t3_a_line_closes_with_a_handoff_to_the_manager_and_t4_reopens_it() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
-    w.work().edit_line(&t.tl, &line, &LineEdit { title: Some("renamed".into()), base: Some("main".into()), ..LineEdit::default() }).unwrap();
+    let line = w.line(&t, &w.remote);
+    w.work().edit_line(&t.tl, &line, &LineEdit { title: Some("renamed".into()), base: Some("develop".into()), ..LineEdit::default() }).unwrap();
     invalid(w.work().close_line(&t.tl, &line, "  "), "handoff is empty");
     invalid(w.work().reopen_line(&t.tl, &line), "not closed");
     let msg = w.work().close_line(&t.tl, &line, "what was done").unwrap();
@@ -390,7 +439,7 @@ fn t3_a_line_closes_with_a_handoff_to_the_manager_and_t4_reopens_it() {
     assert_eq!(posted.len(), 1);
     assert_eq!((&posted[0].id, posted[0].recipient.as_deref(), posted[0].intent.as_ref(), posted[0].root.as_ref()), (&msg, Some("manager"), Some(&t.intent), None));
     let l = w.n.b.read(|v| work::lines(w.n.b, v, &w.user, &t.intent)).unwrap().remove(0);
-    assert_eq!((l.title.as_str(), l.base.as_deref(), l.state, l.handoff.as_ref()), ("renamed", Some("main"), LineState::Closed, Some(&msg)));
+    assert_eq!((l.title.as_str(), l.base.as_str(), l.state, l.handoff.as_ref()), ("renamed", "develop", LineState::Closed, Some(&msg)));
     invalid(w.work().close_line(&t.tl, &line, "again"), "not open");
     invalid(w.work().drop_line(&t.tl, &line, "not needed"), "not open");
     w.work().reopen_line(&t.tl, &line).unwrap();
@@ -406,7 +455,7 @@ fn line_of(w: &World, t: &node::world::Team, id: &workriver::ids::LineId) -> Lin
 fn t2_a_line_says_what_it_is_for() {
     let w = World::new();
     let t = w.team("one");
-    let new = NewLine { title: "sign in".into(), purpose: Some("People sign in with a code.".into()), ..NewLine::default() };
+    let new = NewLine { purpose: Some("People sign in with a code.".into()), ..new_line(&w.remote, "feat/sign-in") };
     let line = w.work().add_line(&t.tl, &t.intent, &new).unwrap();
     assert_eq!(line_of(&w, &t, &line).purpose.as_deref(), Some("People sign in with a code."));
     let edit = |purpose: Option<&str>| w.work().edit_line(&t.tl, &line, &LineEdit { purpose: purpose.map(str::to_string), ..LineEdit::default() });
@@ -425,7 +474,7 @@ fn a_line_says_who_ended_it_when_and_why_until_it_is_opened_again() {
     let w = World::new();
     let t = w.team("one");
     let (_, wc) = w.worker(&t, &model("codex", None));
-    let [closed, dropped, users] = [(); 3].map(|()| w.line(&t, Some(&w.remote)));
+    let [closed, dropped, users] = [(); 3].map(|()| w.line(&t, &w.remote));
     let ended = |id| line_of(&w, &t, id).ended;
     assert_eq!(ended(&closed), None);
     let _ = w.work().close_line(&t.tl, &closed, "the handoff").unwrap();
@@ -475,12 +524,13 @@ fn an_open_line_is_in_progress_waiting_or_ready() {
     use Standing::*;
     let w = World::new();
     let t = w.team("one");
-    let (line, other, closed) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (line, other, closed) = (w.line(&t, &w.remote), w.line(&t, &w.remote), w.line(&t, &w.remote));
     let _ = w.work().close_line(&t.tl, &closed, "the handoff").unwrap();
     let stands = || w.n.b.read(|v| work::standings(w.n.b, v, &t.intent)).unwrap();
     let is = |s: Standing, why: &str| assert_eq!(stands().get(&line), Some(&s), "{why}");
     is(Working, "no task yet");
-    let made = |new: NewTask| w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..new }).unwrap();
+    let new_task = |kind: Kind, title: &str| new_task_on(Some(line.clone()), kind, title);
+    let made = |new: NewTask| w.work().add_task(&t.tl, &t.intent, &new).unwrap();
     let done = |id: &TaskId, d: Delivery| {
         w.work().start_task(&t.tl, id).unwrap();
         w.work().deliver(&t.tl, id, &d).unwrap()
@@ -525,9 +575,9 @@ fn an_open_line_is_in_progress_waiting_or_ready() {
 fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let first = w.task(&t, Kind::Implement, Some(&line));
-    let new = NewTask { after: vec![first.clone(), first.clone()], ..new_task(Kind::Research, "look") };
+    let new = NewTask { after: vec![first.clone(), first.clone()], ..w.new_task(&t, Kind::Research, "look") };
     let second = w.work().add_task(&t.tl, &t.intent, &new).unwrap();
     let d = task_of(&w, &t.tl, &second).unwrap();
     let announced = w.n.posted("task_made");
@@ -539,11 +589,11 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     // A task of another intent cannot be named.
     let u = w.team("two");
     let theirs = w.task(&u, Kind::Implement, None);
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![theirs], ..new_task(Kind::Implement, "x") }), "another intent");
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![theirs], ..w.new_task(&t, Kind::Implement, "x") }), "another intent");
     // T5 is the teamlead's, for its own intent.
     let (_, wc) = w.worker(&t, &model("codex", None));
     for c in [&w.user, &w.mc, &wc, &u.tl] {
-        not_allowed(w.work().add_task(c, &t.intent, &new_task(Kind::Implement, "x")));
+        not_allowed(w.work().add_task(c, &t.intent, &w.new_task(&t, Kind::Implement, "x")));
     }
     w.work().edit_task(&t.tl, &second, &TaskEdit { text: Some("look harder".into()), ..TaskEdit::default() }).unwrap();
     assert_eq!(task_of(&w, &w.user, &second).unwrap().task.text, "look harder");
@@ -556,7 +606,7 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
 fn t5_a_task_is_of_a_kind_and_a_review_and_a_gate_of_a_kind_of_their_own() {
     let w = World::new();
     let t = w.team("one");
-    let add = |kind, subkind: Option<&str>, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: subkind.map(str::to_string), blind, ..new_task(kind, "x") });
+    let add = |kind, subkind: Option<&str>, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: subkind.map(str::to_string), blind, ..w.new_task(&t, kind, "x") });
     let stored = |id: &TaskId| {
         let d = task_of(&w, &w.user, id).unwrap().task;
         (d.kind, d.subkind)
@@ -590,7 +640,7 @@ fn t5_a_task_is_of_a_kind_and_a_review_and_a_gate_of_a_kind_of_their_own() {
         invalid(add(kind, subkind, true), "blind is for looking at work without being told about it: a review, tests, research or design task");
     }
     let of = w.task(&t, Kind::Implement, None);
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(of), ..new_task(Kind::Tests, "x") }), "only a review reviews a task");
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(of), ..w.new_task(&t, Kind::Tests, "x") }), "only a review reviews a task");
 }
 
 /// Who made a task, when it was made, started and delivered: written by those operations and
@@ -639,7 +689,7 @@ fn t9_tests_deliver_findings_and_need_no_commit_and_a_design_has_neither() {
     let ids = w.work().deliver(&t.tl, &tests, &found()).unwrap();
     // Decided and followed by its fix, as a review's.
     w.work().decide(&t.tl, &ids[0], FindingState::Accepted, Some("right")).unwrap();
-    w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![ids[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![ids[0].clone()], ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     for kind in [Kind::Implement, Kind::Design, Kind::Research] {
         let id = started(kind);
         invalid(w.work().deliver(&t.tl, &id, &found()), "findings belong to a review or tests task; record a review task and deliver them there");
@@ -658,7 +708,7 @@ fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else()
         let t = w.team("one");
         w.installed(&["claude"]);
         let other = w.task(&t, Kind::Implement, None);
-        let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, after: vec![other.clone()], ..new_task(kind, "blind") }).unwrap();
+        let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, after: vec![other.clone()], ..w.new_task(&t, kind, "blind") }).unwrap();
         let (worker, _) = w.worker(&t, &model("codex", None));
         invalid(w.work().assign(&t.tl, &blind, &worker.id), "only to a worker made for it");
         invalid(w.work().start_task(&t.tl, &blind), "never takes a blind task");
@@ -676,7 +726,7 @@ fn a_blind_task_of_each_kind_has_a_worker_of_its_own_that_reaches_nothing_else()
             let listed = w.n.b.read(|v| workriver::work::tasks(w.n.b, v, &c, &t.intent)).unwrap();
             assert_eq!(listed[0].task.counted, None, "{kind:?} {when}");
             not_allowed(w.work().start_task(&c, &other));
-            not_allowed(w.work().add_task(&c, &t.intent, &new_task(Kind::Research, "x")));
+            not_allowed(w.work().add_task(&c, &t.intent, &w.new_task(&t, Kind::Research, "x")));
         };
         bounds("before");
         w.work().start_task(&c, &blind).unwrap();
@@ -754,11 +804,11 @@ fn a_review_names_a_full_lowercase_commit() {
 fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let (reviewer, rc) = w.worker(&t, &model("claude", None));
     let implement = w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), reviews: Some(implement.clone()), ..new_task(Kind::Review, "review") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), reviews: Some(implement.clone()), ..w.new_task(&t, Kind::Review, "review") }).unwrap();
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
     invalid(w.work().deliver(&rc, &review, &note("looked")), "reviewed commit is empty");
@@ -779,8 +829,8 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     w.work().decide(&t.tl, &found[2], FindingState::Deferred, Some("right")).unwrap();
     invalid(w.work().decide(&t.tl, &found[0], FindingState::Rejected, Some("right")), "not open");
     // A fix: a task caused by an accepted finding, which then names it.
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[1].clone()], ..new_task(Kind::Implement, "fix") }), "not accepted");
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[0].clone()], line: Some(line), ..new_task(Kind::Implement, "fix") }).unwrap();
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[1].clone()], ..w.new_task(&t, Kind::Implement, "fix") }), "not accepted");
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![found[0].clone()], line: Some(line), ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     let detail = task_of(&w, &w.user, &review).unwrap();
     assert_eq!(detail.findings.iter().map(|f| f.state).collect::<Vec<_>>(), vec![
         FindingState::Accepted,
@@ -824,9 +874,9 @@ fn t21_a_commit_is_linked_to_a_task_by_hand_and_the_later_one_stands() {
     let t = w.team("one");
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let (_, other) = w.worker(&t, &model("codex", None));
-    let line = w.line(&t, None);
+    let line = w.line(&t, &w.remote);
     let (mine, theirs, gate) = (w.task(&t, Kind::Implement, Some(&line)), w.task(&t, Kind::Implement, Some(&line)), w.task(&t, Kind::Gate, Some(&line)));
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     let (_, bc) = w.blind_worker(&t, &blind, &model("codex", None));
     let _ = w.work().assign(&t.tl, &mine, &worker.id).unwrap();
     let elsewhere = w.team("two");
@@ -841,9 +891,7 @@ fn t21_a_commit_is_linked_to_a_task_by_hand_and_the_later_one_stands() {
     }
     not_allowed(link(&wc, &theirs, &c1));
     invalid(link(&t.tl, &mine, "abab"), "must be a full id");
-    for task in [&gate, &w.task(&t, Kind::Implement, None)] {
-        invalid(link(&t.tl, task, &c1), "is linked to a task of its line");
-    }
+    invalid(link(&t.tl, &gate, &c1), "a commit is linked to no gate");
     assert_eq!(linked(&w.user), []);
 
     link(&wc, &mine, &c1).unwrap();
@@ -883,7 +931,7 @@ fn t10_a_finding_is_added_to_after_it_is_decided() {
     w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &Delivery { findings: vec![finding(Level::P1, "bypass"), finding(Level::P1, "other")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
-    let caused = |kind, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], blind, ..new_task(kind, "fix") }).unwrap();
+    let caused = |kind, blind| w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], blind, ..w.new_task(&t, kind, "fix") }).unwrap();
     let (fix, done, _nobodys, blind) = (caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Implement, false), caused(Kind::Review, true));
     let _ = w.blind_worker(&t, &blind, &model("codex", None));
     let _ = w.work().assign(&t.tl, &done, &fixer.id).unwrap();
@@ -929,7 +977,7 @@ fn a_dropped_task_says_who_when_and_why() {
     let task = w.task(&t, Kind::Implement, None);
     let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
     w.work().start_task(&wc, &task).unwrap();
-    let after = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![task.clone()], ..new_task(Kind::Implement, "after") }).unwrap();
+    let after = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![task.clone()], ..w.new_task(&t, Kind::Implement, "after") }).unwrap();
     let dropped = |id: &TaskId| task_of(&w, &w.user, id).unwrap().task.dropped;
     for c in [&wc, &w.mc] {
         not_allowed(w.work().drop_task(c, &task, "mine"));
@@ -1036,7 +1084,7 @@ fn a_teamlead_that_does_the_work_hears_of_an_addition_as_who_does_it() {
     let t = w.team("one");
     let (_, f, _) = found(&w, &t, &[Level::P1]);
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     w.work().start_task(&t.tl, &fix).unwrap();
     w.work().add_note(&w.user, &fix, "in dark too").unwrap();
     let told = w.n.posted("task_noted");
@@ -1056,7 +1104,7 @@ fn a_reviewer_s_addition_names_the_teamlead_its_own_tasks_that_must_meet_it() {
     for blind in [false, true] {
         let w = World::new();
         let t = w.team("one");
-        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind, ..new_task(Kind::Review, "read it") }).unwrap();
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind, ..w.new_task(&t, Kind::Review, "read it") }).unwrap();
         let (reviewer, rc) = if blind { w.blind_worker(&t, &review, &model("codex", None)) } else { w.worker(&t, &model("codex", None)) };
         if !blind {
             let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
@@ -1066,7 +1114,7 @@ fn a_reviewer_s_addition_names_the_teamlead_its_own_tasks_that_must_meet_it() {
         w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
         let add = |text: &str| w.work().add_note_with(&rc, &NoteOn::Finding(&f[0]), text, &[]).unwrap();
         let told = || w.n.posted("finding_noted").into_iter().map(|m| (m.author, m.recipient.unwrap(), m.root.is_some(), m.text)).collect::<Vec<_>>();
-        let caused = |k: Kind, blind: bool| w.work().add_task(&t.tl, &t.intent, &NewTask { blind, causes: vec![f[0].clone()], ..new_task(k, "fix") }).unwrap();
+        let caused = |k: Kind, blind: bool| w.work().add_task(&t.tl, &t.intent, &NewTask { blind, causes: vec![f[0].clone()], ..w.new_task(&t, k, "fix") }).unwrap();
         // Nothing of its own yet: the reviewer's words alone.
         let _ = caused(Kind::Review, true);
         add("one");
@@ -1119,7 +1167,7 @@ fn the_user_adds_to_a_task_and_to_a_finding() {
     invalid(w.work().add_note(&w.user, &task, "one more"), "is Delivered; what it asked is not changed after that");
 
     // A finding of a blind review, decided: the intent's channel has the user's words, for its reviewer reads its thread.
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     let (reviewer, bc) = w.blind_worker(&t, &blind, &model("codex", None));
     w.work().start_task(&bc, &blind).unwrap();
     // A blind worker is told of what is added to its own task, and reads it.
@@ -1128,7 +1176,7 @@ fn the_user_adds_to_a_task_and_to_a_finding() {
     assert_eq!(task_of(&w, &bc, &blind).unwrap().notes.into_iter().map(|n| n.text).collect::<Vec<_>>(), ["look at the cold start too"]);
     let f = w.work().deliver(&bc, &blind, &Delivery { findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     let _ = w.work().assign(&t.tl, &fix, &worker.id).unwrap();
     w.work().add_note_with(&w.user, &NoteOn::Finding(&f[0]), "on tablets too", &[]).unwrap();
     let noted = w.n.posted("finding_noted");
@@ -1163,7 +1211,7 @@ fn what_a_started_task_asks_is_not_rewritten() {
 fn a_blind_reviewer_reads_only_its_own_additions() {
     let w = World::new();
     let t = w.team("one");
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     let (row, bc) = w.blind_worker(&t, &blind, &model("codex", None));
     w.work().start_task(&bc, &blind).unwrap();
     let f = w.work().deliver(&bc, &blind, &Delivery { findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
@@ -1192,7 +1240,7 @@ fn t11_revise_needs_a_note_and_leads_to_work() {
     }
     not_allowed(w.work().decide(&rc, &f, FindingState::Revised, Some("mine")));
     w.work().decide(&t.tl, &f, FindingState::Revised, Some("Use a set")).unwrap();
-    w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f.clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f.clone()], ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     let d = task_of(&w, &w.user, &review).unwrap().findings.remove(0);
     assert_eq!((d.state, d.decided_note.as_deref()), (FindingState::Revised, Some("Use a set")));
 }
@@ -1205,6 +1253,52 @@ fn found(w: &World, t: &node::world::Team, levels: &[Level]) -> (TaskId, Vec<Fin
     w.work().start_task(&rc, &review).unwrap();
     let ids = w.work().deliver(&rc, &review, &Delivery { findings: levels.iter().map(|l| finding(*l, "x")).collect(), reviewed_sha: Some(sha("c1")), ..note("n") }).unwrap();
     (review, ids, rc)
+}
+
+/// data.md 6.1: the tables themselves refuse a row that a read would refuse from then on, or
+/// that would give one number to two. Each statement here writes one, and none is taken.
+#[test]
+fn the_tables_refuse_a_row_that_breaks_their_rules() {
+    let w = World::new();
+    let t = w.team("one");
+    let (two, _) = (w.intent("two"), w.intent("three"));
+    let (worker, _) = w.worker(&t, &model("codex", None));
+    let (review, findings, _) = found(&w, &t, &[Level::P1, Level::P2]);
+    let _ = (w.task(&t, Kind::Implement, None), w.line(&t, &w.remote), w.line(&t, &w.remote));
+    let todo = projects::add_todo(w.n.b, &w.mc, &w.project, &projects::NewTodo { title: "later".into(), text: String::new(), size: None }).unwrap();
+    let raw = w.n.raw();
+    let refused = |what: &str, sql: &str, id: &str| {
+        let e = raw.execute(sql, [id]).expect_err(what);
+        assert_eq!(e.sqlite_error_code(), Some(workriver::store::rusqlite::ErrorCode::ConstraintViolation), "{what}: {e}");
+    };
+    // An agent's start is one fact, there from generation 1 on.
+    refused("a start with some of its columns", "UPDATE agent SET dir = NULL WHERE id = ?1", worker.id.as_str());
+    refused("a start at generation 0", "UPDATE agent SET generation = 0 WHERE id = ?1", worker.id.as_str());
+    // A role, what it serves and its machine are one fact.
+    refused("a manager with an intent", "UPDATE agent SET intent_id = 'x' WHERE id = ?1", w.manager.id.as_str());
+    refused("a manager on no machine", "UPDATE agent SET machine_id = NULL WHERE id = ?1", w.manager.id.as_str());
+    refused("a teamlead of no intent", "UPDATE agent SET intent_id = NULL WHERE id = ?1", t.lead.id.as_str());
+    refused("a teamlead started on no machine", "UPDATE agent SET machine_id = NULL WHERE id = ?1", t.lead.id.as_str());
+    refused("a worker of no intent", "UPDATE agent SET intent_id = NULL WHERE id = ?1", worker.id.as_str());
+    refused("a worker on no machine", "UPDATE agent SET machine_id = NULL WHERE id = ?1", worker.id.as_str());
+    // A to-do names its intent once it is started, and only then.
+    refused("a to-do started as nothing", "UPDATE todo SET state = 'started' WHERE id = ?1", todo.as_str());
+    refused("an open to-do with an intent", "UPDATE todo SET intent_id = 'x' WHERE id = ?1", todo.as_str());
+    refused("an intent delegated to no machine", "UPDATE intent SET machine_id = NULL WHERE id = ?1", t.intent.as_str());
+    refused("an intent done on no machine", "UPDATE intent SET state = 'done' WHERE id = ?1", two.as_str());
+    refused("an intent whose teamlead has no harness", "UPDATE intent SET lead_harness = NULL WHERE id = ?1", two.as_str());
+    refused("a message to an agent with no order", "UPDATE message SET order_no = NULL WHERE recipient LIKE ?1", "agent:%");
+    // A number names one thing in its place.
+    refused("two intents of a number", "UPDATE intent SET no = 1 WHERE id = ?1", two.as_str());
+    refused("two successors of an intent", "UPDATE intent SET supersedes = 'x' WHERE id <> ?1", two.as_str());
+    refused("a line in no repository", "UPDATE line SET repository_id = NULL WHERE intent_id = ?1", t.intent.as_str());
+    refused("a line with no branch", "UPDATE line SET branch = NULL WHERE intent_id = ?1", t.intent.as_str());
+    refused("a line with no base", "UPDATE line SET base = NULL WHERE intent_id = ?1", t.intent.as_str());
+    refused("a task on no line", "UPDATE task SET line_id = NULL WHERE intent_id = ?1", t.intent.as_str());
+    refused("two lines of a number", "UPDATE line SET no = 1 WHERE intent_id = ?1", t.intent.as_str());
+    refused("two tasks of a number", "UPDATE task SET no = 1 WHERE intent_id = ?1", t.intent.as_str());
+    refused("two findings of a number", "UPDATE finding SET no = 1 WHERE task_id = ?1", review.as_str());
+    assert_eq!(findings.len(), 2);
 }
 
 /// W36: the user decides any finding and changes any decision; whose it is follows from the
@@ -1238,7 +1332,7 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
         not_allowed(decide(c, 0, FindingState::Rejected, Some("mine")));
     }
     // The user changes it: the earlier one is kept, and what was made for it is named.
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..new_task(Kind::Implement, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
     invalid(decide(&w.user, 0, FindingState::Accepted, None), "already Accepted");
     decide(&w.user, 0, FindingState::Revised, Some("Use a set")).unwrap();
     assert_eq!((row(0).state, row(0).decided_by, row(0).decided_before), (FindingState::Revised, Some(By::Human), Some(FindingState::Accepted)));
@@ -1317,7 +1411,7 @@ fn w37_findings_put_off_are_done_together_or_dropped_by_the_user() {
     }
     // One task for both; started it changes nothing, delivered they are done.
     let (worker, wc) = w.worker(&t, &model("codex", None));
-    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone(), g[0].clone()], ..new_task(Kind::Design, "fix") }).unwrap();
+    let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone(), g[0].clone()], ..w.new_task(&t, Kind::Design, "fix") }).unwrap();
     let _ = w.work().assign(&t.tl, &fix, &worker.id).unwrap();
     w.work().start_task(&wc, &fix).unwrap();
     assert_eq!(state(&f[0]), FindingState::Scheduled);
@@ -1326,7 +1420,7 @@ fn w37_findings_put_off_are_done_together_or_dropped_by_the_user() {
     invalid(drop(&w.user, &[&f[0]], "x"), "only deferred or scheduled");
     // An accepted one a delivered task answers stays accepted.
     w.work().decide(&w.user, &f[2], FindingState::Accepted, None).unwrap();
-    let again = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[2].clone()], ..new_task(Kind::Design, "again") }).unwrap();
+    let again = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[2].clone()], ..w.new_task(&t, Kind::Design, "again") }).unwrap();
     let _ = w.work().assign(&t.tl, &again, &worker.id).unwrap();
     w.work().start_task(&wc, &again).unwrap();
     w.work().deliver(&wc, &again, &note("it")).unwrap();
@@ -1336,7 +1430,7 @@ fn w37_findings_put_off_are_done_together_or_dropped_by_the_user() {
         invalid(drop(&w.user, &[&f[1]], why), "needs a reason");
     }
     together(&w.user, &[&f[1]]).unwrap();
-    let late = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..new_task(Kind::Implement, "late") }).unwrap();
+    let late = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..w.new_task(&t, Kind::Implement, "late") }).unwrap();
     w.work().drop_task(&t.tl, &late, "not needed").unwrap();
     assert_eq!(state(&f[1]), FindingState::Scheduled, "a dropped task leaves it to be done");
     for _ in 0..2 {
@@ -1345,7 +1439,7 @@ fn w37_findings_put_off_are_done_together_or_dropped_by_the_user() {
     let d = row(&f[1]);
     assert_eq!((d.state, d.decided_by, d.decided_note.as_deref(), d.decided_before), (FindingState::Dropped, Some(By::Human), Some("obsolete"), Some(FindingState::Scheduled)));
     invalid(drop(&w.user, &[&f[1]], "another"), "only deferred or scheduled");
-    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..new_task(Kind::Implement, "no") }), "not accepted");
+    invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[1].clone()], ..w.new_task(&t, Kind::Implement, "no") }), "not accepted");
     // An intent that ended has nobody to do them; they may still be dropped.
     w.work().abandon(&w.user, &other.intent, None).unwrap();
     refused(&[&foreign[1]], "not under way");
@@ -1449,7 +1543,7 @@ fn t5_a_task_answers_several_findings_of_several_reviews() {
     for x in [&f[0], &g[0]] {
         w.work().decide(&t.tl, x, FindingState::Accepted, Some("real")).unwrap();
     }
-    let add = |causes: Vec<FindingId>| w.work().add_task(&t.tl, &t.intent, &NewTask { causes, ..new_task(Kind::Implement, "fix") });
+    let add = |causes: Vec<FindingId>| w.work().add_task(&t.tl, &t.intent, &NewTask { causes, ..w.new_task(&t, Kind::Implement, "fix") });
     let tasks = || w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &t.intent)).unwrap().len();
     let before = tasks();
     invalid(add(vec![g[0].clone(), f[1].clone()]), "not accepted");
@@ -1503,13 +1597,13 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let implement = w.delivered(&t, Kind::Implement, None, &worker.id, &wc, None);
     // A blind review is given only to a worker made for it (T6a); T6 refuses it.
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..w.new_task(&t, Kind::Review, "blind review") }).unwrap();
     invalid(w.work().assign(&t.tl, &blind, &worker.id), "only to a worker made for it");
     let (reviewer, rc) = w.blind_worker(&t, &blind, &model("claude", None));
     // Bound now, the reviewer is a blind worker (its own row says so).
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     // It has its one task: another blind review or an ordinary task is refused.
-    let another = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "another") }).unwrap();
+    let another = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "another") }).unwrap();
     invalid(w.work().assign(&t.tl, &another, &reviewer.id), "only to a worker made for it");
     let ordinary = w.task(&t, Kind::Research, None);
     invalid(w.work().assign(&t.tl, &ordinary, &reviewer.id), "it has its one task");
@@ -1567,7 +1661,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     w.installed(&["claude"]);
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let implement = w.delivered(&t, Kind::Implement, None, &worker.id, &wc, None);
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement.clone()), ..w.new_task(&t, Kind::Review, "blind review") }).unwrap();
     let new = NewWorker { name: "reviewer".into(), harness: "claude".into(), model: Some("opus".into()), dir: None };
     // Refused for every principal but its intent's teamlead.
     let u = w.team("two");
@@ -1575,7 +1669,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
         not_allowed(w.work().assign_new(c, &blind, &new));
     }
     // Only a blind review, never another task: an ordinary review, an implement task.
-    let open = w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(implement.clone()), ..new_task(Kind::Review, "open review") }).unwrap();
+    let open = w.work().add_task(&t.tl, &t.intent, &NewTask { reviews: Some(implement.clone()), ..w.new_task(&t, Kind::Review, "open review") }).unwrap();
     invalid(w.work().assign_new(&t.tl, &open, &new), "not a blind task waiting for its worker");
     invalid(w.work().assign_new(&t.tl, &w.task(&t, Kind::Implement, None), &new), "not a blind task waiting for its worker");
     // A harness not installed here: refused with the list of what is; no agent row, the
@@ -1617,7 +1711,7 @@ fn the_stands_claims_take_the_agents_machine_from_the_intent() {
     let t = w.team("one");
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let implement = w.delivered(&t, Kind::Implement, None, &worker.id, &wc, None);
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement), ..new_task(Kind::Review, "blind review") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: Some(implement), ..w.new_task(&t, Kind::Review, "blind review") }).unwrap();
     let there = mid(B);
     w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", [there.as_str(), t.intent.as_str()]).unwrap();
     // Claude installed on B alone, as B would have synced it.
@@ -1642,7 +1736,7 @@ fn x17_a_gate_waits_when_its_predecessors_are_delivered_and_x5_answers_it() {
     let t = w.team("one");
     let (worker, wc) = w.worker(&t, &model("codex", None));
     let before = w.task(&t, Kind::Implement, None);
-    let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
+    let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..w.new_task(&t, Kind::Gate, "try it") }).unwrap();
     // Its predecessor not delivered: it stays `todo`.
     w.pass();
     assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Todo);
@@ -1672,7 +1766,7 @@ fn a_gate_whose_predecessor_was_dropped_does_not_wait_and_shows_it() {
     let w = World::new();
     let t = w.team("one");
     let before = w.task(&t, Kind::Implement, None);
-    let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
+    let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![before.clone()], ..w.new_task(&t, Kind::Gate, "try it") }).unwrap();
     w.work().drop_task(&t.tl, &before, "not needed").unwrap();
     w.pass();
     let d = task_of(&w, &t.tl, &gate).unwrap();
@@ -1686,11 +1780,10 @@ fn a_gate_whose_predecessor_was_dropped_does_not_wait_and_shows_it() {
 /// A team with everything settled, ready to finish: a delivered task, a closed line.
 fn settled(w: &World) -> node::world::Team {
     let t = w.team("one");
-    let line = w.line(&t, None);
     let task = w.task(&t, Kind::Research, None);
     let _ = w.work().start_task(&t.tl, &task).unwrap();
     let _ = w.work().deliver(&t.tl, &task, &note("done")).unwrap();
-    let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
+    let _ = w.work().close_line(&t.tl, &w.own_line(&t), "the line's handoff").unwrap();
     t
 }
 
@@ -1708,7 +1801,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Waiting");
     w.work().drop_task(&t.tl, &gate, "not needed").unwrap();
     // An open line.
-    let line = w.line(&t, None);
+    let line = w.line(&t, &w.remote);
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "is open");
     w.work().drop_line(&t.tl, &line, "not needed").unwrap();
     // Two pending requests of the teamlead: the finish waits until neither needs the user's answer.
@@ -1725,7 +1818,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "Starting");
     w.n.set_life(&worker.id, "closed", false);
     // A merge request with no result and not withdrawn.
-    let code = w.line(&t, Some(&w.remote));
+    let code = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
     let request = w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")).unwrap();
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "merge request");
@@ -1747,17 +1840,17 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     let (worker, _) = w.worker(&t, &model("codex", None));
     let task = w.task(&t, Kind::Implement, None);
     let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
-    let code = w.line(&t, Some(&w.remote));
+    let code = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
     w.work().drop_task(&t.tl, &task, "not needed").unwrap();
     let todo = w.task(&t, Kind::Research, None);
     w.work().drop_task(&t.tl, &todo, "not needed").unwrap();
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     w.work().drop_task(&t.tl, &review, "not needed").unwrap();
     w.n.set_life(&worker.id, "closed", false);
     let _ = w.work().finish_team(&t.tl, &t.intent, "done").unwrap();
-    invalid(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "late")), "not working");
-    invalid(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "late".into(), ..NewLine::default() }), "not working");
+    invalid(w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Implement, "late")), "not working");
+    invalid(w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "feat/late")), "not working");
     invalid(w.work().reopen_line(&t.tl, &code), "not working");
     invalid(w.work().assign(&t.tl, &todo, &worker.id), "not working");
     w.installed(&["codex"]);
@@ -1784,7 +1877,7 @@ fn a_finish_and_a_launch_one_wins_in_either_order() {
     let w = World::new();
     let t = settled(&w);
     let _ = w.work().finish_team(&t.tl, &t.intent, "h").unwrap();
-    invalid(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "x")), "not working");
+    invalid(w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Implement, "x")), "not working");
 }
 
 // --- intent done (W17) ---
@@ -1820,7 +1913,7 @@ fn section_5_is_refused_for_an_agent_whose_row_is_on_another_machine() {
     let task = w.task(&t, Kind::Implement, None);
     let far = w.n.put_agent(Role::Teamlead, &w.project, Some(&t.intent), &mid(B), &model("codex", None));
     let fc = w.n.caller_of(&far);
-    invalid(w.work().add_task(&fc, &t.intent, &new_task(Kind::Implement, "x")), "not on this machine");
+    invalid(w.work().add_task(&fc, &t.intent, &w.new_task(&t, Kind::Implement, "x")), "not on this machine");
     invalid(w.work().drop_task(&fc, &task, "not needed"), "not on this machine");
     invalid(w.work().finish_team(&fc, &t.intent, "h"), "not on this machine");
 }
@@ -2038,7 +2131,7 @@ fn a_blind_review_is_never_the_teamleads() {
     // README 9.1; code review P1 (T6/T8).
     let w = World::new();
     let t = w.team("one");
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     invalid(w.work().assign(&t.tl, &blind, &t.lead.id), "only to a worker made for it");
     invalid(w.work().start_task(&t.tl, &blind), "never takes a blind task");
     let d = task_of(&w, &t.tl, &blind).unwrap();
@@ -2057,10 +2150,10 @@ fn display_numbers_at_their_end_are_a_fault_not_a_panic() {
     assert!(matches!(w.work().add_intent(&w.user, &w.project, &new_intent("next")), Err(Error::Fault(_))));
     let task = w.task(&t, Kind::Research, None);
     conn.execute("UPDATE task SET no = ?1 WHERE id = ?2", workriver::store::rusqlite::params![i64::MAX, task.as_str()]).unwrap();
-    assert!(matches!(w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Research, "x")), Err(Error::Fault(_))));
-    let line = w.line(&t, None);
+    assert!(matches!(w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Research, "x")), Err(Error::Fault(_))));
+    let line = w.line(&t, &w.remote);
     conn.execute("UPDATE line SET no = ?1 WHERE id = ?2", workriver::store::rusqlite::params![i64::MAX, line.as_str()]).unwrap();
-    assert!(matches!(w.work().add_line(&t.tl, &t.intent, &NewLine { title: "x".into(), ..NewLine::default() }), Err(Error::Fault(_))));
+    assert!(matches!(w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "feat/x")), Err(Error::Fault(_))));
 }
 
 #[test]
@@ -2078,7 +2171,7 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     let (delivered, cards) = (w.n.posted("delivered"), w.n.posted("finding"));
     assert_eq!((delivered.len(), delivered[0].author.as_str()), (1, reviewer.id.as_str()));
     assert_eq!((cards.len(), cards[0].recipient.as_deref(), cards[0].record.as_deref()), (1, None, Some(found[0].as_str())));
-    let line = w.line(&t, None);
+    let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
     assert_eq!(w.n.posted("line_closed")[0].record.as_deref(), Some(line.as_str()));
     // Abandoning and superseding a delegated intent tell its teamlead; a draft tells nobody.
@@ -2107,7 +2200,7 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     let _ = w.work().start_task(&rc, &review).unwrap();
     let f = w.work().deliver(&rc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![finding(Level::P2, "x")], reviewed_sha: Some(sha("c1")) }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, Some("right")).unwrap();
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, causes: vec![f[0].clone()], ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, causes: vec![f[0].clone()], ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));
     assert_eq!(task_of(&w, &oc, &blind).unwrap().task.causes, [f[0].clone()]);
 }
@@ -2117,7 +2210,7 @@ fn r6_and_r7_read_a_line_and_the_commit_and_delivery_note_of_its_review() {
     // Code review P3 (R6/R7/5.4).
     let w = World::new();
     let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
+    let line = w.line(&t, &w.remote);
     let (a, ac) = w.worker(&t, &model("codex", None));
     let review = w.delivered(&t, Kind::Review, Some(&line), &a.id, &ac, Some(&sha("c1")));
     let one: Line = w.n.b.read(|v| work::show_line(w.n.b, v, &t.tl, &line)).unwrap();
@@ -2188,7 +2281,7 @@ fn a_blind_reviewer_always_reaches_its_own_evidence() {
     // Review 2, P2-2: what the reader may not see is left out; what it may see is all there.
     let w = World::new();
     let t = w.team("one");
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     let (_, rc) = w.blind_worker(&t, &blind, &model("codex", None));
     for n in 0..60 {
         w.work().add_evidence(&t.tl, &blind, &format!("lead {n}"), "x", None).unwrap();
@@ -2210,7 +2303,7 @@ fn r7_reads_the_tasks_dependencies_with_their_state_at_once() {
     let w = World::new();
     let t = w.team("one");
     let first = w.task(&t, Kind::Implement, None);
-    let gates: Vec<TaskId> = (0..3).map(|_| w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![first.clone()], ..new_task(Kind::Gate, "g") }).unwrap()).collect();
+    let gates: Vec<TaskId> = (0..3).map(|_| w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![first.clone()], ..w.new_task(&t, Kind::Gate, "g") }).unwrap()).collect();
     w.work().drop_task(&t.tl, &first, "not needed").unwrap();
     let page = w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &t.intent)).unwrap();
     let dropped: Vec<TaskId> = page.iter().filter(|d| task_of(&w, &w.user, &d.task.id).unwrap().predecessor_dropped).map(|d| d.task.id.clone()).collect();
@@ -2226,7 +2319,7 @@ fn r4_and_r6_come_whole_in_their_order() {
     let seen: Vec<IntentId> = w.n.b.read(|v| work::intents(w.n.b, v, &w.mc, &w.project)).unwrap().into_iter().map(|i| i.id).collect();
     assert_eq!(seen, made);
     let t = w.team("lines");
-    let lines: Vec<workriver::ids::LineId> = (0..5).map(|_| w.line(&t, None)).collect();
+    let lines: Vec<workriver::ids::LineId> = (0..5).map(|_| w.line(&t, &w.remote)).collect();
     let seen: Vec<workriver::ids::LineId> = w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &t.intent)).unwrap().into_iter().map(|l| l.id).collect();
     assert_eq!(seen, lines);
 }
@@ -2306,7 +2399,7 @@ fn r7_a_blind_reviewer_reads_all_that_was_added_to_its_task() {
     // Review 3, P3-1: 51 notes of the teamlead on the blind task.
     let w = World::new();
     let t = w.team("one");
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..new_task(Kind::Review, "b") }).unwrap();
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, ..w.new_task(&t, Kind::Review, "b") }).unwrap();
     let (_, rc) = w.blind_worker(&t, &blind, &model("codex", None));
     for _ in 0..51 {
         w.work().add_note(&t.tl, &blind, "the lead's").unwrap();
@@ -2455,15 +2548,12 @@ fn ended(w: &World, line: &workriver::ids::LineId, ago: std::time::Duration) {
 const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
 
 #[test]
-fn a_machines_copied_lines_are_its_open_ones_and_those_ended_since_with_a_repository_and_a_branch() {
+fn a_machines_copied_lines_are_its_open_ones_and_those_ended_since() {
     let w = World::new();
     let (t, other) = (w.team("t"), w.team("other"));
     let now = std::time::SystemTime::now();
-    let [open, recent, old, dropped] = [(); 4].map(|()| w.line(&t, Some(&w.remote)));
-    w.line(&t, None);
-    let unnamed = NewLine { title: "no branch yet".into(), repository: Some(w.remote.clone()), ..NewLine::default() };
-    w.work().add_line(&t.tl, &t.intent, &unnamed).unwrap();
-    let elsewhere = w.line(&other, Some(&w.remote));
+    let [open, recent, old, dropped] = [(); 4].map(|()| w.line(&t, &w.remote));
+    let elsewhere = w.line(&other, &w.remote);
     w.n.b.write(|u| Ok::<_, workriver_unit::Fault>(u.conn().execute("UPDATE intent SET machine_id = ?2 WHERE id = ?1", [other.intent.as_str(), B]).unwrap())).unwrap();
     for l in [&recent, &old] {
         w.work().close_line(&t.tl, l, "the handoff").unwrap();
@@ -2488,7 +2578,7 @@ fn a_machines_copied_lines_are_its_open_ones_and_those_ended_since_with_a_reposi
 fn a_lines_end_is_when_it_was_closed_or_dropped_until_it_is_reopened() {
     let w = World::new();
     let t = w.team("t");
-    let (closed, dropped) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (closed, dropped) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
     let end = |id: &workriver::ids::LineId| copied(&w, &w.n.me, std::time::UNIX_EPOCH).into_iter().find(|c| c.line.id == *id).unwrap().ended_at;
     assert_eq!((end(&closed), end(&dropped)), (None, None));
     // The store writes milliseconds.
@@ -2522,10 +2612,10 @@ impl Designing<'_> {
         self.w.work().add_task(&self.t.tl, &self.t.intent, &NewTask { kind, subkind, after: after.iter().map(|a| (*a).clone()).collect(), ..more }).unwrap()
     }
     fn plain(&self, kind: Kind, after: &[&TaskId]) -> TaskId {
-        self.add(kind, after, new_task(kind, &format!("{kind:?}")))
+        self.add(kind, after, self.w.new_task(&self.t, kind, &format!("{kind:?}")))
     }
     fn review(&self, of: &TaskId) -> TaskId {
-        self.add(Kind::Review, &[], NewTask { reviews: Some(of.clone()), ..new_task(Kind::Review, "review") })
+        self.add(Kind::Review, &[], NewTask { reviews: Some(of.clone()), ..self.w.new_task(&self.t, Kind::Review, "review") })
     }
     fn done(&self, id: &TaskId) -> Vec<FindingId> {
         let review = task_of(self.w, &self.t.tl, id).unwrap().task.kind == Kind::Review;
@@ -2566,7 +2656,7 @@ fn a_gate_asks_about_what_it_was_given_and_nothing_else() {
         for (n, given) in [vec![], inputs(&[&one]), inputs(&[&one, &two])].into_iter().enumerate() {
             let options = if matches!(verdict, Verdict::Answered { .. }) { two_options() } else { vec![] };
             // It comes after the design each time.
-            let gate = d.add(Kind::Gate, &[&design], NewTask { inputs: given.clone(), options, ..new_task(Kind::Gate, "which way?") });
+            let gate = d.add(Kind::Gate, &[&design], NewTask { inputs: given.clone(), options, ..d.w.new_task(&d.t, Kind::Gate, "which way?") });
             if subkind != "decide" {
                 w.n.raw().execute("UPDATE task SET subkind = ?1 WHERE id = ?2", [subkind, gate.as_str()]).unwrap();
             }
@@ -2586,9 +2676,9 @@ fn a_gate_asks_about_what_it_was_given_and_nothing_else() {
     }
     // Nothing the user said, nor a newer version, keeps a version from being given.
     w.n.raw().execute("UPDATE task_output SET doc = 1, version = 2 WHERE message_id = ?1", [two.as_str()]).unwrap();
-    let gate = d.add(Kind::Gate, &[], NewTask { inputs: inputs(&[&one]), ..new_task(Kind::Gate, "?") });
+    let gate = d.add(Kind::Gate, &[], NewTask { inputs: inputs(&[&one]), ..d.w.new_task(&d.t, Kind::Gate, "?") });
     assert!(d.answer(&gate, Verdict::Done(None)).starts_with("The user confirmed d1 v1 in gate"));
-    d.add(Kind::Implement, &[&gate], NewTask { inputs: inputs(&[&one]), ..new_task(Kind::Implement, "x") });
+    d.add(Kind::Implement, &[&gate], NewTask { inputs: inputs(&[&one]), ..d.w.new_task(&d.t, Kind::Implement, "x") });
 }
 
 /// Who handed in what a gate was given, of any kind, is awaited while that gate is not answered;
@@ -2603,7 +2693,7 @@ fn an_agent_is_awaited_by_the_gates_that_ask_about_its_outputs() {
         let (x, c) = w.worker(&d.t, &model("codex", None));
         let result = w.delivered(&d.t, kind, None, &x.id, &c, (kind == Kind::Review).then(|| sha("a")).as_deref());
         let output = d.output(&result);
-        let give = |kind: Kind, id: &MessageId| d.add(kind, &[&result], NewTask { inputs: inputs(&[id]), ..new_task(kind, "x") });
+        let give = |kind: Kind, id: &MessageId| d.add(kind, &[&result], NewTask { inputs: inputs(&[id]), ..d.w.new_task(&d.t, kind, "x") });
         give(Kind::Implement, &output);
         let aside = give(Kind::Gate, &other);
         assert!(!kept(&x), "{kind:?}: no gate asks about it");
@@ -2647,7 +2737,7 @@ fn a_gate_after_an_answered_gate_waits() {
 fn the_first_task_named_in_after_comes_first() {
     let w = World::new();
     let t = w.team("one");
-    let made = |after: &[&TaskId]| w.work().add_task(&t.tl, &t.intent, &NewTask { after: after.iter().map(|a| (*a).clone()).collect(), ..new_task(Kind::Research, "look") }).unwrap();
+    let made = |after: &[&TaskId]| w.work().add_task(&t.tl, &t.intent, &NewTask { after: after.iter().map(|a| (*a).clone()).collect(), ..w.new_task(&t, Kind::Research, "look") }).unwrap();
     let (a, b, c) = (made(&[]), made(&[]), made(&[]));
     for (named, read) in [(vec![&a, &b, &c], vec![&a, &b, &c]), (vec![&c, &b, &a], vec![&c, &a, &b]), (vec![&b, &a, &b], vec![&b, &a]), (vec![&c], vec![&c])] {
         let id = made(&named);
@@ -2685,7 +2775,7 @@ fn two_options() -> Vec<GateOption> {
 fn a_gate_offers_only_a_good_list() {
     let w = World::new();
     let t = w.team("one");
-    let gate = |options: Vec<GateOption>| NewTask { subkind: Some("decide".into()), options, ..new_task(Kind::Gate, "which?") };
+    let gate = |options: Vec<GateOption>| NewTask { subkind: Some("decide".into()), options, ..w.new_task(&t, Kind::Gate, "which?") };
     let made = w.work().add_task(&t.tl, &t.intent, &gate(two_options())).unwrap();
     let offered = |id: &TaskId| task_of(&w, &t.tl, id).unwrap().task.options;
     assert_eq!(offered(&made), two_options());
@@ -2732,10 +2822,10 @@ fn only_a_decide_gate_offers_options() {
     let w = World::new();
     let t = w.team("one");
     let kinds = [Kind::Implement, Kind::Review, Kind::Design, Kind::Research, Kind::Tests];
-    let all = kinds.map(|k| (k, new_task(k, "x").subkind)).into_iter().chain(["test", "deploy"].map(|s| (Kind::Gate, Some(s.to_string()))));
-    let reviewed = w.work().add_task(&t.tl, &t.intent, &new_task(Kind::Implement, "reviewed")).unwrap();
+    let all = kinds.map(|k| (k, None)).into_iter().chain(["test", "deploy"].map(|s| (Kind::Gate, Some(s.to_string()))));
+    let reviewed = w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Implement, "reviewed")).unwrap();
     for (kind, subkind) in all {
-        let new = NewTask { subkind, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..new_task(kind, "x") };
+        let new = NewTask { subkind, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..w.new_task(&t, kind, "x") };
         let says = "options are for a decide gate: --kind gate --gate decide --option ID=LABEL";
         invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { options: two_options(), ..new.clone() }), says);
         let made = w.work().add_task(&t.tl, &t.intent, &new).unwrap();
@@ -2752,8 +2842,8 @@ fn only_a_decide_gate_offers_options() {
 fn nothing_follows_a_question_until_it_is_answered() {
     let w = World::new();
     let d = Designing { w: &w, t: w.team("one") };
-    let ask = || d.add(Kind::Gate, &[], NewTask { options: two_options(), ..new_task(Kind::Gate, "?") });
-    let after = |gate: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { after: vec![gate.clone()], ..new_task(Kind::Implement, "next") });
+    let ask = || d.add(Kind::Gate, &[], NewTask { options: two_options(), ..d.w.new_task(&d.t, Kind::Gate, "?") });
+    let after = |gate: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { after: vec![gate.clone()], ..w.new_task(&d.t, Kind::Implement, "next") });
     let says = "asks the user to choose; add what follows once it is answered";
     let (todo, dropped, answered) = (ask(), ask(), ask());
     invalid(after(&todo), says);
@@ -2784,16 +2874,16 @@ fn what_follows_a_question_is_the_same_in_both_orders() {
     let d = Designing { w: &w, t: w.team("one") };
     let first = d.plain(Kind::Implement, &[]);
     let other = d.plain(Kind::Implement, &[]);
-    let review = |of: &TaskId, after: &[&TaskId]| NewTask { reviews: Some(of.clone()), after: after.iter().map(|t| (*t).clone()).collect(), ..new_task(Kind::Review, "r") };
+    let review = |of: &TaskId, after: &[&TaskId]| NewTask { reviews: Some(of.clone()), after: after.iter().map(|t| (*t).clone()).collect(), ..w.new_task(&d.t, Kind::Review, "r") };
     type Next<'a> = Box<dyn Fn(&TaskId) -> NewTask + 'a>;
     let table: [(&str, Next<'_>); 3] = [
-        ("after", Box::new(|g| NewTask { after: vec![g.clone()], ..new_task(Kind::Implement, "n") })),
+        ("after", Box::new(|g| NewTask { after: vec![g.clone()], ..w.new_task(&d.t, Kind::Implement, "n") })),
         ("reviews", Box::new(|g| review(g, &[]))),
         ("a review of another, after it", Box::new(|g| review(&other, &[g]))),
     ];
     for (name, next) in table {
         let add = |g: &TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &next(g));
-        let gate = |options| d.add(Kind::Gate, &[&first], NewTask { options, ..new_task(Kind::Gate, "?") });
+        let gate = |options| d.add(Kind::Gate, &[&first], NewTask { options, ..d.w.new_task(&d.t, Kind::Gate, "?") });
         let question = gate(two_options());
         let got = add(&question);
         assert!(matches!(&got, Err(Error::Invalid(why)) if why.to_string().contains("asks the user to choose; add what follows once it is answered")), "{name}: {got:?}");
@@ -2820,7 +2910,7 @@ fn a_required_text_is_one_that_shows_something() {
     let no = "\u{200D}\u{1b}";
     invalid(w.work().drop_task(&d.t.tl, &task, no), "needs a reason");
     invalid(w.work().add_note(&d.t.tl, &task, no).map(|_| ()), "needs its text");
-    invalid(w.work().add_task(&d.t.tl, &d.t.intent, &new_task(Kind::Implement, no)), "the title is empty");
+    invalid(w.work().add_task(&d.t.tl, &d.t.intent, &w.new_task(&d.t, Kind::Implement, no)), "the title is empty");
     let review = d.review(&task);
     let (x, xc) = w.worker(&d.t, &model("codex", None));
     let _ = w.work().assign(&d.t.tl, &review, &x.id).unwrap();
@@ -2861,7 +2951,7 @@ fn whatever_a_task_of_any_kind_hands_in_is_numbered_and_what_is_refused_is_not()
         ("decide", vec![], Verdict::Done(None)), ("deploy", vec![], Verdict::Done(Some("live".into()))), ("test", vec![], Verdict::Problem("it breaks".into())),
         ("decide", two_options(), picked("merge", None)), ("decide", two_options(), picked(OTHER, Some("neither"))),
     ] {
-        let gate = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { subkind: Some(subkind.into()), options, ..new_task(Kind::Gate, &format!("{subkind}?")) }).unwrap();
+        let gate = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { subkind: Some(subkind.into()), options, ..w.new_task(&d.t, Kind::Gate, &format!("{subkind}?")) }).unwrap();
         let answer = |v: &Verdict| w.n.b.write(|u| w.work().answer_gate(u, &gate, v, &InputId::new())).unwrap();
         assert!(answer(&verdict).is_err(), "it does not wait yet");
         w.pass();
@@ -2951,7 +3041,7 @@ fn a_task_is_given_a_hundred_outputs_at_the_most() {
     let w = World::new();
     let d = Designing { w: &w, t: w.team("one") };
     let own = d.handed(Kind::Design);
-    let made = |inputs: Vec<MessageId>| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs, ..new_task(Kind::Implement, "next") });
+    let made = |inputs: Vec<MessageId>| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs, ..w.new_task(&d.t, Kind::Implement, "next") });
     let t = made(vec![own.clone(); 101]).unwrap();
     let edited = |inputs: Vec<MessageId>| w.work().edit_task(&d.t.tl, &t, &TaskEdit { inputs: Some(inputs), ..TaskEdit::default() });
     let several = |n: usize| (0..n).map(|_| message_id()).collect::<Vec<_>>();
@@ -2989,8 +3079,8 @@ fn a_task_is_given_what_its_own_intent_handed_in_and_nothing_else() {
         for kind in [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests, Kind::Review, Kind::Gate] {
             let count = || w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().len();
             let before = count();
-            let made = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs: inputs(&[&id]), ..new_task(kind, "next") });
-            let edited = d.add(kind, &[], NewTask { inputs: inputs(&[&own]), ..new_task(kind, "edited") });
+            let made = w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs: inputs(&[&id]), ..w.new_task(&d.t, kind, "next") });
+            let edited = d.add(kind, &[], NewTask { inputs: inputs(&[&own]), ..d.w.new_task(&d.t, kind, "edited") });
             let edit = w.work().edit_task(&d.t.tl, &edited, &TaskEdit { title: Some("renamed".into()), inputs: Some(inputs(&[&id])), ..TaskEdit::default() });
             let title = task_of(&w, &d.t.tl, &edited).unwrap().task.title;
             match refused {
@@ -3020,7 +3110,7 @@ fn what_a_task_is_given_is_replaced_until_it_is_started() {
     let edit = |t: &TaskId, ids: Option<&[&MessageId]>| w.work().edit_task(&d.t.tl, t, &TaskEdit { inputs: ids.map(inputs), ..TaskEdit::default() });
     let has = |t: &TaskId| d.given(&d.t.tl, t).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     // Twice the same is once; the order is the documents'.
-    let t = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&b, &a, &b]), ..new_task(Kind::Implement, "x") });
+    let t = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&b, &a, &b]), ..d.w.new_task(&d.t, Kind::Implement, "x") });
     assert_eq!(has(&t), [a.clone(), b.clone()]);
     for (ids, want) in [(&[&c, &b][..], &[&b, &c][..]), (&[&a], &[&a]), (&[], &[]), (&[&b, &a], &[&a, &b])] {
         edit(&t, Some(ids)).unwrap();
@@ -3031,7 +3121,7 @@ fn what_a_task_is_given_is_replaced_until_it_is_started() {
     let reach = |state: TaskState| {
         let gate = matches!(state, TaskState::Waiting | TaskState::Answered);
         let kind = if gate { Kind::Gate } else { Kind::Implement };
-        let t = d.add(kind, &[], NewTask { inputs: inputs(&[&a]), ..new_task(kind, "x") });
+        let t = d.add(kind, &[], NewTask { inputs: inputs(&[&a]), ..d.w.new_task(&d.t, kind, "x") });
         match state {
             TaskState::Doing => w.work().start_task(&d.t.tl, &t).unwrap(),
             TaskState::Delivered => _ = d.done(&t),
@@ -3076,7 +3166,7 @@ fn a_review_of_a_document_names_no_commit_and_any_other_does() {
         let named = given.iter().filter(|i| commit || **i != doc).map(|i| (i.clone(), Use::Input));
         let mut want: Vec<_> = named.chain((!commit).then(|| (doc.clone(), Use::Review))).collect();
         want.sort();
-        let t = d.add(Kind::Review, &[], NewTask { reviews: reviews.clone(), inputs: given, ..new_task(Kind::Review, what) });
+        let t = d.add(Kind::Review, &[], NewTask { reviews: reviews.clone(), inputs: given, ..d.w.new_task(&d.t, Kind::Review, what) });
         let mut has = d.given(&d.t.tl, &t);
         has.sort();
         assert_eq!((has, task_of(&w, &d.t.tl, &t).unwrap().task.reviews), (want, reviews.filter(|_| commit)), "{what}");
@@ -3093,13 +3183,13 @@ fn a_review_of_a_document_names_no_commit_and_any_other_does() {
         }
     }
     // An edit of the inputs leaves the subject; what is neither, and what is elsewhere, is refused.
-    let t = d.add(Kind::Review, &[], NewTask { reviews: Some(as_task(&doc)), ..new_task(Kind::Review, "r") });
+    let t = d.add(Kind::Review, &[], NewTask { reviews: Some(as_task(&doc)), ..d.w.new_task(&d.t, Kind::Review, "r") });
     for (ids, more) in [(inputs(&[&doc, &more]), Some((more.clone(), Use::Input))), (vec![], None)] {
         w.work().edit_task(&d.t.tl, &t, &TaskEdit { inputs: Some(ids), ..TaskEdit::default() }).unwrap();
         assert_eq!(d.given(&d.t.tl, &t), [(doc.clone(), Use::Review)].into_iter().chain(more).collect::<Vec<_>>());
     }
     let other = Designing { w: &w, t: w.team("two") };
-    let of = |id: TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { reviews: Some(id), ..new_task(Kind::Review, "r") });
+    let of = |id: TaskId| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { reviews: Some(id), ..w.new_task(&d.t, Kind::Review, "r") });
     assert!(matches!(of(TaskId::new()), Err(Error::Missing(why)) if why.to_string().contains("task or output")));
     invalid(of(as_task(&other.handed(Kind::Design))), "the reviewed output is of another intent");
     invalid(of(other.plain(Kind::Implement, &[])), "the reviewed task is of another intent");
@@ -3116,8 +3206,8 @@ fn a_newer_version_is_said_and_takes_no_place() {
     let other = Designing { w: &w, t: w.team("two") };
     let [foreign, _] = [(); 2].map(|()| other.handed(Kind::Design));
     w.n.raw().execute("UPDATE task_output SET doc = 1, version = 9 WHERE intent_id = ?1 AND doc = 2", [other.t.intent.as_str()]).unwrap();
-    let t = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&first, &aside]), ..new_task(Kind::Implement, "x") });
-    let foreign = other.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&foreign]), ..new_task(Kind::Implement, "x") });
+    let t = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&first, &aside]), ..d.w.new_task(&d.t, Kind::Implement, "x") });
+    let foreign = other.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&foreign]), ..other.w.new_task(&other.t, Kind::Implement, "x") });
     let version = |n: i64, of: &MessageId| w.n.raw().execute("UPDATE task_output SET doc = 1, version = ?1 WHERE message_id = ?2", workriver::store::rusqlite::params![n, of.as_str()]).unwrap();
     let seen = |c: &Calling, t: &TaskId| task_of(&w, c, t).unwrap().given.into_iter().map(|g| (g.id, g.newer.map(|n| (n.id, n.version)))).collect::<Vec<_>>();
     assert_eq!(seen(&d.t.tl, &t), [(first.clone(), None), (aside.clone(), None)]);
@@ -3126,7 +3216,7 @@ fn a_newer_version_is_said_and_takes_no_place() {
         assert_eq!(seen(&d.t.tl, &t), [(first.clone(), Some((id.clone(), n))), (aside.clone(), None)]);
     }
     assert_eq!(seen(&other.t.tl, &foreign)[0].1.as_ref().map(|(_, n)| *n), Some(9));
-    let newest = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&third]), ..new_task(Kind::Implement, "x") });
+    let newest = d.add(Kind::Implement, &[], NewTask { inputs: inputs(&[&third]), ..d.w.new_task(&d.t, Kind::Implement, "x") });
     assert_eq!(seen(&d.t.tl, &newest), [(third, None)]);
     w.n.raw().execute("DELETE FROM task_output WHERE message_id = ?1", [aside.as_str()]).unwrap();
     assert!(matches!(task_of(&w, &d.t.tl, &t), Err(Error::Fault(f)) if f.kind == workriver_unit::FaultKind::Broken));
@@ -3141,7 +3231,7 @@ fn a_blind_worker_reads_what_its_task_was_given_and_nothing_else() {
     let gate = d.plain(Kind::Gate, &[]);
     d.answer(&gate, Verdict::Done(None));
     let (doc, input, taken, other) = (d.handed(Kind::Design), d.output(&gate), d.handed(Kind::Design), d.handed(Kind::Design));
-    let blind = d.add(Kind::Review, &[], NewTask { blind: true, reviews: Some(TaskId::parse(doc.as_str()).unwrap()), inputs: inputs(&[&taken]), ..new_task(Kind::Review, "blind") });
+    let blind = d.add(Kind::Review, &[], NewTask { blind: true, reviews: Some(TaskId::parse(doc.as_str()).unwrap()), inputs: inputs(&[&taken]), ..d.w.new_task(&d.t, Kind::Review, "blind") });
     let (_, c) = w.blind_worker(&d.t, &blind, &model("claude", None));
     w.work().edit_task(&d.t.tl, &blind, &TaskEdit { inputs: Some(inputs(&[&input])), ..TaskEdit::default() }).unwrap();
     // A newer version of what it was given, which it is not told of.
@@ -3177,7 +3267,7 @@ fn a_blind_worker_reads_what_its_task_was_given_and_nothing_else() {
 
 impl Designing<'_> {
     fn started(&self, kind: Kind, revises: &[&MessageId]) -> TaskId {
-        let t = self.add(kind, &[], NewTask { revises: inputs(revises), ..new_task(kind, "change it") });
+        let t = self.add(kind, &[], NewTask { revises: inputs(revises), ..self.w.new_task(&self.t, kind, "change it") });
         self.w.work().start_task(&self.t.tl, &t).unwrap();
         t
     }
@@ -3238,7 +3328,7 @@ fn a_task_is_named_what_to_change_until_it_starts() {
     let next = d.started(Kind::Design, &[&one]);
     d.hand_in(&next, vec![written("v2", Some(&one), None)]).unwrap();
     let later = d.output(&next);
-    let t = d.add(Kind::Design, &[], NewTask { inputs: inputs(&[&one, &two]), revises: inputs(&[&one, &one]), ..new_task(Kind::Design, "x") });
+    let t = d.add(Kind::Design, &[], NewTask { inputs: inputs(&[&one, &two]), revises: inputs(&[&one, &one]), ..d.w.new_task(&d.t, Kind::Design, "x") });
     let has = || d.given(&d.t.tl, &t);
     assert_eq!(has(), [(one.clone(), Use::Revise), (two.clone(), Use::Input)]);
     let edit = |id: &TaskId, inputs: Option<Vec<MessageId>>, revises: Option<Vec<MessageId>>| w.work().edit_task(&d.t.tl, id, &TaskEdit { inputs, revises, ..TaskEdit::default() });
@@ -3271,11 +3361,11 @@ fn a_task_is_named_what_to_change_until_it_starts() {
         let count = || w.n.b.read(|v| work::tasks(w.n.b, v, &d.t.tl, &d.t.intent)).unwrap().len();
         let edited = if kind == Kind::Gate { d.plain(kind, &[]) } else { t.clone() };
         let made = count();
-        invalid(w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs: given.clone(), revises: revises.clone(), ..new_task(kind, "x") }).map(|_| ()), says);
+        invalid(w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { inputs: given.clone(), revises: revises.clone(), ..w.new_task(&d.t, kind, "x") }).map(|_| ()), says);
         invalid(edit(&edited, Some(given), Some(revises)), says);
         assert_eq!((count(), has()), (made, before.clone()), "{says}");
     }
-    let review = |revises: &[&MessageId]| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { reviews: Some(TaskId::parse(one.as_str()).unwrap()), revises: inputs(revises), ..new_task(Kind::Review, "r") });
+    let review = |revises: &[&MessageId]| w.work().add_task(&d.t.tl, &d.t.intent, &NewTask { reviews: Some(TaskId::parse(one.as_str()).unwrap()), revises: inputs(revises), ..w.new_task(&d.t, Kind::Review, "r") });
     invalid(review(&[&one]).map(|_| ()), "is what the task reviews");
     let r = review(&[&two]).unwrap();
     invalid(edit(&r, None, Some(inputs(&[&one]))), "is what the task reviews");
@@ -3292,7 +3382,7 @@ fn a_delivery_hands_in_several_documents() {
     let d = Designing { w: &w, t: w.team("one") };
     let (one, two, three) = (d.handed(Kind::Design), d.handed(Kind::Design), d.handed(Kind::Design));
     // The third is only given to be read.
-    let t = d.add(Kind::Design, &[], NewTask { inputs: inputs(&[&three]), revises: inputs(&[&one, &two]), ..new_task(Kind::Design, "change it") });
+    let t = d.add(Kind::Design, &[], NewTask { inputs: inputs(&[&three]), revises: inputs(&[&one, &two]), ..d.w.new_task(&d.t, Kind::Design, "change it") });
     w.work().start_task(&d.t.tl, &t).unwrap();
     let refused = [
         (vec![], "1 to 100 texts, not 0"),
@@ -3333,7 +3423,7 @@ fn a_blind_worker_changes_a_document_and_is_told_nothing_of_it() {
     let w = World::new();
     let d = Designing { w: &w, t: w.team("one") };
     let (one, other) = (d.handed(Kind::Design), d.handed(Kind::Design));
-    let blind = d.add(Kind::Design, &[], NewTask { blind: true, revises: inputs(&[&one]), ..new_task(Kind::Design, "blind") });
+    let blind = d.add(Kind::Design, &[], NewTask { blind: true, revises: inputs(&[&one]), ..d.w.new_task(&d.t, Kind::Design, "blind") });
     let (_, c) = w.blind_worker(&d.t, &blind, &model("claude", None));
     w.work().start_task(&c, &blind).unwrap();
     let deliver = |of: &MessageId| w.work().deliver(&c, &blind, &Delivery { outputs: vec![written("mine", Some(of), None), written("and", None, Some("and"))], ..Delivery::default() });
@@ -3365,7 +3455,7 @@ fn held() -> Held {
 }
 
 fn before(task: &TaskId) -> NewTask {
-    NewTask { blocks: Some(task.clone()), ..new_task(Kind::Gate, "sign in to the registry") }
+    NewTask { blocks: Some(task.clone()), ..new_task_on(None, Kind::Gate, "sign in to the registry") }
 }
 
 impl Held {
@@ -3396,7 +3486,7 @@ fn t5a_a_gate_is_put_before_a_task_by_its_agent_or_the_teamlead() {
     let (w, t) = (&h.w, &h.t);
     let other_team = w.team("two");
     let (_, other) = w.worker(t, &model("codex", None));
-    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..new_task(Kind::Review, "blind") });
+    let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..w.new_task(t, Kind::Review, "blind") });
     let review = blind.unwrap();
     let (_, bc) = w.blind_worker(t, &review, &model("claude", None));
     let add = |c: &Calling, new: &NewTask| w.work().add_task(c, &t.intent, new);
@@ -3406,9 +3496,9 @@ fn t5a_a_gate_is_put_before_a_task_by_its_agent_or_the_teamlead() {
         not_allowed(add(c, &before(&h.task)));
     }
     not_allowed(add(&bc, &before(&review)));
-    not_allowed(add(&h.wc, &new_task(Kind::Gate, "with nothing it is put before")));
+    not_allowed(add(&h.wc, &w.new_task(t, Kind::Gate, "with nothing it is put before")));
     let new = || before(&h.task);
-    invalid(add(&h.wc, &NewTask { blocks: Some(h.task.clone()), ..new_task(Kind::Implement, "x") }), "only a gate");
+    invalid(add(&h.wc, &NewTask { blocks: Some(h.task.clone()), ..new_task_on(None, Kind::Implement, "x") }), "only a gate");
     invalid(add(&h.wc, &NewTask { options: two_options(), subkind: Some("decide".into()), ..new() }), "no options");
     invalid(add(&h.wc, &NewTask { after: vec![h.task.clone()], ..new() }), "give it no line");
     let theirs = w.task(&other_team, Kind::Implement, None);
@@ -3457,7 +3547,7 @@ fn a_gate_put_before_a_task_waits_at_once() {
         let h = held();
         let (w, t) = (&h.w, &h.t);
         let prior = w.task(t, Kind::Implement, None);
-        let task = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![prior.clone()], ..new_task(Kind::Implement, "after") }).unwrap();
+        let task = w.work().add_task(&t.tl, &t.intent, &NewTask { after: vec![prior.clone()], ..w.new_task(&t, Kind::Implement, "after") }).unwrap();
         if first == "dropped" {
             w.work().drop_task(&t.tl, &prior, "x").unwrap();
         }
@@ -3545,7 +3635,7 @@ fn the_answer_to_a_gate_put_before_a_task_is_not_its_input() {
     h.answer(&gate, Verdict::Done(Some("signed in".into())));
     assert_eq!(h.of(&h.task).given, had);
     let answer = h.of(&gate).output.unwrap().id;
-    let next = h.w.work().add_task(&h.t.tl, &h.t.intent, &NewTask { inputs: inputs(&[&answer]), ..new_task(Kind::Implement, "next") }).unwrap();
+    let next = h.w.work().add_task(&h.t.tl, &h.t.intent, &NewTask { inputs: inputs(&[&answer]), ..h.w.new_task(&h.t, Kind::Implement, "next") }).unwrap();
     assert_eq!(h.of(&next).given.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), [answer]);
 }
 
@@ -3645,7 +3735,7 @@ fn the_thread_of_a_blind_task_says_nothing_of_a_gate_before_it() {
     for how in ["held", "dropped by the user", "dropped by the teamlead", "delivered"] {
         let h = held();
         let (w, t) = (&h.w, &h.t);
-        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..new_task(Kind::Review, "blind") }).unwrap();
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, reviews: None, ..w.new_task(&t, Kind::Review, "blind") }).unwrap();
         let (_, bc) = w.blind_worker(t, &review, &model("claude", None));
         let gate = w.work().add_task(&t.tl, &t.intent, &before(&review)).unwrap();
         w.pass();
