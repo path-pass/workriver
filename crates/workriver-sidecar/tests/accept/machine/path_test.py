@@ -129,7 +129,48 @@ with tempfile.TemporaryDirectory() as tmp:
     script = [sys.executable, "-I", "-B", Path(__file__).with_name("reviews.py"), folder]
     (folder / "output-manager.json").write_text(json.dumps(manager))
     assert subprocess.run(script, capture_output=True).returncode != 0
-    (folder / "output-worker.json").write_text(json.dumps(worker))
-    result = subprocess.run(script, capture_output=True, check=True)
-    assert json.loads(result.stdout) == {"workriver_commands": 10, "automatic_review_denials": 4}, result
+
+    def report(rows):
+        (folder / "output-worker.json").write_text(json.dumps(rows))
+        return json.loads(subprocess.run(script, capture_output=True, check=True).stdout)
+
+    assert report(worker) == {
+        "workriver_commands": 10, "automatic_review_denials": 4,
+        "check_by_hand": [{"command": manager[-1]["body"]["input"], "denied": False}],
+    }
+    (folder / "output-manager.json").write_text("[]")
+    loop = "for i in 1 2; do workriver brief; done; workriver brief"
+    malformed = "workriver brief; echo 'unterminated"
+    uncertain = [
+        "timeout 60 workriver brief",
+        "if workriver brief; then echo ok; fi",
+        loop,
+        'x="$(workriver brief)"',
+        "env -u FOO workriver brief",
+        "cat > n.md <<'EOF'\nworkriver is a tool\nEOF\nworkriver task deliver t1",
+        "cat > n.md <<'EOF'\nit's done\nEOF\nworkriver task deliver t1",
+        malformed,
+        "workriver brief; echo $(workriver brief)",
+        "printf '%s' ';' workriver brief",
+        'printf "%s" "&&" workriver brief',
+        r"printf '%s' \; workriver brief",
+    ]
+    rows = [tool(str(i), text) for i, text in enumerate(uncertain)]
+    assert report(rows + [tool("plain", "workriver brief")]) == {
+        "workriver_commands": 1, "automatic_review_denials": 0,
+        "check_by_hand": [{"command": text, "denied": False} for text in uncertain],
+    }
+
+    mixed = "/bin/zsh -lc 'workriver brief && timeout 60 workriver brief'"
+    assert report([
+        denied("a", "workriver brief"), tool("a", loop, "started"), tool("a", loop),
+        tool("b", mixed), denied("b", mixed, "Automatic approval review failed: service unavailable"),
+        denied(None, malformed),
+        tool("c", "timeout 60 workriver brief"), denied("c", "Run command: timeout 60 workriver brief"),
+    ]) == {
+        "workriver_commands": 0, "automatic_review_denials": 0,
+        "check_by_hand": [{"command": loop, "denied": True}, {"command": mixed, "denied": False},
+                          {"command": malformed, "denied": True},
+                          {"command": "timeout 60 workriver brief", "denied": True}],
+    }
 print("path_test: all passed")

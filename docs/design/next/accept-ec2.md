@@ -1345,10 +1345,32 @@ runs here. Keep the two paid paths in their own runs (4.2).
 Use Python 3 and the manager's AWS CLI v2. The caller must be able to create,
 read and delete a CloudFormation stack and its resources, pass its EC2 role,
 read the public image parameter and use SSM Run Command. Keep the same
-account throughout. Set `W` to a new private scratch path outside the checkout.
+caller throughout. Set `W` to a new private scratch path outside the checkout.
+Run the free preflight first, with the same profile you will use for creation.
 
 ```bash
 D=crates/workriver-sidecar/tests/accept/machine/drill.py
+python3 -I -B "$D" "$W" preflight
+```
+
+Stop unless it prints `Preflight passed`. It checks the regional Standard
+On-Demand vCPU quota (at least 12, unknown fails), a zone offering
+`c7g.xlarge`, and the public AL2023 arm64 AMI parameter. Check other
+running instances against that quota too. The limit says nothing about
+current usage or spare capacity in the zone.
+
+The only resource in the test stack is a CloudFormation
+`WaitConditionHandle`. The driver creates the stack, lists the handle,
+deletes the stack and checks deletion. This exercises the stack permissions.
+EC2, IAM and SSM Run Command permissions still need to be in place.
+After an interruption or deletion error use the printed recovery folder
+in place of `W` for `destroy` and `verify` below. Keep it private.
+
+Only after preflight succeeds, start the paid machines. `create` does
+its own zone lookup and pins the subnet to an offered zone. It never
+runs preflight implicitly.
+
+```bash
 python3 -I -B "$D" "$W" create
 ```
 
@@ -1363,15 +1385,24 @@ python3 -I -B "$D" "$W" create
   or web rule. Each guest creates its own ephemeral Ed25519 key. Via SSM
   the driver reads the host and user public keys, pins both peers by private
   address and installs source-restricted authorizations for the `drill`
-  user. Use the aliases A, B and C from the other guests. The keys die
-  with their disks.
+  user. Before reporting ready, each guest runs `ssh` as that user to
+  run `true` on both other guests by alias. The keys die with their disks.
 - `create` checks termination on shutdown and the next firing of the enabled
   `drill-end.timer` on each guest. It targets poweroff at the original UTC
-  cutoff, three hours from submission. On reboot, including A's, systemd
-  re-arms the same calendar timer. A missed firing is persistent. A timer
+  cutoff, three hours from submission. The persistent calendar timer
+  should re-arm at boot, including after a missed firing. A timer
   depends on guest boot and cannot clean up the network or IAM.
 
-After success, failure or interruption, immediately run both commands.
+After rebooting A, wait for SSM and **run this check before continuing**.
+It verifies all three shutdown attributes, enabled and active timers,
+next firing against the original cutoff, addresses and public keys.
+It cannot postpone the cutoff. On failure stop and clean up immediately.
+
+```bash
+python3 -I -B "$D" "$W" check
+```
+
+After the drill, or on failure or interruption, immediately run both commands.
 Do not repeat creation. A failure before the first manifest was written
 could not have submitted a stack.
 
@@ -1381,12 +1412,16 @@ python3 -I -B "$D" "$W" verify
 ```
 
 A lost creation receipt is recovered by name. The driver checks the account
-and stack tag and deletes by immutable stack id. A failed create requests
-automatic deletion. Keep the manifest and retry cleanup if interrupted or
+and stack tag and deletes by immutable stack id. CloudFormation requests
+automatic deletion on stack creation failure. The driver reports failed
+resource events. Guest setup and SSH failures can leave machines running.
+Keep the manifest and retry cleanup if interrupted or
 if deletion failed. Check for `Verified clean` before leaving the run.
 Verification requires the stack gone or deletion complete, checks for
 retained resources and looks separately for live instances, volumes,
-interfaces, VPCs, gateways and the recorded role and profile. A read error
+interfaces, VPCs, gateways and the recorded role and profile. Each instance
+explicitly propagates its run tag to its root disk. Verification also looks
+up the recorded volume ids even if tags are gone. A read error
 fails the check. Never force deletion or retain resources to get a pass.
 
 Offline checks use `machine/ec2_test.sh` (including `drill_test.py`) and

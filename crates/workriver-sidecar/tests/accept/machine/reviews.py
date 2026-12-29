@@ -9,6 +9,11 @@ import sys
 
 def invocations(command):
     # Codex records the shell and its -c argument. Never execute archive text.
+    if any(marker in command for marker in ("<<", "$(", "`")) or re.search(r"(^|[\s;&|])#", command):
+        raise ValueError("unsupported shell syntax")
+    # shlex removes quotes and escapes, making these arguments look like operators.
+    if re.search(r"""(['"])[;&|()\n]+\1|\\[;&|()\n]""", command):
+        raise ValueError("quoted shell separator")
     tokens = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
     tokens.whitespace = " \t\r"
     tokens.whitespace_split = True
@@ -25,13 +30,20 @@ def invocations(command):
 
 
 def simple(words):
+    if words and words[0] in ("for", "while", "until", "if", "case", "function", "select"):
+        raise ValueError("shell control flow")
     for i, word in enumerate(words):
         name = Path(word).name
         if name in ("env", "command", "exec") or re.match(r"^[a-zA-Z_]\w*=", word):
             continue
         if name in ("sh", "bash", "zsh") and i + 2 < len(words) and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i + 1]):
             return invocations(words[i + 2])
-        return int(name == "workriver")
+        if name == "workriver":
+            return 1
+        break
+    # An unsupported wrapper can hide a second call in an otherwise simple list.
+    if any("workriver" in word for word in words):
+        raise ValueError("unresolved workriver mention")
     return 0
 
 
@@ -52,10 +64,25 @@ def counts(rows):
         key = (row["generation"], item or row["seq"])
         text = (body.get("input") or body["title"]) if tool else body["summary"]
         if "workriver" in text:
-            commands[key] = max(commands.get(key, 0), invocations(text))
+            # Prefer the tool's original input over a title or card summary.
+            candidate = (bool(tool and body.get("input")), len(text), text)
+            commands[key] = max(commands.get(key, ()), candidate)
         if card and not (body.get("why") or "").startswith("Automatic approval review failed"):
             denied.add(key)
-    return sum(commands.values()), sum(n for key, n in commands.items() if key in denied)
+    total = refused = 0
+    manual = []
+    for key, (_, _, text) in commands.items():
+        try:
+            count = invocations(text)
+        except (ValueError, RecursionError):
+            count = 0
+        if not count:
+            manual.append({"command": text, "denied": key in denied})
+            continue
+        total += count
+        if key in denied:
+            refused += count
+    return total, refused, manual
 
 
 def report(folder):
@@ -65,14 +92,16 @@ def report(folder):
             or not agents or summary.get("stopped")):
         raise ValueError("need a completed Codex cli_path archive")
     total = refused = 0
+    manual = []
     for agent in agents:
         if "/" in agent:
             raise ValueError("bad agent id")
         rows = json.loads((folder / f"output-{agent}.json").read_text())
-        issued, denied = counts(rows)
+        issued, denied, pending = counts(rows)
         total += issued
         refused += denied
-    return {"workriver_commands": total, "automatic_review_denials": refused}
+        manual.extend(pending)
+    return {"workriver_commands": total, "automatic_review_denials": refused, "check_by_hand": manual}
 
 
 if __name__ == "__main__":
