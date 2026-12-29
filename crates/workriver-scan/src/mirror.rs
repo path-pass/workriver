@@ -329,7 +329,7 @@ pub fn push(own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, ex
 
 #[allow(clippy::too_many_arguments)]
 fn send(far: Option<&Far>, own: &Path, place: &Path, mirror: &Path, line: &str, pair: &Pair, expected: Option<&str>, limit: Duration) -> Pushed {
-    let ready = || -> Result<(String, PathBuf, PathBuf), Reason> {
+    let ready = || -> Result<(String, PathBuf, PathBuf, Option<String>), Reason> {
         named(line)?;
         let (format, objects, common, cut) = borrowed(place)?;
         // Whatever the paths look like.
@@ -348,9 +348,11 @@ fn send(far: Option<&Far>, own: &Path, place: &Path, mirror: &Path, line: &str, 
         }
         let own = kept(own, &common, format, cut.as_deref())?;
         let id = run(git(&own, &["hash-object", "-t", "commit", "-w", "--stdin"]), commit.as_bytes(), LOOK_LIMIT, &[])?;
-        Ok((text(&id.stdout), objects, own))
+        let id = text(&id.stdout);
+        let refs = expected.map_or(Ok(None), |old| replaced(&own, &objects, old, &id))?;
+        Ok((id, objects, own, refs))
     };
-    let (id, objects, own) = match ready() {
+    let (id, objects, own, refs) = match ready() {
         Ok(ready) => ready,
         Err(why) => return Pushed::Failed(why),
     };
@@ -360,11 +362,13 @@ fn send(far: Option<&Far>, own: &Path, place: &Path, mirror: &Path, line: &str, 
     let lease = format!("--force-with-lease={name}:{}", expected.unwrap_or_default());
     let receive = format!("--receive-pack={RECEIVE}");
     let by = if far.is_some() { "protocol.ssh.allow=always" } else { "protocol.file.allow=always" };
-    let mut cmd = git(&own, &["-c", "protocol.allow=never", "-c", by, "push", "--porcelain", "--no-verify", &lease, &receive, "--"]);
+    let words = if refs.is_some() { &runner::GIT.replace(" --no-replace-objects", "") } else { runner::GIT };
+    let mut cmd = git_by(words, &own, &["-c", "protocol.allow=never", "-c", by, "push", "--porcelain", "--no-verify", &lease, &receive, "--"]);
     let mut to = far.map_or_else(OsString::new, |far| format!("{}:", far.name).into());
     to.push(mirror);
     cmd.arg(to).arg(format!("{id}:{name}"));
     if far.is_some() { cmd = runner::tied(&cmd) }
+    cmd.envs(refs.map(|refs| ("GIT_REPLACE_REF_BASE", refs)));
     runner::isolate(cmd.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted(&objects)).envs(far.map(|far| ("GIT_SSH_COMMAND", &far.ssh))));
     let ran = match far {
         None => runner::run_within(cmd, b"", limit),
@@ -632,6 +636,24 @@ fn init(dir: &Path, format: Format, settings: &[(&str, &str, &str)]) -> Result<(
     (as_made(dir, settings)? == format).then_some(()).ok_or(Reason::NotOurs)
 }
 
+/// Where the pair `old` is in `own` and its head is not among `objects`: the repository was cloned
+/// anew since. Git asks of each push whether it only goes forward, and ends where it cannot read
+/// that. **So the pair `new` stands in for `old`**, in `own`, for a git that reads what stands in
+/// under the refs this names: `old`'s alone, since of two that stand in for each other git reads
+/// neither. What the ref must be is not asked of it, and what is sent is worked out without it.
+fn replaced(own: &Path, objects: &Path, old: &str, new: &str) -> Result<Option<String>, Reason> {
+    let mut head = git(own, &["cat-file", "-e", &format!("{old}^1")]);
+    head.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", quoted(objects));
+    // 128: `own` does not have `old` either, and git asks nothing of it then.
+    let gone = run(head, b"", LOOK_LIMIT, &[1, 128])?.status.code() == Some(1);
+    if !gone { return Ok(None) }
+    let refs = format!("refs/workriver-replacements/{old}/");
+    let mut put = git(own, &["replace", "--force", old, new]);
+    put.env("GIT_REPLACE_REF_BASE", &refs);
+    run(put, b"", LOOK_LIMIT, &[])?;
+    Ok(Some(refs))
+}
+
 /// What a push borrows of the repository at `place`: its format, the directory of its objects,
 /// its git directory, and where its history is cut.
 fn borrowed(place: &Path) -> Result<(Format, PathBuf, PathBuf, Option<String>), Reason> {
@@ -706,7 +728,11 @@ fn quoted(path: &Path) -> OsString {
 
 /// Git on a repository of ours at `dir`, with the fixed words of every read.
 fn git(dir: &Path, args: &[&str]) -> Command {
-    let mut words = runner::GIT.split(' ');
+    git_by(runner::GIT, dir, args)
+}
+
+fn git_by(words: &str, dir: &Path, args: &[&str]) -> Command {
+    let mut words = words.split(' ');
     let mut c = Command::new(words.next().unwrap_or("git"));
     let mut at = OsString::from("--git-dir=");
     at.push(dir);

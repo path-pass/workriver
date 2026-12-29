@@ -348,6 +348,23 @@ fn a_branch_moved_back_to_its_base_shows_nothing_of_before() {
     assert_eq!(r.said(), [(1, arrived(L1)), (1, arrived(L1))]);
 }
 
+/// Made anew at its place, with nothing of what was copied before.
+#[test]
+fn a_repository_made_anew_is_copied_again() {
+    let mut r = Rig::new();
+    r.make();
+    let p = r.place();
+    commit(&p, "one");
+    r.list(&[(L1, of("feat/x"))]);
+    r.looks();
+    std::fs::remove_dir_all(&p).unwrap();
+    repository(&p);
+    let anew = commit(&p, "anew");
+    r.code.turn_ended();
+    r.looks();
+    assert_eq!((r.holds(L1), r.said()), (Some(anew), vec![(1, arrived(L1)), (1, arrived(L1))]));
+}
+
 #[test]
 fn a_push_whose_end_is_not_known_waits_for_the_next_list() {
     // The mirror takes it, and git's word of it is lost.

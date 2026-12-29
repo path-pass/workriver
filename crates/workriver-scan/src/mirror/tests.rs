@@ -1562,6 +1562,98 @@ fn over_ssh_a_pair_arrives_and_what_the_ref_is_is_never_guessed() {
     });
 }
 
+/// A repository that broke, was removed and cloned anew has the base and not the commits that no
+/// remote had. Its line goes on, here and over ssh, and only over the pair that was expected.
+#[test]
+fn a_repository_cloned_anew_is_pushed_over_a_pair_whose_head_it_does_not_have() {
+    let prepare = |dir: &Path| {
+        stands_in(dir);
+        stoppable(dir);
+    };
+    alone("a_repository_cloned_anew_is_pushed_over_a_pair_whose_head_it_does_not_have", &[], prepare, |dir| {
+        let far = far(dir);
+        for ssh in [false, true] {
+            let rig = Rig::new();
+            let send = |pair: &Pair, expected: &str| {
+                let _ = std::fs::remove_file(dir.join("calls"));
+                let end = if ssh { over(&far, &rig, L1, pair, Some(expected)) } else { rig.push(L1, pair, Some(expected)) };
+                (end, std::fs::read_to_string(dir.join("calls")).unwrap())
+            };
+            // With the expected head there it is asked for as ever.
+            let as_ever = |calls: &str| {
+                let words = runner::GIT.strip_prefix("git ").unwrap();
+                let push = calls.lines().find(|l| l.contains(" push --porcelain ")).unwrap();
+                assert!(push.starts_with(&format!("{words} --git-dir=")) && !calls.contains(" replace "), "{calls}");
+            };
+            let now = || seen(&rig.place, &def("work", "main"));
+            let first = rig.sent(L1);
+            commit(&rig.place, "a.txt", "three");
+            let (end, calls) = send(&now(), &first);
+            let second = done(end);
+            as_ever(&calls);
+
+            // Not as git clones a path, with every object there is.
+            let remote = rig.path("remote");
+            sh(rig.tmp.path(), &["clone", "-q", "--no-local", "--bare", "--single-branch", "--branch", "main", rig.place.to_str().unwrap(), remote.to_str().unwrap()]);
+            let gone = now().head;
+            std::fs::remove_dir_all(&rig.place).unwrap();
+            sh(rig.tmp.path(), &["clone", "-q", remote.to_str().unwrap(), rig.place.to_str().unwrap()]);
+            assert!(!plain(&rig.place, &["cat-file", "-e", &gone]).output().unwrap().status.success());
+            sh(&rig.place, &["checkout", "-qb", "work"]);
+            commit(&rig.place, "a.txt", "anew");
+            let anew = now();
+            assert_eq!(send(&anew, &first).0, Pushed::Stale, "over ssh: {ssh}");
+            let third = done(send(&anew, &second).0);
+            assert_eq!(held(&rig.mirror, L1), Held { id: third.clone(), pair: anew.clone() });
+            assert_eq!(sh(&rig.mirror, &["show", &format!("{}:a.txt", anew.head)]), "anew");
+            // What was there before stays readable.
+            sh(&rig.mirror, &["rev-list", &second]);
+            commit(&rig.place, "a.txt", "and on");
+            let (end, calls) = send(&now(), &third);
+            done(end);
+            as_ever(&calls);
+        }
+    });
+}
+
+/// The one that was cloned anew gives way to the one of before, kept aside until then, and so on:
+/// neither has the other's head, and a pair that comes again has the id it had.
+#[test]
+fn a_repository_put_back_is_pushed_over_the_one_cloned_anew() {
+    alone("a_repository_put_back_is_pushed_over_the_one_cloned_anew", &[], stands_in, |dir| {
+        let far = far(dir);
+        for ssh in [false, true] {
+            let rig = Rig::new();
+            let (other, aside) = (rig.path("other"), rig.path("aside"));
+            sh(rig.tmp.path(), &["clone", "-q", "--no-local", "--single-branch", "--branch", "main", rig.place.to_str().unwrap(), other.to_str().unwrap()]);
+            sh(&other, &["checkout", "-qb", "work"]);
+            commit(&other, "a.txt", "anew");
+            let swap = || {
+                for (from, to) in [(&rig.place, &aside), (&other, &rig.place), (&aside, &other)] {
+                    std::fs::rename(from, to).unwrap();
+                }
+            };
+            let push = |expected: Option<&str>| {
+                let pair = seen(&rig.place, &def("work", "main"));
+                let id = done(if ssh { over(&far, &rig, L1, &pair, expected) } else { rig.push(L1, &pair, expected) });
+                assert_eq!(held(&rig.mirror, L1), Held { id: id.clone(), pair });
+                id
+            };
+            let before = push(None);
+            swap();
+            let anew = push(Some(&before));
+            swap();
+            assert_eq!(push(Some(&anew)), before, "over ssh: {ssh}");
+            swap();
+            assert_eq!(push(Some(&before)), anew);
+            commit(&rig.place, "a.txt", "and on");
+            let on = push(Some(&anew));
+            swap();
+            assert_eq!(push(Some(&on)), before);
+        }
+    });
+}
+
 fn other_words(words: &str) -> Reason { Reason::Other { detail: words.into() } }
 
 #[test]
