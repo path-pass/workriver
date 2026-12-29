@@ -374,3 +374,75 @@ describe('a read that got no answer (page.md 11, 14.3)', () => {
     expect([s.reads, vi.getTimerCount()]).toEqual([2, 0])
   })
 })
+
+describe('a read that failed under what is still shown (page.md 11)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+  const fault = (code: string) => new Refused(500, { kind: 'broken', code, params: {}, message: code })
+
+  /** Two views of kinds of their own, each read ending as `ends` says. */
+  function two() {
+    const ends: Record<'work' | 'chat', Error | null> = { work: null, chat: null }
+    const reads = { work: 0, chat: 0 }
+    const live = new Live({ hidden: () => false }, () => 0)
+    live.first()
+    const open = (kind: 'work' | 'chat') =>
+      live.open({
+        kinds: [kind],
+        read: async () => {
+          reads[kind] += 1
+          if (ends[kind]) throw ends[kind]
+        },
+      })
+    return { ends, reads, live, work: open('work'), chat: open('chat') }
+  }
+
+  it('is told until that view is read, whatever the others read', async () => {
+    const { ends, live } = two()
+    const told: unknown[] = []
+    live.subscribe(() => told.at(-1) !== live.failure && told.push(live.failure))
+    await pass()
+    expect(live.failure).toBeUndefined()
+    ends.work = fault('one')
+    live.notice(task)
+    await pass()
+    expect(live.failure).toBe(ends.work)
+    live.notice({ kinds: ['chat'] })
+    await pass()
+    expect(live.failure).toBe(ends.work)
+    // A read with no answer tells nothing new of it.
+    const one = ends.work
+    ends.work = new Unreachable()
+    live.notice(task)
+    await tick()
+    expect(live.failure).toBe(one)
+    ends.work = null
+    await vi.advanceTimersByTimeAsync(RETRY_MS[0])
+    expect(live.failure).toBeUndefined()
+    expect(told).toEqual([one, undefined])
+  })
+
+  it('is read again by the user, and only the views that failed are', async () => {
+    const { ends, reads, live } = two()
+    await pass()
+    ends.work = fault('one')
+    live.notice(task)
+    await pass()
+    ends.work = null
+    live.readAgain()
+    await pass()
+    expect([reads, live.failure]).toEqual([{ work: 3, chat: 1 }, undefined])
+  })
+
+  it('goes with its view, and another that failed is told then', async () => {
+    const { ends, live, work } = two()
+    await pass()
+    ends.work = fault('one')
+    ends.chat = fault('two')
+    live.notice({ kinds: ['work', 'chat'] })
+    await pass()
+    expect(live.failure).toBe(ends.work)
+    live.closeView(work)
+    expect(live.failure).toBe(ends.chat)
+  })
+})

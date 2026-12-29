@@ -7,6 +7,8 @@
 //!
 //! `counter` holds one row, `delivery`: the written numbers (code.md 4.3, `delivery`'s state).
 
+use std::collections::BTreeSet;
+
 use rusqlite::{self, Connection, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
@@ -135,6 +137,10 @@ const OF_THINGS: &str = concat!("SELECT ", columns!(), " FROM delivery WHERE thi
 /// An agent's rows not ended, in R4's numbers' order.
 const NOT_ENDED: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') ORDER BY order_no, no");
 
+/// The agents of a set with a message not ended.
+const MESSAGE_WAITS: &str = "SELECT DISTINCT agent_id FROM delivery INDEXED BY delivery_open
+    WHERE agent_id IN (SELECT value FROM json_each(?1)) AND state IN ('waiting', 'begun') AND kind = 'message'";
+
 /// The user's stops and closes of an agent not ended (R24's part of an agent): among its rows
 /// not ended, which are few whatever its history.
 const USER_ORDERS_OPEN: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') AND by = 'human' AND kind IN ('stop', 'close')");
@@ -223,6 +229,13 @@ impl Port for Sqlite {
 
     fn not_ended(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault> {
         rows(view.conn(), NOT_ENDED, params![agent.as_str()])
+    }
+
+    fn message_waits(&self, _: Own, view: &View<'_>, agents: &[AgentId]) -> Result<BTreeSet<AgentId>, Fault> {
+        let list = serde_json::json!(agents).to_string();
+        let mut st = view.conn().prepare_cached(MESSAGE_WAITS).map_err(fault)?;
+        let ids = st.query_map([list], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<rusqlite::Result<Vec<_>>>().map_err(fault)?;
+        ids.iter().map(|a| parsed(a, AgentId::parse, "an agent id")).collect()
     }
 
     fn closes_of(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
@@ -321,8 +334,10 @@ mod tests {
 
     #[test]
     fn the_reads_search_their_indexes() {
-        let p = plan(NOT_ENDED);
-        assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
+        for query in [NOT_ENDED, MESSAGE_WAITS] {
+            let p = plan(query);
+            assert!(p.contains("SEARCH delivery USING INDEX delivery_open (agent_id=?)"), "{p}");
+        }
         let p = plan(OF_THINGS);
         assert!(p.contains("SEARCH delivery USING INDEX sqlite_autoindex_delivery_1 (thing_id=?)"), "{p}");
         let p = plan(USER_ORDERS_OPEN);

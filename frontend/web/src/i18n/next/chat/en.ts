@@ -45,6 +45,8 @@ const en = {
   reply: 'reply in thread',
   replies_one: '{{count}} reply',
   replies_other: '{{count}} replies',
+  // Beside the count, when the thread has replies the user has not read.
+  unread: ' · unread',
   // Section 9's words, by the delivery's word.
   answerWaits: 'on its way…',
   word: {

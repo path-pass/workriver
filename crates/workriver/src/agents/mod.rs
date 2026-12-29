@@ -43,6 +43,7 @@
 
 #[cfg(feature = "dev")]
 pub mod dev;
+pub mod failing;
 pub mod looks;
 pub mod output;
 pub mod question;
@@ -350,6 +351,8 @@ pub struct Agents<'a, B: ChatStore> {
     pub delivery: &'a Deliveries<'a, B>,
     /// What the machine last showed of each start with no binding, for the page.
     pub looks: &'a looks::Looks,
+    /// What the consumer keeps failing at, for the page.
+    pub failing: &'a failing::Failing,
     /// `work` on this machine: the consumer's pass runs its reactions (X1, X2, X17).
     pub work: &'a work::Work<'a, B>,
 }
@@ -1053,11 +1056,14 @@ pub fn named_agents<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>
 /// its sidecar states it (data.md 6.1, `unusable_reason`).
 pub const SIGN_IN: &str = "sign_in";
 
-/// The agents of every machine that are not closed and whose sign-in expired, in the order
-/// they were made, in one read: "needs you"'s sign-in rows, the machines' list and the footer
-/// (page.md 7.2, 6.2, 4), for a caller `views` authorized.
-pub fn signed_out<B: AgentsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Agent>, Fault> {
-    b.signed_out(O, view)
+/// The same, when its harness is out of quota.
+pub const QUOTA: &str = "quota";
+
+/// The agents of every machine that are not closed and whose harness cannot be used now for
+/// `reason`, in the order they were made, in one read: "needs you"'s rows of machines, the
+/// machines' list and the footer (page.md 7.2, 6.2, 4), for a caller `views` authorized.
+pub fn unusable_for<B: AgentsStore>(b: &B, view: &B::View<'_>, reason: &str) -> Result<Vec<Agent>, Fault> {
+    b.unusable_for(O, view, reason)
 }
 
 /// The agents of `machine` that are not closed and whose harness cannot be used now, in the

@@ -779,7 +779,7 @@ refused at `hello`: a `give` whose outer part does not parse is a frame that doe
   and decided; only a unit that failed leaves the position behind.
 - **A report that cannot be applied is a fault of ours**: the failure is logged and ends
   the binding, the position does not move, and the report comes again at the next binding;
-  nothing counts or skips it.
+  nothing skips it, and only one line of "needs you" counts it (runtime.md 12.7).
 - **A `hello` whose `file` is not the one a position names** is of a file that replaced
   it: the position is at the new file's beginning, and every row of the start in it is
   applied above 0. What the lost rows said is not known and is not made up. A `hello` of
@@ -2134,9 +2134,10 @@ with it at its `result`.
 ### 5B.4 When Claude cannot be used now
 
 **The user, 2026-12-13**: "needs you" must tell the user both when Claude's
-sign-in expires and when its quota runs out. Agents with waiting work go on
-after sign-in (runtime.md section 6). **Not built**: quota in "needs you".
-The existing quota message to the responsible recipient stays (chat.md 7).
+sign-in expires and when its quota runs out; each is a row there (page.md 7.2).
+Agents with waiting work go on after sign-in, or once the quota is back
+(runtime.md section 6).
+The quota message to the responsible recipient stays (chat.md 7).
 What to do after model output remains open.
 
 **Only before the first `ModelOutput` of this turn and without an interrupt.**

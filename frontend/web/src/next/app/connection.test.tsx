@@ -8,7 +8,8 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Stop } from '../api/build'
-import { Live } from '../api/live'
+import { Refused } from '../api/client'
+import { Live, READ_EVERY_MS } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import { ConnectionStrip } from './Connection'
 
@@ -89,5 +90,49 @@ it('gives the time of the last update received while not connected, not the time
   const line = host.querySelector('[data-connection="lost"]')!
   expect(line.textContent).toContain(`Last update received ${written(received)}`)
   expect(line.textContent).not.toContain(written(lost))
+  act(() => root.unmount())
+})
+
+it('says that what is shown could not be read again, with a way to read it, until it is', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const live = new Live({ hidden: () => false }, () => 0)
+  live.first()
+  let fails = false
+  let reads = 0
+  live.open({
+    kinds: ['work'],
+    read: async () => {
+      reads += 1
+      if (fails) throw new Refused(500, { kind: 'broken', code: 'made.up', params: {}, message: 'the store is broken' })
+    },
+  })
+  const draw = (paused: boolean) => act(async () => root.render(
+    <LiveContext.Provider value={live}>
+      <TooltipProvider><ConnectionStrip older={paused ? { code: 'older.start', params: { machine: 'desk-mini' } } : null} /></TooltipProvider>
+    </LiveContext.Provider>,
+  ))
+  const interval = () => act(() => new Promise(r => setTimeout(r, READ_EVERY_MS + 20)))
+  const says = () => [host.querySelector('[data-connection]')!.getAttribute('data-connection'), host.querySelector('[role="status"]')!.textContent]
+  const again = () => host.querySelector<HTMLButtonElement>('[data-act="tryAgain"]')
+  await draw(false)
+  await interval()
+  expect([...says(), again()]).toEqual(['connected', 'connected', null])
+  fails = true
+  await act(async () => live.notice({ kinds: ['work'] }))
+  expect(says()).toEqual(['failed', 'Could not read again; what is shown may be old: the store is broken'])
+  // It goes before a pause, and a lost stream before it: that one reads everything again itself.
+  await draw(true)
+  expect(says()[0]).toBe('failed')
+  act(() => live.lost())
+  expect([says()[0], again()]).toEqual(['lost', null])
+  await act(async () => live.first())
+  await interval()
+  expect(says()[0]).toBe('failed')
+  fails = false
+  const before = reads
+  await act(async () => again()!.click())
+  await interval()
+  expect([reads, says()[0], again()]).toEqual([before + 1, 'older', null])
   act(() => root.unmount())
 })

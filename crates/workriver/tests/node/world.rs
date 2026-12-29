@@ -145,9 +145,9 @@ impl World {
         let things = AgentThings { b: n.b };
         let notices = delivery::ChatNotices { b: n.b, chat: n.chat, facts: n.access, things: &things };
         let deliveries = Deliveries { b: n.b, chat: n.chat, things: &things, notices: &notices, facts: n.access };
-        let looks = Looks::default();
+        let (looks, failing) = (Looks::default(), workriver::agents::failing::Failing::default());
         let work = n.work(here);
-        let ag = Agents { b: n.b, here, data: n.dir.path(), runtime: &Quiet, chat: n.chat, delivery: &deliveries, looks: &looks, work: &work };
+        let ag = Agents { b: n.b, here, data: n.dir.path(), runtime: &Quiet, chat: n.chat, delivery: &deliveries, looks: &looks, failing: &failing, work: &work };
         let mut consumer = Consumer::default();
         let mut queue = std::collections::VecDeque::from([Event::Changed]);
         let mut failures = Vec::new();

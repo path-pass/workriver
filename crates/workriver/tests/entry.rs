@@ -23,7 +23,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use node::stream::Stream;
 use node::world::*;
@@ -1706,18 +1706,20 @@ fn a_head_that_does_not_come_is_not_waited_for() {
 
 // --- A3a: chat's reads ---
 
-/// The first team's teamlead writes `n` messages to the user in its intent's channel, before
-/// the records are copied.
+/// The first team's teamlead writes `n` messages to the user in its intent's channel, and a
+/// reply to the user in the last one's thread, before the records are copied.
 fn to_the_user(n: usize) -> Fx {
     Fx::with(move |w, team, _| {
         w.n.b
             .write(|u| -> Result<(), workriver::access::Error> {
                 let v = <workriver::store::Sqlite as Backend>::view(u);
                 let scope = workriver::access::chat::scope(&team.tl.principal(v)?)?;
-                let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+                let channel = workriver_chat::Channel::Intent(team.intent.clone());
+                let mut last = None;
                 for k in 1..=n {
-                    w.n.chat.post_quiet(u, &scope, place.clone(), &format!("for the user {k}"), workriver_chat::Quiet::Human, None, None)?;
+                    last = Some(w.n.chat.post_quiet(u, &scope, workriver_chat::Place::main(channel.clone()), &format!("for the user {k}"), workriver_chat::Quiet::Human, None, None)?);
                 }
+                w.n.chat.post_quiet(u, &scope, workriver_chat::Place::thread(channel, last.unwrap()), "to the user in a thread", workriver_chat::Quiet::Human, None, None)?;
                 Ok(())
             })
             .unwrap();
@@ -1813,6 +1815,13 @@ fn the_unread_rows_are_read_through_the_entry() {
     assert_eq!(get(s.port, &format!("/api/unread?place=intent:{i}&project={p}"), &user).code(), "http.two_scopes");
 }
 
+/// `alone`, a message read on its own, with what `m`, the same one in a page, says of its replies.
+fn as_in_a_page(alone: &mut Value, m: &Value) {
+    for (k, v) in m.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("replies")) {
+        alone[k] = v.clone();
+    }
+}
+
 /// Rule 1 for A3a's pages: around a card and forward from it, the same object read as the
 /// user, a worker of the intent, a worker of another intent and a blind reviewer; each
 /// message's parts as `messages/{id}` gives them to that caller. The unread rows are the
@@ -1833,10 +1842,8 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
         let after = ok(get(s.port, &format!("/api/chat?place=intent:{i}&after={}", page["newer"].as_str().unwrap()), token));
         for m in messages.iter().chain(after["messages"].as_array().unwrap()) {
             let mut alone = one(token, m["id"].as_str().unwrap());
-            // The counts of replies are a page's, never one message's (chat.md 4).
-            for count in ["replies", "replies_shown"] {
-                alone[count] = m[count].clone();
-            }
+            // What a root says of its replies is a page's, never one message's (chat.md 4).
+            as_in_a_page(&mut alone, m);
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
@@ -1861,6 +1868,16 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     }
     assert_eq!(gates, 1, "the page holds the gate's card");
     assert_eq!(users, workers, "the same parts for the user and the intent's worker");
+    // Only the user is told that a thread has unread replies (chat.md 3.3), until they are read.
+    let unread = |token: &str| -> Vec<(String, Value)> {
+        let page = ok(get(s.port, &format!("/api/chat?place=intent:{i}&limit=200"), token));
+        page["messages"].as_array().unwrap().iter().filter_map(|m| Some((m["text"].as_str()?.to_string(), m.get("replies_unread")?.clone()))).collect()
+    };
+    assert_eq!(unread(&user), [("for the user 3".to_string(), json!(true))]);
+    assert!(unread(&fx.worker).is_empty());
+    let reply = ok(get(s.port, "/api/unread", &user))["items"].as_array().unwrap().iter().find(|m| m["text"] == json!("to the user in a thread")).unwrap().clone();
+    ok(post(s.port, "/api/chat/read", &user, &json!({"place": format!("intent:{i}"), "root": reply["place"]["root"], "upto": reply["pos"]})));
+    assert!(unread(&user).is_empty());
     for token in [&fx.other_worker, &fx.blind] {
         let a = get(s.port, &around, token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R14")), "{}", a.body);
@@ -1868,9 +1885,7 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     let rows = ok(get(s.port, &format!("/api/unread?place=intent:{i}"), &user));
     for m in rows["items"].as_array().unwrap() {
         let mut alone = one(&user, m["id"].as_str().unwrap());
-        for count in ["replies", "replies_shown"] {
-            alone[count] = m[count].clone();
-        }
+        as_in_a_page(&mut alone, m);
         assert_eq!(m, &alone);
     }
     for token in [&fx.worker, &fx.other_worker, &fx.blind] {
@@ -4229,8 +4244,11 @@ fn a_typed_name_resolves_through_the_readers_rows() {
     assert_eq!(get(s.port, "/api/names?names=i1", &user).code(), "http.no_project");
 }
 
-/// [`Fx`] with messages to the user, and agents not closed on this machine whose harness
-/// cannot be used: two of `codex` whose sign-in expired at different times, one out of quota.
+/// [`Fx`] with messages to the user, and agents whose harness cannot be used: on this machine two
+/// of `codex` whose sign-in expired at different times; and out of quota at different times, on
+/// another, not connected, two of `codex` and one of `claude` with a message waiting, one with
+/// none, and one closed; and on this one a `codex` with a message waiting, whose process the
+/// service finds ended.
 fn waiting_for_the_user() -> Fx {
     Fx::with(|w, team, _| {
         let scope_post = |text: &str| {
@@ -4247,22 +4265,77 @@ fn waiting_for_the_user() -> Fx {
         for k in 1..=3 {
             scope_post(&format!("for the user {k}"));
         }
-        for (reason, since) in [("sign_in", "2026-01-02T00:00:00Z"), ("sign_in", "2026-01-01T00:00:00Z"), ("quota", "2025-12-31T00:00:00Z")] {
-            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), &w.n.me, &model("codex", None));
-            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2 WHERE id = ?3", workriver::store::rusqlite::params![reason, since, a.id.as_str()]).unwrap();
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(team.intent.clone()));
+        let (here, other) = (&w.n.me, &node::mid(node::B));
+        for (machine, harness, reason, since, messages, state) in [
+            (here, "codex", "sign_in", "2026-01-02T00:00:00Z", 0, "idle"),
+            (here, "codex", "sign_in", "2026-01-01T00:00:00Z", 1, "idle"),
+            (here, "codex", "quota", "2025-12-31T00:00:00Z", 1, "idle"),
+            (other, "codex", "quota", "2025-12-30T00:00:00Z", 0, "idle"),
+            (other, "codex", "quota", "2026-01-02T00:00:00Z", 2, "idle"),
+            (other, "codex", "quota", "2026-01-01T00:00:00Z", 1, "idle"),
+            (other, "codex", "quota", "2025-12-31T00:00:00Z", 1, "closed"),
+            (other, "claude", "quota", "2025-12-31T00:00:00Z", 1, "idle"),
+        ] {
+            let a = w.n.put_agent(Role::Worker, &w.project, Some(&team.intent), machine, &model(harness, None));
+            sent_to(w, &place, &a.id, messages);
+            w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2, state = ?3 WHERE id = ?4", workriver::store::rusqlite::params![reason, since, state, a.id.as_str()]).unwrap();
         }
     })
 }
 
+/// The same thing failing inside the data service again and again is one line of "needs you",
+/// with since when and the machine the service runs on (runtime.md 12.7). Here the pass cannot
+/// make a gate wait: the store refuses it. The service goes on, what failed is not skipped,
+/// and the line leaves once it is done.
+#[test]
+fn what_keeps_failing_inside_is_a_line_until_it_is_done() {
+    let gate = std::cell::OnceCell::new();
+    let fx = Fx::with(|w, team, _| {
+        gate.set(w.task(team, Kind::Gate, None)).unwrap();
+        w.n.raw().execute_batch("CREATE TRIGGER refused BEFORE UPDATE ON task WHEN NEW.state = 'waiting' BEGIN SELECT RAISE(ABORT, 'refused'); END").unwrap();
+    });
+    let gate = gate.into_inner().unwrap();
+    let from = SystemTime::now();
+    let (fx, s, user) = serve_fx(fx);
+    let needs = || ok(get(s.port, "/api/needs", &user));
+    let state = || ok(get(s.port, &format!("/api/tasks/{}", gate.as_str()), &user))["task"]["state"].clone();
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < end, "{what}: {}\n{}", needs(), s.log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until("it failed three times", &|| needs()["failing"].is_object());
+    let failing = needs()["failing"].clone();
+    assert_eq!(failing["machine"], json!(fx.w.n.me.as_str()));
+    let since = UNIX_EPOCH + Duration::from_millis(failing["since_ms"].as_u64().unwrap() + 1);
+    assert!(from <= since && since <= SystemTime::now() + Duration::from_millis(1), "since the first failure: {failing}");
+    let machines = ok(get(s.port, "/api/machines", &user));
+    assert!(machines["items"].as_array().unwrap().iter().any(|m| m["id"] == failing["machine"]), "its card is there to open");
+    assert_eq!(state(), json!("todo"));
+    store(&fx).execute_batch("DROP TRIGGER refused").unwrap();
+    until("the gate waits", &|| state() == json!("waiting"));
+    until("the line left", &|| needs().get("failing").is_none());
+}
+
 /// "Needs you" is the user's: the gates waiting, whole; the unread messages' first page, the
 /// rest by `GET /api/unread?after=`, with their authors' and their intents' names; one sign-in
-/// row per machine and harness.
+/// row, and one quota row, per machine and harness.
 #[test]
 fn what_waits_for_the_user_is_read_in_one_answer() {
     let (fx, s, user) = serve_fx(waiting_for_the_user());
     let first = intent_no(&s, &user, &fx.team.intent);
     let gate_no = ok(get(s.port, &format!("/api/tasks/{}", fx.gate.as_str()), &user))["task"]["no"].as_i64().unwrap();
-    let needs = ok(get(s.port, "/api/needs?limit=2", &user));
+    let until = Instant::now() + Duration::from_secs(30);
+    let needs = loop {
+        let needs = ok(get(s.port, "/api/needs?limit=2", &user));
+        // Until the service has found this machine's agent ended: it waits for no quota.
+        if needs["quota"].as_array().unwrap().iter().all(|q| q["machine"] != json!(fx.w.n.me.as_str())) { break needs }
+        assert!(Instant::now() < until, "{needs}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let gates = needs["gates"].as_array().unwrap();
     assert_eq!(gates.len(), 1, "{needs}");
     assert_eq!((gates[0]["task"].as_str(), gates[0]["name"].clone(), gates[0]["intent"].as_str(), gates[0]["project"].as_str()), (Some(fx.gate.as_str()), json!(format!("i{first}#{gate_no}")), Some(fx.team.intent.as_str()), Some(fx.w.project.as_str())));
@@ -4287,6 +4360,12 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     // And by its place: the intent whose conversation holds it.
     let i = fx.team.intent.as_str();
     assert_eq!((whole["messages"]["names"][i]["kind"].clone(), whole["messages"]["names"][i]["name"].clone()), (json!("intent"), json!(format!("i{first}"))), "{whole}");
+    // Out of quota: one row for the machine and each harness, since the earliest of the agents a
+    // message waits for; the others wait for nothing.
+    assert_eq!(needs["quota"], json!([
+        {"machine": node::B, "harness": "claude", "since_ms": 1_767_139_200_000u64, "agents": 1},
+        {"machine": node::B, "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2},
+    ]));
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
     // The same on the machine's card (page.md 6.2, 14.1): its harness, since the earliest, how many.
