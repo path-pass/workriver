@@ -140,6 +140,9 @@ pub enum CodeCopy {
 #[ts(export_to = "wire.ts", optional_fields)]
 pub struct CodeReason {
     pub kind: String,
+    /// The name of the machine it is so on: the line's, or the always-on one, which has the copies.
+    #[serde(default)]
+    pub machine: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub found: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,9 +153,10 @@ pub struct CodeReason {
 }
 
 impl CodeReason {
-    pub fn of(why: Reason, user: bool) -> CodeReason {
+    pub fn of(why: Reason, machine: &str, user: bool) -> CodeReason {
         let required = (why == Reason::NoGit).then(|| workriver_scan::REQUIRED.to_string());
         let mut of: CodeReason = serde_json::to_value(why).and_then(serde_json::from_value).expect("a reason is a kind and texts");
+        of.machine = machine.into();
         of.required = of.required.or(required);
         of.detail = of.detail.filter(|_| user);
         of
@@ -221,13 +225,13 @@ mod tests {
 
     #[test]
     fn a_reason_has_its_kind_and_gits_words_for_the_user_alone() {
-        let of = |why: Reason, user| serde_json::to_value(CodeReason::of(why, user)).unwrap();
+        let of = |why: Reason, user| serde_json::to_value(CodeReason::of(why, "b", user)).unwrap();
         let refused = Reason::Refused { detail: "hook declined".into() };
-        assert_eq!(of(refused.clone(), true), serde_json::json!({"kind": "refused", "detail": "hook declined"}));
-        assert_eq!(of(refused, false), serde_json::json!({"kind": "refused"}));
+        assert_eq!(of(refused.clone(), true), serde_json::json!({"kind": "refused", "machine": "b", "detail": "hook declined"}));
+        assert_eq!(of(refused, false), serde_json::json!({"kind": "refused", "machine": "b"}));
         let old = Reason::GitTooOld { found: "2.40.1".into(), required: "2.45".into() };
-        assert_eq!(of(old, false), serde_json::json!({"kind": "git_too_old", "found": "2.40.1", "required": "2.45"}));
-        assert_eq!(of(Reason::NoGit, false), serde_json::json!({"kind": "no_git", "required": "2.45"}));
-        assert_eq!(of(Reason::NotOurs, false), serde_json::json!({"kind": "not_ours"}));
+        assert_eq!(of(old, false), serde_json::json!({"kind": "git_too_old", "machine": "b", "found": "2.40.1", "required": "2.45"}));
+        assert_eq!(of(Reason::NoGit, false), serde_json::json!({"kind": "no_git", "machine": "b", "required": "2.45"}));
+        assert_eq!(of(Reason::NotOurs, false), serde_json::json!({"kind": "not_ours", "machine": "b"}));
     }
 }

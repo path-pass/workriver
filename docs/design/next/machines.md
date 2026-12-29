@@ -915,8 +915,10 @@ is a partial clone and lacks files; its git did not finish in time; the folder f
 not there; its repository uses another git format than the copy; git refused the copy, in git's
 words; git failed there, in git's words; it has no git, or one too old, each with the version
 needed. Every other reason, and one this page does not know, has one sentence that sends the
-user to workriver's log, which has it (5.3). How long the first copy takes is not measured (item
-3); the words promise no time.
+user to workriver's log, which has it (5.3). **A reason names the machine it is so on**: what the
+line's machine reported is of that one; what failed at the data service itself, before or after
+the push, is of the always-on one, so that nobody mends git on the machine that has it. How long
+the first copy takes is not measured (item 3); the words promise no time.
 
 From section 7.1: a machine that was made and has never connected says **"not connected yet"**
 on its card and wherever its connection is shown; the code view says of its lines that no code

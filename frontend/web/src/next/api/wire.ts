@@ -258,7 +258,11 @@ export type CodeMachine = { id: string, name: string, link: MachineLink, };
  * Why code was not copied, or a copy not read: the kind as `workriver_scan::mirror::Reason`
  * has it, and what it has beside.
  */
-export type CodeReason = { kind: string, found?: string, required?: string, 
+export type CodeReason = { kind: string, 
+/**
+ * The name of the machine it is so on: the line's, or the always-on one, which has the copies.
+ */
+machine: string, found?: string, required?: string, 
 /**
  * Git's own words, and so another machine's text: the user's alone.
  */

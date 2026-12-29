@@ -163,6 +163,8 @@ pub struct Copied {
     pub of: Definition,
     /// The machine the line's intent is on.
     pub machine: Option<projects::Machine>,
+    /// The name of the machine the copies are on.
+    pub here: String,
     /// The caller is the user, who alone is given git's own words.
     pub user: bool,
 }
@@ -176,7 +178,7 @@ pub fn copied(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &Lin
     })?;
     let holds = code.holds(mirrors);
     if let Err(why) = &holds { tracing::warn!(line = %id, repository = %code.repository, ?why, "the copy of a line's code could not be read"); }
-    Ok(Copied { holds, of: code.of, machine, user })
+    Ok(Copied { holds, of: code.of, machine, here: code.here, user })
 }
 
 /// The first of `entries` that make at most [`TREE_ROWS`] rows of the tree: each a row, and

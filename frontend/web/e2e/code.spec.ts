@@ -4,7 +4,8 @@
 // the diff sideways; a commit picked; a file alone; lines between hunks and a file whole from
 // one read; word marks; picked lines into the conversation's box, by the pointer and by the
 // keyboard.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import type { LineCode } from '../src/next/api/wire'
 import { signIn, type Daemon } from './daemon'
 import { codeLine, commitMore, copied, makeRepository, type CodeLine } from './code'
 import { expect, settled, test } from './fixtures'
@@ -90,6 +91,50 @@ test('newer code that arrives while the reader is in it moves nothing, and is sh
   await expect(hint).toHaveText('')
   expect(reads).toHaveLength(2)
 })
+
+for (const [lang, newer, cut] of [
+  ['en', 'Newer code has arrived.', /^desk cut off since /],
+  ['zh-CN', '有较新的代码传来。', /^desk 从 .+ 起断线/],
+  ['ja', '新しいコードが届きました。', /^desk は .+ から切断中/],
+] as const)
+  test(`at 320 px what is said of the code has a line of its own: nothing said, a word or a long sentence, one height, and "read again" on the page (${lang})`, async ({ page, d }) => {
+    await page.addInitScript(l => localStorage.setItem('workriver.lang', l), lang)
+    // What the service says of the code from now on: its own answer, changed.
+    let change = (it: LineCode): LineCode => it
+    await page.route('**/api/lines/*/code', async r => {
+      const got = await r.fetch()
+      await r.fulfill({ response: got, json: change((await got.json()) as LineCode) })
+    })
+    const { c } = await openCode(page, d)
+    await page.setViewportSize({ width: 320, height: 700 })
+    const view = page.locator(`[data-code="${c.line}"]`)
+    const hint = view.locator('[data-code-hint]')
+    const box = async (of: Locator) => (await of.boundingBox())!
+    /** Where the line, "read again" and the code under them are, once the service says this. */
+    const says = async (words: string | RegExp, to: typeof change) => {
+      change = to
+      await page.reload()
+      await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+      await expect(view.locator('[data-diff-file]').first()).toBeAttached()
+      await expect(hint).toHaveText(words)
+      await settled(page)
+      return Promise.all(['[data-read-at]', '[data-read-again]', '[data-diff-file]'].map(async s => (({ x, y }) => ({ s, x, y }))(await box(view.locator(s).first()))))
+    }
+    const quiet = await says('', it => it)
+    const [at, again] = [await box(view.locator('[data-read-at]')), await box(view.locator('[data-read-again]'))]
+    expect(at.x).toBeGreaterThanOrEqual(0)
+    expect(at.x + at.width).toBeLessThanOrEqual(again.x)
+    expect(again.x + again.width).toBeLessThanOrEqual(320)
+    const newerCode = (it: LineCode): LineCode => ({ ...it, copy: { state: 'held', pair: 'another', current: true } })
+    const cutOff = (it: LineCode): LineCode => ({ ...it, machine: { ...it.machine!, link: { state: 'cut_off', since_ms: Date.now() } } })
+    for (const [words, to] of [[newer, newerCode], [cut, cutOff]] as const) {
+      expect((await says(words, to)).map(b => [b.s, b.y])).toEqual(quiet.map(b => [b.s, b.y]))
+      const said = await box(hint)
+      expect(said.width).toBeGreaterThan(120)
+      expect(said.x + said.width).toBeLessThanOrEqual(320)
+      expect(said.y + said.height).toBeLessThanOrEqual(again.y)
+    }
+  })
 
 test('a commit picked shows its own change; the tree shows a file alone, "all files" the list back at it', async ({ page, d }) => {
   const { reads } = await openCode(page, d)

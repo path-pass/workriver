@@ -34,6 +34,14 @@ struct Done {
     copied: bool,
 }
 
+/// Why a line's code is not copied, and on which of the two machines that is so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotCopied {
+    pub reason: Reason,
+    /// On this service's machine, which has the copies. Else on the line's.
+    pub here: bool,
+}
+
 /// A line of a list that was given.
 #[derive(Clone)]
 struct Sent {
@@ -76,7 +84,7 @@ pub(super) struct Given {
     missing: HashMap<RepositoryId, (u64, Format)>,
     /// When the mirrors of the lines that are done were last looked for.
     looked: Option<SystemTime>,
-    said: HashMap<LineId, Result<(), Reason>>,
+    said: HashMap<LineId, Result<(), NotCopied>>,
     /// Held by the list that waits to be written. One at most does, so the next is the newest.
     waiting: Arc<Semaphore>,
 }
@@ -91,13 +99,13 @@ impl Default for Given {
     }
 }
 
-/// Why a line of a repository is not copied.
-type Failure = (LineId, RepositoryId, Reason);
+/// A line of a repository that is not copied.
+type Failure = (LineId, RepositoryId, NotCopied);
 
 impl Given {
     /// Keeps `failures`: those that are news, for their line had none or another reason.
     fn fail(&mut self, mut failures: Vec<Failure>) -> Vec<Failure> {
-        failures.retain(|(line, _, reason)| self.said.insert(line.clone(), Err(reason.clone())) != Some(Err(reason.clone())));
+        failures.retain(|(line, _, why)| self.said.insert(line.clone(), Err(why.clone())) != Some(Err(why.clone())));
         failures
     }
 
@@ -131,8 +139,8 @@ impl Server {
     /// that fail alike are one line of the log.
     fn failed(&self, machine: &MachineId, news: &[Failure]) {
         for alike in news.chunk_by(|a, b| (&a.1, &a.2) == (&b.1, &b.2)) {
-            let (line, repository, reason) = &alike[0];
-            tracing::warn!(%machine, %repository, %line, lines = alike.len(), ?reason, "the code of lines could not be copied");
+            let (line, repository, NotCopied { reason, here }) = &alike[0];
+            tracing::warn!(%machine, %repository, %line, lines = alike.len(), ?reason, here, "the code of lines could not be copied");
         }
         if !news.is_empty() { self.code_changed() }
     }
@@ -157,8 +165,8 @@ impl Server {
         std::iter::from_fn(|| down.clone().try_reserve_owned().ok()).collect::<Vec<_>>()
     }
 
-    /// What the machine last said of `line` on the link it has now: copied, or why not.
-    pub fn copied(&self, machine: &MachineId, line: &LineId) -> Option<Result<(), Reason>> {
+    /// What was last found of `line` on the link its machine has now: copied, or why not.
+    pub fn copied(&self, machine: &MachineId, line: &LineId) -> Option<Result<(), NotCopied>> {
         self.bound.lock().unwrap().get(machine).filter(|b| b.end.is_some())?.given.said.get(line).cloned()
     }
 
@@ -299,7 +307,7 @@ impl Server {
             if reason.is_none() { repositories.insert(r.repository.to_string(), r.repository.clone()); }
             for l in &r.lines {
                 index.insert(l.line.to_string(), Sent { repository: r.repository.clone(), row: l.clone(), mirrored, left_out: reason.is_some() });
-                if let Some(reason) = reason { failures.push((l.line.clone(), r.repository.clone(), reason.clone())) }
+                if let Some(reason) = reason { failures.push((l.line.clone(), r.repository.clone(), NotCopied { reason: reason.clone(), here: true })) }
                 if back { recovered.push(l.line.clone()) }
             }
         }
@@ -367,7 +375,9 @@ impl Server {
                 },
                 Err(reason) => (Some(reason), false),
             };
-            let failures = reason.map(|reason| lines.into_iter().map(|line| (line, repository.clone(), reason.clone())).collect()).unwrap_or_default();
+            // The repository of another format is the machine's; all else that fails here fails here.
+            let why = reason.map(|reason| NotCopied { here: reason != Reason::OtherFormat, reason });
+            let failures = why.map(|why| lines.into_iter().map(|line| (line, repository.clone(), why.clone())).collect()).unwrap_or_default();
             let news = self.given(id, opening, |b| {
                 b.given.again |= again;
                 b.given.fail(failures)
@@ -434,7 +444,7 @@ impl Binding<'_> {
                 }
                 Said::Failed { line, reason } => {
                     let Some((line, repository)) = g.of(&line).map(|sent| (sent.row.line.clone(), sent.repository.clone())) else { return };
-                    failed = g.fail(vec![(line, repository, reason)]);
+                    failed = g.fail(vec![(line, repository, NotCopied { reason, here: false })]);
                     false
                 }
                 Said::Stale { line } => {

@@ -16,7 +16,10 @@ struct Remote {
 }
 
 impl Remote {
-    fn new() -> (Self, Fx) {
+    fn new() -> (Self, Fx) { Self::with(|_| ()) }
+
+    /// [`Remote::new`], with `extra` written to the records before they are served.
+    fn with(extra: impl FnOnce(&World)) -> (Self, Fx) {
         let dir = workriver_sidecar::testing::output_dir();
         let exe = dir.path().join("remote");
         fs::copy(EXE, &exe).unwrap();
@@ -24,6 +27,7 @@ impl Remote {
             w.n.ask(&worker.0.id, 1);
             let detected = workriver::dev::seed::harnesses(&[], &exe).unwrap();
             workriver::agents::record_harnesses(w.n.b, &mid(B), &detected.into_iter().filter(|h|h.harness=="codex").collect::<Vec<_>>()).unwrap();
+            extra(w);
         });
         let data = dir.keep();
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
@@ -31,9 +35,11 @@ impl Remote {
         (Self { data, exe, child: None }, fx)
     }
 
-    fn connect(&mut self, s: &Serve) {
+    fn connect(&mut self, s: &Serve) { self.connect_with(s, &std::env::var("PATH").unwrap()) }
+
+    fn connect_with(&mut self, s: &Serve, path: &str) {
         self.child = Some(Command::new(&self.exe).args(["machine","--data"]).arg(&self.data)
-            .env("SHELL",node::login_shell(&self.data,"")).spawn().unwrap());
+            .env("SHELL",node::login_shell(&self.data,"")).env("PATH",path).spawn().unwrap());
         let line = s.stdout.recv_timeout(workriver::link::SILENCE + Duration::from_secs(1)).unwrap();
         assert_eq!(line,format!("bound {B}"));
     }
@@ -360,6 +366,45 @@ fn second_machine_roles_cannot_delegate_or_read_another_project() {
     assert_eq!(task_row(&s,&user,fx.implement.as_str()),before);
     assert_eq!(ok(get(s.port,&format!("/api/intents/{draft}"),&user))["intent"]["state"],"draft");
     ok(post(s.port,&format!("/api/intents/{draft}/delegate"),&user,&json!({"machine":B})));
+}
+
+/// A line's machine pushes with its git, and the always-on one makes the copy with another: the
+/// one that has none is named, and not the other.
+#[test]
+fn a_missing_git_is_said_of_the_machine_that_has_none() {
+    use crate::copies::{a_line_on_b, code_until};
+    let mut line = None;
+    let (mut remote, fx) = Remote::with(|w| line = Some(a_line_on_b(w)));
+    let line = line.unwrap();
+    // It pushes by the path, not over ssh.
+    configure(&remote.data, &json!({"machine_id": B, "machine_name": "second", "page_port": 0, "socket": fx.data.join("api.sock"), "mirrors": fx.data.join("mirror")}));
+    let app = projects::project_dir(&remote.data, &fx.w.project).join("app");
+    fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    commit(&app, "a.txt", "1\n", "the base");
+    git(&app, &["checkout", "-qb", "feat/x"]);
+    commit(&app, "a.txt", "2\n", "work");
+    // What is first on the PATH of each: a git that is not there, or nothing, and so the real one.
+    let bins = [TempDir::new().unwrap(), TempDir::new().unwrap()];
+    let [here, there] = bins.each_ref().map(|bin| format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()));
+    let missing = |bin: &TempDir| {
+        fs::write(bin.path().join("git"), "#!/bin/sh\nexit 127\n").unwrap();
+        fs::set_permissions(bin.path().join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    missing(&bins[0]);
+    let s = Serve::with(&fx.data, &[("PATH", &here)]).unwrap();
+    let (_fx, s, user) = settled_fx(fx, s);
+    let says = |machine: &str| {
+        let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "no_git");
+        assert_eq!((&c["failed"]["machine"], &c["machine"]["name"]), (&json!(machine), &json!("b")), "{c}");
+    };
+    remote.connect_with(&s, &there);
+    says("here");
+    remote.disconnect(&s, &user);
+    fs::remove_file(bins[0].path().join("git")).unwrap();
+    missing(&bins[1]);
+    remote.connect_with(&s, &there);
+    says("b");
 }
 
 use std::os::unix::net::{UnixListener,UnixStream};

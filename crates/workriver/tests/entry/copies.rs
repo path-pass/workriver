@@ -6,16 +6,17 @@ use super::*;
 /// intent on machine B, which never connected.
 fn with_a_line(on_b: bool, setting: impl FnOnce(&Fx)) -> (Fx, Serve, String, LineId) {
     let made = std::cell::RefCell::new(None);
-    let fx = Fx::with(|w, team, _| {
-        let away = on_b.then(|| w.team("away"));
-        *made.borrow_mut() = Some(w.line(away.as_ref().unwrap_or(team), Some(&w.remote)));
-        if let Some(away) = away {
-            w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::B, away.intent.as_str()]).unwrap();
-        }
-    });
+    let fx = Fx::with(|w, team, _| *made.borrow_mut() = Some(if on_b { a_line_on_b(w) } else { w.line(team, Some(&w.remote)) }));
     setting(&fx);
     let (fx, s, user) = serve_fx(fx);
     (fx, s, user, made.into_inner().unwrap())
+}
+
+pub(super) fn a_line_on_b(w: &World) -> LineId {
+    let away = w.team("away");
+    let line = w.line(&away, Some(&w.remote));
+    w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::B, away.intent.as_str()]).unwrap();
+    line
 }
 
 fn read(s: &Serve, token: &str, line: &LineId, what: &str) -> Answer {
@@ -31,7 +32,7 @@ fn refusal(a: &Answer) -> (u16, String) {
 }
 
 /// Reads until `is`: what the machine does takes its time.
-fn code_until(s: &Serve, user: &str, line: &LineId, is: impl Fn(&Value) -> bool) -> Value {
+pub(super) fn code_until(s: &Serve, user: &str, line: &LineId, is: impl Fn(&Value) -> bool) -> Value {
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let c = code(s, user, line);
@@ -237,7 +238,7 @@ fn a_copy_that_does_not_read_as_one_is_never_code() {
     git(&the_copy(&fx), &["update-ref", &format!("refs/workriver/lines/{}", fx.line.as_str()), &r.c2]);
     unreadable(&s, &user, &fx.line, json!({"state": "unreadable"}));
     git(&the_copy(&fx), &["config", "core.bare", "false"]);
-    unreadable(&s, &user, &fx.line, json!({"state": "unreadable", "reason": {"kind": "not_ours"}}));
+    unreadable(&s, &user, &fx.line, json!({"state": "unreadable", "reason": {"kind": "not_ours", "machine": "here"}}));
     logged(&s, &["NotOurs", fx.w.remote.as_str(), fx.line.as_str()]);
     drop(s);
 
@@ -245,7 +246,7 @@ fn a_copy_that_does_not_read_as_one_is_never_code() {
     let (away, s, user, line) = with_a_line(false, |fx| {
         configure(&fx.data, &json!({"machine_id": A, "machine_name": "here", "socket": fx.data.join("api.sock"), "page_port": 0, "mirrors": named}));
     });
-    unreadable(&s, &user, &line, json!({"state": "unreadable", "reason": {"kind": "no_root"}}));
+    unreadable(&s, &user, &line, json!({"state": "unreadable", "reason": {"kind": "no_root", "machine": "here"}}));
     assert!(!named.exists(), "a place the user named is never made");
     let dir = away._dir.path().join("app");
     std::fs::create_dir(&dir).unwrap();
@@ -285,13 +286,13 @@ fn what_the_machine_said_and_an_older_definition_are_told() {
     let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "other");
     assert!(!c["failed"]["detail"].as_str().unwrap().is_empty(), "{c}");
     let theirs = code(&s, &fx.teamlead, &line);
-    assert_eq!((&theirs["failed"], &theirs["machine"]), (&json!({"kind": "other"}), &c["machine"]));
+    assert_eq!((&theirs["failed"], &theirs["machine"]), (&json!({"kind": "other", "machine": "here"}), &c["machine"]));
 
     std::fs::remove_dir(&place).unwrap();
     repo(&fx);
     edit(json!({"base": "nope"}));
     let c = code_until(&s, &user, &line, |c| c["failed"]["kind"] == "no_base");
-    assert_eq!((&c["failed"], &c["machine"]["link"]), (&json!({"kind": "no_base"}), &json!({"state": "connected"})));
+    assert_eq!((&c["failed"], &c["machine"]["link"]), (&json!({"kind": "no_base", "machine": "here"}), &json!({"state": "connected"})));
     logged(&s, &["NoBase", node::A, fx.w.remote.as_str(), line.as_str()]);
     edit(json!({"base": "main"}));
     // The copy has it a moment before the machine says that it arrived.

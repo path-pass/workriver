@@ -159,7 +159,10 @@ impl Rig {
     }
 
     /// What the link of machine `id` last said of `line`.
-    fn said(&self, id: &str, line: &LineId) -> Option<Result<(), Reason>> { self.server.copied(&mid(id), line) }
+    fn said(&self, id: &str, line: &LineId) -> Option<Result<(), Reason>> { Some(self.server.copied(&mid(id), line)?.map_err(|why| why.reason)) }
+
+    /// Whether what failed for `line` failed at the data service, and not at machine `id`.
+    fn here(&self, id: &str, line: &LineId) -> bool { self.server.copied(&mid(id), line).unwrap().unwrap_err().here }
 
     /// Waits until `peer` is heard to the end of what it sent: a failure of `line`, which its
     /// present list `n` holds, with a mark of its own, sent last, is recorded.
@@ -379,6 +382,7 @@ fn a_mirror_is_made_once_in_the_format_of_the_first_that_asks_and_the_other_is_t
     assert_eq!((list(&mut a).repositories[0].format, list(&mut b).repositories[0].format), (Some(*format), Some(*format)));
     let told = |id, line| r.said(id, line) == Some(Err(Reason::OtherFormat));
     assert_eq!((told(A, &mine), told(B, &theirs)), (*format != Format::Sha1, *format != Format::Sha256));
+    assert!(!if told(A, &mine) { r.here(A, &mine) } else { r.here(B, &theirs) }, "the repository of the other format is the machine's");
     // A mirror that is there is never replaced.
     say(&mut b, 2, no_mirror(&w.remote, Format::Sha256));
     r.hears(&mut b, B, &theirs, 2);
@@ -556,6 +560,7 @@ fn a_mirror_that_cannot_be_read_leaves_its_repository_out_until_it_is_tried_agai
     assert_eq!(r.said(A, &line), Some(Err(Reason::TimedOut)));
     say(&mut peer, 1, r.arrived(&line));
     r.hears(&mut peer, A, &other, 1);
+    assert_eq!((r.here(A, &line), r.here(A, &other)), (true, false));
     assert_eq!(r.said(A, &line), Some(Err(Reason::TimedOut)), "it is not in the list it was given");
     mirrors.0.lock().unwrap().unreadable = None;
     assert_eq!(r.lists(&mirrors, now + AGAIN_AFTER), None);

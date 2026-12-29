@@ -109,19 +109,19 @@ async fn code(State(e): State<Arc<Entry>>, called: Called, link: Link, Path(line
     let line = id(&line, LineId::parse, "line id")?;
     blocking(move || {
         let c = on_copies(&e, &link, |copies| diff::copied(e.parts.b, &called.caller, copies, &line))?;
-        let reason = |why| CodeReason::of(why, c.user);
+        let reason = |why, machine: &str| CodeReason::of(why, machine, c.user);
         let copy = match c.holds {
             Ok(Holds::Nothing) => CodeCopy::None,
             Ok(Holds::Pair(held)) => CodeCopy::Held { current: held.pair.of == c.of, pair: held.id },
             Ok(Holds::Unreadable { .. }) => CodeCopy::Unreadable { reason: None },
-            Err(why) => CodeCopy::Unreadable { reason: Some(reason(why)) },
+            Err(why) => CodeCopy::Unreadable { reason: Some(reason(why, &c.here)) },
         };
         let mut failed = None;
         let machine = c.machine.map(|m| {
             let opening = link.as_ref().and_then(|link| link.bound(&m.id));
             let at = MachineLink::of(&m, opening.map(|o| o.lines));
             if let (MachineLink::Connected, Some(link)) = (&at, &link) {
-                failed = link.copied(&m.id, &line).and_then(Result::err).map(reason);
+                failed = link.copied(&m.id, &line).and_then(Result::err).map(|why| reason(why.reason, if why.here { &c.here } else { &m.name }));
             }
             CodeMachine { id: m.id.to_string(), name: m.name, link: at }
         });

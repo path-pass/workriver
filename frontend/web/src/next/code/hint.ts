@@ -14,11 +14,12 @@ const REASONS = ['no_base', 'partial', 'timed_out', 'no_root', 'other_format', '
 export function useHint(): (line: Line, there: LineCode, shown: string | undefined) => string | null {
   const { t, lang } = useCodeText()
   const { t: api } = useApiText()
-  const why = (r: CodeReason, line: Line, machine: string) => {
-    if (r.kind === 'no_git') return api('codes.diff_no_git', { machine, required: r.required })
-    if (r.kind === 'git_too_old') return api('codes.diff_git_too_old', { machine, found: r.found, required: r.required })
-    const kind = REASONS.find(k => k === r.kind)
-    return kind ? t(`why.${kind}`, { machine, base: line.base ?? 'HEAD', detail: r.detail }) : t('why.rare')
+  // Its machine is the one it failed on, which may be the always-on one and not the line's.
+  const why = ({ kind: of, machine, found, required, detail }: CodeReason, line: Line) => {
+    if (of === 'no_git') return api('codes.diff_no_git', { machine, required })
+    if (of === 'git_too_old') return api('codes.diff_git_too_old', { machine, found, required })
+    const kind = REASONS.find(k => k === of)
+    return kind ? t(`why.${kind}`, { machine, base: line.base ?? 'HEAD', detail }) : t('why.rare')
   }
   const say = (line: Line, { copy, failed, machine: m }: LineCode, shown: string | undefined): string | null => {
     const has = copy.state === 'held' || shown !== undefined
@@ -28,7 +29,7 @@ export function useHint(): (line: Line, there: LineCode, shown: string | undefin
     if (m?.link.state === 'cut_off') return t(has ? 'hint.cut' : 'hint.cutNone', { machine, time: shortTime(m.link.since_ms, lang) })
     if (m?.link.state === 'too_old') return t('hint.tooOld', { machine })
     if (m?.link.state === 'removed') return has ? t('hint.removed', { machine }) : t('hint.never')
-    if (failed) return t(has ? 'hint.failed' : 'hint.failedNone', { why: why(failed, line, machine) })
+    if (failed) return t(has ? 'hint.failed' : 'hint.failedNone', { why: why(failed, line) })
     if (copy.state === 'held') return copy.current ? null : t('hint.before')
     // A copy lost while its code is shown is brought again by itself.
     if (shown !== undefined) return copy.state === 'none' ? null : api('codes.diff_unreadable')

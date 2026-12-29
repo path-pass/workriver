@@ -393,6 +393,33 @@ describe('a notice of code', () => {
     expect($$('[data-diff-file]').map(f => f.getAttribute('data-diff-file'))).toEqual(['a.txt'])
   })
 
+  it('"read again" before the notice has come: what there is of the code is asked once more, after the code, and the code is not read again for it', async () => {
+    svc.answer = answering({ first: { ...WHOLE, pair: 'p1' } })
+    await show([line('l2', {})])
+    await settle()
+    let answered = (_: LineDiff) => {}
+    svc.answer = () => new Promise<LineDiff>(r => (answered = r))
+    await told(() => $<HTMLButtonElement>('[data-read-again]')!.click())
+    expect([svc.codes.length, svc.reads.length]).toEqual([1, 2])
+    holding({ state: 'held', pair: 'p2', current: true })
+    await told(() => answered({ ...ONE, commit: undefined, pair: 'p2' }))
+    expect(hint()).toBe('')
+    expect([svc.codes.length, svc.reads.length]).toEqual([2, 2])
+  })
+
+  it('a copy that is back is read by "try again", and no longer said to be unreadable', async () => {
+    holding({ state: 'unreadable' })
+    svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.unreadable', params: { line: 'l2' }, message: 'the service’s own words' }))
+    await show([line('l2', {})])
+    await settle()
+    expect($('[data-failed]')).not.toBeNull()
+    holding({ state: 'held', pair: 'p1', current: true })
+    svc.answer = answering({ first: { ...WHOLE, pair: 'p1' } })
+    await told(() => $<HTMLButtonElement>('[data-failed] button')!.click())
+    expect(hint()).toBe('')
+    expect([svc.codes.length, svc.reads.length]).toEqual([2, 2])
+  })
+
   it('a commit alone has newer code said the same', async () => {
     svc.answer = answering({ first: { ...WHOLE, pair: 'p1' }, commit: { ...ONE, pair: 'p1' } })
     await show([line('l2', {})])
@@ -413,10 +440,12 @@ describe('what is said of a line’s code (machines.md 5.6), in the words the us
   const NONE: CodeCopy = { state: 'none' }
   const SINCE = new Date().setHours(14, 2, 0, 0)
   const CUT: MachineLink = { state: 'cut_off', since_ms: SINCE }
-  type Said = { copy?: CodeCopy; link?: MachineLink; failed?: CodeReason; line?: Partial<Line> }
+  /** What failed, on the line's own machine if no other is named. */
+  type Failed = Omit<CodeReason, 'machine'> & { machine?: string }
+  type Said = { copy?: CodeCopy; link?: MachineLink; failed?: Failed; line?: Partial<Line> }
   /** The view of a line of which the service says this: its code when the copy holds some, else the refusal. */
   const said = async ({ copy = HELD, link = { state: 'connected' }, failed, line: more }: Said) => {
-    svc.code = { line: 'l2', copy, failed, machine: { id: 'm', name: 'desk-mini', link } }
+    svc.code = { line: 'l2', copy, failed: failed && { machine: 'desk-mini', ...failed }, machine: { id: 'm', name: 'desk-mini', link } }
     const refused = (code: string) => () => Promise.reject(new Refused(422, { kind: 'invalid', code, params: { line: 'l2' }, message: 'the service’s own words' }))
     svc.answer = copy.state === 'held' ? answering({ first: { ...WHOLE, pair: 'p1' } }) : refused(copy.state === 'none' ? 'diff.not_arrived' : 'diff.unreadable')
     await show([line('l2', more ?? {})])
@@ -438,6 +467,9 @@ describe('what is said of a line’s code (machines.md 5.6), in the words the us
     ['git failed', { failed: { kind: 'other', detail: 'disk full' } }, '较新的代码没有传来：desk-mini 上的 git 出错：disk full'],
     ['no git there', { failed: { kind: 'no_git', required: '2.45' } }, '较新的代码没有传来：desk-mini 上找不到 Git。读取代码需要 Git 2.45 或更高版本。'],
     ['an old git there', { failed: { kind: 'git_too_old', found: '2.40.1', required: '2.45' } }, '较新的代码没有传来：desk-mini 的 Git 版本是 2.40.1。读取代码需要 Git 2.45 或更高版本。'],
+    ['no git on the always-on machine', { failed: { kind: 'no_git', machine: 'server', required: '2.45' } }, '较新的代码没有传来：server 上找不到 Git。读取代码需要 Git 2.45 或更高版本。'],
+    ['an old git on it', { failed: { kind: 'git_too_old', machine: 'server', found: '2.40.1', required: '2.45' } }, '较新的代码没有传来：server 的 Git 版本是 2.40.1。读取代码需要 Git 2.45 或更高版本。'],
+    ['not in time on it', { failed: { kind: 'timed_out', machine: 'server' } }, '较新的代码没有传来：server 上的 git 没有在限定时间内完成'],
     ['a rare reason', { failed: { kind: 'bad_config' } }, '较新的代码没有传来：存取代码时出错，具体原因在 workriver 的日志里'],
     ['a reason not known here', { failed: { kind: 'of_a_later_version' } }, '较新的代码没有传来：存取代码时出错，具体原因在 workriver 的日志里'],
   ])('over the code: %s', async (_, what, words) => {
@@ -472,7 +504,7 @@ describe('what is said of a line’s code (machines.md 5.6), in the words the us
     await said({ copy: { state: 'unreadable' } })
     expect($('[data-failed]')!.textContent).toContain('这条线的代码副本读不出来。')
     expect(hint()).toBe('')
-    await said({ copy: { state: 'unreadable', reason: { kind: 'no_root' } }, failed: { kind: 'no_root' } })
+    await said({ copy: { state: 'unreadable', reason: { kind: 'no_root', machine: 'server' } }, failed: { kind: 'no_root' } })
     await told()
     expect(hint()).toBe('代码没有传来：存放代码副本的文件夹不在')
   })
