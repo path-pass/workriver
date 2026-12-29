@@ -517,7 +517,7 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 | Job | What it runs |
 |---|---|
 | `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest |
-| `product` | The isolated release, and the product-path case on it |
+| `product` | The isolated release, the product-path case on it, and its installer (`packaging/test/run.sh`) |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
 | `macos` | On macOS, on one machine: `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
 | `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out, and `no-machine-again` the same of `macos-again` |
@@ -618,6 +618,13 @@ claim through the owners' functions. It sets the password on a pseudo-terminal
 and uses the page API for sign-in, project creation, delegation and the agents'
 states. With a path as argument it leaves the checked file there: the `product` job then runs the
 product-path case on it, on Linux in the image below (product-path.md section 7).
+
+`packaging/test/run.sh PROGRAM` installs that file as a user does, on two containers with systemd:
+the always-on machine, and one that joins it over ssh. It holds what the installer refuses, the
+restart of a machine and of a service, the upgrade, and an agent that is back after it and was
+sent no TERM (its control: a unit without `KillSignal=SIGKILL`). It needs docker and nothing else, so
+it also runs on a Mac with a program built for Linux. Its image has the Ubuntu of the job's
+`runs-on`.
 
 On Linux the Playwright specs and the product-path case run in one image,
 `.github/e2e/Dockerfile`: Playwright's own image, pinned by version and

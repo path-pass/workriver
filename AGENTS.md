@@ -101,6 +101,8 @@ crates/workriver/guides/
                     Three start guides and six recipes embedded in the binary.
                     `workriver guide NAME` prints one. A change in what agents must do
                     goes into its guide and the guide's test.
+packaging/          install.sh, which the release's package carries (docs/design/next/services.md 10), and
+                    its test on containers with systemd
 skills/workriver-recover/
                     Recovery instructions for an agent a person starts by hand.
 .local/             local-only working material; ignored by git, never commit it

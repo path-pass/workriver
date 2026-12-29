@@ -35,7 +35,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U14 | «页面服务和数据服务先放在一起，机器服务独立出去» | The page service and the data service are two modules of one process for now. The machine service is a process of its own on every machine, the always-on one and a machine used alone included |
 | U15 | «现在的方式先不改。… 机器服务重启的时候和sidecar一起重启»; «第三点理解对。 main切换以后再考虑之前的通过api链接»; of who ends the sidecars of before «b» | **Changed by decision 170 (2026-12-07) in what travels**: the connection and how it is made stay; (the designer's:) a delivery goes down as `give` and comes back as `entry` ([delivery.md](delivery.md) section 6). It was: How a sidecar and its machine service talk stays as built. When the machine service restarts, for any reason, its sidecars restart with it and resume their sessions: the restarted machine service ends the sidecars of before itself. Any other sidecar that holds its lock is still ended by the user's sweep alone. Turning that connection into an API is considered after the cutover to main |
 | U16 | On the read of a dead sidecar's file and on "generation" (the user repeated both points and went on) | **Changed by decisions 170 and 172 (2026-12-07)**: the next start of the agent reads the entries of the agent's file and states what a dead start left of them; a message waiting is the agent's and goes on; nothing is ended at the death. The data service and the machine service still read nothing of that file for a delivery, leftover processes are still found by the marker, and "generation" has no rules of its own. It was: Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Asked whether the sweep before a spawn still reads a dead start's tool rows: «b», it does not. A sidecar that died is replaced by a new one that resumes the session; messages still waiting are handed to it as usual; the one message that was being handed at the death ends `unknown` and its sender is told. "Generation" is no concept with rules of its own; only the number of each start remains |
-| U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7); workriver installs nothing |
+| U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7). workriver installs nothing by itself: the user pastes the command that runs the package's script, without sudo and into their own directories (section 10; confirmed 2026-12-29) |
 | U18 | «workriver使用的文件目录的path需要能自定义»; «够了» | One data directory is the default for everything; two places can be set on their own, the database and the repositories with their worktrees; in a configuration file |
 | U19 | «备份先不做» | No backup and no restore in this version |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
@@ -773,13 +773,40 @@ output of every agent of every machine.
 
 ## 10. Running it (U17, U18)
 
-- **The always-on machine** is a Linux EC2 instance. workriver is a binary the user
-  downloads. From L7 the release carries a systemd unit for each of the two processes, which the
-  user enables once, under the ordinary user. workriver installs nothing into the
-  system.
+- **The always-on machine** is a Linux EC2 instance. workriver is a package the user
+  downloads. Its script writes a systemd unit for each of the two processes, under the ordinary
+  user, and turns them on. It is run by the user, and installs nothing into the system.
+- **The package** (the user, 2026-12-29). One for all systems, unpacked in `~/workriver`:
+  `<version>/install.sh` and `<version>/{linux-x86_64,linux-arm64,macos-arm64}/workriver`. One
+  pasted command unpacks it and runs `install.sh [--data DIR] [--ssh NAME --join JSON]`. The
+  always-on machine downloads it; a working machine takes it from there over ssh, so both run
+  one version. The script (`packaging/install.sh`):
+  - writes the link `~/workriver/bin` to this version's program, the settings (by `init`, below)
+    and on Linux `~/.config/systemd/user/workriver-{data,machine}.service`. It uses no sudo and
+    changes no settings of a shell. Whatever can refuse comes before the first write.
+  - run again, goes on with an install that stopped. From a newer version it upgrades: the link
+    moves, the services start again. It asks first when the machine service runs, since that
+    machine's agents start again; without a `y` nothing is changed.
+  - takes the data directory from `--data`, an absolute path; else from the installed unit; else
+    it is `~/workriver-data`. **Stated limit**: macOS has no unit, so who has the data elsewhere
+    there gives `--data` at every run.
+  - tries ssh as the service will: it asks nobody, takes no host key not known and borrows no open
+    connection. A unit has not the login's ssh-agent, so there ssh is tried without it; a service
+    started from a terminal (macOS, no systemd) has it, and there it counts. A login that prints is
+    refused (git would read it).
+  - starts each service through the user's login shell, so that it has the `PATH` and variables a
+    login has. What only `.bashrc` sets is not there.
+  - gives the machine service's unit `KillSignal=SIGKILL`, which is also how that service ends the
+    sidecars of before at its own start (sidecar.md 2.1). At TERM a sidecar closes its agent as by hand (sidecar.md 2.5). Measured on
+    2026-12-29: in 33 restarts by TERM the agent came back all the same, since the service was gone
+    before it could be told; the line leaves nothing to which of the two ends first.
+  - asks for the page's password in the run that wrote the always-on machine's settings; every
+    other run prints the command that sets it.
+  - on macOS and without systemd prints the commands that start the services, and starts none.
+  - neither checks nor installs git ([machines.md](machines.md) 4).
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
   service and `workriver machine` is the machine service.
-- **First run.** Before either service starts, the user runs
+- **First run.** Before either service starts, the package's script, or the user by hand, runs
   `workriver init --data DIR --name NAME [--page-port N]` once. The parent must
   exist. The same check as for both services (sidecar.md 2.1) makes just the last
   directory at 0700 if missing and refuses a link there or a directory that is
