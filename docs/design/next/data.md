@@ -147,16 +147,55 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
 
 ## 5. Schema changes
 
-- **Until the first release** a table's shape is changed in place, at version 1, and a
-  store of an earlier, unreleased shape is not upgraded: it is made again (decided by the
-  user 2026-12-09). Opened, such a store meets the checks of section 4 item 4: a table,
-  its columns or its key that differ refuse the open with the table and the difference. An
-  index is not among those checks: a store that lacks only an index opens, and a read that
-  names that index fails with SQLite's reason ("no such index"). Nor is a constraint: a store
-  made before one was added opens and does not hold to it.
-- Each table in the data service's two files is registered with the store per `schema_version`
-  ([code.md](code.md) sections 4.1 and 4.5). The store checks from that registry and holds
-  no business rule.
+**From the day `next` replaces `main`, keep the first schema of each file unchanged.**
+Every schema change needs a new version or sidecar format. Removing an allowed value
+or narrowing its range counts too, even if only the reader changes. It could leave old
+rows unreadable.
+
+The test `first_schema_is_kept` creates all four files with the production code in a
+temporary directory. It compares all non-null SQL from `sqlite_schema` (tables, indexes,
+triggers and views) in a fixed order, byte for byte, with
+`crates/workriver/src/store/__fixtures__/*-schema-1.sql`.
+This catches changes to types, constraints and indexes that the data service's checks
+at open (section 4 item 4) would miss. It cannot detect a change to a reader alone.
+
+**Before that cutover only**, an intentional change may still edit the first schema.
+Recreate any affected development databases. Run this command to regenerate the four
+SQL files.
+
+```sh
+WORKRIVER_SAVE_SCHEMA_1=1 cargo test -j 6 -p workriver --lib first_schema_is_kept
+```
+
+The test deliberately fails after saving all four snapshots. It skips comparison
+during regeneration. Review the SQL changes, unset `WORKRIVER_SAVE_SCHEMA_1` and rerun the test.
+
+### Main, output and machine databases
+
+The main and output files each have their own `schema_version` in `meta`. The store runs
+each step in one transaction with the version update and the check against that version's
+registered tables ([code.md](code.md) sections 4.1 and 4.5). The machine service writes
+no version today. On its first upgrade, treat SQLite's default `PRAGMA user_version` of
+0 as version 1.
+
+The first change after cutover takes four steps for each affected database in this group.
+
+1. Write the step from version 1 to version 2, including any conversion of old values.
+   Revisit automatic backup with the user then. There is none today.
+2. Register version 2's tables. In the main store, separate each owner's version 1
+   registration (`V1`) from the current list of tables that trigger page notifications.
+3. Save the new `*-schema-2.sql` and check both versions at their respective steps.
+   Keep the version 1 SQL and its creation step intact.
+4. Test an upgrade by creating a version 1 file, writing data, upgrading and reading
+   the data back. A new store runs the same steps starting at version 1.
+
+### Sidecar files
+
+`sidecar-schema-1.sql` freezes **format 3**, recorded as `format` in `meta`.
+Today's readers and writers reject other formats ([sidecar.md](sidecar.md) section 4.1).
+The next format is 4. Never upgrade an existing sidecar file in place. Future readers
+must continue to read format 3 files for closed agents. Before the first format
+change, decide how to restart an agent whose file uses the old format.
 
 ## 6. Tables
 
@@ -642,11 +681,9 @@ a large row in pieces from the list. All pieces are still kept.
 The data service opens none of these. The machine service sends up what they hold and
 answers from them ([services.md](services.md) 5.2).
 
-The manager decided that the machine's record creates any table it lacks at open,
-keeping its identity and existing rows. It has no schema versions and the main
-store's rule in section 5 does not apply to it. The record does not check the
-shape of an existing table. Changing a table's shape would need a rule of its
-own. This step makes no such change.
+The machine's record creates any table it lacks at open, keeping its identity and
+existing rows. It does not check the shape of an existing table. Section 5 covers
+its first upgrade.
 
 `machine.sqlite` opens on first use. If the open fails, the next use tries again.
 Once its owner releases the record, it never reopens. The standing machine service

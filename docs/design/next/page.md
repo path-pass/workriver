@@ -2469,8 +2469,11 @@ steps 5 to 8 (21.5).
 - Each slice is its own branch from `next`, mergeable alone, with the whole suite green:
   `cargo test --workspace`, the old page's `pnpm test`, and the new page's tests. The old
   system on `next` is not touched except where a table says so.
-- **Before the cutover a schema change edits version 1 in place**: no data of the new
-  model exists anywhere, so no migration is written.
+- **Only before the cutover** may a schema change edit the first schema and regenerate
+  its saved SQL. From the day `next` replaces `main`, changes to the main, output or
+  machine database require a new version and an upgrade step. Changes to the sidecar
+  schema require a new file format. Never upgrade existing sidecar files in place
+  ([data.md](data.md) section 5).
 - **The page gets its data only through `/api`** (decision 141) **[one-way]**: relative
   paths, nothing put into the HTML by the service, nothing read from the process, the
   files and the API under one origin. So the page's files, and later the layer that serves

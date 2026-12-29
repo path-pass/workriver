@@ -77,6 +77,9 @@ pub struct Daemon {
     /// cutoff it waits by (a caller descheduled there; what the wait was given).
     #[cfg(test)]
     stall: Arc<dyn Fn(Instant) + Send + Sync>,
+    /// A test's completed read: the time it ended, with the answer queued before the caller waits.
+    #[cfg(test)]
+    pub(super) completed_at: Option<Instant>,
 }
 
 impl Daemon {
@@ -87,6 +90,8 @@ impl Daemon {
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             stall: Arc::new(|_| {}),
+            #[cfg(test)]
+            completed_at: None,
         }
     }
 
@@ -157,9 +162,13 @@ impl Daemon {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let (read, busy) = (Arc::clone(&self.read), Arc::clone(&self.busy));
+        #[cfg(test)]
+        let completed_at = self.completed_at;
         let spawned = std::thread::Builder::new().name("daemon-identity".into()).spawn(move || {
             let r = read();
             let ended = Instant::now();
+            #[cfg(test)]
+            let ended = completed_at.unwrap_or(ended);
             busy.store(false, Ordering::SeqCst);
             let _ = tx.send((r, ended));
         });
@@ -168,7 +177,12 @@ impl Daemon {
             return Err(Some(format!("the daemon's identity cannot be read: {e}")));
         }
         #[cfg(test)]
-        (self.stall)(cutoff);
+        {
+            if completed_at.is_some() {
+                spawned.unwrap().join().unwrap();
+            }
+            (self.stall)(cutoff);
+        }
         match rx.recv_timeout(cutoff.saturating_duration_since(Instant::now())) {
             Ok((r, ended)) if ended <= cutoff => r.map_err(Some),
             _ => Err(None),
