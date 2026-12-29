@@ -525,8 +525,9 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   `[cut: workriver chat show ID]`, as does a cut predecessor delivery. Any message shown so
   that has files, a task's delivery and a handoff too, ends with `[files: N, workriver chat show ID]`:
   after a new start the brief is all the agent has of it.
-- A repository is printed with its id; a teamlead's brief names the harnesses registered
-  on its machine. Each harness row labels the name to use for `--harness`, the machine
+- A repository is printed with its id. A teamlead's brief lists the `active` ones alone, before
+  the limit is applied: it takes `--repository` from there. The manager's lists the removed ones
+  too, each with its state. A teamlead's brief names the harnesses registered on its machine. Each harness row labels the name to use for `--harness`, the machine
   id and, when known, the version. The manager also sees the project's model settings.
 
 The user confirmed the following limits. The manager settled the order and the

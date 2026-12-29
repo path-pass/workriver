@@ -349,7 +349,7 @@ impl Port for Sqlite {
     fn replies(&self, _: Own, view: &View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, Replies)>, Fault> {
         let mut st = view.conn().prepare_cached(REPLIES).map_err(fault)?;
         let rows = st
-            .query_map(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), json(roots)], |r| Ok((r.get::<_, String>(0)?, Replies { all: r.get(1)?, shown: r.get(2)? })))
+            .query_map(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), json(roots)], |r| Ok((r.get::<_, String>(0)?, Replies { all: r.get(1)?, shown: r.get(2)?, unread: r.get(3)? })))
             .map_err(fault)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(fault)?;
@@ -487,11 +487,16 @@ fn threads_sql() -> String {
 
 /// The replies of each root among `?3` in a channel, one seek of the place index per root;
 /// of each with some, those not between agents (`Message::between_agents`, in the words of
-/// the `message_shown` index), one seek of that index.
+/// the `message_shown` index), one seek of that index; and whether the user has one unread
+/// ([`UNREAD_IN`]'s rule), one seek of the unread index.
 const REPLIES: &str = "SELECT m.thread_root, count(*),
         (SELECT count(*) FROM message s INDEXED BY message_shown
           WHERE s.project_id = ?1 AND s.intent_id IS ?2 AND s.thread_root = m.thread_root
-            AND s.thread_root IS NOT NULL AND (s.author = 'human' OR s.recipient IS NULL OR s.recipient = 'human'))
+            AND s.thread_root IS NOT NULL AND (s.author = 'human' OR s.recipient IS NULL OR s.recipient = 'human')),
+        EXISTS (SELECT 1 FROM message u INDEXED BY message_unread
+          WHERE u.recipient = 'human' AND u.project_id = ?1 AND u.intent_id IS ?2 AND u.thread_root = m.thread_root
+            AND u.pos > coalesce((SELECT r.upto FROM chat_read r
+                                   WHERE r.project_id = ?1 AND r.intent_id = coalesce(?2, '') AND r.thread_root = m.thread_root), 0))
        FROM message m INDEXED BY message_place
       WHERE m.project_id = ?1 AND m.intent_id IS ?2 AND m.thread_root IN (SELECT value FROM json_each(?3))
       GROUP BY m.thread_root";
@@ -819,6 +824,7 @@ mod tests {
         let p = plan(&db(), REPLIES);
         assert!(p.contains("SEARCH m USING COVERING INDEX message_place (project_id=? AND intent_id=? AND thread_root=?)") && !p.contains("SCAN m"), "{p}");
         assert!(p.contains("SEARCH s USING COVERING INDEX message_shown (project_id=? AND intent_id=? AND thread_root=?)"), "{p}");
+        assert!(p.contains("SEARCH u USING COVERING INDEX message_unread (project_id=? AND intent_id=? AND thread_root=? AND pos>?)"), "{p}");
         let mut seen = Vec::new();
         for n in [60, 60_000] {
             let c = db();

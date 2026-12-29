@@ -31,6 +31,11 @@ export class Refused extends Error {
   }
 }
 
+/** Whether a failure is "not here": the thing is missing, or the reader may not read it. */
+export function isNotHere(e: unknown): boolean {
+  return e instanceof Refused && (e.status === 404 || e.status === 403)
+}
+
 /** A request that got no answer: the service cannot be reached. */
 export class Unreachable extends Error {}
 

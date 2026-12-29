@@ -112,19 +112,20 @@ pub struct SignIn {
     pub agents: u32,
 }
 
-/// The same, with its machine: "needs you"'s row.
+/// A machine's harness that agents there cannot use now, for the reason its list says ("needs
+/// you"): since when, and how many agents.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-pub struct MachineSignIn {
+pub struct MachineUnusable {
     pub machine: String,
     pub harness: String,
     pub since_ms: u64,
     pub agents: u32,
 }
 
-impl From<&needs::SignIn> for MachineSignIn {
-    fn from(s: &needs::SignIn) -> MachineSignIn {
-        MachineSignIn { machine: s.machine.to_string(), harness: s.harness.clone(), since_ms: ms(&s.since), agents: s.agents }
+impl From<&needs::Unusable> for MachineUnusable {
+    fn from(s: &needs::Unusable) -> MachineUnusable {
+        MachineUnusable { machine: s.machine.to_string(), harness: s.harness.clone(), since_ms: ms(&s.since), agents: s.agents }
     }
 }
 

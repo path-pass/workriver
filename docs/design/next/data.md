@@ -323,8 +323,9 @@ in), `branch`, `base`, `worktree?`. **Every line names a repository, a branch an
 has code is seen afterwards from its branch's commits, and a line with none has nothing to
 merge and is closed. A line's `no` is unique in its intent, a task's in its intent and a
 finding's in its task: the tables hold it, and that the three are there. **A project may have no
-repository**, and then has no line and no task: `line add` is refused, saying to ask the user to
-add one, which only the user can (W3).
+repository in use** (none added, or all removed), and then takes no new line: the teamlead's brief
+lists none, and `line add` without one is refused, saying to ask the user to add one, which only
+the user can (W3).
 Its other columns:
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only, emptied by a reopening: the message stays in the channel),
 `purpose?` (one or two sentences on what it is for),

@@ -53,6 +53,8 @@ pub struct Machine {
     pub processes: Mutex<Option<workriver::agents::Seen>>,
     pub children: AtomicU64,
     pub panic_observe: Mutex<Option<AgentId>>,
+    /// The next look at the machines connected panics, once.
+    pub panic_connected: std::sync::atomic::AtomicBool,
     pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
     pub last_launch: Mutex<Option<Launch>>,
     pub spawn_error: Mutex<Option<Fail>>,
@@ -87,6 +89,9 @@ impl Machine {
 
 impl agents::reads::Machines for Machine {
     fn connected(&self) -> Vec<workriver::ids::MachineId> {
+        if self.panic_connected.swap(false, Ordering::SeqCst) {
+            panic!("the test's machine was told to panic as the machines connected are read");
+        }
         self.links.get().unwrap().to_vec()
     }
     fn data(&self, _: &workriver::ids::MachineId) -> Option<PathBuf> { None }
@@ -195,6 +200,8 @@ pub struct T {
     pub d: &'static Deliveries<'static, Sqlite>,
     /// What the consumer noted of each start's looks.
     pub looks: &'static workriver::agents::looks::Looks,
+    /// What a daemon's consumer keeps failing at.
+    pub failing: &'static workriver::agents::failing::Failing,
     /// `work` on this world's machine: the pass runs its reactions.
     pub work: &'static workriver::work::Work<'static, Sqlite>,
     pub consumer: RefCell<Consumer>,
@@ -274,6 +281,7 @@ impl T {
             m,
             d,
             looks: Box::leak(Box::default()),
+            failing: Box::leak(Box::default()),
             work: Box::leak(Box::new(k.w.work())),
             consumer: RefCell::new(Consumer::default()),
             clock: Cell::new(Instant::now()),
@@ -314,7 +322,7 @@ impl T {
     pub fn ag(&self) -> Agents<'static, Sqlite> {
         let k: &'static Keeper = self.k;
         let n = &k.w.n;
-        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks, work: self.work }
+        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks, failing: self.failing, work: self.work }
     }
 
     pub fn x(&self) -> AgentId {

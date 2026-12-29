@@ -3,6 +3,8 @@
 //! is the bound [`super::DeliveryStore`] and nothing more, and every method takes [`Own`],
 //! which only `delivery` can make (code.md 4.5 item 2).
 
+use std::collections::BTreeSet;
+
 use workriver_unit::{Backend, Fault};
 
 use super::row::{Kind, Sender, State};
@@ -83,6 +85,8 @@ pub trait Port: Backend {
     fn of_things(&self, own: Own, view: &Self::View<'_>, things: &[ThingId]) -> Result<Vec<Timed>, Fault>;
     /// The agent's rows that are not ended, by (order number, written number).
     fn not_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault>;
+    /// Which of these agents have a message that is not ended, waiting or begun.
+    fn message_waits(&self, own: Own, view: &Self::View<'_>, agents: &[AgentId]) -> Result<BTreeSet<AgentId>, Fault>;
     /// The closes of a start, ended or not, the user's first, then by written number.
     fn closes_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault>;
     /// The closes of these starts, in the same order per start as closes_of.

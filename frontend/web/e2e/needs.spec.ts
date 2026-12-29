@@ -11,6 +11,7 @@ interface Needs {
   approvals: { approval: { id: string; summary: string } }[]
   messages: { items: { id: string; text: string }[]; next?: string }
   sign_in: unknown[]
+  quota: unknown[]
   stopped: { task: string; intent: string; project: string; agent: string; gone: boolean }[]
   leads: { intent: string; project: string }[]
   managers: { project: string }[]
@@ -45,8 +46,8 @@ test('the groups count what the service holds, in their order', async ({ page, d
   // service made at the same moment agree.
   const counts = async () => {
     const [now, mine] = await Promise.all([needs(d), unread(d)])
-    const drawn = await Promise.all(['gate', 'approval', 'stopped', 'lead', 'manager', 'message', 'sign_in'].map(k => rows(page, k).count()))
-    return { service: [now.gates.length, now.approvals.length, now.stopped.length, now.leads.length, now.managers.length, mine.length, now.sign_in.length], drawn }
+    const drawn = await Promise.all(['gate', 'approval', 'stopped', 'lead', 'manager', 'message', 'sign_in', 'quota'].map(k => rows(page, k).count()))
+    return { service: [now.gates.length, now.approvals.length, now.stopped.length, now.leads.length, now.managers.length, mine.length, now.sign_in.length, now.quota.length], drawn }
   }
   await expect.poll(async () => {
     const c = await counts()

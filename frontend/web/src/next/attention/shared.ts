@@ -3,8 +3,8 @@
 // once). `GET /api/needs` gives everything but the messages whole and the unread
 // messages' first page; the read goes on through `GET /api/unread?after=` to the end (21.2
 // rule 4), one request at a time. It names every kind of what it draws (14.3): gates and findings to decide (`work`),
-// requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins
-// (`agents`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
+// requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins and
+// quotas (`agents`, `deliveries`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
 // notification is on (14.3's exception): otherwise neither could tell of a row while the user
 // looks elsewhere.
 import { createContext, useContext } from 'react'
@@ -40,7 +40,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, managers: first.managers, findings: first.findings, sign_in: first.sign_in, cut_off: first.cut_off, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, managers: first.managers, findings: first.findings, sign_in: first.sign_in, quota: first.quota, cut_off: first.cut_off, failing: first.failing, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )
@@ -74,6 +74,10 @@ export function goToNeed(r: InboxRow, right?: 'needs') {
       return go({ kind: 'machines', machine: r.machine.machine, right })
     case 'sign_in':
       return go({ kind: 'machines', machine: r.signIn.machine, right })
+    case 'quota':
+      return go({ kind: 'machines', machine: r.quota.machine, right })
+    case 'failing':
+      return go({ kind: 'machines', machine: r.failing.machine, right })
   }
 }
 

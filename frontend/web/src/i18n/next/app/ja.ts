@@ -5,6 +5,7 @@ const ja: OneForm<typeof en> = {
   close: '閉じる',
   copyDetails: '詳細をコピー',
   couldNotRead: '読み込めませんでした：{{words}}',
+  notReadAgain: '再読み込みに失敗。表示内容は古い可能性があります：{{words}}',
   tryAgain: '再試行',
   listChanged_other: '一覧が変わりました（{{count}}）：描き直す',
   unavailable: '今は使えません：対象の状態が変わりました。',

@@ -1099,6 +1099,23 @@ describe('its commits', () => {
     }
   })
 
+  it('a task that is not to change code never says that none has arrived; commits of it are shown as any', async () => {
+    const said = 'No code has arrived yet.'
+    for (const kind of ['research', 'design', 'tests', 'review'] as const)
+      for (const state of ['todo', 'delivered'] as const) {
+        const t = whole({ kind, state, ...(state === 'delivered' && { delivery: 'm5', delivery_note: 'All of it' }) })
+        await draw(t, { on, commits: none({ state: 'connected' }) })
+        expect(output().textContent, `${kind}, ${state}`).not.toContain(said)
+        act(() => root.render(null))
+        await draw(t, { on, commits: given([commit('c1')]) })
+        expect(lines(), `${kind}, ${state}`).toHaveLength(1)
+        act(() => root.render(null))
+        await draw(t, { on, commits: unread('diff.unreadable') })
+        expect(output().textContent, `${kind}, ${state}`).toContain('The commits could not be read.')
+        act(() => root.render(null))
+      }
+  })
+
   it('the first code that has none of the reviewed task’s says so, in the place of what was said before', async () => {
     const review = whole({ kind: 'review', reviews: ID(2) })
     await draw(review, { on, commits: none({ state: 'connected' }) })

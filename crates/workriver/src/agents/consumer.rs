@@ -215,6 +215,11 @@ impl Consumer {
         self.agents.get(agent).and_then(|e| e.bound.as_ref()).filter(|b| !b.waiting).map(|b| (b.conn, b.generation))
     }
 
+    /// The agent `conn` is bound to now.
+    pub(super) fn agent_on(&self, conn: Conn) -> Option<AgentId> {
+        self.conns.get(&conn).cloned()
+    }
+
     fn entry(&mut self, agent: &AgentId) -> &mut Entry {
         self.agents.entry(agent.clone()).or_default()
     }
@@ -274,6 +279,7 @@ impl Consumer {
                 _ => return out,
             }
         } else if matches!(event, Event::Changed | Event::LinkOpened { .. }) && let Err(e) = ag.resume_openings() {
+            tracing::warn!(error = %e, "a machine's restart put off by the pause was not taken up; it is tried again after a pause");
             out.failures.push(e.to_string());
             out.pass_again = true;
             return out;
@@ -1199,9 +1205,6 @@ fn stopped(a: &mut Agent) {
 fn running(a: &Agent) -> bool {
     a.state.running() || a.state == AgentState::Lost
 }
-
-/// The reason `unusable` gives when the harness is out of quota (sidecar.md 8.2).
-const QUOTA: &str = "quota";
 
 /// S2 `usable`, and a `hello` that does not state the fact (runtime.md 6): emptied. An idle
 /// agent's idle period counts from here, so its reminders count from when its harness can be

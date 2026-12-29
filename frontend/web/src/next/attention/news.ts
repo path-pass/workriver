@@ -1,7 +1,7 @@
 // A new row of "needs you" sounds and shows a desktop notification while the page is open,
 // each only while the user turned it on in settings (page.md 7.2, 18). The first answer is
 // what was there when the page loaded: not news. A row is new by its key; one that only
-// changes keeps it. A gate that waits again, a sign-in that expires again or a machine cut off again is a new coming
+// changes keeps it. A gate that waits again, a sign-in that expires again, a quota used up again or a machine cut off again is a new coming
 // of its row (its `since`). The sound is shared by the open tabs (attention/sound.ts: one
 // plays); a notification by its tag (one per row). A notification is the browser's default
 // kind, never one that stays until clicked (an agent sets how many come), and it is closed
@@ -12,7 +12,7 @@ import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '
 import { visible } from '@/content/visible'
 import type { LiveRead } from '../api/useLive'
 import { go, goToMessage } from '../app/route'
-import { inbox } from './select'
+import { inbox, LOG } from './select'
 import { goToNeed, openRequest, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
@@ -57,6 +57,10 @@ export function newsOf(n: AllNeeds, t: T, talk: () => void): News[] {
         return { key: `cut_off:${r.machine.machine}`, once: r.key, title: t('notify.cutOff'), body: visible(r.machine.name), open }
       case 'sign_in':
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.signIn'), body: visible(r.signIn.harness), open }
+      case 'quota':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.quota'), body: visible(r.quota.harness), open }
+      case 'failing':
+        return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.failing'), body: `${t('failingLog')} ${LOG}`, open }
     }
   })
 }
