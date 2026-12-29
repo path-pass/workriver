@@ -84,7 +84,7 @@ agents or turns is fenced by it.**
 | T18 | `chat post` | chat.post · the place; the one recipient | teamlead; worker | its intent's channel and its threads | the recipient is the user, the manager, the teamlead or an agent of that intent. With no place given: as W23 |
 | T19 | `chat post` | chat.post · the place; the one recipient | blind worker | **its thread only**, before its delivery and after | the recipient is the teamlead, or none |
 | T20 | attach a file to a post | attachment.add · the message being posted | teamlead; worker; blind worker | as T18, T19 | in the post's transaction |
-| T21 | `commit link`, `commit unlink` | task.commit · the task | worker: its task. teamlead: any task of its intent | as said | the commit is one of the task's line |
+| T21 | `commit link`, `commit unlink` | task.commit · the task | worker: its task. teamlead: any task of its intent | as said | the commit is one of the task's line, or a full id that has not arrived |
 
 ## 6. Reads
 

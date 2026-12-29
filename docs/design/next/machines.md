@@ -676,7 +676,8 @@ again after it makes a mirror** (5.1, 5.8), and that list says of every line tha
 nothing: so a mirror made anew, or a place that came back as another disk, is filled for lines
 with no new commit too. With the link up and no new commit, nothing is pushed and so nothing
 fails: **what then finds a mirror that went away is the read of the code**, which makes it and has
-the list sent again; that read itself answers "no code has arrived yet", and the next one has the
+the list sent again; it does so only for a mirror a list said was there, for one that never was
+is no loss. That read itself answers "no code has arrived yet", and the next one has the
 code.
 
 **When a look is made.** Decision 87: an event wherever one can come, and a deadline
@@ -794,8 +795,7 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   covers the hook only). So the push runs from a git directory of workriver's own, with
   its own config only (no global or system config), and the place's objects as an
   alternate; the place's config is never parsed for it. What still runs in the place is
-  the look at its refs and `HEAD` (the two commits resolved, `merge_base`, as the diff
-  does today), under the fixed words every git of `workriver-scan` has
+  the look at its refs and `HEAD` (the two commits resolved, and where they meet), under the fixed words every git of `workriver-scan` has
   (`--no-lazy-fetch`, `core.fsmonitor=false`, `log.showSignature=false`,
   `GIT_TERMINAL_PROMPT=0`), and the code view reads committed objects with plumbing only
   (`diff-tree -p` with no external diff, no textconv and the commit's own attributes,
@@ -808,8 +808,8 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   time bound.
 - **Commits, not names, on the left**, resolved first. `head`: `git rev-parse --verify
   --end-of-options refs/heads/<branch>^{commit}`.
-- **`base` is resolved on the machine exactly as the diff resolves it today** (page.md
-  14.1, A5a; `workriver-scan`'s `merge_base`): where the branch meets the line's base or
+- **`base` is resolved on the machine** (`workriver-scan`'s `mirror::look`; page.md 14.1,
+  A5a): where the branch meets the line's base or
   that base's upstream, whichever it forked from, and against the repository's `HEAD` for
   a line with no base. A bare mirror has no upstream and no `HEAD` to ask, so this step
   cannot be made there; pushing the line's local base as it stands would count the
@@ -839,9 +839,16 @@ git --git-dir=<data>/pushes/<repository id>.git push --porcelain --no-verify \
   answers of 5.2. Git's own words in a reason are another machine's text: cut to a fixed length
   and shown as text. **An observation of a line that is not in the list given to that machine
   changes nothing.** `arrived` names no commit: it says only that the mirror moved (C1), and the
-  read takes the ref. The data service keeps
-  the latest per line in memory, for the bound
-  connection, and tells the page that code changed (a notice of the kind `code`). After a
+  read takes the ref. **The machine says it of each push that arrived**, and else once for each
+  list: a look that found no branch yet said it too, so the first code of the line would go by
+  unsaid. **A clone that is not made yet is as a branch that is not**: a line is recorded before
+  its agent clones. A clone whose code was copied before and is away, and a path the user
+  registered that is not there, are failures. A failure is said once for each list until its
+  reason is another. The data service keeps the latest per line in memory, for the bound
+  connection, and tells the page that code changed (a notice of the kind `code`) at each `arrived` and at each
+  failure that is another than the last, which it also logs, with the machine, the repository, the
+  line and the reason. So it does for a mirror it could not make, or not read for a list: tried
+  again and failing alike, neither is told a second time. After a
   restart of either service the opening's look states it again.
 
 ### 5.4 By which connection
@@ -883,30 +890,49 @@ is git reaching a repository, as it reaches the project's remote.
 |---|---|
 | **Work not committed** | **(decided 2026-12-12, Q1): (a), the page's code view shows committed code only; uncommitted work on the page is put aside until after next is on main.** Both ways stay written here as they were asked; (b) is not built. Today's workriver (main) shows changes an agent has not committed. The new page, as N4 built it, reads the branch's commit and shows commits only. **(a) Commits only**: with the mirror it stays so, on one computer and on several, and the user sees an agent's work when it commits. **(b) The work tree too**: at each look the machine service also makes one commit object of the work tree's state (through an index of its own: no ref in the working repository, nothing checked out, the branch untouched) and pushes it as a third ref of the line, `…/work`; the page shows it beside the commits. Its cost: objects written into the working repository at every look in which the tree changed, a third ref a line, and a look that costs a pass over the work tree |
 | **A branch rewritten** (amend, rebase, reset) | The ref is moved to where the branch is (`--force`): the mirror says what is so, and nothing builds on it. The commits of before must stay readable, so that a commit a record names (a review's `reviewed_sha`, a piece of evidence, a merge request's candidate) can be read: the ref's log, kept for ever (5.1), keeps its objects. **The read itself is not built in N5**: the one read of a commit, `?commit=`, refuses a commit outside the line's `from..to` (`diff.not_in_line`, as built), so after an amend the page says of a reviewed commit that it is not one of the line's. The settings are kept all the same: they cost nothing and must be there from the mirror's making. A read of such a commit needs a rule of its own for "of the line" beyond the range (one mirror holds every intent's lines: R17's scope) and a test in L5; it is not designed here |
+| **A branch merged into its base** | Where the branch is now has nothing to show against its base. **The mirror keeps the last pair that had**, when its head is in the history of the branch's head now, whatever was committed or taken in from the base since: the page goes on showing the change it showed. Whether a merge was made is not asked. A branch moved back to its base does not have that head in its history, and its pair is replaced. Commits made after the last look and merged before the next are not in the mirror's pair |
 | **A commit that never reached the mirror** (made and rewritten between two looks) | The page says of it what it says of any commit it cannot read: "not here" |
 | **A merge's resulting commit** | It is on the trunk. It is in the mirror only when a line's branch holds it. The page shows its hash from the record (`merge_result.merged_sha`); page.md has no read of its code |
 | **A large repository** | The first push of a repository sends its whole history, once for all its lines and machines; a later push sends what is new. Until the first one ends the page says that no code has arrived yet (5.6). **A push that is cut starts from nothing**: git discards what came. **A stated limit**: on a link that is cut more often than the first push takes (a laptop that sleeps, the 20 hours, a slow uplink), the first push never ends. Section 11 item 3 measures the first push against the link's ordinary life; nothing is built for it unless that fails |
-| **A clone that lacks objects** (shallow, partial) | Git refuses or fetches as git does; a refusal is the line's `why` |
+| **A clone that lacks objects** (shallow, partial) | Git refuses or fetches as git does; a refusal is the line's `why`. A shallow clone's commits arrive with the place its history is cut at. The commit there reads to git as one with no parent, so it is not listed among the line's and is not shown by itself (`diff.at_the_cut`); the line's whole change is as a full clone's |
 | **Files kept outside git** (LFS) | Their pointers cross, as text, and the page shows the pointer. Their content does not. Told to the user (section 14) |
 | **A closed or dropped line** | Leaves the list; its refs stay, so its code is still read. Every push is answered with all refs of the mirror: what that costs after a year is item 3 |
 | **Between working machines** | Not the mirror's: through the project's remote, as today (door 30) |
 
-### 5.6 What the page shows **(decided 2026-12-12, Q5: the four lines)**
+### 5.6 What the page shows **(decided 2026-12-12, Q5; the words confirmed by the user 2026-12-29)**
 
-One quiet line at the top of a line's code view, only when it holds:
+**One quiet line over a line's code, and nothing while all is well.** It has a room of its own
+under the pickers, always there, so that it comes and goes and moves nothing. The first of these
+that holds is the one said (`code/hint.ts`, from the facts of `GET /api/lines/{id}/code`):
 
-| When | The line |
-|---|---|
-| The line's machine is cut off | "desk-mini cut off since 14:02 · the code as it last arrived" |
-| The last push could not be done | "newer code has not arrived: " and git's reason |
-| No ref of the line is in the mirror yet (the first copy is under way, or the branch is not made yet) | "no code has arrived yet" |
+| When | Over code that is there | Where none has arrived |
+|---|---|---|
+| The copy has another pair of commits than the one read | "Newer code has arrived.", beside "read again" | (it is read by itself, page.md 5.2) |
+| The line's machine is cut off | "desk-mini cut off since 14:02 · this may not be the newest code" | "desk-mini cut off since 14:02 · no code has arrived yet" |
+| Its workriver is from before it could send code | "workriver on desk-mini is too old to send code. Update it there." | the same |
+| It was removed | "desk-mini was removed · this may not be the newest code" | "No code of this line arrived." |
+| The last push could not be done | "Newer code has not arrived: " and the reason | "The code has not arrived: " and the reason |
+| The line's branch or base was changed since | "This line’s branch or base was changed. This is the code from before the change." | |
+| The copy cannot be read | "The copy of this line’s code could not be read." | the same, as the read's refusal |
+| Nothing is there yet (the first copy is under way, or the branch is not made yet) | (a copy lost since is brought again by itself, and not said) | "No code has arrived yet."; of an ended line "No code of this line arrived." |
 
-The code view never says "the machine is cut off" in place of the code. How long the
-first copy takes is not measured (item 3); the words promise no time.
+**Where no code has arrived the sentence stands in the code's place**, once, and not on the line
+too. "This may not be the newest code" and not "the code as it last arrived": newer code may have
+come just before the cut while the reader still has the older before them.
 
-A fourth wording goes to the user with these, from section 7.1: a machine that was made
-and has never connected says **"not connected yet"** on its card and wherever its
-connection is shown.
+**The reasons with words of their own**: the base was not found on that machine; its repository
+is a partial clone and lacks files; its git did not finish in time; the folder for the copies is
+not there; its repository uses another git format than the copy; git refused the copy, in git's
+words; git failed there, in git's words; it has no git, or one too old, each with the version
+needed. Every other reason, and one this page does not know, has one sentence that sends the
+user to workriver's log, which has it (5.3). **A reason names the machine it is so on**: what the
+line's machine reported is of that one; what failed at the data service itself, before or after
+the push, is of the always-on one, so that nobody mends git on the machine that has it. How long
+the first copy takes is not measured (item 3); the words promise no time.
+
+From section 7.1: a machine that was made and has never connected says **"not connected yet"**
+on its card and wherever its connection is shown; the code view says of its lines that no code
+has arrived yet.
 
 ### 5.7 Cleaning
 
@@ -915,6 +941,23 @@ connection is shown.
 and every rewritten commit. A push has no bound on its size, and the mirrors share the
 disk with the database unless the line of 5.8 names another place (section 8, a full disk). The machine's card shows the mirrors'
 size beside the output files' (page.md 6.2) **(decided 2026-12-12, Q6)**.
+
+**The size is measured when the user's card of the always-on machine is read, and by nothing
+else**: when it opens, when its connection comes or goes, and by "read again". No timer, no
+push and no list of the machines measures it, and it is not kept. The data service walks the
+mirrors' directory, the one 5.8 names when there is one, on a thread of its own, one walk at a
+time, and follows no link in it. What it says is what the files take on the disk, as `du`
+counts it, of every `<repository id>.git` there, those of repositories that were removed too;
+what else the user keeps in that directory is not counted. The card waits 2 s
+for it **[two-way]**: past that it says "not measured in time", never 0, and the walk goes on
+for up to 30 s, so that reading again finds the disk's directory in memory. Measured on an Apple
+laptop with a year of made-up data (12 mirrors of 6,700 loose objects, the most git leaves
+before it packs them, and 3,500 lines: 91,000 files, 359 MB): 0.19 s on its own disk, 0.6 s on
+a disk image, and 1.7 to 2.0 s for the first walk after that image was attached.
+
+Under it, **each machine's card says which git its service runs**: its version, "Git not found",
+or that it is too old and which version is needed. Too old is what that git says itself of the
+option every read has, not its number: an option can be brought back to an older one.
 
 ### 5.8 The place of the copies **(decided 2026-12-12; the form is proposed)**
 
@@ -933,7 +976,7 @@ and for nothing else.**
 | What the data service makes | Only `<repository id>.git` inside the place, never the place or a directory above it. A disk that is not attached is then a directory that is not there, and nothing is written where the disk would be. **A stated limit**: a place that is a mount point itself still exists, empty, when its disk is away on Linux, and mirrors would be made on the disk under it. The line names a folder on the disk, not the disk; said where the line is documented |
 | The data service's start | **Does not look at the place.** A place that is not there stops nothing and is no error of the start |
 | A push to a place that is not there | Git's own failure, by the path or over ssh alike (the repository is not found): the line's `{line, why}` with git's last line (5.3). Nothing of workriver's answers in git's stead |
-| What the page shows | The line of 5.6, **"newer code has not arrived: " and the reason**. A read of the code from a place that is not there fails with the same line and the read's reason, and no code is under it: here, and only here, there is none to show. **No fifth line is added** (the user: the existing line covers a place that is not there) |
+| What the page shows | The line of 5.6, **"newer code has not arrived: " and the reason**, the folder for the copies being away. A read of the code from a place that is not there is refused, "the copy of this line's code could not be read", and the line over it says the push's reason. **No line is added for it** (the user: the existing line covers a place that is not there) |
 | When the place is back | Nothing announces it and nothing watches for it. Mirrors that are in it are read at the next read. A line's next look (a turn's end, or the five minutes of 5.2) pushes again, since a failed push is not a push. A mirror that is not in the place (never made, or the place came back as another disk) is made when a failed push to it is reported **or when the code is next read**; the data service then sends the list again (5.2), and its arrival pushes every listed line |
 | What depends on the place | **The mirrors, and so the code view and the mirrors' size on the machine's card. Nothing else**: no start, no order, no delivery, no record, no other read. A rule that would make anything else wait for it is refused in review |
 
@@ -1191,7 +1234,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | **Two data services, two databases** | A machine reaches the one its configuration names. At the other its id is unknown and it is refused, "not a machine here". The always-on machine's own id is the one id both can hold (services.md section 10): its machine service then meets a table that is not its own and is refused by 3.3 | permissions.md M1; 3.3 |
 | A machine and the data service of different versions | They work together through the API (U13). A sidecar's frame of another protocol number is refused at `hello` | services.md 4.1; sidecar.md 3.2 |
 | A machine is removed while cut off | Nothing is given to it when it is back: its opening is answered 410 and it stops trying; its kept rows stay as they are | services.md 6.5, 7 |
-| git is missing on the always-on machine (not on the data service's `PATH`) | Everything but the code view goes on. The data service says so at its start (its log) and on the always-on machine's card; a read of the code fails with that reason | Section 4 |
+| git is missing on the always-on machine (not on the data service's `PATH`) | Everything but the code view goes on. The data service says so at its start (its log) and on the always-on machine's card; a read of the code fails with that reason. Every machine's service does the same for its own git: once in its log as it starts, and on its card, which asks git each time it is read. A `git` that only fails, as Apple's does without its developer tools, is missing too | Section 4 |
 | git is there, and `git-receive-pack` is not on the `PATH` of the always-on machine's ssh login | **Only pushes from other machines fail**, each with ssh's or git's own reason (`why`): "newer code has not arrived: " and it. The data service cannot see that `PATH` and reports nothing of its own; the mirrors that are there are read as before, and a push by path on the always-on machine itself is not touched. The probe's line 2 finds it beforehand | Section 4; section 11 item 1 |
 | A machine cut off after delegation, before the team starts | Under "needs you" after 2 minutes | 7.1 |
 | An agent's file went back in time | Its binding is refused at `hello`, with the reason beside the agent | 7.3 |
@@ -1306,8 +1349,8 @@ meet, the thing is built once, in the slice named here:
 | `projects/` | A machine's row: `heard_at` by 7.1; `machine add` and `machine remove`. A refusal's reason is no column (3.3) | L4 |
 | `views/needs.rs`, `http/needs.rs`, `http/projects.rs`, `views/agent.rs`, and the page | Everything of "cut off", which N4 left out by the user's decision | L4 |
 | `views/machine.rs`, `metrics/`, the `raw` read | O6/M9 carries process lists, file sizes, load and originals (3.4). There is no diff order | L1, L4 |
-| `views/diff.rs`, `http/diff.rs` | **Unchanged until L5**: until then the diff is read at the repository's place on the data service's own computer, as built, and a line of another machine is `diff.elsewhere`. In L5 the place is the mirror and the branch and the base are the two refs; the paging and the snapshot stay | L5 |
-| `workriver-scan`, `merge_base` | Its step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is run by the machine service at the look (5.3). The data service's read meets the `base` ref, which has no upstream | L5 |
+| `views/diff.rs`, `http/diff.rs` | The place is the mirror, and the two commits are the pair its ref names; the paging and the snapshot stay. No other place is read. `lines/{id}/code` says what the mirror holds and where the line's machine is ([page.md](page.md) 14.1) | L5 |
+| `workriver-scan` | The step "the base or its upstream, whichever the branch forked from; `HEAD` with no base" is the machine service's, at the look (5.3): `mirror::look`. The read is given the pair's two commits and resolves no name | L5 |
 | `http/agent.rs`, `http/mod.rs`, `cli/chat.rs` | R16's route for an agent's machine, which answers with the path of the copy; `chat show` prints the copies | L6 |
 | `delivery/`, `views/brief.rs` | How many files a message has, in the prompt and in the brief | L6 |
 | `store/database.rs`, `store/machine.rs`, the output file's open | `fullfsync` and `checkpoint_fullfsync` on macOS; `synchronous = FULL` named for the main file (3.3) | L1 for the two existing files, L2 for output |

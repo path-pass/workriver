@@ -18,7 +18,7 @@ import { browser, TOKEN_KEY } from './session'
 import type { Notice, Opened } from './wire'
 
 /** The owners whose notices the stream carries. */
-export type Kind = 'work' | 'merges' | 'agents' | 'chat' | 'deliveries' | 'inputs' | 'projects' | 'output'
+export type Kind = 'work' | 'merges' | 'agents' | 'chat' | 'deliveries' | 'inputs' | 'projects' | 'output' | 'code'
 
 /** A notice: which kinds of records changed. */
 export type { Notice }

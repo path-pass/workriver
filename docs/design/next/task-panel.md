@@ -537,11 +537,13 @@ handed in is not changed. There is no `--amend`, no `--instead` and no "correcte
 
 - **The trailer** is matched within the line's intent only. `task.md` asks for it, and `task show` gives an agent the line to write.
 - **By hand**: `commit link HASH TASK`, `commit unlink HASH`, by the task's agent, the teamlead or the user; one for a commit, the
-  later one standing.
+  later one standing. **Checked against the line's code that has arrived**: the beginning of an id is looked for there and refused when
+  it is not found, with the word to give the full id. **A full id that is not there yet is recorded unchecked** (the user, 2026-12-29), for a commit arrives only
+  after the turn it was made in, and the answer says so. One that is there and is not the line's is refused.
 - **Not carried** (the user, 2026-12-29): a commit found again after a rebase (a linked one rewritten is linked again by hand); the
   paths a task plans to change; the branches a line was on before. **Not** the mark "also reached <folders>, beyond `i14#6`": item (6).
-- **Later**: the row of "needs you" for a commit of no task. It would read every open line's commits for each read of the list;
-  once the data service reads a line's copy and is told when its code moves (machines.md section 5), it need not.
+- **Later**: the row of "needs you" for a commit of no task. It would read every open line's commits for each read of the list; the
+  data service is told when a line's code moves (machines.md section 5), so it could read them then alone.
 - Work not committed is not shown: the user's answer of 2026-12-12 (machines.md, Q1).
 
 ### 2.15 What a task works from, and the gate that asks about it

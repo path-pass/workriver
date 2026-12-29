@@ -3,12 +3,20 @@
 // process and its web content, network and GPU processes, found by their path), read twice
 // with `ps`, over the wall time between. Two controls beside it, in the same way: a blank page
 // (the floor of the method) and a page that runs an animation (that the method sees work).
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 import { signIn } from '../e2e/daemon'
 import { expect, test } from '@playwright/test'
-import { codeLine, makeRepository } from '../e2e/code'
+import { codeLine, copied, makeRepository } from '../e2e/code'
+import { fixedAgents } from '../e2e/fixtures'
 import { idleShare, report, settledPage, target, yearData, yearRequired } from './measure'
 
 test.skip(({ browserName }) => browserName !== 'webkit', 'decision 148 is WebKit’s')
+
+/** No agent starts or stops in the run's copy of `small`: the pages are told of each. PERF_DATA is shared, and served as it is. */
+const nothingRuns = (data: string) => {
+  if (!process.env.PERF_DATA) execFileSync('sqlite3', [join(data, 'workriver.sqlite'), fixedAgents], { stdio: 'ignore' })
+}
 
 test('control: a blank page', async ({ page }) => {
   await page.goto('about:blank')
@@ -24,7 +32,7 @@ test('control: a page that animates', async ({ page }) => {
 })
 
 test('the page left idle (level two, an intent picked)', async ({ page }) => {
-  const t = await target()
+  const t = await target(undefined, undefined, nothingRuns)
   try {
     await signIn(page, t.d)
     await page.locator('[data-level="one"] [data-project] .row-main').first().click()
@@ -43,7 +51,7 @@ test('the page left idle (level two, an intent picked)', async ({ page }) => {
 })
 
 test('"needs you" left open with the sound and the notification on (its read runs hidden too)', async ({ page }) => {
-  const t = await target()
+  const t = await target(undefined, undefined, nothingRuns)
   try {
     await page.addInitScript(() => {
       localStorage.setItem('workriver.sound', '1')
@@ -65,19 +73,21 @@ test('"needs you" left open with the sound and the notification on (its read run
   }
 })
 
-test("the code view left idle (a file alone, shown whole and coloured, lines picked)", async ({ page }) => {
-  const t = await target()
+test('the code view left idle (a file alone, shown whole, lines picked)', async ({ page }) => {
+  const t = await target(undefined, undefined, data => {
+    nothingRuns(data)
+    makeRepository(data)
+  })
   try {
     // A repository made for one line at its place in the run's data (e2e/code.ts); kept for the next run.
-    const c = await codeLine(t.d, t.dir)
-    makeRepository(c)
+    const c = codeLine(t.dir)
+    await copied(t.d, c)
     await signIn(page, t.d)
     await expect(page.locator('[data-level="one"]')).toBeVisible()
     await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
     await expect(page.locator('[data-diff-file]').first()).toBeVisible()
     await page.locator('[data-file-row="src/mid.ts"] button').first().click()
     await page.locator('[data-alone="src/mid.ts"] [data-whole="true"]').click()
-    await expect(page.locator('[data-alone="src/mid.ts"] .tok-keyword').first()).toBeVisible()
     await page.locator('[data-line] [data-gutter]').nth(2).click()
     await expect(page.locator('[data-pick-actions]')).toBeVisible()
     await settledPage(page)

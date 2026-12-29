@@ -61,7 +61,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const owner = useMemo(() => ownersOf(rows ?? [], intentNo), [rows, intentNo])
   const madeBy = (r: TaskRow | undefined): Made | undefined => {
     const line = lines.find(l => l.id === r?.line)
-    return hasCode(line) && !failed ? { list: rows && commitsOf(r, line.state === 'open' ? commits : older, owner), open: line.state === 'open' } : undefined
+    return hasCode(line) && !failed ? { list: rows && commitsOf(r, line.state === 'open' ? commits : older, owner), line } : undefined
   }
   const made = { own: madeBy(mine), reviewed: madeBy(reviewed) }
   // Commits that came after the panel is drawn would move what stands under them.

@@ -1746,10 +1746,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// after its own), and the whole is read again while what the grouping uses of them
     /// changed, so no entry pairs what one start showed with the fence of the next.
     pub fn processes(&self) -> Result<Listing, Error> {
-        self.on_machine(self.me(), false).map(|(list, _)| list)
+        self.on_machine(self.me(), false).map(|(list, _, _)| list)
     }
 
-    pub(crate) fn on_machine(&self, machine: &MachineId, files: bool) -> Result<(Listing, reads::Files), Error> {
+    pub(crate) fn on_machine(&self, machine: &MachineId, files: bool) -> Result<(Listing, reads::Files, Option<crate::code::Git>), Error> {
         use reads::{Answer, Ask};
         /// What the grouping reads of a row.
         fn key(a: &Agent) -> (AgentId, u32, bool) {
@@ -1762,14 +1762,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             let ask = if files { Ask::Card } else { Ask::Processes };
             let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.ask(machine, ask, None)))
                 .map_err(|_| reads::failed())??;
-            let (seen, sizes) = match reply {
+            let (mut seen, sizes) = match reply {
                 Answer::Processes(seen) if !files => (seen, Vec::new()),
                 Answer::Card { seen, files: sizes } if files => (seen, sizes),
                 _ => return Err(reads::failed()),
             };
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {
-                return Ok((listing(machine, &before, seen), sizes));
+                let git = seen.git.take();
+                return Ok((listing(machine, &before, seen), sizes, git));
             }
         }
         Err(Error::Fault(Fault::new(FaultKind::Unavailable, format!("the agents changed under {TRIES} reads of the processes in a row"))))

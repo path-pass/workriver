@@ -240,6 +240,35 @@ alive: Array<Process>,
 unverifiable: Array<Process>, incomplete: Array<string>, };
 
 /**
+ * What the copies take on their disk.
+ */
+export type CodeCopies = { "state": "measured", bytes: number, } | { "state": "unfinished" } | { "state": "unreadable" };
+
+/**
+ * What the data service's copy has of a line.
+ */
+export type CodeCopy = { "state": "none" } | { "state": "held", pair: string, current: boolean, } | { "state": "unreadable", reason?: CodeReason, };
+
+/**
+ * The machine a line's code comes from.
+ */
+export type CodeMachine = { id: string, name: string, link: MachineLink, };
+
+/**
+ * Why code was not copied, or a copy not read: the kind as `workriver_scan::mirror::Reason`
+ * has it, and what it has beside.
+ */
+export type CodeReason = { kind: string, 
+/**
+ * The name of the machine it is so on: the line's, or the always-on one, which has the copies.
+ */
+machine: string, found?: string, required?: string, 
+/**
+ * Git's own words, and so another machine's text: the user's alone.
+ */
+detail?: string, };
+
+/**
  * A commit as it is named, without its content.
  */
 export type Commit = { hash: string, subject: string, author: string, date: string, 
@@ -266,7 +295,16 @@ merge: boolean, files: number, add: number, del: number,
 paths: Array<string>, };
 
 /**
- * A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
+ * A commit linked to a task by hand, by its full id.
+ */
+export type CommitLinked = { commit: string, 
+/**
+ * It is one of the task's line. False: not known, for it has not arrived.
+ */
+checked: boolean, };
+
+/**
+ * A commit to link to a task by hand, by its id or the beginning of it; let go, by its full id.
  */
 export type CommitNow = { commit: string, };
 
@@ -542,6 +580,11 @@ export type GateProgress = "confirmed" | "not_accepted";
 export type GateResult = "done" | "problem" | "answered";
 
 /**
+ * The git on the `PATH` of a machine's service.
+ */
+export type Git = { "state": "found", version: string, } | { "state": "too_old", version: string, required: string, } | { "state": "missing" };
+
+/**
  * A version the teamlead gave a task: what for, which it is, and the newest version of its
  * document when that is another. A blind worker is given the id and what for alone.
  */
@@ -661,6 +704,20 @@ tries: number | null, since_ms: number, };
 export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
 
 /**
+ * What there is of a line's code (R17): the copy it is read from, what the line's machine last
+ * failed at, and where that machine is.
+ */
+export type LineCode = { line: LineId, copy: CodeCopy, 
+/**
+ * Said on the connection the machine has now; one that is not connected says nothing.
+ */
+failed?: CodeReason, 
+/**
+ * None: the line's intent is on no machine.
+ */
+machine: CodeMachine | null, };
+
+/**
  * A line's diff (R17): its two commits, where this reading is, a page of its files; on the
  * first page of the line's own diff, its commits and every path it changed.
  */
@@ -668,7 +725,11 @@ export type LineDiff = { line: LineId, from: string, to: string,
 /**
  * Where this reading is, for a file read whole in it: its two commits.
  */
-reading: string, files: Page<FilePatch>, commits?: Array<Commit>, more_commits?: boolean, paths?: Array<PathChanged>, more_paths?: number, 
+reading: string, files: Page<FilePatch>, 
+/**
+ * The pair of commits read, by the id [`CodeCopy::Held`] has: another id there is newer code.
+ */
+pair?: string, commits?: Array<Commit>, more_commits?: boolean, paths?: Array<PathChanged>, more_paths?: number, 
 /**
  * The one commit read, when one was named.
  */
@@ -739,6 +800,11 @@ export type MachineCutOff = { machine: string, name: string, since_ms: number, a
 export type MachineIn = { id: string, name: string, };
 
 /**
+ * Whether new code can come from a machine now.
+ */
+export type MachineLink = { "state": "connected" } | { "state": "too_old" } | { "state": "cut_off", since_ms: number, } | { "state": "never_connected" } | { "state": "removed" };
+
+/**
  * The machine as it is now (R3: that one row, with its harness rows), after a write, or that
  * it was written.
  * A machine after a write (R3).
@@ -749,7 +815,15 @@ export type MachineNow = { machine: Machine, };
  * A machine's processes, its agents' output files and their total, the names of the agents
  * they are of, and (the user's) its sweeps.
  */
-export type MachineProcesses = { incomplete_by_agent?: { [key in string]: Array<string> }, files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
+export type MachineProcesses = { incomplete_by_agent?: { [key in string]: Array<string> }, files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, 
+/**
+ * Absent when it is not known: an older machine, or a git that did not answer.
+ */
+git?: Git, 
+/**
+ * Of the always-on machine alone, where the copies of the code are.
+ */
+copies?: CodeCopies, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
 
 export type MachineRefusal = { at_ms: number, reason: Refused, };
 

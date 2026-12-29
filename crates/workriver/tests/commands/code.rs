@@ -64,7 +64,7 @@ impl Both {
     }
 
     /// What the machine told the data service of the line.
-    fn said(&self, line: &LineId) -> Option<Result<(), mirror::Reason>> { self.r.server.copied(&self.r.w.n.me, line) }
+    fn said(&self, line: &LineId) -> Option<Result<(), mirror::Reason>> { Some(self.r.server.copied(&self.r.w.n.me, line)?.map_err(|why| why.reason)) }
 
     /// An agent's turn on the machine ends, as its sidecar says it.
     fn turn_ends(&self) {

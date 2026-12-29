@@ -226,7 +226,12 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
     let pids: Vec<u32> = seen.procs.iter().map(|p| p.0.pid).collect();
     assert_eq!(pids, vec![31], "{seen:?}");
     assert_eq!(seen.procs[0].2, "p31", "its command's name");
-    // An older data service reads the same answer without knowing about owners.
+    // An older data service reads the same answer without knowing about owners or git, and an
+    // older machine says nothing of either.
+    let seen = crate::agents::Seen { git: Some(crate::code::Git::Missing), ..seen };
+    let mut older = serde_json::to_value(&seen).unwrap();
+    assert_eq!(older.as_object_mut().unwrap().remove("git"), Some(serde_json::json!({"state": "missing"})));
+    assert_eq!(serde_json::from_value::<crate::agents::Seen>(older).unwrap().git, None);
     #[derive(serde::Deserialize)]
     struct OldSeen {
         boot: String,

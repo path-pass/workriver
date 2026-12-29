@@ -42,6 +42,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     MessageItems::export_all(cfg)?;
     Resolution::export_all(cfg)?;
     LineDiff::export_all(cfg)?;
+    LineCode::export_all(cfg)?;
     WholeFile::export_all(cfg)?;
     i::SweepNow::export_all(cfg)?;
     i::InputOne::export_all(cfg)?;
@@ -131,6 +132,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     crate::agents::AgentState::export_all(cfg)?;
     merges::RequestState::export_all(cfg)?;
     merges::Way::export_all(cfg)?;
+    crate::work::CommitLinked::export_all(cfg)?;
     work::IntentState::export_all(cfg)?;
     work::TeamState::export_all(cfg)?;
     work::LineState::export_all(cfg)?;

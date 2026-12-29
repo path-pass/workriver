@@ -454,7 +454,7 @@ impl LeadBrief {
         let dir = std::path::Path::new(&l.agent.start.as_ref().expect("a caller has a start").dir);
         let path = |p: &std::path::Path| Short::new(&p.to_string_lossy());
         let repositories = list(l.repositories,|r| {
-            let places = projects::places_in(dir,&r,&l.team.machine);
+            let places = projects::places(dir,&r,&l.team.machine);
             BriefPaths { id:r.id, name:Short::new(&r.name), base:places.as_ref().map(|p| path(&p.base)),
                 worktrees:places.as_ref().map(|p| path(&p.worktrees)) }
         });

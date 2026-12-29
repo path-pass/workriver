@@ -533,6 +533,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/attachments/{}", workriver::ids::AttachmentId::new())),
         ("GET", format!("/api/lines/{line}/diff")),
         ("GET", format!("/api/lines/{line}/whole")),
+        ("GET", format!("/api/lines/{line}/code")),
         ("POST", format!("/api/intents/{i}/finish")),
         ("POST", format!("/api/intents/{i}/lines")),
         ("POST", format!("/api/lines/{line}/edit")),
@@ -2130,7 +2131,8 @@ fn commit(dir: &Path, name: &str, text: &str, message: &str) -> String {
 
 /// The first team's line's repository (`app`, a remote one) at its place in the served data
 /// directory: `main` with a.txt; the line's branch `feat/x` made from it, with two commits
-/// (a.txt changed, b.txt added); then `main` moved on (c.txt), which is not the line's.
+/// (a.txt changed, b.txt added); then `main` moved on (c.txt), which is not the line's. The
+/// line's code is [`copied`]; a test that commits more copies it again.
 struct Repo {
     dir: PathBuf,
     fork: String,
@@ -2140,6 +2142,13 @@ struct Repo {
 }
 
 fn repo(fx: &Fx) -> Repo {
+    let r = repo_not_copied(fx);
+    copied(fx, &r.dir);
+    r
+}
+
+/// [`repo`], for the line's machine to copy.
+fn repo_not_copied(fx: &Fx) -> Repo {
     let dir = projects::project_dir(&fx.data, &fx.w.project).join("app");
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "-q", "-b", "main"]);
@@ -2150,6 +2159,46 @@ fn repo(fx: &Fx) -> Repo {
     git(&dir, &["switch", "-q", "main"]);
     let on_main = commit(&dir, "c.txt", "c\n", "main moves on");
     Repo { dir, fork, c1, c2, on_main }
+}
+
+/// Where the copies of the code are, unless the user names another place.
+fn copies(fx: &Fx) -> PathBuf {
+    fx.data.join("mirror")
+}
+
+/// What the line's machine does at a look (machines.md 5.2), whole when this returns: the first
+/// team's line, as it is now in the repository at `dir`, is in the data service's copy, which is
+/// made when it is not there. The machine can be at it in the same moment and pushes the same.
+fn copied(fx: &Fx, dir: &Path) {
+    copied_of(fx, &copies(fx), dir, &fx.line);
+}
+
+/// [`copied`] of any line on `feat/x` with no base, into the copy under `root`: its pair's id.
+fn copied_of(fx: &Fx, root: &Path, dir: &Path, line: &LineId) -> String {
+    use std::os::unix::fs::DirBuilderExt;
+    use workriver_scan::mirror::{self, Definition, Holds, Seen};
+    let pushes = fx._dir.path().join("pushes");
+    for made in [root, &pushes] {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(made).unwrap();
+    }
+    let id = fx.w.remote.as_str();
+    let copy = root.join(format!("{id}.git"));
+    let own = pushes.join(dir.file_name().unwrap());
+    let of = [Definition { branch: "feat/x".into(), base: None }];
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let look = mirror::look(dir, &of).unwrap();
+        let [Seen::Pair(pair)] = &look.lines[..] else { panic!("{look:?}") };
+        let made = mirror::make(root, id, look.format);
+        let held = mirror::pair(&copy, line.as_str());
+        let expected = match held {
+            Ok(Holds::Pair(held)) if !pair.replaces(Some(&held.pair), None) => return held.id,
+            Ok(Holds::Pair(ref held)) => Some(held.id.as_str()),
+            _ => None,
+        };
+        let end = mirror::push(&own, dir, &copy, line.as_str(), pair, expected, mirror::PUSH_LIMIT);
+        assert!(Instant::now() < until, "made {made:?}, held {held:?}, pushed {end:?}");
+    }
 }
 
 fn paths(files: &Value) -> Vec<String> {
@@ -2229,6 +2278,7 @@ fn the_commits_of_a_line_say_what_each_changed() {
     git(&r.dir, &["merge", "-q", "--no-ff", "-m", "main again", "main"]);
     let merge = git(&r.dir, &["rev-parse", "HEAD"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff?patches=no", fx.line.as_str());
     for token in [&user, &fx.teamlead, &fx.worker] {
         let d = ok(get(s.port, &path, token));
@@ -2249,6 +2299,21 @@ fn the_commits_of_a_line_say_what_each_changed() {
         let a = get(s.port, &bad, &user);
         assert_eq!((a.status, a.code().as_str()), (422, "http.bad_patches"), "{bad}: {}", a.body);
     }
+}
+
+/// A line that was merged keeps the commits its tasks made: they are read from the last pair the
+/// copy got that had a change to show, and one of them is linked by hand as before.
+#[test]
+fn a_merged_line_keeps_its_commits() {
+    let (fx, s, user) = served();
+    let r = repo(&fx);
+    git(&r.dir, &["merge", "-q", "--no-ff", "-m", "the line is merged", "feat/x"]);
+    copied(&fx, &r.dir);
+    let d = ok(get(s.port, &format!("/api/lines/{}/diff?patches=no", fx.line.as_str()), &user));
+    assert_eq!(hashes(&d), [r.c2.as_str(), &r.c1]);
+    assert_eq!(d["commits"][0]["changed"]["paths"], json!(["b.txt"]));
+    let linked = post(s.port, &format!("/api/tasks/{}/commits", fx.implement), &user, &json!({"commit": &r.c1[..9]}));
+    assert_eq!(ok(linked), json!({"commit": r.c1, "checked": true}));
 }
 
 /// T21, W40: a commit is linked to a task of its line by its id or the beginning of it, the later
@@ -2274,12 +2339,12 @@ fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
     let unlink = |token: &str, body: Value| post(s.port, "/api/commits/unlink", token, &body);
 
     // One that names another task in its message too, by the beginning of its id.
-    assert_eq!(ok(link(&fx.worker, &mine, &r.c1[..9])), json!({"commit": r.c1}));
-    assert_eq!(ok(link(&fx.teamlead, &mine, &r.c2)), json!({"commit": r.c2}));
+    assert_eq!(ok(link(&fx.worker, &mine, &r.c1[..9])), json!({"commit": r.c1, "checked": true}));
+    assert_eq!(ok(link(&fx.teamlead, &mine, &r.c2)), json!({"commit": r.c2, "checked": true}));
     let mut both = [r.c1.clone(), r.c2.clone()];
     both.sort();
     assert_eq!(linked(), [(mine.to_string(), json!(both))]);
-    assert_eq!(ok(link(&user, &fx.implement, &r.c2)), json!({"commit": r.c2}));
+    assert_eq!(ok(link(&user, &fx.implement, &r.c2)), json!({"commit": r.c2, "checked": true}));
     assert_eq!(linked().len(), 2);
 
     for (token, task) in [(&fx.worker, &fx.implement), (&fx.manager, &mine), (&fx.blind, &mine), (&fx.other_teamlead, &mine)] {
@@ -2291,7 +2356,7 @@ fn a_commit_is_linked_to_a_task_of_its_line_by_hand() {
         let a = link(&user, &mine, bad);
         assert_eq!((a.status, a.code().as_str()), (422, "commit.which"), "{bad:?}: {}", a.body);
     }
-    for other in ["beef", r.on_main.as_str(), &r.fork, &"0".repeat(40)] {
+    for other in ["beef", &r.on_main[..9], &r.fork] {
         let a = link(&user, &mine, other);
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
     }
@@ -2349,19 +2414,23 @@ fn the_diff_pages_by_file_in_one_snapshot() {
     assert_eq!(paths(&first["files"]), vec!["a.txt"]);
     assert_eq!(first["paths"], json!([{"path": "a.txt", "status": "M"}, {"path": "b.txt", "status": "A"}]), "the first page lists every file, its texts by pages");
     let next = first["files"]["next"].as_str().unwrap().to_string();
+    let newest = || ok(get(s.port, &format!("/api/lines/{}/code", fx.line.as_str()), &user))["copy"]["pair"].clone();
+    assert_eq!(first["pair"], newest());
     git(&r.dir, &["switch", "-q", "feat/x"]);
     let c3 = commit(&r.dir, "b.txt", "b2\n", "c3: b again");
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let second = ok(get(s.port, &format!("{path}?limit=1&after={next}"), &user));
     assert_eq!((second["from"].clone(), second["to"].clone()), (json!(r.fork), json!(r.c2)), "the first page's snapshot");
     assert_eq!(paths(&second["files"]), vec!["b.txt"]);
     assert!(patch(&second["files"]["items"][0]).ends_with("@@ -0,0 +1 @@\n+b\n"), "the first page's b.txt: {second}");
     assert_eq!(second["files"].get("next"), None, "the end");
-    for listed in ["commits", "more_commits", "paths", "more_paths"] {
+    for listed in ["pair", "commits", "more_commits", "paths", "more_paths"] {
         assert_eq!(second.get(listed), None, "a page after the first lists no {listed}: {second}");
     }
     let fresh = ok(get(s.port, &path, &user));
     assert_eq!((fresh["to"].clone(), hashes(&fresh).len()), (json!(c3), 3));
+    assert!(fresh["pair"] == newest() && fresh["pair"] != first["pair"], "newer code has another name: {fresh}");
     let a = get(s.port, &format!("{path}?limit=1&after={next}&commit={}", r.c1), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "position.invalid"));
 }
@@ -2382,6 +2451,7 @@ fn a_file_is_read_whole_in_its_readings_snapshot() {
     git(&r.dir, &["switch", "-q", "feat/x"]);
     commit(&r.dir, "a.txt", "1\n2\n3\n", "c3: a third line");
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let a = ok(get(s.port, &format!("{whole}?reading={reading}&path=a.txt"), &user));
     assert_eq!((a["from"].clone(), a["to"].clone()), (json!(r.fork), json!(r.c2)), "the reading's snapshot: {a}");
     assert_eq!((a["file"]["path"].clone(), a["file"]["status"].clone(), a["file"]["add"].clone(), a["file"]["del"].clone()), (json!("a.txt"), json!("M"), json!(1), json!(0)));
@@ -2426,6 +2496,7 @@ fn whole_files_through_the_route() {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "three lines"]);
     git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
     let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let reading = first["reading"].as_str().unwrap();
     let read = |path: &str| ok(get(s.port, &format!("/api/lines/{}/whole?reading={reading}&path={path}", fx.line.as_str()), &user))["file"].clone();
@@ -2498,6 +2569,7 @@ fn every_kind_of_change_through_the_route() {
     git(&dir, &["update-index", "--cacheinfo", &format!("160000,{},mod.txt", "2".repeat(40))]);
     git(&dir, &["commit", "-q", "-m", "every kind"]);
     git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
     let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let got = json!({"paths": d["paths"], "more_paths": d["more_paths"], "files": d["files"]});
     let items = got["files"]["items"].as_array().unwrap();
@@ -2531,27 +2603,6 @@ fn every_kind_of_change_through_the_route() {
     assert_eq!(kept, got, "the page's fixture is not the route's answer: run this test with UPDATE_FIXTURES=1 and look at the change");
 }
 
-/// P11 on one machine: a line's code is read on its team's machine, at its repository's
-/// place there. A line of an intent delegated to another machine is not read here; where the
-/// place holds no repository (yet), git's words say why.
-#[test]
-fn code_that_is_not_here_is_not_read() {
-    let made = std::cell::RefCell::new(None);
-    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
-        let away = w.team("away");
-        let line = w.line(&away, Some(&w.remote));
-        w.n.raw().execute("UPDATE intent SET machine_id = ?1 WHERE id = ?2", workriver::store::rusqlite::params![node::mid(node::B).as_str(), away.intent.as_str()]).unwrap();
-        *made.borrow_mut() = Some(line);
-    }));
-    repo(&fx);
-    let line = made.into_inner().unwrap();
-    let a = get(s.port, &format!("/api/lines/{}/diff", line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.elsewhere"), "{}", a.body);
-    std::fs::remove_dir_all(projects::project_dir(&fx.data, &fx.w.project).join("app")).unwrap();
-    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
-}
-
 /// `n` files of `size` bytes each, named `name-<k>.txt`, committed at once on the branch
 /// checked out in `dir`.
 fn many(dir: &Path, name: &str, n: usize, size: usize, message: &str) {
@@ -2579,6 +2630,7 @@ fn one_request_reads_a_bounded_amount() {
         git(&r.dir, &["commit", "-q", "--allow-empty", "-m", &format!("empty {k}")]);
     }
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let first = ok(get(s.port, &path, &user));
     let n = first["files"]["items"].as_array().unwrap().len();
@@ -2639,6 +2691,7 @@ fn the_first_page_lists_paths_up_to_a_thousand_rows_of_the_tree() {
     assert!(put.wait().unwrap().success());
     git(&r.dir, &["commit", "-q", "-m", "many"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let listed = first["paths"].as_array().unwrap();
     assert_eq!((listed.len(), listed.last().unwrap()["path"].clone(), first["more_paths"].clone()), (998, json!("d/e/f.txt"), json!(1)), "z.txt is the one left out");
@@ -2669,6 +2722,7 @@ fn a_file_replaced_by_more_files_than_git_can_be_told_of_is_the_reads_refusal() 
     git(&r.dir, &["commit", "-q", "-m", "a folder of its name"]);
     let hash = git(&r.dir, &["rev-parse", "HEAD"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let a = get(s.port, &format!("/api/lines/{}/diff?commit={hash}", fx.line.as_str()), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
     assert!(!a.body.contains("diff --git"), "{}", a.body);
@@ -2690,6 +2744,7 @@ fn a_file_read_whole_is_the_one_its_name_is_not_one_that_reads_alike() {
     git(&r.dir, &["add", "--", "a\u{FFFD}.txt"]);
     git(&r.dir, &["commit", "-q", "-m", "a file whose name reads like the other"]);
     git(&r.dir, &["switch", "-q", "main"]);
+    copied(&fx, &r.dir);
     let first = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     let named: Vec<&str> = first["paths"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
     assert_eq!(named.iter().filter(|p| **p == "a\u{FFFD}.txt").count(), 2, "{named:?}");
@@ -2717,6 +2772,7 @@ fn any_path_pages_to_the_end() {
     // Made in the index only: no file system takes the deep path, and main has none of them.
     git(&r.dir, &["commit", "-q", "-m", "paths"]);
     git(&r.dir, &["switch", "-q", "-f", "main"]);
+    copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff", fx.line.as_str());
     let mut seen = Vec::new();
     let mut after: Option<String> = None;
@@ -2736,13 +2792,14 @@ fn any_path_pages_to_the_end() {
     assert!(seen.contains(&deep));
 }
 
-/// A repository's place is read and nothing above it: a place whose .git is gone inside a
-/// folder that is a repository with the line's branch is not that repository.
+/// A copy's place is read and nothing above it: a folder that is no copy, inside one that is a
+/// repository with the line's branch, is not that repository.
 #[test]
 fn nothing_above_the_place_is_read() {
     let (fx, s, user) = served();
-    let above = projects::project_dir(&fx.data, &fx.w.project);
-    std::fs::create_dir_all(above.join("app")).unwrap();
+    let above = copies(&fx);
+    std::fs::create_dir_all(above.join(format!("{}.git", fx.w.remote.as_str()))).unwrap();
+    std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o700)).unwrap();
     git(&above, &["init", "-q", "-b", "main"]);
     commit(&above, "secret.txt", "not the line's\n", "another repository");
     git(&above, &["switch", "-q", "-c", "feat/x"]);
@@ -2800,23 +2857,16 @@ exit 1
     for a in answers {
         assert_eq!(a.status, 422, "{}", a.body);
         let why = &a.json()["refused"];
-        assert_eq!(why["params"], json!({"found": version, "required": "2.45"}));
+        assert_eq!(why["params"], json!({"machine": "here", "found": version, "required": "2.45"}));
         let message = why["message"].as_str().unwrap();
         assert!(message.contains(version) && message.contains("2.45"), "{message}");
     }
-}
 
-/// An answer never carries this machine's paths or git's own words: what git could not read
-/// is said in the service's words; git's go to the log.
-#[test]
-fn an_unreadable_answer_names_no_path_and_no_git_words() {
-    let (fx, s, user) = served();
-    let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
-    assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
-    let data = fx.data.to_string_lossy().into_owned();
-    for said in [data.as_str(), fx.data.canonicalize().unwrap().to_string_lossy().as_ref(), "fatal", "git ", "repos/"] {
-        assert!(!a.body.contains(said), "{said:?} in {}", a.body);
-    }
+    // A shell's word for a program that is not there.
+    std::fs::write(&git, "#!/bin/sh\nexit 127\n").unwrap();
+    let a = get(s.port, &format!("{line}/diff"), &user);
+    assert_eq!((a.status, a.code().as_str()), (422, "diff.no_git"), "{}", a.body);
+    assert_eq!(a.json()["refused"]["params"], json!({"machine": "here", "required": "2.45"}));
 }
 
 /// "Base" is the base or its upstream, whichever the branch forked from: a local base behind
@@ -2837,6 +2887,7 @@ fn a_stale_local_base_is_measured_from_its_upstream() {
     git(&dir, &["switch", "-q", "-c", "feat/x", "origin/main"]);
     let mine = commit(&dir, "m.txt", "mine\n", "the line's own");
     git(&dir, &["switch", "-q", "main"]);
+    copied(&fx, &dir);
     let d = ok(get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user));
     assert_eq!(d["from"], json!(upstream));
     assert_eq!(hashes(&d), vec![mine]);
@@ -5242,7 +5293,7 @@ fn an_unknown_owner_marks_every_list_but_only_the_user_reads_why_on_the_machine(
     let t = node::daemon::T::new();
     let w = &t.k.w;
     *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
-        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["environment unreadable".into()], owners: vec![None],
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["environment unreadable".into()], owners: vec![None], git: None,
     });
     for (caller, user) in [(&w.user, true), (&t.crew.team.tl, false)] {
         for id in [&t.crew.x.id, &t.crew.y.id] {
@@ -5262,7 +5313,7 @@ fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
     let t = node::daemon::T::new();
     let w = &t.k.w;
     *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
-        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["lock held".into()], owners: vec![Some(t.x())],
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["lock held".into()], owners: vec![Some(t.x())], git: None,
     });
     let other = w.team("other");
     for state in ["stopped", "closed"] {
@@ -6132,3 +6183,5 @@ mod command_inventory;
 
 #[path = "entry/registration.rs"]
 mod registration;
+#[path = "entry/copies.rs"]
+mod copies;

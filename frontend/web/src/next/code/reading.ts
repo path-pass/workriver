@@ -1,8 +1,9 @@
-// A reading of a line's code (page.md 5.2, 14.1): its first page when the line, the commit or
-// "read again" asks for it, and its next pages one at a time when the list or the tree needs
-// them. **Read when shown, never on a change notice, never on the stream's return, never
-// polled** (14.3: "a diff" is read when asked): git runs for each read, bounded by this one
-// line, so this is a plain read of the view's own and not a live one (api/useLive).
+// A reading of a line's code (page.md 5.2, 14.1): its first page when the line, the commit,
+// "read again" or the line's first code asks for it, and its next pages one at a time when the
+// list or the tree needs them. **What is shown is never read again on a change notice or the
+// stream's return, and never polled** (14.3: "a diff" is read when asked): git runs for each
+// read, bounded by this one line, so this is a plain read of the view's own and not a live one
+// (api/useLive).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as calls from '../api/calls'
 import type { FilePatch, LineDiff } from '../api/wire'

@@ -95,6 +95,8 @@ const zhCN: OneForm<typeof en> = {
   files: '输出文件',
   filesTotal_other: '输出文件：{{count}} 个 agent，共 {{total}}',
   large: '超过 10 GiB',
+  copies: { measured: '代码副本：共 {{total}}', unfinished: '代码副本：没有量完', unreadable: '代码副本：读不出来' },
+  git: { found: 'Git {{version}}', missing: '找不到 Git' },
 }
 
 export default zhCN

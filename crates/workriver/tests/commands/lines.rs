@@ -159,7 +159,10 @@ impl Rig {
     }
 
     /// What the link of machine `id` last said of `line`.
-    fn said(&self, id: &str, line: &LineId) -> Option<Result<(), Reason>> { self.server.copied(&mid(id), line) }
+    fn said(&self, id: &str, line: &LineId) -> Option<Result<(), Reason>> { Some(self.server.copied(&mid(id), line)?.map_err(|why| why.reason)) }
+
+    /// Whether what failed for `line` failed at the data service, and not at machine `id`.
+    fn here(&self, id: &str, line: &LineId) -> bool { self.server.copied(&mid(id), line).unwrap().unwrap_err().here }
 
     /// Waits until `peer` is heard to the end of what it sent: a failure of `line`, which its
     /// present list `n` holds, with a mark of its own, sent last, is recorded.
@@ -273,7 +276,7 @@ fn twenty_changes_of_the_list_with_no_new_commit_ask_for_no_push() {
         assert_eq!(list.number, n);
         let entry = list.repositories[0].lines.iter().find(|l| l.line == line.as_str()).unwrap();
         let Holds::Pair(holds) = &entry.held else { panic!("{entry:?}") };
-        assert!(!held.pair.replaces(Some(&holds.pair)));
+        assert!(!held.pair.replaces(Some(&holds.pair), None));
     }
 }
 
@@ -379,6 +382,7 @@ fn a_mirror_is_made_once_in_the_format_of_the_first_that_asks_and_the_other_is_t
     assert_eq!((list(&mut a).repositories[0].format, list(&mut b).repositories[0].format), (Some(*format), Some(*format)));
     let told = |id, line| r.said(id, line) == Some(Err(Reason::OtherFormat));
     assert_eq!((told(A, &mine), told(B, &theirs)), (*format != Format::Sha1, *format != Format::Sha256));
+    assert!(!if told(A, &mine) { r.here(A, &mine) } else { r.here(B, &theirs) }, "the repository of the other format is the machine's");
     // A mirror that is there is never replaced.
     say(&mut b, 2, no_mirror(&w.remote, Format::Sha256));
     r.hears(&mut b, B, &theirs, 2);
@@ -556,6 +560,7 @@ fn a_mirror_that_cannot_be_read_leaves_its_repository_out_until_it_is_tried_agai
     assert_eq!(r.said(A, &line), Some(Err(Reason::TimedOut)));
     say(&mut peer, 1, r.arrived(&line));
     r.hears(&mut peer, A, &other, 1);
+    assert_eq!((r.here(A, &line), r.here(A, &other)), (true, false));
     assert_eq!(r.said(A, &line), Some(Err(Reason::TimedOut)), "it is not in the list it was given");
     mirrors.0.lock().unwrap().unreadable = None;
     assert_eq!(r.lists(&mirrors, now + AGAIN_AFTER), None);
@@ -802,6 +807,134 @@ fn a_request_for_a_line_that_was_done_meanwhile_makes_none() {
     assert_eq!(lines(&list(&mut peer)), sorted(&[&other]));
     // There never was a mirror (the line's branch was not made): none is looked for as lost.
     assert_eq!(r.lists(&mirrors, later() + AGAIN_AFTER), None);
+}
+
+/// An arrival names no commit, so each is news; a failure is when it is another.
+#[test]
+fn the_page_is_told_of_each_arrival_and_of_each_new_failure() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let (line, other) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (tx, notices) = std::sync::mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    let mut peer = r.takes(A);
+    r.lists(&Fake::with(&w.remote), later());
+    list(&mut peer);
+    let mut tells = |words: &[Value], times: usize| {
+        for word in words { say(&mut peer, 1, word.clone()) }
+        // One more: a new failure, of the other line.
+        r.hears(&mut peer, A, &other, 1);
+        for _ in 0..times + 1 {
+            while notices.recv_timeout(crate::link::SILENCE).expect("a notice") != "code" {}
+        }
+        assert!(!notices.try_iter().any(|kind| kind == "code"), "{words:?}");
+    };
+    tells(&[r.arrived(&line)], 1);
+    tells(&[r.arrived(&line), r.arrived(&line)], 2);
+    tells(&[failed(&line, Reason::NoBase), failed(&line, Reason::NoBase)], 1);
+    tells(&[failed(&line, Reason::Locked)], 1);
+    tells(&[stale(&line)], 0);
+    // What came too many could still have been on its way.
+    tells(&[], 0);
+}
+
+#[test]
+fn the_page_is_told_of_a_mirror_that_cannot_be_made() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.remote));
+    let (tx, notices) = std::sync::mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    let mirrors = Fake::default();
+    let mut peer = r.takes(A);
+    r.lists(&mirrors, later());
+    list(&mut peer);
+    r.server.woken();
+    assert!(!notices.try_iter().any(|kind| kind == "code"));
+    // It asks at each look, and is told no each time: only another reason is news.
+    for (away, unreadable, reason, news) in [(true, None, Reason::NoRoot, 1), (true, None, Reason::NoRoot, 0), (false, Some(Reason::NotOurs), Reason::NotOurs, 1)] {
+        say(&mut peer, 1, no_mirror(&w.remote, Format::Sha1));
+        r.until("the mirror is asked for", || r.server.woken());
+        {
+            let mut disk = mirrors.0.lock().unwrap();
+            (disk.away, disk.unreadable) = (away, unreadable);
+        }
+        r.lists(&mirrors, later());
+        assert_eq!((r.said(A, &line), notices.try_iter().filter(|kind| *kind == "code").count()), (Some(Err(reason)), news));
+    }
+}
+
+/// A repository whose copy cannot be read is in no list, so its machine says nothing of it: the
+/// list itself is what tells, also an empty one, and each time it is tried again.
+#[test]
+fn the_page_is_told_of_a_mirror_that_cannot_be_read_for_a_list() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let (line, second) = (w.line(&t, Some(&w.remote)), w.line(&t, Some(&w.remote)));
+    let (tx, notices) = std::sync::mpsc::channel();
+    r._open.handle().on_notice(Box::new(move |kind| { let _ = tx.send(kind); }));
+    let mirrors = Fake::with(&w.remote);
+    let mut peer = r.takes(A);
+    let mut now = later();
+    for (reason, news) in [(Reason::TimedOut, 1), (Reason::TimedOut, 0), (Reason::BadConfig, 1)] {
+        mirrors.0.lock().unwrap().unreadable = Some(reason.clone());
+        assert_eq!(r.lists(&mirrors, now), Some(AGAIN_AFTER));
+        let said = [&line, &second].map(|line| r.said(A, line));
+        assert_eq!((said, notices.try_iter().filter(|kind| *kind == "code").count()), ([Some(Err(reason.clone())), Some(Err(reason))], news));
+        now += AGAIN_AFTER;
+    }
+    assert!(list(&mut peer).repositories.is_empty());
+}
+
+/// A read finds a mirror missing. One that the list said was there is lost, and the list is
+/// given again, once however often it is read; one that never was is no loss, or a page that
+/// reads at each notice would have the machine answer for ever.
+#[test]
+fn a_mirror_a_read_finds_lost_has_the_list_sent_again_once() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.remote));
+    let mirrors = Fake::with(&w.remote);
+    let mut peer = r.takes(A);
+    r.lists(&mirrors, later());
+    assert!(list(&mut peer).repositories[0].format.is_some());
+    r.server.mirror_lost(&w.local_here);
+    r.lists(&mirrors, later());
+    mirrors.0.lock().unwrap().mirrors.clear();
+    r.server.woken();
+    for _ in 0..3 { r.server.mirror_lost(&w.remote) }
+    assert!(r.server.woken());
+    r.lists(&mirrors, later());
+    let again = list(&mut peer);
+    assert_eq!((again.number, lines(&again), again.repositories[0].format), (2, sorted(&[&line]), None));
+    r.server.mirror_lost(&w.remote);
+    assert!(!r.server.woken());
+    r.lists(&mirrors, later());
+    w.line(&t, Some(&w.remote));
+    r.lists(&mirrors, later());
+    assert_eq!(list(&mut peer).number, 3, "none was sent between");
+}
+
+/// The lines that ended and are done are in no list: they are copied again too.
+#[test]
+fn a_mirror_a_read_finds_lost_is_so_for_the_lines_that_ended() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, Some(&w.remote));
+    r.close(&t, &line);
+    let mirrors = Fake::with(&w.remote);
+    let mut peer = r.takes(A);
+    let now = later();
+    r.lists(&mirrors, now);
+    list(&mut peer);
+    say(&mut peer, 1, r.arrived(&line));
+    r.until("it is done", || r.said(A, &line) == Some(Ok(())));
+    r.lists(&mirrors, now + PACE);
+    assert!(list(&mut peer).repositories.is_empty());
+    mirrors.0.lock().unwrap().mirrors.clear();
+    r.server.mirror_lost(&w.remote);
+    r.lists(&mirrors, now + 2 * PACE);
+    assert_eq!(lines(&list(&mut peer)), sorted(&[&line]));
 }
 
 #[test]

@@ -712,23 +712,25 @@ fn t21_a_commit_is_linked_to_a_task_by_hand_and_the_later_one_stands() {
     let (c1, c2) = ("ab".repeat(20), format!("ab{}", "0".repeat(38)));
     let linked = |c: &Calling| w.n.b.read(|v| work::tasks(w.n.b, v, c, &t.intent)).unwrap().into_iter().filter(|r| !r.linked.is_empty()).map(|r| (r.task.id, r.linked)).collect::<Vec<_>>();
 
+    // As one that has not arrived: who may, and to which task, is the same rule.
+    let link = |c: &Calling, task: &TaskId, hash: &str| w.work().link_commit(c, task, hash, false);
     for c in [&other, &bc, &w.mc, &elsewhere.tl] {
-        not_allowed(w.work().link_commit(c, &mine, &c1));
+        not_allowed(link(c, &mine, &c1));
         not_allowed(w.work().unlink_commit(c, &c1, Some(&mine)));
     }
-    not_allowed(w.work().link_commit(&wc, &theirs, &c1));
-    invalid(w.work().link_commit(&t.tl, &mine, "abab"), "must be a full id");
+    not_allowed(link(&wc, &theirs, &c1));
+    invalid(link(&t.tl, &mine, "abab"), "must be a full id");
     for task in [&gate, &w.task(&t, Kind::Implement, None)] {
-        invalid(w.work().link_commit(&t.tl, task, &c1), "is linked to a task of its line");
+        invalid(link(&t.tl, task, &c1), "is linked to a task of its line");
     }
     assert_eq!(linked(&w.user), []);
 
-    w.work().link_commit(&wc, &mine, &c1).unwrap();
-    w.work().link_commit(&wc, &mine, &c2).unwrap();
-    w.work().link_commit(&wc, &mine, &c1).unwrap();
+    link(&wc, &mine, &c1).unwrap();
+    link(&wc, &mine, &c2).unwrap();
+    link(&wc, &mine, &c1).unwrap();
     assert_eq!(linked(&t.tl), [(mine.clone(), vec![c2.clone(), c1.clone()])], "each once, by its id");
     assert_eq!(linked(&bc), [], "a blind worker is told of none");
-    w.work().link_commit(&t.tl, &theirs, &c1).unwrap();
+    link(&t.tl, &theirs, &c1).unwrap();
     assert_eq!(linked(&w.user), [(mine.clone(), vec![c2.clone()]), (theirs.clone(), vec![c1.clone()])], "the later one stands");
 
     // Taken back: of the caller's intent, by the beginning of its id, and what it is linked to now.
@@ -743,7 +745,7 @@ fn t21_a_commit_is_linked_to_a_task_by_hand_and_the_later_one_stands() {
     assert_eq!(w.work().unlink_commit(&t.tl, "abab", None).unwrap(), c1);
     assert_eq!(w.work().unlink_commit(&w.user, &c2, Some(&mine)).unwrap(), c2);
     assert_eq!(linked(&w.user), []);
-    w.work().link_commit(&w.user, &theirs, &c2).unwrap();
+    link(&w.user, &theirs, &c2).unwrap();
     assert_eq!(linked(&wc), [(theirs, vec![c2])]);
 }
 

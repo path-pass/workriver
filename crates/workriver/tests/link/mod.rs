@@ -1704,7 +1704,7 @@ pub fn two_links_one_cut() {
         assert_eq!(check(b,two.expose()),200);
         assert_eq!(check(a,one.expose()),503);
     });
-    let seen = |boot:String| agents::Seen { boot, procs:vec![],dirs:vec![],incomplete:vec![],owners:vec![] };
+    let seen = |boot:String| agents::Seen { boot, procs:vec![],dirs:vec![],incomplete:vec![],owners:vec![],git:None };
     let send = |machine:&str,table:&str,request:&serde_json::Value,boot:&str| {
         let r = post(&c,"processes",machine,table,json!({"request":request,"result":{"Ok":{"Processes":seen(boot.into())}}}));
         assert!(r.starts_with("HTTP/1.1 200"));
@@ -1814,7 +1814,7 @@ pub fn processes_other_table() {
         let read = scope.spawn(|| server.processes());
         let frame = down(&c, "processes request", End::Input, &mut ws);
         let request = frame["Processes"]["request"].as_str().unwrap();
-        let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![], owners: vec![] };
+        let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![], owners: vec![], git: None };
         let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":{"Processes":seen}}}));
         assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
         assert!(answer(&table).starts_with("HTTP/1.1 200"));

@@ -11,6 +11,7 @@ use super::inputs::Sweep;
 use super::ms;
 use crate::access;
 use crate::agents::{self, AgentNotice, AgentState, By, CloseOutcome, Listed, ListedForm};
+use crate::code::{Git, Taken};
 use crate::delivery::{self, Kind as DeliveryKind, State as DeliveryState};
 use crate::work::Cause;
 use crate::views::agent::{FileRefusal, Situation, WaitingRow};
@@ -278,6 +279,14 @@ pub struct MachineProcesses {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sweeps: Option<Vec<Sweep>>,
+    /// Absent when it is not known: an older machine, or a git that did not answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub git: Option<Git>,
+    /// Of the always-on machine alone, where the copies of the code are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub copies: Option<Taken>,
 }
 
 impl From<&machine::MachineProcesses> for MachineProcesses {
@@ -289,6 +298,8 @@ impl From<&machine::MachineProcesses> for MachineProcesses {
             total: m.total,
             names: m.names.iter().map(|(a, name)| (a.to_string(), name.clone())).collect(),
             sweeps: m.sweeps.as_ref().map(|s| s.iter().map(|s| Sweep::of(s, false)).collect()),
+            git: m.git.clone(),
+            copies: None,
         }
     }
 }

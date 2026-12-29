@@ -17,6 +17,7 @@ use workriver_unit::Backend;
 use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
 use super::chat::{Sent, sent, stored};
+use super::diff::{Link, on_copies};
 use super::projects::body;
 use super::wire::agents::Agent;
 use super::wire::merges::MergeRequest;
@@ -685,7 +686,7 @@ async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     .await
 }
 
-/// A commit to link to a task by hand, by its id or the beginning of it; linked or let go, by its full id.
+/// A commit to link to a task by hand, by its id or the beginning of it; let go, by its full id.
 #[derive(Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export_to = "wire.ts")]
@@ -693,14 +694,14 @@ pub(super) struct CommitNow {
     commit: String,
 }
 
-/// T21, W40 `commit link`: a commit of the task's line.
-async fn link_commit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<CommitNow> {
+/// T21, W40 `commit link`: a commit of the task's line, or one that has not arrived.
+async fn link_commit(State(e): State<Arc<Entry>>, called: Called, link: Link, Path(id): Path<String>, b: Bytes) -> Answer<work::CommitLinked> {
     let id = task_id(&id)?;
     let x: CommitNow = body(&b)?;
     blocking(move || {
         let p = &e.parts;
-        let hash = views::diff::commit_of(p.b, &called.caller, p.me, p.data, &id, &x.commit)?;
-        Ok(axum::Json(CommitNow { commit: p.work.link_commit(&called.caller, &id, &hash)? }))
+        let (hash, checked) = on_copies(&e, &link, |copies| views::diff::commit_of(p.b, &called.caller, copies, &id, &x.commit))?;
+        Ok(axum::Json(p.work.link_commit(&called.caller, &id, &hash, checked)?))
     })
     .await
 }

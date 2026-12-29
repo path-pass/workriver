@@ -34,6 +34,14 @@ struct Done {
     copied: bool,
 }
 
+/// Why a line's code is not copied, and on which of the two machines that is so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotCopied {
+    pub reason: Reason,
+    /// On this service's machine, which has the copies. Else on the line's.
+    pub here: bool,
+}
+
 /// A line of a list that was given.
 #[derive(Clone)]
 struct Sent {
@@ -76,7 +84,7 @@ pub(super) struct Given {
     missing: HashMap<RepositoryId, (u64, Format)>,
     /// When the mirrors of the lines that are done were last looked for.
     looked: Option<SystemTime>,
-    said: HashMap<LineId, Result<(), Reason>>,
+    said: HashMap<LineId, Result<(), NotCopied>>,
     /// Held by the list that waits to be written. One at most does, so the next is the newest.
     waiting: Arc<Semaphore>,
 }
@@ -91,7 +99,16 @@ impl Default for Given {
     }
 }
 
+/// A line of a repository that is not copied.
+type Failure = (LineId, RepositoryId, NotCopied);
+
 impl Given {
+    /// Keeps `failures`: those that are news, for their line had none or another reason.
+    fn fail(&mut self, mut failures: Vec<Failure>) -> Vec<Failure> {
+        failures.retain(|(line, _, why)| self.said.insert(line.clone(), Err(why.clone())) != Some(Err(why.clone())));
+        failures
+    }
+
     /// A line of the list as it was sent.
     fn of(&self, line: &str) -> Option<&Sent> {
         self.index.get(line).filter(|sent| !sent.left_out)
@@ -100,6 +117,33 @@ impl Given {
 
 impl Server {
     pub(super) fn wake_lists(&self) { self.lines.wake.notify_one() }
+
+    /// A read found no mirror of `repository`. Only one that was there is lost, and the list that
+    /// says so again brings its code; one that never was is not, or a page that reads at each
+    /// notice would have the machines answer for ever.
+    pub(crate) fn mirror_lost(&self, repository: &RepositoryId) {
+        let mut lost = self.lines.done.lock().unwrap().values().any(|done| done.copied && done.repository == *repository);
+        for b in self.bound.lock().unwrap().values_mut() {
+            let had = b.given.index.values().any(|sent| sent.mirrored && sent.repository == *repository);
+            (b.given.again, lost) = (b.given.again || had, lost || had);
+        }
+        if lost { self.lines.forget(repository); self.wake_lists() }
+    }
+
+    /// What is known of a line's code is not what it was.
+    fn code_changed(&self) {
+        if let Some((_, queue)) = self.data.get() { queue.notice("code") }
+    }
+
+    /// Logs and tells what [`Given::fail`] found to be news, after the lock. A repository's lines
+    /// that fail alike are one line of the log.
+    fn failed(&self, machine: &MachineId, news: &[Failure]) {
+        for alike in news.chunk_by(|a, b| (&a.1, &a.2) == (&b.1, &b.2)) {
+            let (line, repository, NotCopied { reason, here }) = &alike[0];
+            tracing::warn!(%machine, %repository, %line, lines = alike.len(), ?reason, here, "the code of lines could not be copied");
+        }
+        if !news.is_empty() { self.code_changed() }
+    }
 
     /// Whether a pass was asked for since the last time this was.
     #[cfg(test)]
@@ -121,8 +165,8 @@ impl Server {
         std::iter::from_fn(|| down.clone().try_reserve_owned().ok()).collect::<Vec<_>>()
     }
 
-    /// What the machine last said of `line` on the link it has now: copied, or why not.
-    pub fn copied(&self, machine: &MachineId, line: &LineId) -> Option<Result<(), Reason>> {
+    /// What was last found of `line` on the link its machine has now: copied, or why not.
+    pub fn copied(&self, machine: &MachineId, line: &LineId) -> Option<Result<(), NotCopied>> {
         self.bound.lock().unwrap().get(machine).filter(|b| b.end.is_some())?.given.said.get(line).cloned()
     }
 
@@ -248,10 +292,7 @@ impl Server {
             });
             match listed {
                 Ok(listed) => list.repositories.push(listed),
-                Err(reason) => {
-                    tracing::warn!(repository = %r.repository, ?reason, "the lines of a repository cannot be listed");
-                    unread.insert(r.repository.clone(), reason);
-                }
+                Err(reason) => { unread.insert(r.repository.clone(), reason); }
             }
         }
         // All that takes a walk over the lines is made here, not under the lock all links share.
@@ -266,37 +307,37 @@ impl Server {
             if reason.is_none() { repositories.insert(r.repository.to_string(), r.repository.clone()); }
             for l in &r.lines {
                 index.insert(l.line.to_string(), Sent { repository: r.repository.clone(), row: l.clone(), mirrored, left_out: reason.is_some() });
-                if let Some(reason) = reason { failures.push((l.line.clone(), Err(reason.clone()))) }
+                if let Some(reason) = reason { failures.push((l.line.clone(), r.repository.clone(), NotCopied { reason: reason.clone(), here: true })) }
                 if back { recovered.push(l.line.clone()) }
             }
         }
         // `before`: the list it replaced, dropped after the lock.
-        let (put_off, _before) = self.given(id, opening, |b| {
+        let (put_off, news, _before) = self.given(id, opening, |b| {
             let g = &mut b.given;
             // What was read may be from before the push that answer is about.
-            if g.refreshes != refreshes { return (true, None) }
+            if g.refreshes != refreshes { return (true, vec![], None) }
             if same {
                 g.retry = retry;
-                g.said.extend(failures);
-                return (false, None);
+                return (false, g.fail(failures), None);
             }
             // The link is not ended for a list, as it is for an order.
             let Ok(place_in_queue) = b.down.try_reserve() else {
                 g.again = true;
-                return (true, None);
+                return (true, vec![], None);
             };
             for line in &recovered { g.said.remove(line); }
             // A success was said of the end it names, not of a later one.
             g.said.retain(|line, said| index.get(line.as_str()).is_some_and(|now| {
                 said.is_err() || g.index.get(line.as_str()).is_some_and(|before| before.row.end() == now.row.end())
             }));
-            g.said.extend(failures);
+            let news = g.fail(failures);
             let before = (g.rows.replace(rows), std::mem::replace(&mut g.index, index), std::mem::replace(&mut g.repositories, repositories));
             (g.number, g.left_out, g.retry, g.again) = (number, left_out, retry, false);
             g.stale.clear();
             place_in_queue.send((Down::Lines(list), Some(place)));
-            (false, Some(before))
-        }).unwrap_or((false, None));
+            (false, news, Some(before))
+        }).unwrap_or_default();
+        self.failed(id, &news);
         let put_off = put_off.then_some(PACE);
         Ok(over.into_iter().chain(look_again).chain(retry.map(left)).chain(put_off).min())
     }
@@ -334,10 +375,14 @@ impl Server {
                 },
                 Err(reason) => (Some(reason), false),
             };
-            self.given(id, opening, |b| {
+            // The repository of another format is the machine's; all else that fails here fails here.
+            let why = reason.map(|reason| NotCopied { here: reason != Reason::OtherFormat, reason });
+            let failures = why.map(|why| lines.into_iter().map(|line| (line, repository.clone(), why.clone())).collect()).unwrap_or_default();
+            let news = self.given(id, opening, |b| {
                 b.given.again |= again;
-                if let Some(reason) = reason { b.given.said.extend(lines.into_iter().map(|line| (line, Err(reason.clone())))) }
+                b.given.fail(failures)
             });
+            self.failed(id, &news.unwrap_or_default());
         }
     }
 
@@ -370,6 +415,8 @@ impl Binding<'_> {
             Said::Failed { line, reason } => Said::Failed { line, reason: reason.received() },
             result => result,
         };
+        // For after the lock. Each arrival is news, for it names no commit, and each new failure.
+        let (mut arrived, mut failed) = (false, Vec::new());
         self.current(|b| {
             if b.end.is_none() || !b.opening.lines { return }
             let g = &mut b.given;
@@ -387,6 +434,7 @@ impl Binding<'_> {
                     // It was compared with what the mirror no longer holds.
                     if g.stale.contains(&row.line) { return }
                     g.said.insert(row.line.clone(), Ok(()));
+                    arrived = true;
                     // The list said that it ended, so the look has seen its last commits.
                     row.ended.is_some_and(|end| {
                         let id = end.id.clone();
@@ -395,8 +443,8 @@ impl Binding<'_> {
                     })
                 }
                 Said::Failed { line, reason } => {
-                    let Some(line) = g.of(&line).map(|sent| sent.row.line.clone()) else { return };
-                    g.said.insert(line, Err(reason));
+                    let Some((line, repository)) = g.of(&line).map(|sent| (sent.row.line.clone(), sent.repository.clone())) else { return };
+                    failed = g.fail(vec![(line, repository, NotCopied { reason, here: false })]);
                     false
                 }
                 Said::Stale { line } => {
@@ -420,6 +468,8 @@ impl Binding<'_> {
             };
             if news { self.server.lines.wake.notify_one() }
         });
+        if arrived { self.server.code_changed() }
+        self.server.failed(&self.id, &failed);
         Ok(())
     }
 }

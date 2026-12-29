@@ -290,6 +290,8 @@ export interface Options {
   seed?: number
   /** SQL run on the seeded store before it is served: a state the seed has not (W13). */
   edit?: string
+  /** Run on the data directory before it is served: files the seed has not. */
+  before?: (data: string) => void
   /** Seed the two in-memory reports of machines.md 7.3 on the small profile's lost worker. */
   older?: boolean
   /** W33 searches only this run's private bin directory. */
@@ -348,6 +350,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
   mkdirSync(home, { mode: 0o700 })
   copy(template(profile, seed), data)
   if (o.edit) execFileSync('sqlite3', [join(data, 'workriver.sqlite'), o.edit], { stdio: 'ignore' })
+  o.before?.(data)
   const machineAt = o.apart ? join(dir, 'always-on') : data
   if (o.apart) {
     mkdirSync(machineAt, { mode: 0o700 })

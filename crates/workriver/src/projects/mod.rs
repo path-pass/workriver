@@ -347,14 +347,9 @@ pub struct Places {
     pub worktrees: PathBuf,
 }
 
-/// A repository's places on machine `on`, under workriver's data directory `data`; none
-/// when it cannot be used there (a local path of another machine).
-pub fn places(data: &Path, r: &Repository, on: &MachineId) -> Option<Places> {
-    places_in(&project_dir(data, &r.project),r,on)
-}
-
-/// The same layout when the machine has already recorded the project directory.
-pub(crate) fn places_in(project: &Path, r: &Repository, on: &MachineId) -> Option<Places> {
+/// A repository's places on machine `on`, whose folder of the project is `project`; none when it
+/// cannot be used there (a local path of another machine).
+pub fn places(project: &Path, r: &Repository, on: &MachineId) -> Option<Places> {
     let base = match &r.source {
         Source::Remote { .. } => project.join(&r.name),
         Source::Local { path, machine } if machine == on => PathBuf::from(path),
@@ -845,6 +840,12 @@ pub fn repository<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &RepositoryId
 /// registered and active).
 pub fn machine<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault> {
     b.machine(O, view, id)
+}
+
+/// The machine this service is on, for a module that has authorized its own row (a line's code
+/// is read here, and a refusal of it names where).
+pub(crate) fn here<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Option<Machine>, Fault> {
+    Ok(b.machines(O, view)?.into_iter().find(|m| m.local))
 }
 
 /// Calls `f` after every committed change to `projects`' records, outside the unit: `node`
