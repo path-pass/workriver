@@ -119,8 +119,9 @@ pub fn now() -> std::time::SystemTime {
     std::time::SystemTime::now()
 }
 
-/// The time of the notice of a machine cut off (machines.md 7.1), and of nothing else: when a
-/// machine was last heard, and how long ago that is. It is [`now`], unless a test of the
+/// The time of the notice of a machine cut off (machines.md 7.1) and of what keeps failing
+/// (runtime.md 12.7), and of nothing else: when a machine was last heard or an event last
+/// failed, and how long ago that is. It is [`now`], unless a test of the
 /// development build holds it. Nothing that issues, renews or checks a credential reads it.
 pub(crate) fn machine_now() -> std::time::SystemTime {
     #[cfg(feature = "dev")]

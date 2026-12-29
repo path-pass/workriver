@@ -26,7 +26,7 @@ import { useMinute } from '../lib/clock'
 import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
-import { GROUPS, type Group, type InboxRow } from './select'
+import { GROUPS, LOG, type Group, type InboxRow } from './select'
 import { goToNeed, openRequest, type AllNeeds } from './shared'
 
 /** A row as the list holds it. */
@@ -168,6 +168,18 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
         open: middle,
       }
     }
+    case 'quota': {
+      const q = r.quota
+      const machine = machines.get(q.machine) ?? q.machine
+      return {
+        kind: 'machine', level: 'warn', icon: 'machine',
+        title: t('quota', { harness: visible(q.harness), machine: visible(machine) }),
+        meta: <><span className="flex-none">{t('quotaAgents', { count: q.agents })}</span><span className="truncate">{t('goesOn')}</span></>,
+        open: middle,
+      }
+    }
+    case 'failing':
+      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('failing'), meta: <span className="truncate" title={t('failingLog')}>{t('failingLog')}</span>, under: LOG, open: middle }
     case 'message': {
       const m = r.message
       const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.text.split('\n')[0]!
@@ -201,7 +213,8 @@ function Row({ l, naming, read }: { l: Listed; naming: Naming; read: (r: InboxRo
           <span className="title" lang={d.lang}>{d.title}</span>
           <span className="meta">
             {settled && <span className="flex-none font-semibold" data-done="">{t(l.here ? 'readHere' : 'settled')}</span>}
-            {d.meta}
+            {/* A quota that is back: nobody waits for it, and nothing is still to go on. */}
+            {!(settled && r.kind === 'quota') && d.meta}
           </span>
           <Tip text={when(r.since)}><span className="age">{waited(r.since)}</span></Tip>
           {d.under && <span className="meta top" title={d.under}><span className="truncate font-mono">{d.under}</span></span>}
@@ -237,8 +250,8 @@ const readFolds = (): Folds => { try { return JSON.parse(localStorage.getItem(FO
 export function InboxList({ rows, titles, names, read }: Omit<Naming, 'machines'> & { rows: Listed[]; read: (r: InboxRow) => void }) {
   const { t, num } = useAttentionText()
   useMinute(rows.length > 0)
-  // Read once for all the rows, and only for a sign-in's: it alone has the machine's id without its name.
-  const all = useLive(rows.some(l => l.row.kind === 'sign_in') ? 'needs:machines' : null, ['projects'], () => calls.machines())
+  // Read once for all the rows, and only for a sign-in's or a quota's: they have the machine's id without its name.
+  const all = useLive(rows.some(l => l.row.kind === 'sign_in' || l.row.kind === 'quota') ? 'needs:machines' : null, ['projects'], () => calls.machines())
   const machines = useMemo(() => new Map(all.data?.items.map(m => [m.id, m.name])), [all.data])
   const [folds, setFolds] = useState(readFolds)
   const fold = (g: Group, folded: boolean) => {

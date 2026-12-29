@@ -29,7 +29,7 @@ pub use posts::ChatNotices;
 pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};
 pub use store::{Delivery, OnGiven, Origin, Timed};
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use workriver_chat::{Addressed, Author, Chat, ChatStore, Deliver, Place, Recipient};
 use workriver_unit::{Backend, Fault, FaultKind};
@@ -220,6 +220,12 @@ pub fn line<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Res
 /// order number, then the written number), the order its sidecar takes them in.
 pub fn waiting<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault> {
     b.not_ended(O, view, agent)
+}
+
+/// Which of `agents` have a message not ended, in one read: what waits for a harness that
+/// cannot be used now (page.md 7.2). One begun is being tried (section 5 of delivery.md).
+pub fn message_waits<B: DeliveryStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> Result<BTreeSet<AgentId>, Fault> {
+    b.message_waits(O, view, agents)
 }
 
 /// What an agent's rows not ended say of it (page.md 5.3, "what waits for the agent"): the

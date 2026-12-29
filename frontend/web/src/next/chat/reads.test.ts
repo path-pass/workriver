@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Refused, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
-import { ALWAYS, Live, Stopped, type Life } from '../api/live'
+import { ALWAYS, Live, READ_EVERY_MS, Stopped, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
 import { forward, type Held } from './list'
 import { Reads } from './reads'
@@ -570,6 +570,66 @@ describe('a notice of chat, deliveries or agents (page.md 21.2 rule 4)', () => {
   })
 })
 
+describe('a page kept beside the view comes into it (page.md 7.1)', () => {
+  const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => m(`m${from + k}`, from + k))
+  const names = (from: number, to: number) => span(from, to).map(x => x.id)
+  /** A list of two pages, 1 to 50 and 51 to 100, and the reader on the first alone. */
+  async function two() {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer({ messages: span(51, 100).map(x => ({ ...x, replies: 1, replies_unread: true })), older: 'o51', upto: 'u' })
+    void c.r.older(c.last().held!)
+    await s.answer({ messages: span(1, 50), upto: 'u51' })
+    c.r.drawn(names(1, 50))
+    expect(s.waiting, 'both pages are read as they came').toBe(0)
+    /** A notice of chat, and the read it brings, of the rows drawn. */
+    const notice = async () => {
+      c.r.chat()
+      void c.r.read(ALWAYS)
+      await s.answer({ messages: [], upto: 'u' })
+      await s.answer(span(1, 50))
+    }
+    return { s, c, notice, row: (n: number) => c.last().held!.items.find(x => x.id === `m${n}`)! }
+  }
+
+  it('a notice came since it was read: its rows are read again, once, with no other notice', async () => {
+    const { s, c, notice, row } = await two()
+    // Read in another window: the notice reads what is drawn alone.
+    await notice()
+    expect(s.byIds).toEqual([names(1, 50)])
+    expect(row(51)).toMatchObject({ replies: 1, replies_unread: true })
+    c.r.drawn(names(1, 100))
+    c.r.drawn(names(1, 100))
+    await s.answer({ messages: [], upto: 'u' })
+    expect(s.byIds.slice(1)).toEqual([names(1, 100)])
+    // One is no longer given: it was asked for all the same.
+    await s.answer(span(1, 99).map(x => (x.pos > 50 ? { ...x, replies: 2, replies_unread: false } : x)))
+    expect(row(51)).toMatchObject({ replies: 2, replies_unread: false })
+    // Up and down again: nothing is asked until the next notice.
+    c.r.drawn(names(1, 50))
+    c.r.drawn(names(51, 100))
+    expect(s.waiting).toBe(0)
+  })
+
+  it('it comes into the view, or the notice comes, while a read is on its way: read after it', async () => {
+    const { s, c, notice } = await two()
+    await notice()
+    void c.r.read(ALWAYS)
+    await s.answer({ messages: [], upto: 'u' })
+    c.r.drawn(names(51, 100))
+    expect(s.waiting, 'the one on its way').toBe(1)
+    c.r.chat()
+    await s.answer(span(1, 50))
+    await s.answer({ messages: [], upto: 'u' })
+    expect(s.byIds[s.byIds.length - 1]).toEqual(names(51, 100))
+    await s.answer(span(51, 100))
+    expect(s.waiting).toBe(0)
+    c.r.drawn(names(1, 50))
+    expect(s.waiting, 'what the notice made old, though it was asked before it').toBe(1)
+  })
+})
+
 describe('no answer (page.md 11): the list stays, and the read is owed (live.ts)', () => {
   it('catching up, and the rows read again by id, tell the reader', async () => {
     const s = service()
@@ -678,14 +738,14 @@ describe('a failure the service answered with (page.md 11): the list that stands
     live.first()
     const seen: { held?: Held; error?: unknown }[] = []
     const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => reader.poke(), failed: (e, of) => reader.failed(e, of) }, 'x', (held, error) => seen.push({ held, error }))
-    const reader = live.open({ kinds: ['chat'], read: life => r.read(life) })
+    const reader = live.open({ kinds: ['chat'], read: life => r.read(life), heard: () => r.chat() })
     // Not at once: a view's reads keep a pause between them (live.ts).
     const read = () => {
       reader.poke()
       return vi.waitFor(() => expect(s.waiting).toBe(1))
     }
     await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
-    return { s, live, last: () => seen.at(-1)!, up: () => r.older(seen.at(-1)!.held!), on: () => r.onward(seen.at(-1)!.held!), read }
+    return { s, r, live, last: () => seen.at(-1)!, up: () => r.older(seen.at(-1)!.held!), on: () => r.onward(seen.at(-1)!.held!), read }
   }
 
   it('a page up or on that is read takes back its own failure, and no other', async () => {
@@ -720,6 +780,45 @@ describe('a failure the service answered with (page.md 11): the list that stands
     void on()
     await s.answer(page(['z'], { newer: 'n3', upto: 'n3' }))
     expect(live.failure).toBeUndefined()
+  })
+
+  it('the rows read again for one that came into the view: nothing is asked until the user or a notice does', async () => {
+    const { s, r, live, last, up } = await shown()
+    void up()
+    await s.answer(page(['v', 'w']))
+    const next = () => vi.waitFor(() => expect(s.waiting).toBe(1))
+    // Longer than the pause between a view's reads.
+    const quiet = async () => {
+      await new Promise(done => setTimeout(done, READ_EVERY_MS * 2))
+      expect(s.waiting).toBe(0)
+    }
+    r.drawn(['x'])
+    live.notice({ kinds: ['chat'] })
+    await next()
+    await s.answer([m('x', 1)])
+    r.drawn(['w', 'x'])
+    await next()
+    const [one, two] = [fault(), fault()]
+    await s.answer(one)
+    expect([ids(last().held), last().error, live.failure]).toEqual([['v', 'w', 'x'], undefined, one])
+    await quiet()
+    r.drawn(['v', 'w'])
+    await quiet()
+    // A notice reads what is drawn, once; so does "try again".
+    live.notice({ kinds: ['chat'] })
+    await next()
+    await s.answer(two)
+    expect(live.failure).toBe(two)
+    await quiet()
+    live.readAgain()
+    await next()
+    await s.answer([m('v', 1), { ...m('w', 2), replies: 2 }])
+    expect(s.byIds).toEqual([['x'], ['w', 'x'], ['v', 'w'], ['v', 'w']])
+    expect([last().held!.items.find(x => x.id === 'w')!.replies, live.failure]).toEqual([2, undefined])
+    await quiet()
+    // Read, a row that comes into the view asks again.
+    r.drawn(['w', 'x'])
+    await next()
   })
 
   it('a list no longer here takes back its failures: its frame says it', async () => {

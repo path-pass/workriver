@@ -28,6 +28,11 @@ const ja: OneForm<typeof en> = {
   cutOff: '{{machine}}：{{when}} から切断中',
   waitingAgents_other: 'agent {{count}} 件（起動待ちを含む）',
   noControl: 'そのマシンでサインインし直してください。',
+  quota: '{{machine}} の {{harness}} の利用枠を使い切りました',
+  quotaAgents_other: 'エージェント {{count}} 件が待機中',
+  goesOn: '利用枠が戻ると自動で続行します。',
+  failing: 'workriver 内部でエラーが続いています。要ログ確認',
+  failingLog: 'ログ：workriver serve のターミナル。Linux に導入済みなら：',
   notify: {
     gate: '手動ステップがあなたを待っています',
     approval: '{{agent}} があなたに尋ねています',
@@ -38,6 +43,8 @@ const ja: OneForm<typeof en> = {
     message: 'あなた宛てのメッセージ',
     cutOff: 'マシンが切断されています',
     signIn: 'サインインが期限切れです',
+    quota: '利用枠を使い切りました',
+    failing: 'workriver の内部でエラーが続いています',
   },
 }
 export default ja

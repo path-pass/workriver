@@ -9,7 +9,9 @@
 //   kept, and read once a page of going on reaches the newest. Then, with any list, **the rows
 //   it draws are read again by id, in one request**: what changes with no new message (a
 //   delivery's word, a place in the line, a root's count of replies) is read so. Until the
-//   list says which rows it draws, those of its first page.
+//   list says which rows it draws, those of its first page. **A row that comes into the view
+//   and was not read since the last notice of chat** (a page kept beside the view) asks for
+//   this read once more; after one that failed it asks for nothing, until one is read.
 // - **A held message is replaced whole by a later reading of it**, whichever way it came
 //   (list.ts). **A notice that comes while a read is in flight makes that read stale**: the
 //   view reads once more when it returns (live.ts, the reader's rule for every view).
@@ -73,6 +75,8 @@ class Gen {
   marked = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
+  /** The ids read since the last notice of chat: asked for after it. A notice makes a new set. */
+  fresh = new Set<string>()
   constructor(readonly n: number) {}
 }
 
@@ -81,6 +85,11 @@ export class Reads {
   private gen: Gen | null = new Gen(0)
   /** A list stands on the screen: the one shown, or the one before it while it is read anew. */
   private stands = false
+  /**
+   * The reader's read is on its way, or failed: then it is made again as live.ts says (a notice, the
+   * strip's "try again", a pause after no answer), and no row that comes into the view asks for it.
+   */
+  private reading = false
 
   constructor(
     private readonly deps: Deps,
@@ -98,13 +107,21 @@ export class Reads {
     if (!(e instanceof Unreachable)) this.deps.failed(e, of)
   }
 
-  /** The reader's read: the first page, or catching up. */
+  /** The reader's read; a row that came into the view meanwhile asks for the next, but not after one that failed. */
   async read(life: Life): Promise<void> {
+    this.reading = true
+    await this.pages(life)
+    this.reading = false
+    if (this.gen !== null) this.drawn(this.gen.drawn)
+  }
+
+  /** The first page, or catching up. */
+  private async pages(life: Life): Promise<void> {
     const g = this.gen
     if (g === null) return
     if (g.held === undefined) {
       const way = this.at === undefined ? {} : { around: this.at }
-      await this.ask(g, () => this.deps.read(way), p => {
+      await this.page(g, way, p => {
         this.at = undefined
         g.drawn = p.messages.map(m => m.id)
         this.set(g, start(p))
@@ -119,9 +136,9 @@ export class Reads {
         going(life)
         more = false
         const from = forward(g.held)
-        const taken = await this.ask(
+        const taken = await this.page(
           g,
-          () => this.deps.read({ after: from }),
+          { after: from },
           p => {
             this.set(g, after(g.held!, p))
             more = p.newer !== undefined
@@ -136,15 +153,21 @@ export class Reads {
     const ids = g.drawn.filter(id => held.has(id))
     if (ids.length === 0) return
     going(life)
+    const { fresh } = g
     await this.ask(g, () => this.deps.byId(ids), now => {
+      // Asked for, also one the service gives no more.
+      for (const id of ids) fresh.add(id)
       const h = reread(g.held!, now)
       if (h !== g.held) this.set(g, h)
     })
   }
 
-  /** The rows the list draws now, by id: those the reader's read reads again. */
+  /** The rows the list draws now, by id: those the reader's read reads again, now if a notice of chat came since one was read. */
   drawn(ids: readonly string[]): void {
-    if (this.gen !== null) this.gen.drawn = ids
+    const g = this.gen
+    if (g === null) return
+    g.drawn = ids
+    if (!this.reading && g.held?.items.some(m => !g.fresh.has(m.id) && ids.includes(m.id))) this.deps.again()
   }
 
   /** The list keeps its pages `from` to `to` (indexes in its pages), when it is the list `drawn` (no page came since). */
@@ -163,9 +186,9 @@ export class Reads {
     const from = h === undefined ? undefined : older(h)
     if (g == null || from === undefined || g.up || h !== drawn) return
     g.up = true
-    await this.ask(
+    await this.page(
       g,
-      () => this.deps.read({ before: from }),
+      { before: from },
       p => {
         this.set(g, before(g.held!, p))
         this.deps.failed(undefined, 'up')
@@ -182,9 +205,9 @@ export class Reads {
     if (g == null || h === undefined || h.end || g.on || h !== drawn) return
     g.on = true
     const from = forward(h)
-    await this.ask(
+    await this.page(
       g,
-      () => this.deps.read({ after: from }),
+      { after: from },
       p => {
         this.set(g, after(g.held!, p))
         this.deps.failed(undefined, 'on')
@@ -234,6 +257,15 @@ export class Reads {
     return true
   }
 
+  /** One page for the list `g` (`ask`). */
+  private page(g: Gen, way: Way, use: (p: ChatPage) => void, edge?: () => boolean): Promise<boolean> {
+    const { fresh } = g
+    return this.ask(g, () => this.deps.read(way), p => {
+      for (const m of p.messages) fresh.add(m.id)
+      use(p)
+    }, edge)
+  }
+
   private set(g: Gen, h: Held) {
     g.held = h
     this.stands = true
@@ -243,12 +275,15 @@ export class Reads {
   }
 
   /**
-   * A notice of chat (somewhere: a notice says nothing of where): said while the list does not
-   * reach the newest, for "to the newest". It reads nothing; the reader's read does.
+   * A notice of chat (somewhere: a notice says nothing of where): what was read before it may
+   * have changed, and it is said while the list does not reach the newest, for "to the newest".
+   * It reads nothing; the reader's read does.
    */
   chat(): void {
     const g = this.gen
-    if (g === null || g.held === undefined || g.held.end || g.marked) return
+    if (g === null) return
+    g.fresh = new Set()
+    if (g.held === undefined || g.held.end || g.marked) return
     g.marked = true
     this.shown(g.held, undefined, g.n, true)
   }

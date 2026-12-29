@@ -227,6 +227,10 @@ pub struct Message {
     /// A root's: its thread's replies, and those of them the page does not fold (chat.md 3.4).
     pub replies: Option<u32>,
     pub replies_shown: Option<u32>,
+    /// Whether the user has unread replies there (chat.md 3.3): said to the user alone, when so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub replies_unread: bool,
     pub draft: Option<String>,
     pub attachments: Vec<Attachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -270,6 +274,7 @@ impl From<&MessageParts> for Message {
             pos: m.pos,
             replies: m.replies.map(|r| r.all),
             replies_shown: m.replies.map(|r| r.shown),
+            replies_unread: m.replies.is_some_and(|r| r.unread),
             draft: m.draft.clone(),
             attachments: p.attachments.iter().map(Attachment::from).collect(),
             delivery: p.delivery.as_ref().map(Said::from),

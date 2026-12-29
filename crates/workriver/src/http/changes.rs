@@ -63,7 +63,8 @@ pub struct Changes {
     pub output_notice: Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
     subs: Mutex<HashMap<u64, Weak<Sub>>>,
     next: AtomicU64,
-    /// A machine's or an agent's row changed: [`Changes::tell_falls_due`] looks at its next moment again.
+    /// A machine's or an agent's row changed, or what keeps failing: [`Changes::tell_falls_due`]
+    /// looks at its next moment again.
     machines: Notify,
 }
 
@@ -179,12 +180,14 @@ impl Changes {
     }
 
     /// Tells the page the moment a machine has been cut off, or an agent gone, long enough to be
-    /// a row of "needs you" ([`views::needs`]): time alone brings it, so no write does. One timer, for the
-    /// nearest such moment. It is apart from the consumer, which does nothing while paused.
-    pub(crate) async fn tell_falls_due(self: Arc<Changes>, b: &'static crate::store::Sqlite) {
+    /// a row of "needs you" ([`views::needs`]), or what kept failing did not come again: time
+    /// alone brings it, so no write does. One timer, for the nearest such moment. It is apart from
+    /// the consumer, which does nothing while paused.
+    pub(crate) async fn tell_falls_due(self: Arc<Changes>, b: &'static crate::store::Sqlite, failing: &'static agents::failing::Failing) {
         let mut told = ids::machine_now();
         loop {
             let read = blocking(move || Ok(b.read(|v| crate::views::needs::fall_due(b, v))?)).await;
+            let read = read.map(|due: Vec<_>| due.into_iter().chain(failing.gone_at()).collect::<Vec<_>>());
             let now = ids::machine_now();
             let wait = match read {
                 Ok(due) => {
@@ -208,10 +211,13 @@ impl Changes {
         }
     }
 
-    /// A look moved an agent’s line without changing a record.
+    /// A look moved an agent’s line, or something keeps failing or no longer does: no record changed.
     pub fn on_consumer(self: &Arc<Changes>, handle: &crate::agents::Handle) {
         let c = Arc::clone(self);
-        handle.on_notice(Box::new(move |kind| c.publish(kind)));
+        handle.on_notice(Box::new(move |kind| {
+            c.publish(kind);
+            if kind == "agents" { c.look_again() }
+        }));
     }
 }
 
@@ -341,6 +347,41 @@ mod tests {
         assert!(sub.pending.lock().unwrap().is_empty());
         let next = tokio::time::timeout(std::time::Duration::from_millis(200), events.next()).await;
         assert!(next.is_err(), "a second notice for joined commits");
+    }
+
+    /// Of the notices with no write, only the one of what keeps failing wakes the timer; the page
+    /// is told of each.
+    #[tokio::test]
+    async fn a_notice_of_another_kind_leaves_the_timer_asleep() {
+        use futures_util::FutureExt;
+        let (changes, handle) = (Arc::new(Changes::default()), crate::agents::Handle::new());
+        changes.on_consumer(&handle);
+        let mut events = Box::pin(events(changes.subscribe("s").unwrap(), "{}".into(), |_| Ok(true)));
+        assert!(events.next().await.is_some(), "the first event");
+        for (kind, woken) in [("code", false), ("projects", false), ("agents", true)] {
+            handle.notice(kind);
+            assert_eq!(changes.machines.notified().now_or_never().is_some(), woken, "{kind}");
+            assert_eq!(next_notice(&mut events).await, json!({"kinds": [kind]}));
+        }
+    }
+
+    /// What keeps failing and does not come again went by with no event and no write: the timer
+    /// tells of it.
+    #[tokio::test]
+    async fn what_does_not_come_again_is_told_as_it_goes_by() {
+        use crate::agents::{Event as Told, failing::{Failing, GONE, KEEPS, Same}};
+        let dir = tempfile::tempdir().unwrap();
+        let b: &'static crate::store::Sqlite = Box::leak(Box::new(crate::store::Sqlite::open_main(dir.path()).unwrap()));
+        let failing: &'static Failing = Box::leak(Box::default());
+        for _ in 0..KEEPS {
+            failing.tried(Same::of(&Told::Changed, |_| None), false, ids::machine_now() - GONE + Duration::from_secs(1));
+        }
+        let changes = Arc::new(Changes::default());
+        let mut events = Box::pin(events(changes.subscribe("s").unwrap(), "{}".into(), |_| Ok(true)));
+        assert!(events.next().await.is_some(), "the first event");
+        tokio::spawn(Arc::clone(&changes).tell_falls_due(b, failing));
+        assert_eq!(next_notice(&mut events).await, json!({"kinds": ["projects"]}));
+        assert_eq!(failing.since(ids::machine_now()), None);
     }
 
     /// A subscriber whose connection ended is removed then, with nothing published since.

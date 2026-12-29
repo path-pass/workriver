@@ -6,7 +6,7 @@
 //! thread. A page's `older`, `newer` and `upto` are positions of that conversation (rule 4),
 //! `older` of the list `chat` and the two forward ones of `chat.after`: given for another
 //! conversation, another thread, or the other way, it is the invalid-position refusal. A root carries `replies`, its
-//! thread's replies.
+//! thread's replies, and for the user `replies_unread`.
 
 use std::sync::Arc;
 
