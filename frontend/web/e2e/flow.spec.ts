@@ -175,7 +175,7 @@ async function delivered(d: Daemon) {
 const tab = (page: Page, n: number) => page.getByRole('tablist').filter({ hasText: 'Needs you' }).getByRole('tab').nth(n)
 
 /** The delivery is told to the teamlead: folded until the switch shows what is between agents. */
-const between = (page: Page) => page.getByRole('switch', { name: 'Messages between agents are shown' })
+const between = (page: Page) => page.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' })
 
 for (const width of [1440, 900])
   test(`a task's thread folds what is between agents, a press shows a run where it is, the switch all of it, at ${width} px`, async ({ page, d }) => {

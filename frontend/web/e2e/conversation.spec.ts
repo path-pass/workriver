@@ -112,9 +112,12 @@ test('a restart tells the user and keeps the instructions to the manager folded 
   for (const m of toUser) await expect(message(m)).toBeVisible()
   // once: with the others drawn, it is not among them.
   expect(await message(instructions).count()).toBe(0)
-  const toggle = page.getByRole('switch', { name: 'Messages between agents are shown' })
+  const toggle = page.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' })
+  const label = page.locator('[data-conversation-title] label')
+  await expect(label).toHaveText('Folded: agent → agent, workriver → agent')
   await expect(toggle).not.toBeChecked()
   await toggle.click()
+  await expect(label).toHaveText('Shown: agent → agent, workriver → agent')
   await expect(message(instructions)).toBeVisible()
   await page.reload()
   await expect(toggle).toBeChecked()

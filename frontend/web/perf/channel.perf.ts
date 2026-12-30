@@ -203,7 +203,7 @@ test(`item 11${folded ? ', the control with messages between agents folded' : ''
     await settledPage(page)
   } else {
     await channel(page)
-    await page.getByRole('switch', { name: 'Messages between agents are shown' }).click()
+    await page.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' }).click()
     await expect(page.locator(`${scroller} [data-folded]`)).toHaveCount(0)
     await settledPage(page)
   }

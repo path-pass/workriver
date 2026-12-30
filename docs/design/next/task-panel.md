@@ -700,7 +700,7 @@ is answered; so a request's card in the conversation is the same thing in the ne
 - See page.md 7.2 for the list of rows and their destinations. A gate goes to its
   task panel. An approval goes to its card in the thread.
 
-### 3.4 Messages between agents are folded
+### 3.4 Messages to agents
 
 **USER** (section 1, 12), for its reason: what a teamlead or a manager writes to a worker is long, and out of place in
 a conversation the user reads. **Where such a text is read is the panel's Input**: what the task asks and its
@@ -714,15 +714,15 @@ result, which an agent signs, fall under it with no exception for a kind of reco
 made, a to-do started, and an agent's words to nobody.
 
 **One switch**, today's, in the same place, remembered as today for the whole browser, off at first. A second one beside it
-was turned down: nobody has a use for workriver's notices to agents without what the agents said. PROPOSED words:
+was turned down: nobody has a use for workriver's notices to agents without what the agents said. The switch reads:
 
 | | Off | On |
 |---|---|---|
-| en | Messages between agents are folded | Messages between agents are shown |
-| zh-CN | 已收起 agent 之间的消息 | 显示 agent 之间的消息 |
-| ja | エージェント間のメッセージは折りたたみ中 | エージェント間のメッセージを表示中 |
+| en | Folded: agent → agent, workriver → agent | Shown: agent → agent, workriver → agent |
+| zh-CN | 已收起 agent 之间、workriver 发给 agent 的消息 | 显示 agent 之间、workriver 发给 agent 的消息 |
+| ja | 折りたたみ中：agent→agent、workriver→agent | 表示中：agent→agent、workriver→agent |
 
-Its tip: "Also workriver's messages to agents. What you write, and what is written to you, is always shown."
+Its tip: "What you write, and what is written to you, is always shown."
 
 **What shows that something is folded.** Today nothing in the list does: the switch says "hidden", without a count. With
 this rule a task's thread can be folded whole and would look empty. So, PROPOSED: **each run of folded messages is one

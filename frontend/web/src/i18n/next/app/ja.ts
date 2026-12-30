@@ -34,9 +34,9 @@ const ja: OneForm<typeof en> = {
   delegate: '委任',
   machines: 'マシン',
   betweenAgents: {
-    shown: 'エージェント間のメッセージを表示中',
-    folded: 'エージェント間のメッセージは折りたたみ中',
-    tip: 'workriver からエージェントへのメッセージも含みます。あなたが書いたものとあなた宛てのものは常に表示されます。',
+    shown: '表示中：agent→agent、workriver→agent',
+    folded: '折りたたみ中：agent→agent、workriver→agent',
+    tip: 'あなたが書いたものとあなた宛てのものは常に表示されます。',
   },
   projectChannel: 'プロジェクトのチャンネル',
   intentChannel: 'intent のチャンネル',

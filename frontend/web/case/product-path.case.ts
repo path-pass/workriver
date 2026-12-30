@@ -122,7 +122,7 @@ test('the product path', async ({ page, beside, c }) => {
    * Read with the switch on, then folded again: every other step sees the page as it is by default.
    */
   const toAgent = async (text: string, read = (m: Locator) => expect(m).toBeVisible()) => {
-    const shown = right.getByRole('switch', { name: 'Messages between agents are shown' })
+    const shown = right.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' })
     await expect(shown).not.toBeChecked()
     await shown.click()
     await read(message(text))

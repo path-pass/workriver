@@ -209,7 +209,7 @@ the design only in Chinese, or not at all, is marked [O8].
 10. **User** · `i1`'s "⋯" → "delegate to a machine", `case-host`, confirmed once
     (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
     `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2), folded by default:
-    the user turns on "Messages between agents are shown", reads it and turns it off. The teamlead
+    the user turns on "Shown: agent → agent, workriver → agent", reads it and turns it off. The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
     The consumer runs X1, X17 and X3.

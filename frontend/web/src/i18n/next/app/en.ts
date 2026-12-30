@@ -33,9 +33,9 @@ const en = {
   delegate: 'Delegate',
   machines: 'Machines',
   betweenAgents: {
-    shown: 'Messages between agents are shown',
-    folded: 'Messages between agents are folded',
-    tip: "Also workriver's messages to agents. What you write, and what is written to you, is always shown.",
+    shown: 'Shown: agent → agent, workriver → agent',
+    folded: 'Folded: agent → agent, workriver → agent',
+    tip: "What you write, and what is written to you, is always shown.",
   },
   projectChannel: 'project channel',
   intentChannel: 'intent channel',

@@ -34,9 +34,9 @@ const zhCN: OneForm<typeof en> = {
   delegate: '委派',
   machines: '机器',
   betweenAgents: {
-    shown: '显示 agent 之间的消息',
-    folded: '已收起 agent 之间的消息',
-    tip: '也包括 workriver 发给 agent 的消息。你写的和写给你的始终显示。',
+    shown: '显示 agent 之间、workriver 发给 agent 的消息',
+    folded: '已收起 agent 之间、workriver 发给 agent 的消息',
+    tip: '你写的和写给你的始终显示。',
   },
   projectChannel: '项目频道',
   intentChannel: 'intent 频道',

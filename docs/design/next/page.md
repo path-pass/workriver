@@ -1349,7 +1349,8 @@ conversation stays the one that was open.
   decide: a message to `agent:<id>`, `manager` or `teamlead` that the user did not write, be
   it an agent's, a card or workriver's. What the user writes, what is to the user and what has
   no recipient is always shown, but for one: of a delivery of several texts only the card to the
-  teamlead is drawn, the others only where the address names one. The switch in the conversation title remembers one choice in
+  teamlead is drawn, the others only where the address names one. In both positions the switch in the title names both routes,
+  agent to agent and workriver to agent. It remembers one choice in
   this browser across project and intent channels and their threads.
   **A run of folded messages is one quiet line in its place**, "3 folded" ("3+ folded" at an end
   of what is read while more remains there); a press shows that run, there, and leaves the
