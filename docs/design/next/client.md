@@ -57,7 +57,7 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   says so in its own text, in its three dictionaries: "cannot reach the page service since
   14:02; if the authentication expired, authenticate again" (the time it last answered).
   The client finds it by asking the URL itself, from its own process, every 5 s while the
-  window is open.
+  window is open. Any answer is one: it asks for the headers alone, and reads no body.
   - **When the page is loaded**, the sentence is shown only in the client's own bar, the
     one along the window's bottom edge (the terminal's bar, below). The page is not
     replaced and not loaded again: it recovers by itself (page.md section 11).
