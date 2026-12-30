@@ -138,7 +138,8 @@ const zhCN: OneForm<typeof en> = {
   w12: { title: '委派 {{name}}', ask: '{{name}} 在 {{machine}} 上开始：它的 teamlead 在那里启动。', submit: '委派' },
   reopen: {
     title: '重新打开 {{name}}',
-    ask: '在同一个 intent 里接着加任务。teamlead 会接着原来的会话；会话已经不在时，开新会话。',
+    ask: '在同一个 intent 里接着加任务。',
+    same: 'teamlead 会接着原来的会话；会话已经不在时，开新会话。',
     original: '{{machine}}（原来的机器）',
     other: '换机器会开新会话，不带原来的对话。',
     removed: '原来的机器 {{machine}} 已移除，请选另一台。',

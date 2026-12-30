@@ -121,6 +121,7 @@ export function ReopenDialog({ intent, machines, onClose }: { intent: Intent; ma
         <>
           {original?.state === 'removed' && <p className="text-sm wrap-anywhere">{t('reopen.removed', { machine })}</p>}
           <Choice key={picked ? 'picked' : 'empty'} label={t('form.machine')} value={picked?.value ?? ''} onChange={setChoice} options={options} placeholder={t('form.pickMachine')} />
+          {picked && !other && <p className="text-sm wrap-anywhere">{t('reopen.same')}</p>}
           {other && (
             <div className="space-y-1 text-sm wrap-anywhere">
               <p className="text-hold-ink">{t('reopen.other')}</p>

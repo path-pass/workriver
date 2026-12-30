@@ -139,7 +139,8 @@ const en = {
   w12: { title: 'Delegate {{name}}', ask: '{{name}} starts on {{machine}}: its teamlead is started there.', submit: 'Delegate' },
   reopen: {
     title: 'Reopen {{name}}',
-    ask: 'More tasks go into the same intent. The teamlead continues its conversation, or starts a new one if that is gone.',
+    ask: 'More tasks go into the same intent.',
+    same: 'The teamlead continues its conversation, or starts a new one if that is gone.',
     original: '{{machine}} (original machine)',
     other: 'Another machine means a new conversation, without the earlier one.',
     removed: 'The original machine, {{machine}}, was removed. Pick another.',

@@ -138,7 +138,8 @@ const ja: OneForm<typeof en> = {
   w12: { title: '{{name}} を委任', ask: '{{name}} は {{machine}} で始まり、teamlead がそこで起動します。', submit: '委任' },
   reopen: {
     title: '{{name}} を再開',
-    ask: '同じ intent にタスクを追加します。teamlead は前の会話を続けます。会話が残っていない場合は、新しい会話を始めます。',
+    ask: '同じ intent にタスクを追加します。',
+    same: 'teamlead は前の会話を続けます。会話が残っていない場合は、新しい会話を始めます。',
     original: '{{machine}}（元のマシン）',
     other: 'マシンを変えると新しい会話になり、これまでの会話は引き継がれません。',
     removed: '元のマシン {{machine}} は削除されました。別のマシンを選んでください。',

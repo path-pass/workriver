@@ -277,12 +277,17 @@ it.each(['here', 'gone'])('reopen on the original machine (%s) or choose another
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog).not.toBeNull()
   expect(dialog.textContent).toContain('Reopen i1')
+  expect(dialog.textContent).toContain('More tasks go into the same intent.')
   const trigger = dialog.querySelector('[role="combobox"]')!
   const submit = dialog.querySelector<HTMLButtonElement>('[type="submit"]')!
   const original = machine === 'here'
+  const same = 'The teamlead continues its conversation'
   expect(trigger.textContent).toBe(original ? 'desk (original machine)' : 'Pick a machine')
   expect(submit.disabled).toBe(!original)
+  if (original) expect(dialog.textContent!.indexOf(same)).toBeGreaterThan(dialog.textContent!.indexOf(trigger.textContent!))
+  else expect(dialog.textContent).not.toContain(same)
   expect(dialog.textContent).not.toContain('Another machine means')
+  expect(dialog.textContent).not.toContain('If you move back')
   if (!original) expect(dialog.textContent).toContain('The original machine, old, was removed.')
   act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
   const options = [...document.querySelectorAll('[role="option"]')]
@@ -290,6 +295,7 @@ it.each(['here', 'gone'])('reopen on the original machine (%s) or choose another
   expect(options[0].hasAttribute('data-disabled')).toBe(false)
   const server = options.find(o => o.textContent === 'server')!
   act(() => { server.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(dialog.textContent).not.toContain(same)
   expect(dialog.textContent).toContain('Another machine means a new conversation')
   expect(dialog.textContent!.includes('If you move back')).toBe(original)
   expect(submit.disabled).toBe(false)

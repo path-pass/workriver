@@ -2060,13 +2060,16 @@ a line explaining how to add more tasks. For a `done` intent it replaces the
 input box. For a `delegated` intent it sits above the still usable box. No other
 state offers it.
 
-All three places open the same dialog. The teamlead continues its conversation
-if available. List machines as for W12, with the original first, labelled and
-selected even when offline. If removed, name it and require a choice before
-enabling Reopen. Only a different choice warns that it starts a new conversation
-without the earlier one. Unless the original was removed, add W2a's warning about
-unpushed work and old messages on a return. Send `reopen: {}` to start-again for
-the original machine and put the new machine's id in `reopen.machine` for a move.
+All three places open the same dialog. Say that more tasks go into the same
+intent. List machines as for W12, with the original first, labelled and selected
+even when offline. If removed, name it and require a choice before enabling
+Reopen. Explain what happens to the conversation below the picker only when a
+machine is selected. For the original, say in normal text that the teamlead
+continues its conversation or starts a new one if it is gone. For another
+machine, warn that a new conversation starts without the earlier one. Unless
+the original was removed, add W2a's warning about unpushed work and old messages
+on a return. Send `reopen: {}` to start-again for the original machine and put
+the new machine's id in `reopen.machine` for a move.
 
 **Start again on a removed machine** (without reopening, [services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
