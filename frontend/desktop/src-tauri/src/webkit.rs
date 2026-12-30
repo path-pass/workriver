@@ -60,22 +60,24 @@ pub unsafe fn take_no_keys(view: *mut c_void) {
     }
 }
 
-/// Whether the page's own code came and ran, as its document says it. An empty `#root` a while
-/// after everything of the document has loaded, or failed to: the code that fills it never came.
-/// (A moment is left to code that ran and has not drawn yet, or that is on its way to the sign-in
-/// page.) A document with no `#root` is no page of workriver's: nothing is known of its code, and
-/// it is taken to run.
+/// Whether the page's own code came and ran, as its document says it, asked while the view is loading
+/// nothing: what is not there by then does not come. A document that is not complete was cut. An
+/// empty `#root` a while after the document was: the code that fills it never came, or the way to the
+/// sign-in page that it took was cut. (A moment is left to code that ran and has not drawn yet, and
+/// between a script's `location.replace` and WebKit's beginning of it.) A complete document with no
+/// `#root` is no page of workriver's: nothing is known of its code, and it is taken to run.
 const RUNS: &str = "(() => {
     const root = document.getElementById('root')
     if (root?.hasChildNodes()) return 'runs'
-    const loaded = performance.getEntriesByType('navigation')[0]?.loadEventEnd
-    if (!loaded) return 'loading'
+    if (document.readyState !== 'complete') return 'empty'
     if (!root) return 'runs'
-    return performance.now() - loaded < 3000 ? 'loading' : 'empty'
+    return performance.now() - performance.getEntriesByType('navigation')[0].domComplete < 3000 ? 'loading' : 'empty'
 })()";
 
 /// Asks the page in `view` whether its code runs, and gives `answered` what it says, unless it says
-/// nothing or is still loading. The answer is the page's own word.
+/// nothing or it is too early to say. The answer is the page's own word. While the view is loading
+/// (WebKit's word: a document or a navigation is on its way, however slowly) nothing is asked: a
+/// sign-in page that is slow and one whose request failed look the same from the document before it.
 ///
 /// Not wry's `eval`: WebKit runs a script given that way as a user's act, and for some seconds
 /// takes what the page's scripts do for the user's too (a download, src/action.rs). The method that
@@ -90,8 +92,9 @@ pub unsafe fn ask_page(view: *mut c_void, answered: impl Fn(bool) + 'static) {
     // objects WebKit gives it, each alive during the call or null.
     unsafe {
         let view = &*(view as *mut AnyObject);
+        let loading: bool = msg_send![view, isLoading];
         let asks: bool = msg_send![view, respondsToSelector: sel!(_evaluateJavaScriptWithoutUserGesture:completionHandler:)];
-        if !asks {
+        if loading || !asks {
             return;
         }
         let done = RcBlock::new(move |said: *mut AnyObject, _: *mut NSError| match said.as_ref().and_then(|s| s.downcast_ref::<NSString>()).map(|s| s.to_string()).as_deref() {

@@ -364,6 +364,62 @@ fn a_page_cut_off_before_its_code_comes_when_the_service_is_back() {
     assert!(c.quit().success());
 }
 
+/// The page's own way to its sign-in was cut: its code ran and drew nothing, and it does not try
+/// again.
+#[test]
+fn a_page_whose_way_to_the_sign_in_was_cut_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(SIGNED_OUT);
+    service.answers(Answers::NoSignIn);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    assert!(until(SHORT, || service.sign_ins() > 0));
+    // WebKit itself asks a few times more.
+    c.during(Duration::from_secs(1));
+    service.answers(Answers::All);
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still empty: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert_eq!(c.eval("page", "location.pathname"), "/sign-in");
+    mark(&mut c);
+    c.during(ASK_EVERY * 2);
+    assert!(marked(&mut c) && service.counts().0 == 2, "once");
+    assert!(c.quit().success());
+}
+
+/// The page's document itself was cut half way: it never becomes whole.
+#[test]
+fn a_page_cut_half_way_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(APP);
+    service.answers(Answers::HalfPage);
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[]);
+    c.until_shows("page");
+    c.during(Duration::from_secs(1));
+    assert_eq!(c.eval("page", "document.readyState"), "loading");
+    service.answers(Answers::All);
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still cut: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert_eq!(service.counts().0, 2);
+    assert!(c.quit().success());
+}
+
+/// A sign-in page that is only slow looks the same from the document before it, and is waited for.
+#[test]
+fn a_slow_sign_in_is_waited_for() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(SIGNED_OUT);
+    service.answers(Answers::LateSignIn);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.wait(|v| v["page_load"] == "Started" && v["url"].as_str().is_some_and(|u| u.ends_with("/sign-in")), ASK_EVERY * 4);
+    assert!(until(SHORT, || drawn(&mut c)));
+    c.during(ASK_EVERY);
+    assert_eq!((service.counts().0, service.sign_ins()), (1, 1), "never cut off");
+    assert!(service.counts().1 >= 3, "asked all the while");
+    assert!(c.quit().success());
+}
+
 /// A page whose code is still on its way is left its time, however often the address answers.
 #[test]
 fn a_page_still_loading_is_left_alone() {

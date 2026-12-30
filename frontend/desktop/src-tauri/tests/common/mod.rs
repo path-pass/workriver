@@ -254,12 +254,20 @@ pub enum Answers {
     NoCode,
     /// The page's code after seven seconds.
     LateCode,
+    /// Half of the page, of which the head says the whole length: cut off there.
+    HalfPage,
+    /// The page, and nothing at `/sign-in`: cut off before an answer.
+    NoSignIn,
+    /// `/sign-in` after 13 seconds, longer than a load has to begin.
+    LateSignIn,
 }
 
 /// A page made as the page service's is: an empty `#root`, which its code fills.
 pub const APP: &str = "<!doctype html><title>stand-in</title><div id=root></div><script type=module src=/code.js></script>";
-/// The code of [`APP`], which draws a moment after it runs.
-const CODE: &str = "setTimeout(() => { const p = document.createElement('p'); p.id = 'here'; p.textContent = 'the page'; document.getElementById('root').append(p) }, 500)";
+/// As [`APP`], with no session: its code draws nothing and goes to `/sign-in`, which it draws.
+pub const SIGNED_OUT: &str = "<!doctype html><title>signed out</title><div id=root></div><script type=module src=/code.js></script>";
+/// The code of both, which draws a moment after it runs.
+const CODE: &str = "if (document.title === 'signed out' && location.pathname !== '/sign-in') location.replace('/sign-in'); else setTimeout(() => { const p = document.createElement('p'); p.id = 'here'; p.textContent = 'the page'; document.getElementById('root').append(p) }, 500)";
 
 /// A page service of the test's own on a port the system gave, which can be stopped and started
 /// again on the same port, and what it was asked for.
@@ -317,6 +325,11 @@ impl Service {
         let of = |page: bool| asked.iter().filter(|(p, by_page)| p == "/" && *by_page == page).count();
         (of(true), of(false))
     }
+
+    /// How often `/sign-in` was asked for.
+    pub fn sign_ins(&self) -> usize {
+        self.state.asked.lock().unwrap().iter().filter(|(p, _)| p == "/sign-in").count()
+    }
 }
 
 impl Drop for Service {
@@ -339,15 +352,18 @@ fn serve(l: TcpListener, state: Arc<ServiceState>) -> std::thread::JoinHandle<()
                 let Some(path) = head.split_whitespace().nth(1).map(str::to_string) else { return };
                 let by_page = head.contains("Mozilla/");
                 state.asked.lock().unwrap().push((path.clone(), by_page));
-                let (answers, code) = (*state.answers.lock().unwrap(), path == "/code.js");
+                let (answers, code, sign_in) = (*state.answers.lock().unwrap(), path == "/code.js", path == "/sign-in");
                 match answers {
                     Answers::AskAlone if by_page => return,
                     Answers::NoCode if code => return,
                     Answers::LateCode if code => std::thread::sleep(Duration::from_secs(7)),
+                    Answers::NoSignIn if sign_in => return,
+                    Answers::LateSignIn if sign_in => std::thread::sleep(Duration::from_secs(13)),
                     _ => {}
                 }
                 let (kind, body) = if code { ("text/javascript", CODE) } else { ("text/html", state.page.as_str()) };
-                let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let sent = if answers == Answers::HalfPage && by_page { &body[..body.len() / 2] } else { body };
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sent}", body.len());
             });
         }
     })

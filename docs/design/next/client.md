@@ -60,15 +60,16 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   window is open. Any answer is one: it asks for the headers alone, and reads no body.
   - **When the page is loaded**, the sentence is shown only in the client's own bar, the
     one along the window's bottom edge (the terminal's bar, below). The page is not
-    replaced and not loaded again: it recovers by itself (page.md section 11). A page whose
-    document came and whose code did not (the service went away in between) has nothing that
-    could recover, and is white. So when the URL answers, the client asks the document that is
-    there, until it once said yes, whether its code ran: while its `#root` is still empty 3 s
-    after everything of it loaded or failed to, the client loads it again. A page that ran, one
-    still loading and one without a `#root` are left alone. The answer is the page's own word and
-    does nothing but this. The question lends the page's scripts no act of the user's: it is put
-    by a call of WebKit's own, and where WebKit does not answer to it nothing is asked
-    (`src-tauri/src/webkit.rs`).
+    replaced and not loaded again: it recovers by itself (page.md section 11). A page that was
+    cut off as it came (the service went away in between) has nothing that could recover, and is
+    white: its document came half, its code did not come, or its own way to the sign-in page
+    failed. So when the URL answers and WebKit says that the view is loading nothing, the client
+    asks the document that is there, until it once said yes, whether its code ran. A document that
+    was never complete, or whose `#root` is still empty 3 s after it was, is loaded again. A page
+    that ran, one that WebKit is still loading, however slowly, and a complete one without a
+    `#root` are left alone. The answer is the page's own word and does nothing but this. The
+    question lends the page's scripts no act of the user's: it is put by a call of WebKit's own,
+    and where WebKit does not answer to it nothing is asked (`src-tauri/src/webkit.rs`).
   - **When the page did not load** (at the start, or a load that failed), the window shows
     the settings with the sentence; the client goes on asking by itself and loads the page
     when the URL answers.
