@@ -3204,6 +3204,22 @@ fn prompts(t: &T, a: &AgentId) -> Vec<String> {
 
 const OPEN_AGAIN: &str = "This intent is open again: ";
 
+/// The teamlead's new start does all it is given, each turn with an output: `later`, which
+/// waited for it, and the notice that the intent is open again, each once.
+fn does_what_waited_once(t: &T, lead: &AgentId, later: &ThingId) {
+    // One the first start had begun would not be written again.
+    assert_eq!((t.state(later).0, prompts(t, lead).len()), (State::Begun, 1));
+    for h in ["r0", "r1", "r2"] {
+        if t.agent(lead).state != AgentState::Working { break }
+        t.cars.borrow_mut().get_mut(lead).unwrap().r.runs(h);
+        t.line(lead, json!({"t": "output", "turn": h, "text": "ok"}));
+        t.line(lead, json!({"t": "ended", "turn": h, "how": "completed"}));
+    }
+    assert_eq!(t.agent(lead).state, AgentState::Idle, "nothing more waits");
+    let had = |text: &str| prompts(t, lead).iter().filter(|p| p.contains(text)).count();
+    assert_eq!((had("one more thing"), had(OPEN_AGAIN), t.state(later).0), (1, 1, State::Effect), "{:?}", prompts(t, lead));
+}
+
 /// Reopened before X3 has looked: nobody is closed. The teamlead goes on in the start it has,
 /// and is told once.
 #[test]
@@ -3238,21 +3254,14 @@ fn x3_a_teamlead_reopened_while_it_closes_is_started_again_and_does_what_waited_
     t.deliver();
     assert_eq!(t.agent(&lead).generation, 2);
     assert!(w.n.posted("team_closed").is_empty());
-    // One the first start had begun would not be written again.
-    assert_eq!((t.state(&later).0, prompts(&t, &lead).len()), (State::Begun, 1));
-    t.cars.borrow_mut().get_mut(&lead).unwrap().r.runs("r0");
-    t.line(&lead, json!({"t": "output", "turn": "r0", "text": "ok"}));
-    t.line(&lead, json!({"t": "ended", "turn": "r0", "how": "completed"}));
-    for h in ["r1", "r2"] { t.turn_done(&lead, h) }
-    let had = |text: &str| prompts(&t, &lead).iter().filter(|p| p.contains(text)).count();
-    assert_eq!((had("one more thing"), had(OPEN_AGAIN), t.state(&later).0), (1, 1, State::Effect), "{:?}", prompts(&t, &lead));
+    does_what_waited_once(&t, &lead, &later);
     t.no_failures();
 }
 
 /// The same message when the intent is reopened on another machine: the first one never began
-/// it, and it waits for the start there.
+/// it, and the start there does it, once.
 #[test]
-fn a_message_the_old_machine_never_began_waits_for_the_start_on_the_new_one() {
+fn a_message_the_old_machine_never_began_is_done_once_by_the_start_on_the_new_one() {
     let t = up();
     let w = &t.k.w;
     let lead = awaiting_teamlead_close(&t);
@@ -3260,16 +3269,18 @@ fn a_message_the_old_machine_never_began_waits_for_the_start_on_the_new_one() {
     t.hold.set(false);
     t.deliver();
     assert_eq!(t.agent(&lead).state, AgentState::Closed);
-    let there = There::new();
-    w.work().reopen(&w.user, &t.crew.team.intent, Some(&there.here.me)).unwrap();
+    let there = node::mid(node::B);
+    w.work().reopen(&w.user, &t.crew.team.intent, Some(&there)).unwrap();
     t.handle(Event::Changed);
     t.run();
     assert_eq!(t.agent(&lead).generation, 1, "not here");
     assert!(prompts(&t, &lead).iter().all(|p| !p.contains("one more thing")));
-    there.pass(&t);
+    t.goes_on_as(there.clone());
     let row = t.agent(&lead);
-    assert_eq!((row.generation, row.state, row.machine.as_ref(), row.session), (2, AgentState::Starting, Some(&there.here.me), None));
+    assert_eq!((row.generation, row.state, row.machine, row.session), (2, AgentState::Starting, Some(there), None));
     assert_eq!(t.state(&later).0, State::Waiting);
+    t.run();
+    does_what_waited_once(&t, &lead, &later);
     t.no_failures();
 }
 

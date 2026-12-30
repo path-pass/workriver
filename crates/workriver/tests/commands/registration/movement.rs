@@ -853,3 +853,38 @@ fn a_late_restart_opens_no_done_intent() {
     assert!(answer["refused"].is_null(), "{answer}");
     assert_eq!(state().0[0][0], Cell::Text("delegated".into()));
 }
+
+/// The same command, come when the intent was opened again and X1 has not looked yet: it is
+/// the restart of a team that works, one more request for the same start. Sent again, the
+/// machine is answered as before; only a new one counts.
+#[test]
+fn a_late_restart_after_a_reopening_adds_no_second_start() {
+    let r = Rig::new();
+    let t = r.w.team("goes on");
+    let _ = r.w.work().finish_team(&t.tl, &t.intent, "the first round").unwrap();
+    r.w.n.set_life(&t.lead.id, "closed", false);
+    let kept = |seq: i64| {
+        let mut head = r.head(seq);
+        head["kept"] = json!(true);
+        head["path"] = json!(format!("/api/intents/{}/start-again", t.intent));
+        head
+    };
+    let late = kept(1);
+    r.w.work().reopen(&r.w.user, &t.intent, None).unwrap();
+    let requests = || r.rows(&format!("SELECT start_try FROM intent WHERE id='{}'", t.intent));
+    let answer = r.send(&late, "{}", 200);
+    assert!(answer["refused"].is_null(), "{answer}");
+    assert_eq!(requests(), [[Cell::Integer(2)]]);
+    assert_eq!(r.send(&late, "{}", 200), answer);
+    assert_eq!(requests(), [[Cell::Integer(2)]], "sent again, it is the same one");
+    let another = r.send(&kept(2), "{}", 200);
+    assert!(another["refused"].is_null(), "{another}");
+    assert_eq!(requests(), [[Cell::Integer(3)]]);
+    assert_eq!(r.w.n.row_of(&t.lead.id).generation, 1, "X1 has not looked");
+    for _ in 0..2 {
+        r.w.pass();
+        assert_eq!(r.w.n.teamleads(&t.intent), [(t.lead.id.clone(), 2, crate::work::Life::Starting)]);
+    }
+    let told = r.rows(&format!("SELECT count(*) FROM message WHERE intent_id='{}' AND text LIKE 'This intent is open again%'", t.intent));
+    assert_eq!(told, [[Cell::Integer(1)]]);
+}
