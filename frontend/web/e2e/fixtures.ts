@@ -196,7 +196,7 @@ export async function choose(scope: Locator, page: Page, label: string | RegExp,
 /** Opens a picked intent's menu and one of its actions. */
 export async function act(page: Page, name: string, action: string | RegExp) {
   await row(page, name).getByRole('button', { name: new RegExp(`Actions of ${name}`) }).click()
-  await page.getByRole('button', { name: action }).click()
+  await page.getByRole('button', { name: action, exact: typeof action === 'string' }).click()
 }
 
 /** Waits until the page has read nothing for a while (the daemon's start settles: agents
