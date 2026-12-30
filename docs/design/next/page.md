@@ -1475,8 +1475,11 @@ conversation stays the one that was open.
   such a list does the same, and its row is then drawn at the bottom. A page read on below a
   list that does not reach the newest is not new messages: the list does not follow it (following would draw its last rows and read on
   again, down to the newest, without the reader): the scroller follows only while the list
-  reaches the newest. A reader's wheel, touch or scrolling key lets go of the bottom and of
-  the message jumped to; back at the bottom of a list that reaches the newest, it follows again.
+  reaches the newest. A reader's wheel, touch or scrolling key lets go of the message jumped
+  to. The bottom is let go of by a wheel turned up, a key toward older messages or a touch;
+  a wheel turned down or sideways there, or a key toward the newest, lets go of nothing: the
+  next message still comes into view (the user, 2026-12-30). Back at the bottom of a list that
+  reaches the newest, it follows again.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
@@ -2792,9 +2795,27 @@ The new entry's module graph is tested for the absence of mock mode (decision 14
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
 | Adapted | `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot, and the old `code/` whole (P4 wrote `src/next/code/` anew: the old one reads the old page and draws diff2html's HTML). `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
-| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output, the left column and the code view's diff list; as published, with no patch: the user's decision of 2026-12-13, which accepts that the output may move some pixels when an older page is put above; the output's `lib/place.ts` sets one property that its scroll handler reads and its types do not name, `suppressFlushSync`); `@shadcn/react` 0.3.1 (MIT, no dependencies, its message scroller 20 KB minified, 6.4 KB gzip; chat.md 9; the conversation's list scrolls with it, the user's decision of 2026-12-13; its registry wrapper `ui/primitives/message-scroller.tsx` as shadcn adds it, less its button (unused; its texts were literals, not the dictionaries'), with the items' `content-visibility: auto` turned off where the list draws them: with it a jump to an old message ended out of view in Chromium, and the way back down read a page twice); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
+| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output, the left column and the code view's diff list; as published, with no patch: the user's decision of 2026-12-13, which accepts that the output may move some pixels when an older page is put above; the output's `lib/place.ts` sets one property that its scroll handler reads and its types do not name, `suppressFlushSync`); `@shadcn/react` 0.3.1 with upstream's unmerged correction, from a fork (below; MIT, no dependencies, its message scroller 21 KB minified, 6.7 KB gzip; chat.md 9; the conversation's list scrolls with it, the user's decision of 2026-12-13; its registry wrapper `ui/primitives/message-scroller.tsx` as shadcn adds it, less its button (unused; its texts were literals, not the dictionaries'), with the items' `content-visibility: auto` turned off where the list draws them: with it a jump to an old message ended out of view in Chromium, and the way back down read a page twice); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
-Known: `@shadcn/react` 0.3.1 lets go of the bottom at any turn of the wheel, down included, and takes it again only at a scroll that ends there, so a wheel turned down at the very bottom (nothing moves) leaves the next message below the view until the reader scrolls (the library alone, Chromium and WebKit, 2026-12-13); not ours to correct.
+**`@shadcn/react` is built from a fork**, `path-pass/ui`, branch
+`fix/message-scroller-bottom-auto-follow`: the tarball of its release
+`shadcn-react-0.3.1-bottom-follow.1`. The source is upstream's main at `3f0c4acd` (0.3.1 and one
+correction merged since, upstream's 11465, on the room kept below a message) with two changes:
+
+- upstream's pull request 12782 as it stands, not merged there: at the bottom, a wheel turned
+  down or a key toward the newest does not let go of it, nor does a key pressed while editing
+  text;
+- one condition of ours: nor does a wheel turned only sideways.
+
+A release's tarball is never replaced: a new build is a new release, and its address and hash
+go into `package.json` and the lock file. **Back to the official package**, once it does both: put
+its version in `package.json`, run `pnpm install`, and run `e2e/chat.spec.ts`
+(`…_at_the_newest_keeps_the_list_following`, `a_reader_gone_up_by_the_wheel_…`).
+
+Known, in the official 0.3.1 as well; one scroll down to the bottom mends it: the list stops
+following when a finger at the very bottom pushes on toward the newest or moves sideways, and
+when the wheel is turned up in a conversation too short to scroll and the next message makes it
+longer than the view.
 
 - **The dictionaries are split by domain** in P1's first commit (one i18next namespace per
   folder of `src/next/`, three files each), with `app/`'s table of views, one line a
