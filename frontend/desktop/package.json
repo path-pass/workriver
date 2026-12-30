@@ -6,6 +6,7 @@
   "scripts": {
     "tauri": "tauri",
     "vendor": "node scripts/vendor.mjs",
+    "app": "tauri build --bundles app",
     "test": "node --test --test-timeout=20000 \"tests/*.test.mjs\""
   },
   "devDependencies": {

@@ -238,6 +238,7 @@ fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     // Collapsed: the bar along the bottom edge, the page above it.
     assert_eq!(frame(&f, "terminal")[..4], [0.0, h - BAR, w, BAR]);
     assert_eq!(frame(&f, "settings")[..4], [0.0, 0.0, w, h - BAR]);
+    assert_eq!(c.eval("terminal", "['max', 'close'].map(id => document.getElementById(id).checkVisibility())"), json!([false, false]), "a collapsed pane's bar has the one button");
     c.shot("pane-collapsed.png");
     // The button opens it at its first height, and a shell with a prompt.
     let from = c.seen.len();
@@ -255,6 +256,8 @@ fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     assert_eq!(c.eval("terminal", "[innerHeight, document.body.dataset.pane]"), json!([320, "open"]));
     typed(&mut c, "echo opened-$((6*7))\r");
     until_shown(&mut c, "opened-42");
+    assert_eq!(c.eval("terminal", "['max', 'close'].map(id => document.getElementById(id).checkVisibility())"), json!([true, true]));
+    assert_eq!(c.eval("terminal", "getComputedStyle(document.querySelector('.xterm-viewport')).backgroundColor === getComputedStyle(document.body).backgroundColor"), true, "no strip of another colour under the last line");
     c.shot("pane-open.png");
     // The handle dragged 150 points up: the pane grows by as much.
     drag(&mut c, 150.0);
@@ -489,7 +492,7 @@ fn the_shell_has_nothing_of_workrivers_in_its_environment() {
         let account = account_shell();
         assert!(account.ends_with("/zsh"), "this check reads what zsh was given; the account's shell is {account}");
         let home = Home::new();
-        std::fs::write(home.path().join(".zshenv"), DUMP_ZSHENV).unwrap();
+        std::fs::write(home.path().join(".zshenv"), DUMP_ENV).unwrap();
         let mut command = home.command();
         command.envs(own).env_remove("SHELL");
         let mut c = client_of(command);

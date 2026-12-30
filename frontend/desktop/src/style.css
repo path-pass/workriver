@@ -1,5 +1,6 @@
 :root { color-scheme: light dark; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
 html, body { margin: 0; height: 100%; }
+[hidden] { display: none !important; }
 /* The page's own colours (frontend/web/src/index.css): the settings stand in its place. */
 .settings { --canvas: light-dark(oklch(97.4% 0.006 232), oklch(17% 0.012 242)); --surface: light-dark(oklch(100% 0 0), oklch(21% 0.015 242)); --line-2: light-dark(oklch(76% 0.016 232), oklch(44% 0.022 242)); --ink: light-dark(oklch(24% 0.022 242), oklch(93.5% 0.008 232)); --ink-2: light-dark(oklch(45% 0.022 242), oklch(74% 0.016 232)); --you: light-dark(oklch(52% 0.2 296), oklch(73% 0.16 296)); --on-you: light-dark(oklch(99% 0 0), oklch(17% 0.02 296)); --amber-ink: light-dark(oklch(41% 0.1 62), oklch(89% 0.1 86)); }
 .settings { background: var(--canvas); color: var(--ink); display: flex; align-items: center; justify-content: center; }
@@ -25,3 +26,5 @@ html, body { margin: 0; height: 100%; }
 .terminal[data-pane="open"] .chevron::before, .terminal[data-pane="max"] .chevron::before { content: "▾"; }
 .terminal .screen { flex: 1; min-height: 0; padding: 2px 0 0 4px; }
 .terminal[data-pane="collapsed"] .screen { display: none; }
+/* What a whole number of lines leaves of the pane: xterm.js's own style has it black. */
+.terminal .xterm .xterm-viewport { background-color: #1e1e1e; }

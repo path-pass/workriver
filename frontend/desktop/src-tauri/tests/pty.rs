@@ -252,25 +252,29 @@ fn an_open_racing_a_close_or_a_forget_leaves_no_shell() {
 
 /// The shell's environment as it was given is the client's own less workriver's, with
 /// the three the client sets, and `SHELL`, which the pty library sets to the program it runs,
-/// when the client had none: here the account's login shell from the system's user database
-/// (zsh on this Mac, whose first file of the user's writes down what it was given), started as
-/// a login shell.
+/// when the client had none: the account's login shell, from the system's user database.
+/// Started as a login shell. The account's is zsh or bash: the first file of the user's that
+/// either reads writes down what it was given. bash is run here whatever the account has.
 #[test]
 fn without_shell_of_its_own_the_account_shell_runs_and_names_itself() {
-    let account = common::account_shell();
-    let base = account.rsplit('/').next().unwrap().to_string();
-    assert_eq!(base, "zsh", "this check reads what zsh was given; the account's shell is {account}");
-    let home = home();
-    std::fs::write(home.path().join(".zshenv"), common::DUMP_ZSHENV).unwrap();
-    let env = own(home.path(), None);
-    let p = Ptys::default();
-    let (id, pid) = start(&p, &env, home.path());
-    assert_eq!(common::exec_of(pid, "-"), [format!("-{base}")], "a login shell");
-    assert!(until(Duration::from_secs(10), || home.path().join("given-env").is_file()));
-    std::thread::sleep(Duration::from_millis(200));
-    let given = common::given_env(home.path(), false);
-    let names: Vec<&str> = given.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(names, ["COLORTERM", "HOME", "LC_CTYPE", "PATH", "SHELL", "TERM", "ZDOTDIR"], "{given:?}");
-    assert!(given.contains(&("SHELL".into(), account.clone())), "SHELL names the account's shell {account}: {given:?}");
-    p.close(id).unwrap();
+    for own_shell in [None, Some("/bin/bash")] {
+        let shell = own_shell.map_or_else(common::account_shell, String::from);
+        let base = shell.rsplit('/').next().unwrap().to_string();
+        assert!(["zsh", "bash"].contains(&base.as_str()), "this check reads what zsh or bash was given; the account's shell is {shell}");
+        let home = home();
+        for first in [".zshenv", ".bash_profile"] {
+            std::fs::write(home.path().join(first), common::DUMP_ENV).unwrap();
+        }
+        let env = own(home.path(), own_shell);
+        let p = Ptys::default();
+        let (id, pid) = start(&p, &env, home.path());
+        assert_eq!(common::exec_of(pid, "-"), [format!("-{base}")], "a login shell");
+        assert!(until(Duration::from_secs(10), || home.path().join("given-env").is_file()));
+        std::thread::sleep(Duration::from_millis(200));
+        let given = common::given_env(home.path(), false);
+        let names: Vec<&str> = given.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["COLORTERM", "HOME", "LC_CTYPE", "PATH", "SHELL", "TERM", "ZDOTDIR"], "{given:?}");
+        assert!(given.contains(&("SHELL".into(), shell.clone())), "SHELL names the shell {shell}: {given:?}");
+        p.close(id).unwrap();
+    }
 }

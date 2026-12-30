@@ -440,13 +440,13 @@ pub fn exec_of(pid: u32, prefix: &str) -> Vec<String> {
     got.unwrap()
 }
 
-/// A zsh startup file for `ZDOTDIR` that writes the environment the shell was given to
-/// `given-env` in its home: `.zshenv` is the first file of the user's that zsh reads (this Mac
-/// has no `/etc/zshenv`), before any profile could change it.
-pub const DUMP_ZSHENV: &str = "env > \"$HOME/given-env\"\n";
+/// A startup file that writes the environment the shell was given to `given-env` in its home, before
+/// any profile could change it: as `.zshenv`, the first file of the user's that zsh reads (this
+/// Mac has no `/etc/zshenv`); as `.bash_profile`, the first of a login bash.
+pub const DUMP_ENV: &str = "env > \"$HOME/given-env\"\n";
 
-/// What [`DUMP_ZSHENV`] wrote in `home`, the variables zsh sets itself at its start set aside
-/// (zsh's manual: `PWD`, `OLDPWD`, `SHLVL`, `LOGNAME` when not given, and `_` of `env` itself).
+/// What [`DUMP_ENV`] wrote in `home`, the variables a shell sets itself at its start set aside
+/// (`PWD`, `OLDPWD`, `SHLVL`, `LOGNAME` when not given, and `_` of `env` itself; bash the same).
 pub fn given_env(home: &Path, given_logname: bool) -> Vec<(String, String)> {
     let text = std::fs::read_to_string(home.join("given-env")).unwrap();
     let mut v: Vec<(String, String)> = text

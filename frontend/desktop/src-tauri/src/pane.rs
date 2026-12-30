@@ -29,7 +29,7 @@ pub struct Rect {
     pub h: f64,
 }
 
-/// The frames of the page (or the `service` view in its place) and of the terminal's pane in
+/// The frames of the page (or the `settings` view in its place) and of the terminal's pane in
 /// a window of `w` by `h`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frames {
