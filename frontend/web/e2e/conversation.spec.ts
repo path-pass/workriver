@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, test } from './fixtures'
+import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -796,4 +796,44 @@ test('the input grows with wrapped text, up to eight lines, in a channel and its
   await expect(input).toHaveCSS('outline-style', 'none')
   await expect(input).toHaveCSS('padding', '6px 10px')
   expect((await size()).lines).toBeGreaterThan(1)
+})
+
+test('replacing a multiline draft keeps the conversation following new messages', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await open(page, d, `/p/${id}`)
+  const input = box(page)
+  const scroll = page.locator('[data-conversation-list] [data-scroller]')
+  const bottom = () => scroll.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  const height = () => input.evaluate(e => e.clientHeight)
+  const empty = await height()
+  await input.fill('one\ntwo')
+  // Start the replacement after the list has finished following the first edit.
+  await settled(page)
+  await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const two = await height()
+  await input.selectText()
+  await page.keyboard.insertText('one\ntwo\nthree\nfour\nfive\nsix')
+  await expect(input).toHaveValue('one\ntwo\nthree\nfour\nfive\nsix')
+  await expect.poll(height).toBeGreaterThan(two)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const text = 'Arrived after replacing the draft'
+  const response = await d.api.post('/api/chat/post', { place: `project:${id}`, text })
+  expect(response.status).toBe(200)
+  await expect(row(page, text)).toBeInViewport()
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+
+  // A composition can end without an input event after beforeinput.
+  await input.evaluate(el => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertCompositionText', isComposing: true, data: '字' }))
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  })
+  await expect.poll(() => input.evaluate(e => e.style.minHeight)).toBe('')
+  await input.selectText()
+  await input.press('Backspace')
+  await expect(input).toHaveValue('')
+  await expect.poll(height).toBe(empty)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
 })

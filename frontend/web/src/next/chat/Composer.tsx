@@ -90,6 +90,32 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [hash, setHash] = useState<{ at: number; query: string; on: number } | null>(null)
   const [seen, setSeen] = useState<Seen>(NONE)
   const box = useRef<HTMLTextAreaElement>(null)
+  // WebKit lays out the deletion before inserting the replacement. A shorter
+  // box then clamps the list's scrollTop and looks like the reader scrolled up.
+  useLayoutEffect(() => {
+    const el = box.current!
+    let frame: number | undefined
+    function release() {
+      if (frame === undefined) return
+      cancelAnimationFrame(frame)
+      frame = undefined
+      el.style.minHeight = ''
+    }
+    function hold() {
+      if (frame !== undefined) return
+      el.style.minHeight = `${el.offsetHeight}px`
+      // An interrupted edit (including composition) may never send input.
+      frame = requestAnimationFrame(release)
+    }
+    el.addEventListener('beforeinput', hold)
+    el.addEventListener('input', release)
+    return () => {
+      el.removeEventListener('beforeinput', hold)
+      el.removeEventListener('input', release)
+      release()
+    }
+  }, [])
+
   // Follow only the last new channel post from this box. Starting another draft cancels
   // the jump, and leaving the conversation unmounts the box that would have opened it.
   const { openThread } = useContext(RowContext)
