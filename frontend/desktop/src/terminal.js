@@ -10,12 +10,13 @@
 import { Terminal } from './vendor/xterm.mjs'
 import { FitAddon } from './vendor/addon-fit.mjs'
 import { WebglAddon } from './vendor/addon-webgl.mjs'
-import { pick, t } from './i18n.js'
+import { pick, said, t } from './i18n.js'
+import { told } from './told.js'
 
 const dict = pick()
 const I = window.__TAURI_INTERNALS__
 const $ = id => document.getElementById(id)
-const [handle, toggle, max, close, screen] = ['handle', 'toggle', 'max', 'close', 'screen'].map($)
+const [handle, toggle, max, close, screen, reach] = ['handle', 'toggle', 'max', 'close', 'screen', 'reach'].map($)
 const encoder = new TextEncoder()
 
 $('name').textContent = t(dict, 'terminal.bar')
@@ -32,7 +33,7 @@ const PASTE_END = '\x1b[201~'
  * `CSI > c`): what a shell's line editor and a full-screen editor ask. */
 const REPLIES = [/^\x1b\[\d+;\d+R$/, /^\x1b\[\?[\d;]*c$/, /^\x1b\[>[\d;]*c$/]
 /** The most of the terminal's replies that wait to be written (a reply is a few bytes): beyond
- * it the shell takes no input, and a reply is dropped rather than kept (P2-5). */
+ * it the shell takes no input, and a reply is dropped rather than kept. */
 const REPLY_ROOM = 1024
 
 /** The pane as the client last set it: `collapsed`, `open` or `max`. */
@@ -56,7 +57,7 @@ let hooked = false
 /** Closes under way: from the close button's click until the client collapsed the pane,
  * nothing opens a shell. */
 let closing = 0
-/** The frame an opening pane scheduled to start a shell: a close cancels it (P2-2). */
+/** The frame an opening pane scheduled to start a shell: a close cancels it. */
 let openFrame = 0
 
 function render() {
@@ -138,11 +139,11 @@ function make() {
   })
   // Mouse reports in their binary form: only when the program asked for them, of the user's
   // clicks. xterm.js fires no user-input event for them: they are the user's only while it
-  // tells the user's other input (P3-6).
+  // tells the user's other input.
   term.onBinary(data => {
     if (hooked) keys(Uint8Array.from(data, c => c.charCodeAt(0) & 255))
   })
-  // The user's paste is the client's own (P1-2): taken before xterm.js sees it.
+  // The user's paste is the client's own: taken before xterm.js sees it.
   screen.addEventListener('paste', pasted, true)
   new ResizeObserver(refit).observe(screen)
   // For the client's tests: what the terminal shows.
@@ -205,7 +206,7 @@ async function open() {
 }
 
 /** Reads `g`'s output and draws it, a read at a time: the next read is made once xterm.js has
- * parsed what the last one gave (P2-7), so the shell is read no faster than it is drawn. */
+ * parsed what the last one gave, so the shell is read no faster than it is drawn. */
 async function read(g) {
   let got = false
   for (;;) {
@@ -258,7 +259,7 @@ function keys(bytes) {
 
 /** What xterm.js answers by itself to what a shell printed: only [`REPLIES`], only to the
  * running shell whose output it was parsing, on the user's input's path, in order with it; it
- * opens nothing, and is dropped once [`REPLY_ROOM`] of replies wait (P2-5). */
+ * opens nothing, and is dropped once [`REPLY_ROOM`] of replies wait. */
 function reply(data) {
   const g = gen
   if (!g || g.state !== 'open' || parsing !== g || !REPLIES.some(r => r.test(data))) return
@@ -273,7 +274,7 @@ function send(g, bytes, reply) {
   flush(g)
 }
 
-/** Writes what `g` has queued, one write at a time, in order, each at most [`CHUNK`] (P2-6). */
+/** Writes what `g` has queued, one write at a time, in order, each at most [`CHUNK`]. */
 async function flush(g) {
   if (g.writing || g.state !== 'open' || gen !== g || !g.queue.length) return
   g.writing = true
@@ -307,7 +308,7 @@ async function flush(g) {
   }
 }
 
-/** What the user pasted (P1-2), with the client's own marks around it when the program asked
+/** What the user pasted, with the client's own marks around it when the program asked
  * for a bracketed paste: every mark inside the text is taken out first (again until none is
  * left), so that nothing pasted can end the paste early; line ends become returns, as typed. */
 export function forPaste(text, bracketed) {
@@ -332,7 +333,7 @@ toggle.addEventListener('click', () => setPane(pane === 'collapsed' ? 'open' : '
 max.addEventListener('click', () => setPane(pane === 'max' ? 'open' : 'max'))
 close.addEventListener('click', async () => {
   // From here until the pane is collapsed nothing opens a shell: not the frame an opening pane
-  // scheduled, not a key typed while the last output is drawn (P2-2).
+  // scheduled, not a key typed while the last output is drawn.
   closing++
   cancelAnimationFrame(openFrame)
   openFrame = 0
@@ -396,6 +397,12 @@ handle.addEventListener('pointerup', done)
 handle.addEventListener('pointercancel', done)
 
 // The client's menu item and key set the pane without this document; it tells it so.
-window.addEventListener('workriver-pane', e => apply(e.detail))
+told('workriver-pane', apply)
+
+// A page service that does not answer while its page is there is said here, in the client's own bar
+// (client.md 2): the page is left alone.
+told('workriver-reach', trouble => {
+  reach.textContent = reach.title = said(dict, trouble)
+})
 
 render()

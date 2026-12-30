@@ -1,5 +1,5 @@
-# The desktop client (docs/design/next/client.md): a window that loads the page from the
-# daemon. Its own Cargo workspace, not a member of the repository's: `cargo test --workspace`
+# The desktop client (docs/design/next/client.md): a window that loads the page service's URL
+# from its settings. Its own Cargo workspace, not a member of the repository's: `cargo test --workspace`
 # and the core's build do not compile Tauri.
 [workspace]
 
@@ -26,10 +26,11 @@ tauri-build = { version = "2.6", features = [] }
 # Tauri 2 (Apache-2.0 OR MIT), decision 138. `unstable` is its multiwebview: the page and the
 # terminal's pane are two views of one window (decision 146).
 tauri = { version = "2.13", features = ["unstable"] }
-serde = { version = "1", features = ["derive"] }
+# One running client per account (client.md 2). Apache-2.0 OR MIT. Its version is fixed: the path
+# of its socket is what src/instance.rs is written to.
+tauri-plugin-single-instance = "=2.5.5"
 serde_json = "1"
-# setsid for the started service, getpwuid for the account's login shell; already in the
-# lock file through Tauri.
+# getuid, getpwuid and what the pty needs of the system; already in the lock file through Tauri.
 libc = "0.2"
 
 # What WebKit says of a navigation and Tauri does not pass on (src/action.rs): its frame and
@@ -37,10 +38,11 @@ libc = "0.2"
 # already in the lock file through Tauri and wry.
 objc2 = "0.6"
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo", "WKPreferences", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
-# The system's languages, for the one menu item's text (the bundled documents pick theirs from
-# the web view's); and, for the test build, a point in a window. MIT, already in the lock file
-# through Tauri.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSLocale", "NSArray", "NSString", "NSGeometry", "NSRange"] }
+# The system's languages, for the menu items' texts (the bundled documents pick theirs from the
+# web view's); the system's own loader, which asks the page service's address (src/reach.rs); and,
+# for the test build, a point in a window. MIT, already in the lock file through Tauri.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSError", "NSGeometry", "NSLocale", "NSObject", "NSRange", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession"] }
+block2 = "0.6"
 # The test build alone: a click sent to the client's own window through AppKit, the way a
 # user's click comes (one a script makes is no user's: src/action.rs).
 # MIT, already in the lock file through Tauri.

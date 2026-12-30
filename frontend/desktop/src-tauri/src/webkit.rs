@@ -3,8 +3,8 @@
 //! controller synchronously, on the main thread, when an `http` page appears in a view (the
 //! bundled views, of the client's own scheme, never ask). When the system stops launching that
 //! extension, the call can wait for good, and the whole window with it: no repaint, no event, no
-//! answer to anything. Screen Time's limits for a website mean nothing for the daemon's page on
-//! `127.0.0.1`. The switch is WebKit's own feature `ScreenTimeEnabled`, not in its public
+//! answer to anything. Screen Time's limits for a website mean nothing for the page service's page.
+//! The switch is WebKit's own feature `ScreenTimeEnabled`, not in its public
 //! headers: it is set only when WebKit answers to it; otherwise Screen Time stays as WebKit has
 //! it and the client says so on its standard error.
 

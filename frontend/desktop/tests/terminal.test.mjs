@@ -1,5 +1,4 @@
-// The terminal's document without a window (client.md 4; the review of C2's P1-2 and P2-3 to
-// P2-7): the real terminal.js runs in a realm of its own; the DOM, the animation clock and the
+// The terminal's document without a window (client.md 4): the real terminal.js runs in a realm of its own; the DOM, the animation clock and the
 // client's commands are stand-ins, and so is xterm.js, which forwards what the shell prints to
 // the real vendored xterm.js for parsing where its replies matter. `node --test tests/`.
 import { readFileSync } from 'node:fs'
@@ -10,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
-const code = readFileSync(resolve(src, 'terminal.js'), 'utf8').replace(/^import .*$/gm, '').replace(/^export /gm, '')
+const code = ['told.js', 'terminal.js'].map(f => readFileSync(resolve(src, f), 'utf8').replace(/^import .*$/gm, '').replace(/^export /gm, '')).join('\n')
 const { Terminal: Real } = await import(pathToFileURL(resolve(src, 'vendor/xterm.mjs')))
 const turn = () => new Promise(done => setImmediate(done))
 /** Waits (a bounded time) until `f` holds: xterm.js parses on its own timers. */
@@ -30,7 +29,7 @@ function pending() {
   return { p, ok, no }
 }
 
-function harness({ realParser = false, holdWrites = false, holdDraws = false, holdFrame = false, absentHook = false, answers = {}, refused = {} } = {}) {
+function harness({ realParser = false, holdWrites = false, holdDraws = false, holdFrame = false, told = {}, absentHook = false, answers = {}, refused = {} } = {}) {
   const nodes = new Map()
   const listeners = new Map()
   const calls = []
@@ -39,6 +38,7 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
   const writes = []
   const draws = []
   const frames = []
+  const timers = []
   const element = id => {
     if (!nodes.has(id)) nodes.set(id, { clientHeight: 240, dataset: {}, addEventListener: (type, fn, capture) => listeners.set(`${id}.${type}${capture ? '.capture' : ''}`, fn) })
     return nodes.get(id)
@@ -107,13 +107,14 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
       this.dataFn(s)
     }
   }
-  const window = { __TAURI_INTERNALS__: ipc, addEventListener() {} }
+  const window = { __TAURI_INTERNALS__: ipc, addEventListener: (type, fn) => listeners.set(type, fn), ...told }
   const context = {
     Terminal,
     window,
     document: { body: { dataset: {} }, getElementById: element },
     pick() {},
-    t: (_, key, vars) => (vars?.why ? `${key}: ${vars.why}` : key),
+    said: (_, trouble) => (trouble ? trouble.kind : ''),
+    t: (_, key, vars) => (vars?.why ? `${key}: ${vars.why}` : vars?.name ? `${key} ${vars.name}` : key),
     TextEncoder,
     TextDecoder,
     Uint8Array,
@@ -130,6 +131,8 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
     cancelAnimationFrame() {},
     queueMicrotask,
     setImmediate,
+    setTimeout: f => timers.push(f),
+    clearTimeout() {},
     innerHeight: 320,
   }
   vm.runInNewContext(code, context)
@@ -142,10 +145,13 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
     writes,
     draws,
     frames,
+    timers,
     named,
     term: () => window.terminal,
     real: () => real,
     dispose: () => real?.dispose(),
+    node: element,
+    tell: (name, detail) => listeners.get(name)({ detail }),
     click: id => listeners.get(`${id}.click`)({}),
     paste: text => listeners.get('screen.paste.capture')({ preventDefault() {}, stopImmediatePropagation() {}, clipboardData: { getData: () => text } }),
     forPaste: context.forPaste,
@@ -395,7 +401,7 @@ test('a reply to the last output parsed after the end opens no shell and goes no
 test('the registered handlers each call their document guard before anything else', () => {
   const rs = readFileSync(resolve(src, '../src-tauri/src/lib.rs'), 'utf8')
   for (const [view, names] of Object.entries({
-    service: ['service_state', 'service_start'],
+    settings: ['url_set'],
     terminal: ['pty_open', 'pty_read', 'pty_write', 'pty_resize', 'pty_close', 'pane_set'],
   })) {
     for (const name of names) {
@@ -404,8 +410,6 @@ test('the registered handlers each call their document guard before anything els
     }
   }
 })
-
-// ---- C2's second review ------------------------------------------------------------------
 
 test('input while the close waits for the last draw opens no hidden shell', async () => {
   const h = harness({ holdDraws: true })
@@ -545,4 +549,19 @@ test('closing says in the pane what of the shell was left', async () => {
   await turn()
   assert.ok(h.term().shown.some(s => s.includes('terminal.left_terminal')), JSON.stringify(h.term().shown))
   assert.ok(!h.term().shown.some(s => s.includes('terminal.left_shell')))
+})
+
+test('the bar says what the client says of the page service, told before the script ran or after', () => {
+  const h = harness({ told: { 'workriver-reach': { kind: 'unreachable', since: 1 } } })
+  assert.equal(h.node('reach').textContent, 'unreachable')
+  assert.equal(h.node('reach').title, 'unreachable', 'whole, when the bar is too narrow for it')
+  h.tell('workriver-reach', null)
+  assert.equal(h.node('reach').textContent, '')
+})
+
+test('a pane the menu opened before the script ran opens its shell', async () => {
+  const h = harness({ told: { 'workriver-pane': { pane: 'open' } } })
+  await turn()
+  await turn()
+  assert.equal(h.named('pty_open').length, 1)
 })

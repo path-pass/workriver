@@ -22,7 +22,9 @@
 //! session's leader) is still held.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -30,7 +32,8 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::login::{Env, without_workrivers};
+/// An environment: names and values, in order.
+pub type Env = Vec<(OsString, OsString)>;
 
 /// What the client sets in the shell's environment beyond its own, and nothing else (client.md
 /// 4, check 6): a terminal's type, always; a character set that reads Chinese and Japanese, only
@@ -63,7 +66,7 @@ const NO_PID: libc::pid_t = 100_000;
 /// [`CTYPE`] when `own` has no locale. (The pty library adds `SHELL`, the program it runs, when
 /// `own` has none: client.md 4, check 6.)
 pub fn environment(own: &Env) -> Env {
-    let mut env: Env = without_workrivers(own.iter().cloned()).into_iter().filter(|(k, _)| k != TERM.0 && k != COLORTERM.0).collect();
+    let mut env: Env = own.iter().filter(|(k, _)| !k.as_bytes().starts_with(b"WORKRIVER_") && k != TERM.0 && k != COLORTERM.0).cloned().collect();
     env.push((TERM.0.into(), TERM.1.into()));
     env.push((COLORTERM.0.into(), COLORTERM.1.into()));
     if !env.iter().any(|(k, _)| k == "LC_ALL" || k == "LC_CTYPE" || k == "LANG") {
@@ -660,7 +663,6 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
 
     fn env_of(pairs: &[(&str, &str)]) -> Env {
         pairs.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect()
@@ -716,7 +718,7 @@ mod tests {
     }
 }
 
-/// The schedules of C2's second review: a shell's readiness, its publication and replacement,
+/// A shell's readiness, its publication and replacement,
 /// the output's bound and a failed read.
 #[cfg(test)]
 mod schedules {

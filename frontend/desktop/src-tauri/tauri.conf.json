@@ -25,7 +25,7 @@
         "object-src": "'none'"
       },
       "capabilities": [
-        "service",
+        "settings",
         "terminal"
       ]
     }

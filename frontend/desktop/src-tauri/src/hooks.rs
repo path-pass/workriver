@@ -5,15 +5,17 @@
 //! - `{"eval": "<view>", "js": "<script>"}`: the script's value, `{"evaled": "<view>", "value": …}`.
 //! - `{"pane": <height> | null | "max"}`: the pane open at that height, collapsed, or maximized.
 //! - `{"frames": true}`: each view's frame as AppKit has it (`{"frames": {<view>: [x, y, w, h,
-//!   visible height]}, "window": [w, h], "views": [<every view's label>], "windows": n, "title":
+//!   the height the title bar leaves of it, hidden (1) or not (0)]}, "window": [w, h], "views": [<every view's label>], "windows": n, "title":
 //!   <the window's title>}`, from the window's top left, in points).
 //! - `{"ime": "<view>", "marked": [<text>…], "text": <text>}`: an input method's composition in
 //!   the view, as AppKit gives it to the view: each marked text in turn, then the text committed.
-//! - `{"menu": "terminal"}`: what the menu's terminal item (and its key) does.
+//! - `{"menu": "terminal" | "settings"}`: what that item of the menu (and its key) does.
+//! - `{"ask": "<url>"}`: the client's own ask of an address (`{"ask": "<url>", "error": …}`).
+//! - `{"end_process": "<view>"}`: the process that runs the view's document ends, as by a crash.
 //! - `{"pasteboard": true}`: the system pasteboard's change count (never what it holds).
 //! - `{"size": [<width>, <height>]}`: the window's inner size, in logical pixels.
 //! - `{"click": "<view>", "at": [<x>, <y>]}`: a click of the left button at that point of the
-//!   view's document (CSS pixels from its top left), sent to the window through AppKit.
+//!   view's document (CSS pixels from its top left), as AppKit's own events.
 //! - `{"screen_time": "<view>"}`: whether WebKit installed its Screen Time controller in the
 //!   view (`{"screen_time": "<view>", "installed": true | false | null}`, null when WebKit does
 //!   not say).
@@ -99,12 +101,19 @@ pub fn listen(app: AppHandle) {
                     }
                     None => tell(json!({"ime": label, "error": "no such view"})),
                 }
-            } else if asked["menu"] == "terminal" {
-                let a = app.clone();
+            } else if let Some(item) = asked["menu"].as_str() {
+                let (a, item) = (app.clone(), item.to_string());
                 let _ = app.run_on_main_thread(move || {
-                    let r = crate::toggle_pane(&a);
-                    tell(json!({"menu": "terminal", "ok": r.is_ok()}));
+                    let r = crate::menu_item(&a, &item);
+                    tell(json!({"menu": item, "ok": r.is_ok()}));
                 });
+            } else if let Some(url) = asked["ask"].as_str() {
+                let r = crate::reach::ask(url, crate::ASK_WITHIN);
+                tell(json!({"ask": url, "error": r.err()}));
+            } else if let Some(label) = asked["end_process"].as_str() {
+                if let Some(v) = app.get_webview(label) {
+                    let _ = v.with_webview(|w| tell(json!({"end_process": end_process(&w)})));
+                }
             } else if asked["pasteboard"] == true {
                 let _ = app.run_on_main_thread(|| {
                     // AppKit's shared pasteboard; only its count is read.
@@ -143,8 +152,7 @@ unsafe fn point(w: &tauri::webview::PlatformWebview, x: f64, y: f64) -> (Retaine
         let window: Retained<NSWindow> = Retained::retain(w.ns_window().cast()).expect("the window");
         // The document starts below what the window's title bar covers of the view.
         let frame = view.frame();
-        let inner: f64 = view.visibleRect().size.height;
-        let covered = (frame.size.height - inner).max(0.0);
+        let covered = view.safeAreaInsets().top;
         let local = if view.isFlipped() { NSPoint::new(x, covered + y) } else { NSPoint::new(x, frame.size.height - covered - y) };
         let at = view.convertPoint_toView(local, None);
         (view, window, at)
@@ -162,18 +170,24 @@ fn uptime() -> f64 {
 /// A gesture's number: a down and the moves and the up after it share one, as AppKit's do.
 static GESTURE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(1000);
 
-/// Sends `window` a mouse event of the left button at its point `at`, as AppKit sends a user's:
+/// Gives a mouse event of the left button at `window`'s point `at` to the view there, as AppKit does:
 /// stamped with the time it is sent (WebKit drops what seems older than what it had), with its
 /// gesture's number; a down starts a new gesture.
 fn send(window: &NSWindow, kind: NSEventType, at: NSPoint) {
     use std::sync::atomic::Ordering;
     let n = if kind == NSEventType::LeftMouseDown { GESTURE.fetch_add(1, Ordering::Relaxed) + 1 } else { GESTURE.load(Ordering::Relaxed) };
     let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, NSEventModifierFlags::empty(), uptime(), window.windowNumber(), None, n, 1, 1.0).expect("an event");
-    window.sendEvent(&e);
+    // To the view under the point, as the window gives it: the window itself keeps for its own use
+    // the first press it gets while it is not the key one (macOS 27), as a test's never is.
+    let Some(view) = window.contentView().and_then(|v| v.hitTest(at)) else { return };
+    match kind {
+        NSEventType::LeftMouseDown => view.mouseDown(&e),
+        _ => view.mouseUp(&e),
+    }
 }
 
-/// A click of the left button at (`x`, `y`) of `v`'s document, sent to its window as AppKit
-/// sends a user's: a down and, a moment later as a person's, an up, at the window's point for
+/// A click of the left button at (`x`, `y`) of `v`'s document, given to the view there as AppKit
+/// gives a user's: a down and, a moment later as a person's, an up, at the window's point for
 /// it. (Sent in one turn of the main thread, WebKit may take the up before the down, and no
 /// click is made.)
 fn click(v: &tauri::Webview, x: f64, y: f64) -> bool {
@@ -244,12 +258,54 @@ fn screen_time(w: &tauri::webview::PlatformWebview) -> Option<bool> {
     }
 }
 
-/// Tells each view's frame as AppKit has it, from the window's content's top left, and its
-/// visible height; and the window's content size.
+/// Keeps `v` drawing whatever covers its window (`_setWindowOcclusionDetectionEnabled:`, WebKit's
+/// own, asked only when the view answers to it): a test's window never takes the focus, so it can
+/// stand behind the user's own, where WebKit gives a document no frame (`requestAnimationFrame`)
+/// until it is seen.
+pub fn drawn_though_covered(v: &tauri::Webview) {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{msg_send, sel};
+    let _ = v.with_webview(|w| {
+        // SAFETY: the live WKWebView, on the main thread, where `with_webview` runs this; the
+        // selector is checked before it is sent.
+        unsafe {
+            let view: &AnyObject = &*w.inner().cast::<AnyObject>();
+            let responds: bool = msg_send![view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+            if responds {
+                let _: () = msg_send![view, _setWindowOcclusionDetectionEnabled: Bool::NO];
+                // WebKit asks what is seen again when the view is hidden or shown.
+                let view: &NSView = &*w.inner().cast::<NSView>();
+                view.setHidden(true);
+                view.setHidden(false);
+            } else {
+                tell(json!({"error": "a covered window's documents are given no frame"}));
+            }
+        }
+    });
+}
+
+/// Ends the process that runs `w`'s document, as a crash would: by its number
+/// (`_webProcessIdentifier`, WebKit's own, asked only when the view answers to it), since WebKit
+/// does not report an end it was itself asked for. Whether it was ended.
+fn end_process(w: &tauri::webview::PlatformWebview) -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    // SAFETY: the live WKWebView, on the main thread, where `with_webview` runs this; the
+    // selector is checked before it is sent. The process is this client's own.
+    unsafe {
+        let view: &AnyObject = &*w.inner().cast::<AnyObject>();
+        let responds: bool = msg_send![view, respondsToSelector: sel!(_webProcessIdentifier)];
+        let pid: libc::pid_t = if responds { msg_send![view, _webProcessIdentifier] } else { 0 };
+        pid > 1 && libc::kill(pid, libc::SIGKILL) == 0
+    }
+}
+
+/// Tells each view's frame as AppKit has it, from the window's content's top left, and the
+/// height the title bar leaves of it; and the window's content size.
 fn frames(app: &AppHandle) {
     let mut out = serde_json::Map::new();
     let mut size = json!(null);
-    for label in [crate::PAGE, crate::SERVICE, crate::TERMINAL] {
+    for label in [crate::PAGE, crate::SETTINGS, crate::TERMINAL] {
         let Some(v) = app.get_webview(label) else { continue };
         let (tx, rx) = std::sync::mpsc::channel();
         // Already on the main thread: `with_webview` runs the closure at once there.
@@ -260,7 +316,7 @@ fn frames(app: &AppHandle) {
                 let parent = view.superview().expect("a view of the window");
                 let (f, b) = (view.frame(), parent.bounds());
                 let y = if parent.isFlipped() { f.origin.y } else { b.size.height - f.origin.y - f.size.height };
-                let _ = tx.send((json!([f.origin.x, y, f.size.width, f.size.height, view.visibleRect().size.height]), json!([b.size.width, b.size.height])));
+                let _ = tx.send((json!([f.origin.x, y, f.size.width, f.size.height, f.size.height - view.safeAreaInsets().top, u8::from(view.isHidden())]), json!([b.size.width, b.size.height])));
             }
         });
         if let Ok((f, s)) = rx.recv_timeout(std::time::Duration::from_secs(1)) {

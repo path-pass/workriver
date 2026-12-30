@@ -3,17 +3,21 @@
 //! its standard input and read on its standard output (src/hooks.rs).
 #![allow(dead_code)]
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 /// The client's executable the window tests run: `WR_DESKTOP_EXE` when it names one, the
 /// packaged application's (`<the .app>/Contents/MacOS/workriver-desktop`, built with the test
-/// build's feature, as C2's acceptance asks: page.md 21.7); else this build's own, for a run
+/// build's feature: client.md 4); else this build's own, for a run
 /// during work. Each test says which on its standard error.
 pub fn exe() -> PathBuf {
     let p = match std::env::var_os("WR_DESKTOP_EXE") {
@@ -28,10 +32,75 @@ pub fn exe() -> PathBuf {
     p
 }
 
-/// One window tests at a time: a second client would be a second start of the first.
+/// One window test at a time in one run: they are timed, and share the screen.
 pub fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A test's own account, as far as the client sees one: a home with a zsh profile that sets a
+/// known prompt and nothing else, a directory for temporary files, and the name of the directory
+/// in `/tmp` where this home's client is met by a second start (src/instance.rs).
+pub struct Home {
+    dir: tempfile::TempDir,
+    pub instance: String,
+}
+
+impl Home {
+    pub fn new() -> Home {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        std::fs::write(dir.path().join(".zshrc"), "PS1='wr$ '\nunsetopt PROMPT_SP\n").unwrap();
+        std::fs::create_dir(dir.path().join("tmp")).unwrap();
+        Home { dir, instance: format!("wr_test_{}_{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) }
+    }
+
+    /// A home whose client has `url` in its settings.
+    pub fn with(url: &str) -> Home {
+        let home = Home::new();
+        std::fs::create_dir_all(home.settings().parent().unwrap()).unwrap();
+        std::fs::write(home.settings(), json!({"url": url}).to_string()).unwrap();
+        home
+    }
+
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// The client's settings (client.md 2).
+    pub fn settings(&self) -> PathBuf {
+        self.path().join("Library/Application Support/dev.workriver.desktop/settings.json")
+    }
+
+    /// The directory of this home's client's socket.
+    pub fn socket_dir(&self) -> PathBuf {
+        Path::new("/tmp").join(&self.instance)
+    }
+
+    /// The client's executable with the environment the Dock would give it, in this home, and
+    /// nothing of the user's. CFFIXED_USER_HOME: the system's web view keeps its caches under the
+    /// home the system names, not `HOME`; this names the test's own.
+    pub fn command(&self) -> Command {
+        let h = self.path();
+        let mut c = Command::new(exe());
+        c.env_clear().env("HOME", h).env("CFFIXED_USER_HOME", h).env("TMPDIR", h.join("tmp")).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("ZDOTDIR", h).env("HISTFILE", h.join(".zsh_history")).env("SHELL", "/bin/zsh").env("WR_TEST_INSTANCE", &self.instance);
+        c
+    }
+
+    /// The client, started and answering, with `more` in its environment.
+    pub fn client(&self, more: &[(&str, &str)]) -> Client {
+        let mut c = self.command();
+        c.envs(more.iter().copied());
+        Client::start(c)
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        // Made by this home's client, with nothing in it but its socket.
+        let _ = std::fs::remove_file(self.socket_dir().join("client_si.sock"));
+        let _ = std::fs::remove_dir(self.socket_dir());
+    }
 }
 
 /// A running client.
@@ -44,20 +113,9 @@ pub struct Client {
 }
 
 impl Client {
-    /// Starts the client with `env` alone (plus what the system needs to draw a window).
-    pub fn start(home: &Path, env: &[(&str, &str)]) -> Client {
-        Client::start_with(home, env, &[])
-    }
-
-    pub fn start_with(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Client {
-        let mut c = Command::new(exe());
-        // CFFIXED_USER_HOME: the system's web view keeps its caches under the home the system
-        // names, not `HOME`; this names the test's own.
-        c.env_clear().env("HOME", home).env("CFFIXED_USER_HOME", home).env("TMPDIR", std::env::temp_dir()).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").args(args);
-        for (k, v) in env {
-            c.env(k, v);
-        }
-        let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("the client starts");
+    /// Starts `command` and waits until it answers.
+    pub fn start(mut command: Command) -> Client {
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("the client starts");
         let input = child.stdin.take().unwrap();
         let out = child.stdout.take().unwrap();
         let (tx, lines) = channel();
@@ -112,6 +170,49 @@ impl Client {
         if let Some(e) = v.get("error") { json!({"error": e}) } else { v["value"].clone() }
     }
 
+    /// What the client last said the window shows.
+    pub fn shown(&self) -> Option<&Value> {
+        self.seen.iter().rev().find(|v| v.get("shown").is_some())
+    }
+
+    /// Waits until what the window shows is `what` (`settings`, `page`), if it is not already, and
+    /// until the settings' document, made anew each time they are shown, is there: WebKit drops a
+    /// script given to a view before that.
+    pub fn until_shows(&mut self, what: &str) -> Value {
+        let shown = match self.shown().filter(|v| v["shown"] == what).cloned() {
+            Some(v) => v,
+            None => self.wait(|v| v["shown"] == what, Duration::from_secs(40)),
+        };
+        if what == "settings" {
+            let since = self.seen.iter().rposition(|v| v.get("shown").is_some_and(|s| s != "settings")).unwrap_or(0);
+            if !self.seen[since..].iter().any(|v| v["document"] == "settings") {
+                self.wait(|v| v["document"] == "settings", Duration::from_secs(10));
+            }
+            // Its script has run: a click before that is no one's.
+            assert!(until(Duration::from_secs(5), || self.eval("settings", "document.getElementById('title').textContent !== ''") == true));
+        }
+        shown
+    }
+
+    /// Everything said within `d` from now.
+    pub fn during(&mut self, d: Duration) -> Vec<Value> {
+        let from = self.seen.len();
+        let _ = self.try_wait(|_| false, d);
+        self.seen[from..].to_vec()
+    }
+
+    /// Captures the client's window alone (by its own process's window number) into `name` when
+    /// `WR_SHOTS` names a directory and `WR_WINID` a program that prints a process's windows.
+    pub fn shot(&self, name: &str) {
+        let (Some(dir), Some(winid)) = (std::env::var_os("WR_SHOTS"), std::env::var_os("WR_WINID")) else { return };
+        let out = Command::new(winid).arg(self.child.id().to_string()).output().unwrap();
+        let id = String::from_utf8_lossy(&out.stdout).lines().find(|l| l.split_whitespace().nth(4) == Some("1") && l.split_whitespace().nth(1) == Some("0")).and_then(|l| l.split_whitespace().next().map(str::to_string));
+        if let Some(id) = id {
+            let s = Command::new("/usr/sbin/screencapture").args(["-x", "-o", &format!("-l{id}")]).arg(Path::new(&dir).join(name)).status().unwrap();
+            assert!(s.success(), "screencapture");
+        }
+    }
+
     /// Quits as the menu's Quit does and waits for the process to end.
     pub fn quit(mut self) -> std::process::ExitStatus {
         self.send(json!({"quit": true}));
@@ -142,126 +243,150 @@ pub fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     p
 }
 
-/// A login shell of the test's own in `dir`: as a profile would, it puts `path` first on PATH
-/// and sets a variable of its own and one of workriver's, then runs the command it is given.
-pub fn login_shell(dir: &Path, path: &[&Path]) -> PathBuf {
-    let path: Vec<String> = path.iter().map(|p| p.display().to_string()).collect();
-    script(dir, "login-sh", &format!("#!/bin/sh\n[ \"$1\" = -l ] || exit 9\nexport PATH={}:/usr/bin:/bin:/usr/sbin:/sbin\nexport SENTINEL=from-login\nexport WORKRIVER_FROM_PROFILE=1\nexec /bin/sh -c \"$3\"\n", path.join(":")))
+/// What a stand-in page service does with a connection.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Answers {
+    /// Its page, to everyone.
+    All,
+    /// The client's own ask alone: the page's load is cut off.
+    AskAlone,
 }
 
-/// A core of the test's own in `dir`, named as the core is: it writes each call (the command,
-/// its `WORKRIVER_*` variables and `SENTINEL`) to `dir/calls` under a lock of its own (calls run at once), waits `dir/delay-<command>`
-/// seconds when that file is there, answers `status` with `dir/status.sh` when there is one
-/// (else `dir/status.json`) and `open` with `dir/open.txt`, and runs `dir/serve.sh` for `serve`.
-pub fn fake_core(dir: &Path) -> PathBuf {
-    std::fs::write(dir.join("status.json"), r#"{"serving":false,"address":null}"#).unwrap();
-    std::fs::write(dir.join("open.txt"), "").unwrap();
-    std::fs::write(dir.join("serve.sh"), "exit 0\n").unwrap();
-    script(dir, "workriver-next", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nrec=\"$(printf 'call %s\\n' \"$1\"; env | grep '^WORKRIVER_' | sort; printf 'SENTINEL=%s\\nend' \"${SENTINEL-}\")\"\nuntil mkdir \"$d/calls.lock\" 2>/dev/null; do sleep 0.01; done\nprintf '%s\\n' \"$rec\" >> \"$d/calls\"\nrmdir \"$d/calls.lock\"\n[ -f \"$d/delay-$1\" ] && sleep \"$(cat \"$d/delay-$1\")\"\ncase \"$1\" in\n  status) if [ -f \"$d/status.sh\" ]; then exec /bin/sh \"$d/status.sh\"; fi; cat \"$d/status.json\" ;;\n  open) cat \"$d/open.txt\" ;;\n  serve) exec /bin/sh \"$d/serve.sh\" ;;\nesac\n")
+/// A page service of the test's own on a port the system gave, which can be stopped and started
+/// again on the same port, and what it was asked for.
+pub struct Service {
+    pub port: u16,
+    state: Arc<ServiceState>,
+    accepting: Option<std::thread::JoinHandle<()>>,
 }
 
-/// The calls the fake core in `dir` received: each its command and the lines after it.
-pub fn calls(dir: &Path) -> Vec<(String, Vec<String>)> {
-    let text = std::fs::read_to_string(dir.join("calls")).unwrap_or_default();
-    let mut out = Vec::new();
-    let mut cur: Option<(String, Vec<String>)> = None;
-    for line in text.lines() {
-        if let Some(c) = line.strip_prefix("call ") {
-            cur = Some((c.to_string(), Vec::new()));
-        } else if line == "end" {
-            out.extend(cur.take());
-        } else if let Some((_, l)) = cur.as_mut() {
-            l.push(line.to_string());
+struct ServiceState {
+    stopped: AtomicBool,
+    answers: Mutex<Answers>,
+    /// Each request's path, and whether the page's view made it (its user agent is a browser's).
+    asked: Mutex<Vec<(String, bool)>>,
+    page: String,
+}
+
+impl Service {
+    pub fn start() -> Service {
+        Service::with_page("<!doctype html><title>stand-in</title><p id=here>the page</p>")
+    }
+
+    pub fn with_page(page: &str) -> Service {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let state = Arc::new(ServiceState { stopped: AtomicBool::new(false), answers: Mutex::new(Answers::All), asked: Mutex::new(Vec::new()), page: page.to_string() });
+        Service { port: l.local_addr().unwrap().port(), accepting: Some(serve(l, Arc::clone(&state))), state }
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/", self.port)
+    }
+
+    pub fn answers(&self, a: Answers) {
+        *self.state.answers.lock().unwrap() = a;
+    }
+
+    /// Nothing listens on the port from now on.
+    pub fn stop(&mut self) {
+        if let Some(t) = self.accepting.take() {
+            self.state.stopped.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
+            t.join().unwrap();
         }
     }
-    out
-}
 
-/// The development executable the tests run as the core: `WORKRIVER_NEXT_EXE`, built from the
-/// repository with `cargo build -p workriver --features dev --bin workriver-next`.
-pub fn real_core() -> PathBuf {
-    let p = std::env::var_os("WORKRIVER_NEXT_EXE").map(PathBuf::from).expect("set WORKRIVER_NEXT_EXE to a built workriver-next (cargo build -p workriver --features dev --bin workriver-next)");
-    assert!(p.is_file(), "{} is not there", p.display());
-    p
-}
+    /// Serves again on the same port.
+    pub fn again(&mut self) {
+        self.state.stopped.store(false, Ordering::SeqCst);
+        self.accepting = Some(serve(TcpListener::bind(("127.0.0.1", self.port)).unwrap(), Arc::clone(&self.state)));
+    }
 
-/// A directory with the real core alone in it, named as the core is, for a login shell's PATH.
-pub fn real_core_dir(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(real_core(), bin.join("workriver-next")).unwrap();
-    bin
-}
-
-/// A directory for the real development service, including its machine.
-pub fn seeded_dir(dir: &Path, profile: &str) -> PathBuf {
-    let data = dir.join("data");
-    let status = Command::new(real_core()).args(["seed", "--profile", profile, "--data"]).arg(&data)
-        .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", dir).stdout(Stdio::null()).status().unwrap();
-    assert!(status.success());
-    data
-}
-
-/// A new data directory only this account may enter, as `serve` asks.
-pub fn data_dir(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let d = dir.join("data");
-    std::fs::create_dir_all(&d).unwrap();
-    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
-    d
-}
-
-/// The processes whose command line names `data`: the daemon on it and what it started.
-pub fn processes_of(data: &Path) -> Vec<u32> {
-    let out = Command::new("/usr/bin/pgrep").arg("-f").arg(data.as_os_str()).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
-}
-
-/// Whether process `pid` is there.
-pub fn alive(pid: u32) -> bool {
-    // SAFETY: signal 0 checks the process only.
-    unsafe { libc_kill(pid as i32, 0) == 0 }
-}
-
-unsafe extern "C" {
-    #[link_name = "kill"]
-    fn libc_kill(pid: i32, sig: i32) -> i32;
-}
-
-/// Ends every process on `data` and waits for them: what the user's own stop of the service
-/// would do. Tests end their daemons so; nothing of the user's is touched.
-pub fn stop(data: &Path) {
-    for sig in [15, 9] {
-        for p in processes_of(data) {
-            // SAFETY: a process found by its command line naming the test's own directory.
-            unsafe {
-                libc_kill(p as i32, sig);
-            }
-        }
-        let until = Instant::now() + Duration::from_secs(5);
-        while !processes_of(data).is_empty() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if processes_of(data).is_empty() {
-            return;
-        }
+    /// How often the page's view loaded the page, and how often the client itself asked.
+    pub fn counts(&self) -> (usize, usize) {
+        let asked = self.state.asked.lock().unwrap();
+        let of = |page: bool| asked.iter().filter(|(p, by_page)| p == "/" && *by_page == page).count();
+        (of(true), of(false))
     }
 }
 
-/// Ends the daemons of a test's directory when the test ends, passed or not.
-pub struct Stops(pub PathBuf);
-
-impl Drop for Stops {
+impl Drop for Service {
     fn drop(&mut self) {
-        stop(&self.0);
+        self.stop();
     }
 }
 
-/// The port the daemon on `data` serves, as `status` says.
-pub fn serving_port(data: &Path) -> Option<u16> {
-    let out = Command::new(real_core()).args(["status", "--data"]).arg(data).env_clear().env("PATH", "/usr/bin:/bin").output().ok()?;
-    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
-    v["address"].as_str()?.trim_start_matches("http://127.0.0.1:").trim_end_matches('/').parse().ok()
+fn serve(l: TcpListener, state: Arc<ServiceState>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            if state.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            let (Ok(mut conn), state) = (conn, Arc::clone(&state)) else { continue };
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(conn.try_clone().unwrap());
+                let mut head = String::new();
+                while r.read_line(&mut head).is_ok_and(|n| n > 2) {}
+                let Some(path) = head.split_whitespace().nth(1).map(str::to_string) else { return };
+                let by_page = head.contains("Mozilla/");
+                state.asked.lock().unwrap().push((path, by_page));
+                if by_page && *state.answers.lock().unwrap() == Answers::AskAlone {
+                    return;
+                }
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", state.page.len(), state.page);
+            });
+        }
+    })
+}
+
+/// The real page service, on the test's own data and a port the system gave, with an account of
+/// the test's: `WORKRIVER_NEXT_EXE`, built from the repository with `cargo build -p workriver
+/// --features dev --bin workriver-next` once the page is built.
+pub struct RealService {
+    child: Child,
+    dir: tempfile::TempDir,
+    port: u16,
+}
+
+/// The account of a [`RealService`].
+pub const ACCOUNT: (&str, &str) = ("tester", "a password of the test's own");
+
+impl RealService {
+    pub fn start() -> RealService {
+        let exe = std::env::var_os("WORKRIVER_NEXT_EXE").expect("set WORKRIVER_NEXT_EXE to a built workriver-next");
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let command = |args: &[&str]| {
+            let mut c = Command::new(&exe);
+            c.args(args).arg("--data").arg(dir.path().join("data")).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", dir.path()).stdin(Stdio::null()).stdout(Stdio::null());
+            c
+        };
+        assert!(command(&["seed", "--profile", "empty", "--seed", "1"]).status().unwrap().success(), "seeded");
+        let child = command(&["serve", "--port", &port.to_string()]).stderr(Stdio::null()).spawn().unwrap();
+        let service = RealService { child, dir, port };
+        let body = json!({"name": ACCOUNT.0, "password": ACCOUNT.1}).to_string();
+        // The account is set through the service's own socket, as its command line does.
+        assert!(until(Duration::from_secs(30), || {
+            let Ok(mut s) = UnixStream::connect(service.dir.path().join("data/api.sock")) else { return false };
+            let _ = write!(s, "POST /api/v1/account/password HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let mut answer = String::new();
+            let _ = s.read_to_string(&mut answer);
+            answer.starts_with("HTTP/1.1 200")
+        }), "the account is set");
+        assert!(until(Duration::from_secs(30), || TcpStream::connect(("127.0.0.1", port)).is_ok()), "it serves");
+        service
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/", self.port)
+    }
+}
+
+impl Drop for RealService {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// Waits until `f` holds, within `limit`.

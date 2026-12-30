@@ -2,8 +2,8 @@
 //! `--features test-hooks`: each test opens a window on the screen for a few seconds, never
 //! focused. The shell is the account's zsh as a login shell of the test's own home: `HOME`,
 //! `ZDOTDIR` and `HISTFILE` are the test's, so no profile or history of the user's is read or
-//! written. No daemon runs: the `service` view is shown in the page's place. The checks with
-//! the daemon's page are in tests/window.rs (`the_daemons_page_reaches_no_command`).
+//! written. No address is set: the settings are shown in the page's place. The checks with a page
+//! are in tests/window.rs (`the_page_reaches_no_command`).
 #![cfg(feature = "test-hooks")]
 
 mod common;
@@ -23,42 +23,15 @@ const BAR: f64 = 28.0;
 const TOP: f64 = 32.0;
 const LEAST_PAGE: f64 = 120.0;
 
-/// A test's home: a zsh profile that sets a known prompt and nothing else.
-struct Home {
-    dir: tempfile::TempDir,
+/// A client of `home` that shows its settings.
+fn client(home: &Home) -> Client {
+    client_of(home.command())
 }
 
-impl Home {
-    fn new() -> Home {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".zshrc"), "PS1='wr$ '\nunsetopt PROMPT_SP\n").unwrap();
-        Home { dir }
-    }
-
-    fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    /// The client's own environment, as the Dock gives it (the test's home), with `more`.
-    fn client(&self, more: &[(&str, &str)]) -> Client {
-        self.client_with(more, Some(&[]))
-    }
-
-    /// With `shell` for `SHELL` (`/bin/zsh` when empty; none at all when `None`).
-    fn client_with(&self, more: &[(&str, &str)], shell: Option<&[(&str, &str)]>) -> Client {
-        let h = self.path().display().to_string();
-        let hist = self.path().join(".zsh_history").display().to_string();
-        let mut env: Vec<(&str, &str)> = vec![("ZDOTDIR", h.as_str()), ("HISTFILE", hist.as_str())];
-        match shell {
-            Some([]) => env.push(("SHELL", "/bin/zsh")),
-            Some(s) => env.extend_from_slice(s),
-            None => {}
-        }
-        env.extend_from_slice(more);
-        let mut c = Client::start(self.path(), &env);
-        c.wait(|v| v["shown"] == "service", LONG);
-        c
-    }
+fn client_of(command: Command) -> Client {
+    let mut c = Client::start(command);
+    c.until_shows("settings");
+    c
 }
 
 /// What the terminal shows, its lines joined.
@@ -150,18 +123,6 @@ fn shell_and_job(c: &mut Client, n: u32) -> (u32, u32) {
     (shell, job.unwrap())
 }
 
-/// The screenshots directory, when `WR_SHOTS` names one.
-fn shot(c: &Client, name: &str) {
-    let (Some(dir), Some(winid)) = (std::env::var_os("WR_SHOTS"), std::env::var_os("WR_WINID")) else { return };
-    let out = Command::new(winid).arg(c.child.id().to_string()).output().unwrap();
-    let id = String::from_utf8_lossy(&out.stdout).lines().find(|l| l.split_whitespace().nth(4) == Some("1") && l.split_whitespace().nth(1) == Some("0")).and_then(|l| l.split_whitespace().next().map(str::to_string));
-    if let Some(id) = id {
-        let to = PathBuf::from(dir).join(name);
-        let s = Command::new("/usr/sbin/screencapture").args(["-x", "-o", &format!("-l{id}")]).arg(&to).status().unwrap();
-        assert!(s.success(), "screencapture");
-    }
-}
-
 /// What a call of `cmd` with `args` from the view `view` ended in: `ok …` or `refused …`.
 fn call(c: &mut Client, view: &str, cmd: &str, args: &str) -> String {
     c.eval(view, &format!("(() => {{ window.__wr_c = null; window.__TAURI_INTERNALS__.invoke('{cmd}', {args}).then(v => window.__wr_c = 'ok ' + JSON.stringify(v), e => window.__wr_c = 'refused ' + String(e)); return 1 }})()"));
@@ -189,14 +150,14 @@ fn read_by_hand(c: &mut Client, id: u64) {
 }
 
 /// Check 2: the pty's commands are reached by the bundled terminal document in the view
-/// `terminal`, and by nothing else: not the `service` view, not a frame of the terminal's
+/// `terminal`, and by nothing else: not the settings' view, not a frame of the terminal's
 /// document, not a document reached by a navigation, not a new window, not a second start of
-/// the client with arguments. The daemon's page: tests/window.rs.
+/// the client with arguments. The page: tests/window.rs.
 #[test]
 fn only_the_bundled_terminal_document_reaches_the_pty() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     // The allowed call: from the terminal's document, it arrives, once.
     let from = c.seen.len();
@@ -205,11 +166,11 @@ fn only_the_bundled_terminal_document_reaches_the_pty() {
     settle(&mut c);
     assert_eq!(handled(&c, from), [json!({"arrived": "pane_set"})]);
 
-    // The `service` view: Tauri's access list refuses each by name before any handler.
+    // The settings' view: Tauri's access list refuses each by name before any handler.
     let from = c.seen.len();
     for (cmd, args) in [("pty_open", "{ cols: 80, rows: 24 }"), ("pty_read", "{ id: 1 }"), ("pty_write", "{ id: 1, data: [104] }"), ("pty_resize", "{ id: 1, cols: 80, rows: 24 }"), ("pty_close", "{ id: 1 }"), ("pane_set", "{ pane: 'max' }")] {
-        let r = call(&mut c, "service", cmd, args);
-        assert!(r.starts_with("refused ") && r.contains("not allowed"), "{cmd} from the service view: {r}");
+        let r = call(&mut c, "settings", cmd, args);
+        assert!(r.starts_with("refused ") && r.contains("not allowed"), "{cmd} from the settings: {r}");
     }
     // A frame of the terminal's document: one with an address of its own is not loaded (its
     // content policy: no frame), and the empty one has no bridge of its own; a call through
@@ -221,18 +182,17 @@ fn only_the_bundled_terminal_document_reaches_the_pty() {
     assert_ne!(inside[0], "tauri://localhost/terminal.html", "the framed document did not load: {inside}");
     assert_eq!(inside[1], "undefined", "an empty frame has no bridge of its own: {inside}");
     assert_eq!(inside[2], true);
-    // A navigation of the terminal view to another bundled document, or to the daemon's kind of
-    // address, is refused: the view keeps its document.
-    c.eval("terminal", "window.__wr_mark = 7; location.href = 'tauri://localhost/service.html'; 1");
+    // A navigation of the terminal view to another bundled document is refused: the view keeps its document.
+    c.eval("terminal", "window.__wr_mark = 7; location.href = 'tauri://localhost/settings.html'; 1");
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(c.eval("terminal", "[location.href, window.__wr_mark]"), json!(["tauri://localhost/terminal.html", 7]));
     // A new window: none is made, and no view.
     c.eval("terminal", "String(window.open('tauri://localhost/terminal.html'))");
     let f = frames(&mut c);
-    assert_eq!(f["views"], json!(["service", "terminal"]));
+    assert_eq!(f["views"], json!(["settings", "terminal"]));
     assert_eq!(f["windows"], 1);
     // A second start of the client, with arguments: it raises the window and does nothing else.
-    let second = Command::new(exe()).args(["--pty", "/bin/echo", "pwned"]).env_clear().env("HOME", home.path()).env("CFFIXED_USER_HOME", home.path()).env("PATH", "/usr/bin:/bin").env("SHELL", "/bin/echo").output().unwrap();
+    let second = home.command().args(["--pty", "/bin/echo", "pwned"]).env("SHELL", "/bin/echo").output().unwrap();
     assert!(second.status.success(), "{second:?}");
     c.wait(|v| v["raised"] == true, SHORT);
     settle(&mut c);
@@ -241,27 +201,25 @@ fn only_the_bundled_terminal_document_reaches_the_pty() {
     assert!(c.quit().success());
 }
 
-/// The service's two commands are reached by the bundled `service` document alone; the
-/// terminal's document is refused them by Tauri's access list.
+/// The settings' one command is reached by the bundled settings alone; the terminal's document is
+/// refused it by Tauri's access list.
 #[test]
-fn only_the_service_document_reaches_the_start() {
+fn only_the_settings_document_sets_the_address() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
-    c.wait(|v| v["arrived"] == "service_state", LONG);
+    let mut c = client(&home);
     settle(&mut c);
     let from = c.seen.len();
-    let r = call(&mut c, "service", "service_state", "{ again: false }");
+    let r = call(&mut c, "settings", "url_set", "{ url: null }");
     assert!(r.starts_with("ok "), "{r}");
     settle(&mut c);
-    assert_eq!(handled(&c, from), [json!({"arrived": "service_state"})], "the allowed call arrives once");
+    assert_eq!(handled(&c, from), [json!({"arrived": "url_set"})], "the allowed call arrives once");
     let from = c.seen.len();
-    for (cmd, args) in [("service_state", "{ again: true }"), ("service_start", "{}")] {
-        let r = call(&mut c, "terminal", cmd, args);
-        assert!(r.starts_with("refused ") && r.contains("not allowed"), "{cmd} from the terminal: {r}");
-    }
+    let r = call(&mut c, "terminal", "url_set", "{ url: 'http://evil.example/' }");
+    assert!(r.starts_with("refused ") && r.contains("not allowed"), "from the terminal: {r}");
     settle(&mut c);
     assert_eq!(handled(&c, from), Vec::<Value>::new(), "no handler was entered");
+    assert!(!home.settings().exists(), "nothing was kept");
     assert!(c.quit().success());
 }
 
@@ -273,14 +231,14 @@ fn only_the_service_document_reaches_the_start() {
 fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     let f = frames(&mut c);
     let (w, h) = (f["window"][0].as_f64().unwrap(), f["window"][1].as_f64().unwrap());
     // Collapsed: the bar along the bottom edge, the page above it.
     assert_eq!(frame(&f, "terminal")[..4], [0.0, h - BAR, w, BAR]);
-    assert_eq!(frame(&f, "service")[..4], [0.0, 0.0, w, h - BAR]);
-    shot(&c, "pane-collapsed.png");
+    assert_eq!(frame(&f, "settings")[..4], [0.0, 0.0, w, h - BAR]);
+    c.shot("pane-collapsed.png");
     // The button opens it at its first height, and a shell with a prompt.
     let from = c.seen.len();
     click(&mut c, "toggle");
@@ -293,29 +251,29 @@ fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     until_shown(&mut c, "wr$");
     let f = frames(&mut c);
     assert_eq!(frame(&f, "terminal")[..4], [0.0, h - 320.0, w, 320.0]);
-    assert_eq!(frame(&f, "service")[..4], [0.0, 0.0, w, h - 320.0]);
+    assert_eq!(frame(&f, "settings")[..4], [0.0, 0.0, w, h - 320.0]);
     assert_eq!(c.eval("terminal", "[innerHeight, document.body.dataset.pane]"), json!([320, "open"]));
     typed(&mut c, "echo opened-$((6*7))\r");
     until_shown(&mut c, "opened-42");
-    shot(&c, "pane-open.png");
+    c.shot("pane-open.png");
     // The handle dragged 150 points up: the pane grows by as much.
     drag(&mut c, 150.0);
     let f = frames(&mut c);
     assert_eq!(frame(&f, "terminal")[..4], [0.0, h - 470.0, w, 470.0]);
-    assert_eq!(frame(&f, "service")[..4], [0.0, 0.0, w, h - 470.0]);
-    shot(&c, "pane-resized.png");
+    assert_eq!(frame(&f, "settings")[..4], [0.0, 0.0, w, h - 470.0]);
+    c.shot("pane-resized.png");
     // Dragged past the window's top: clamped, the page keeps its least height in sight.
     drag(&mut c, 5000.0);
     let f = frames(&mut c);
     let most = h - TOP - LEAST_PAGE;
     assert_eq!(frame(&f, "terminal")[..4], [0.0, h - most, w, most]);
-    assert_eq!(c.eval("service", "innerHeight").as_f64(), Some(LEAST_PAGE), "what is seen of the page");
+    assert_eq!(c.eval("settings", "innerHeight").as_f64(), Some(LEAST_PAGE), "what is seen of the page");
     // Maximized: the window below the title bar; the page's document has no height.
     click(&mut c, "max");
     let f = frames(&mut c);
     assert_eq!(frame(&f, "terminal")[..4], [0.0, TOP, w, h - TOP]);
     assert_eq!(c.eval("terminal", "innerHeight").as_f64(), Some(h - TOP), "the whole pane is seen");
-    assert_eq!(c.eval("service", "innerHeight"), 0);
+    assert_eq!(c.eval("settings", "innerHeight"), 0);
     // Back: the height it had.
     click(&mut c, "max");
     assert_eq!(frame(&frames(&mut c), "terminal")[3], most);
@@ -340,7 +298,7 @@ fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     c.send(json!({"menu": "terminal"}));
     c.wait(|v| v["menu"] == "terminal", SHORT);
     assert_eq!(frame(&frames(&mut c), "terminal")[3], BAR);
-    // P3-4: the pane opens again at the height it had when it was last set open (the drag past
+    // The pane opens again at the height it had when it was last set open (the drag past
     // the window's top, clamped), not at what was asked: a window taller than ever since gives it
     // no more than it had.
     c.send(json!({"size": [900, h + 150.0]}));
@@ -353,23 +311,23 @@ fn the_button_and_a_drag_move_both_views_and_the_frames_are_what_was_asked() {
     assert!(c.quit().success());
 }
 
-/// Check 2, the handler's own part (P3-3): a call from the right view whose document is not the
+/// Check 2, the handler's own part: a call from the right view whose document is not the
 /// bundled one (its address changed in place, which the view's navigation rule does not see)
 /// passes Tauri's access list, which knows only the view, and is refused by the command's own
-/// check, each of the terminal's six and the service's two; the same view's own document is let
+/// check, each of the terminal's six and the settings' one; the same view's own document is let
 /// through first.
 #[test]
 fn a_command_from_its_view_with_another_document_is_refused_by_its_handler() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     let from = c.seen.len();
     assert!(call(&mut c, "terminal", "pane_set", "{ pane: 'collapsed' }").starts_with("ok "));
-    assert!(call(&mut c, "service", "service_state", "{ again: false }").starts_with("ok "));
+    assert!(call(&mut c, "settings", "url_set", "{ url: null }").starts_with("ok "));
     settle(&mut c);
-    assert_eq!(handled(&c, from), [json!({"arrived": "pane_set"}), json!({"arrived": "service_state"})]);
-    for (view, to) in [("terminal", "/other.html"), ("service", "/service.html?x=1")] {
+    assert_eq!(handled(&c, from), [json!({"arrived": "pane_set"}), json!({"arrived": "url_set"})]);
+    for (view, to) in [("terminal", "/other.html"), ("settings", "/settings.html?x=1")] {
         c.eval(view, &format!("history.pushState(null, '', '{to}'), 1"));
         assert_eq!(c.eval(view, "location.href"), json!(format!("tauri://localhost{to}")));
     }
@@ -381,8 +339,7 @@ fn a_command_from_its_view_with_another_document_is_refused_by_its_handler() {
         ("terminal", "pty_resize", "{ id: 1, cols: 80, rows: 24 }"),
         ("terminal", "pty_close", "{ id: 1 }"),
         ("terminal", "pane_set", "{ pane: 'max' }"),
-        ("service", "service_state", "{ again: true }"),
-        ("service", "service_start", "{}"),
+        ("settings", "url_set", "{ url: 'http://evil.example/' }"),
     ];
     for (view, cmd, args) in calls {
         let r = call(&mut c, view, cmd, args);
@@ -393,6 +350,7 @@ fn a_command_from_its_view_with_another_document_is_refused_by_its_handler() {
     assert_eq!(handled(&c, from), want, "each handler was entered and refused it itself");
     assert!(c.seen[from..].iter().all(|v| v.get("shell").is_none() && v.get("shown").is_none()), "nothing was done");
     assert_eq!(frame(&frames(&mut c), "terminal")[3], BAR, "the pane was not set");
+    assert!(!home.settings().exists(), "no address was kept");
     assert!(c.quit().success());
 }
 
@@ -402,11 +360,11 @@ fn a_command_from_its_view_with_another_document_is_refused_by_its_handler() {
 fn the_terminal_view_navigates_nowhere() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     let from = c.seen.len();
     c.eval("terminal", "window.__wr_mark = 1");
-    for to in ["tauri://localhost/service.html", "http://127.0.0.1:9/", "https://example.invalid/", "about:blank", "javascript:void(0)"] {
+    for to in ["tauri://localhost/settings.html", "http://127.0.0.1:9/", "https://example.invalid/", "about:blank", "javascript:void(0)"] {
         c.eval("terminal", &format!("(() => {{ try {{ location.href = '{to}' }} catch (e) {{}} return 1 }})()"));
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(c.eval("terminal", "[location.href, window.__wr_mark]"), json!(["tauri://localhost/terminal.html", 1]), "to {to}");
@@ -417,13 +375,13 @@ fn the_terminal_view_navigates_nowhere() {
     click(&mut c, "wr-link");
     assert_eq!(c.eval("terminal", "[location.href, window.__wr_mark]"), json!(["tauri://localhost/terminal.html", 1]));
     c.eval("terminal", "document.getElementById('wr-link').remove(), String(window.open('https://example.invalid/'))");
-    // No connection to any address, the daemon's kind included.
+    // No connection to any address, this computer's included.
     let fetched = c.eval("terminal", "(() => { window.__wr_n = null; fetch('http://127.0.0.1:9/').then(() => window.__wr_n = 'fetched', e => window.__wr_n = 'refused'); return 1 })()");
     assert_eq!(fetched, 1);
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(c.eval("terminal", "window.__wr_n"), "refused");
     let f = frames(&mut c);
-    assert_eq!(f["views"], json!(["service", "terminal"]));
+    assert_eq!(f["views"], json!(["settings", "terminal"]));
     assert_eq!(f["windows"], 1);
     settle(&mut c);
     assert!(c.seen[from..].iter().all(|v| v.get("browser").is_none()), "no browser was opened: {:?}", &c.seen[from..]);
@@ -436,7 +394,7 @@ fn the_terminal_view_navigates_nowhere() {
 fn open_takes_no_program() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     let r = call(&mut c, "terminal", "pty_open", "{ cols: 100, rows: 30, output: '__CHANNEL__:1', program: '/bin/echo', args: ['pwned'], env: { INJECTED: 'yes' }, cwd: '/tmp', directory: '/tmp', shell: '/bin/sh' }");
     let id: u64 = r.strip_prefix("ok ").and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{r}"));
@@ -458,7 +416,7 @@ fn open_takes_no_program() {
 fn the_client_listens_on_nothing() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     opened(&mut c);
     typed(&mut c, "echo through-the-channel\r");
@@ -499,7 +457,9 @@ fn the_shell_has_nothing_of_workrivers_in_its_environment() {
         let home = Home::new();
         let dump = dumping_shell(home.path()).display().to_string();
         let own = [(name, value), ("WORKRIVER_NEXT_DATA", "/nowhere"), ("WORKRIVER_ANYTHING", "x"), ("KEEP_ME", "kept value")];
-        let mut c = home.client_with(&own, Some(&[("SHELL", dump.as_str())]));
+        let mut command = home.command();
+        command.envs(own).env("SHELL", dump.as_str());
+        let mut c = client_of(command);
         let ready = c.seen.iter().find(|v| v.get("ready").is_some()).unwrap().clone();
         let names: Vec<String> = ready["env"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
         assert!(names.iter().any(|n| n == name), "the client was started with {name}");
@@ -521,7 +481,7 @@ fn the_shell_has_nothing_of_workrivers_in_its_environment() {
         assert_eq!(value_of("KEEP_ME"), Some("kept value"));
         assert_eq!(value_of("HOME"), Some(home.path().to_str().unwrap()));
         assert!(c.quit().success());
-        // A client with no `SHELL` of its own (P3-2): the account's login shell from the user
+        // A client with no `SHELL` of its own: the account's login shell from the user
         // database runs, as a login shell, and is given exactly the same, with `SHELL` naming
         // it (the pty library's; client.md 4, check 6), as it writes down before any profile
         // (its `.zshenv`, first of the user's files it reads). Its profile adds nothing of
@@ -530,7 +490,9 @@ fn the_shell_has_nothing_of_workrivers_in_its_environment() {
         assert!(account.ends_with("/zsh"), "this check reads what zsh was given; the account's shell is {account}");
         let home = Home::new();
         std::fs::write(home.path().join(".zshenv"), DUMP_ZSHENV).unwrap();
-        let mut c = home.client_with(&own, None);
+        let mut command = home.command();
+        command.envs(own).env_remove("SHELL");
+        let mut c = client_of(command);
         let ready = c.seen.iter().find(|v| v.get("ready").is_some()).unwrap().clone();
         let names: Vec<String> = ready["env"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
         assert!(!names.iter().any(|n| n == "SHELL"), "the client has no SHELL: {names:?}");
@@ -558,7 +520,7 @@ fn what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothin
     let _one = one_at_a_time();
     let home = Home::new();
     script(home.path(), "far-side", "#!/bin/sh\nprintf '\\033]52;c;UFdORUQ=\\007'\nprintf '\\033]52;p;UFdORUQ=\\033\\\\'\nprintf '\\033]0;TITLE-ZERO\\007\\033]2;TITLE-TWO\\007'\nprintf '\\033]8;;https://example.invalid/osc8\\033\\\\OSC8-LINK-TEXT-OSC8-LINK-TEXT\\033]8;;\\033\\\\\\n'\nprintf 'plain https://example.invalid/plain-address-plain-address\\n'\nprintf '\\007far-side-done\\n'\n");
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     opened(&mut c);
     c.send(json!({"pasteboard": true}));
@@ -566,7 +528,7 @@ fn what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothin
     // Spies on what could reach outside the pane from the document: the clipboard, a
     // notification, a sound; and on xterm.js's title. (xterm.js parses a bell as an event that
     // nothing here listens to: it makes no sound of its own.)
-    c.eval("terminal", "(() => { window.__wr_spy = []; navigator.clipboard && (navigator.clipboard.writeText = t => { window.__wr_spy.push('writeText ' + t); return Promise.resolve() }); const ex = document.execCommand.bind(document); document.execCommand = (...a) => { window.__wr_spy.push('exec ' + a[0]); return ex(...a) }; window.Notification = function () { window.__wr_spy.push('notification') }; window.Audio = function () { window.__wr_spy.push('audio') }; window.AudioContext = function () { window.__wr_spy.push('audio context') }; window.__wr_titles = []; terminal.onTitleChange(t => window.__wr_titles.push(t)); return 1 })()");
+    c.eval("terminal", "(() => { window.__wr_spy = []; window.__wr_clicks = 0; addEventListener('click', () => window.__wr_clicks++, true); navigator.clipboard && (navigator.clipboard.writeText = t => { window.__wr_spy.push('writeText ' + t); return Promise.resolve() }); const ex = document.execCommand.bind(document); document.execCommand = (...a) => { window.__wr_spy.push('exec ' + a[0]); return ex(...a) }; window.Notification = function () { window.__wr_spy.push('notification') }; window.Audio = function () { window.__wr_spy.push('audio') }; window.AudioContext = function () { window.__wr_spy.push('audio context') }; window.__wr_titles = []; terminal.onTitleChange(t => window.__wr_titles.push(t)); return 1 })()");
     typed(&mut c, &format!("{}/far-side\r", home.path().display()));
     let s = until_shown(&mut c, "far-side-done");
     assert!(s.contains("OSC8-LINK-TEXT"), "a hyperlink's text is shown, as text");
@@ -582,10 +544,11 @@ fn what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothin
     c.send(json!({"pasteboard": true}));
     let after = c.wait(|v| v.get("pasteboard").is_some(), SHORT)["pasteboard"].clone();
     assert_eq!(before, after, "nothing was written to the system's pasteboard");
+    assert_eq!(c.eval("terminal", "window.__wr_clicks"), 2, "both clicks reached the document");
     assert_eq!(c.eval("terminal", "[window.__wr_spy, window.__wr_titles, document.title, location.href]"), json!([[], [], "workriver", "tauri://localhost/terminal.html"]));
     let f = frames(&mut c);
     assert_eq!(f["title"], "workriver", "the window's title is the client's");
-    assert_eq!(f["views"], json!(["service", "terminal"]));
+    assert_eq!(f["views"], json!(["settings", "terminal"]));
     assert!(c.seen.iter().all(|v| v.get("browser").is_none() && v.get("browser_denied").is_none()), "nothing asked to open anything");
     assert!(c.quit().success());
 }
@@ -598,7 +561,7 @@ fn what_the_far_side_prints_changes_no_clipboard_opens_nothing_and_titles_nothin
 fn the_users_copy_and_paste_work() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     opened(&mut c);
     c.send(json!({"pasteboard": true}));
@@ -623,7 +586,7 @@ fn the_users_copy_and_paste_work() {
     until_shown(&mut c, "^[[200~inside");
     typed(&mut c, "\r");
     until_shown(&mut c, "\n^[[201~");
-    // P1-2: an end mark in what is pasted (at its start, its middle and its end) does not end
+    // An end mark in what is pasted (at its start, its middle and its end) does not end
     // the paste: the client takes them out, and its own end comes once, last.
     paste(&mut c, "\u{1b}[201~one\u{1b}[201~two\n\u{1b}[201~");
     until_shown(&mut c, "^[[200~onetwo");
@@ -651,7 +614,7 @@ fn the_users_copy_and_paste_work() {
 fn it_is_a_login_shell_with_a_terminal() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     opened(&mut c);
     typed(&mut c, "echo \"[$0][$(pwd -P)][${options[login]}][${options[interactive]}][$([ -t 0 ] && echo tty)][$TERM]\"\r");
@@ -665,7 +628,7 @@ fn it_is_a_login_shell_with_a_terminal() {
 fn resize_reaches_the_shell() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     opened(&mut c);
     let mut sizes = Vec::new();
@@ -691,7 +654,7 @@ fn the_shell_ends_with_the_client() {
     let _one = one_at_a_time();
     for (n, how) in [(7101, "quit"), (7102, "close"), (7103, "kill")] {
         let home = Home::new();
-        let mut c = home.client(&[]);
+        let mut c = client(&home);
         settle(&mut c);
         let (shell, job) = shell_and_job(&mut c, n);
         match how {
@@ -709,7 +672,7 @@ fn the_shell_ends_with_the_client() {
     }
     // The pane's close button: the client goes on, the shell and its job end and are reaped.
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     let (shell, job) = shell_and_job(&mut c, 7104);
     click(&mut c, "close");
@@ -739,7 +702,7 @@ fn the_shell_ends_with_the_client() {
 fn an_input_methods_committed_text_reaches_the_shell() {
     let _one = one_at_a_time();
     let home = Home::new();
-    let mut c = home.client(&[]);
+    let mut c = client(&home);
     settle(&mut c);
     opened(&mut c);
     typed(&mut c, "echo \"[");

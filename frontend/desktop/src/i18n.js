@@ -24,5 +24,16 @@ export function t(dict, key, vars = {}) {
   return s
 }
 
+/** What the client says of a page service that does not answer (client.md 2), `null` for nothing:
+ * since when, by the time it last answered, with the day when that is not today. */
+export function said(dict, trouble, languages = navigator.languages) {
+  if (!trouble) return ''
+  if (trouble.kind === 'not_loaded') return t(dict, 'reach.not_loaded')
+  if (trouble.since === null) return t(dict, 'reach.never')
+  const at = new Date(trouble.since)
+  const day = at.toDateString() === new Date().toDateString() ? {} : { month: 'numeric', day: 'numeric' }
+  return t(dict, 'reach.since', { time: at.toLocaleString(languages, { ...day, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) })
+}
+
 /** Every key of every dictionary: the three must have the same. */
 export const dictionaries = all

@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use workriver_desktop::login::Env;
-use workriver_desktop::pty::{Cells, GRACE, Left, Ptys, environment};
+use workriver_desktop::pty::{Env, Cells, GRACE, Left, Ptys, environment};
 
 const SIZE: Cells = Cells { cols: 80, rows: 24 };
 
@@ -93,7 +92,7 @@ fn numbered_replacement_preserves_the_new_pty_and_rejects_all_old_operations() {
     assert!(p.current().is_none());
 }
 
-/// P1-1: a shell that ended by itself is reaped and retired at once: no number of it is anyone's.
+/// A shell that ended by itself is reaped and retired at once: no number of it is anyone's.
 #[test]
 fn a_naturally_reaped_shell_should_no_longer_be_current() {
     let home = tempfile::tempdir().unwrap();
@@ -145,7 +144,7 @@ fn ready(home: &Path) -> i32 {
     }
 }
 
-/// P2-1: closing waits for the terminal's session within its bound, and ends the job in the
+/// Closing waits for the terminal's session within its bound, and ends the job in the
 /// terminal's foreground that handled the hang-up and stayed, through the terminal.
 #[test]
 fn close_waits_for_a_foreground_job_that_handles_hangup_for_cleanup() {
@@ -208,7 +207,7 @@ fn closing_hangs_up_the_shell_and_its_job_and_reaps_them() {
     assert!(!there(shell));
 }
 
-/// P2-2: an open that finishes after its number was closed, forgotten or replaced makes no
+/// An open that finishes after its number was closed, forgotten or replaced makes no
 /// shell that stays: whichever comes first, no shell is left and nothing is current.
 #[test]
 fn an_open_racing_a_close_or_a_forget_leaves_no_shell() {
@@ -251,7 +250,7 @@ fn an_open_racing_a_close_or_a_forget_leaves_no_shell() {
     }
 }
 
-/// P3-2: the shell's environment as it was given is the client's own less workriver's, with
+/// The shell's environment as it was given is the client's own less workriver's, with
 /// the three the client sets, and `SHELL`, which the pty library sets to the program it runs,
 /// when the client had none: here the account's login shell from the system's user database
 /// (zsh on this Mac, whose first file of the user's writes down what it was given), started as
