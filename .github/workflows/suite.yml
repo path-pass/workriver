@@ -85,7 +85,7 @@ jobs:
       - &rig
         name: Include the acceptance machine's own tests when it changes
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request && 'HEAD^1' || github.event.before }}
         run: |
           # Also run them on a manual run or if the base is unavailable.
           if [[ -z "$BASE" ]] || ! changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
