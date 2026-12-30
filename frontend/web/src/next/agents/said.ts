@@ -56,8 +56,10 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
   const orders = (a.orders ?? []).filter(o => o.id !== last?.order.id && !(o.kind === 'close' && l.closing?.id === o.id))
   const unheard = (o: Order) => unreached(a, o)
   const blind = a.blind ? tasks.find(x => x.id === a.blind) : undefined
+  const missed = a.closed_generation === a.generation ? a.close_outcome?.incomplete : undefined
   const facts: Said[] = [
     failed !== null && { id: 'why', text: failed, tone: 'text-ink' },
+    !!missed?.length && { id: 'incomplete', text: visible(t('beside.atClose', { details: missed.join(' · ') })), tone: TONE.hold },
     ...orders.filter(unheard).map(o => ({ id: o.id, text: order(o), tone: TONE.hold })),
     h && { id: 'held', text: t('held', { time: since(h.since) }), tone: 'text-ink' },
     ...beside,

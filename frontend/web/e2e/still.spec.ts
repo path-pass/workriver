@@ -18,6 +18,7 @@ const speak = (page: Page, lang: string) => page.addInitScript(l => localStorage
 /** The page's width, and how its work is brought up there: narrow, the conversation is shown first. */
 const WIDTHS = [[1440, async () => {}], [700, (page: Page) => page.locator('[data-width="narrow"] > nav button').nth(1).click()]] as const
 const long = 'the worktree /srv/code/harbor.worktrees/sync-offline could not be made: the branch is checked out in another worktree'
+const unreadable = `/proc/718/environ: permission denied while checking processes in /srv/${'harbor/'.repeat(40)}worker`
 
 /** One change of data that touches everything a line says, and which agents there are. */
 const BEFORE: Row[] = [
@@ -32,7 +33,10 @@ const BEFORE: Row[] = [
 ].map(r => (r.name === 'e-closing' ? { ...r, state: 'lost' } : r) as Row)
 const AFTER: Row[] = [
   { name: 'a-lead', role: 'teamlead', ...working(128), ...held('m1', 360_000, 12), orders: [order('stop', 'not_delivered_ended', { turn: 127, reason: 'turn_ended' })] },
-  { name: 'b-works', ...idle },
+  {
+    name: 'b-works', state: 'closed', closed_generation: 1, situation: { row: 'closed', by: { kind: 'user' } },
+    close_outcome: { ended: [], alive: [], unverifiable: [], incomplete: [unreadable, '/proc/719/stat: permission denied'] },
+  },
   { name: 'bb-new', ...working(1) },
   { name: 'c-blocked', state: 'blocked', turn: 7, situation: { row: 'blocked' }, ...waiting(1), orders: [order('stop', 'did_not_take_effect', { turn: 6, reason: 'refused' })] },
   { name: 'd-stopped', state: 'stopped', situation: { row: 'stopped' }, start_error: { kind: 'text', text: long }, stopped_on: 'desk-mini', cut_off_ms: Date.UTC(2026, 0, 1) },
@@ -52,6 +56,7 @@ for (const lang of LANGS)
       const height = (l: Locator) => l.evaluateAll(ls => [...new Set(ls.map(e => e.getBoundingClientRect().height))])
       await expect.poll(() => height(s.list.locator('li'))).toHaveLength(1)
       await s.draw(AFTER)
+      await expect(s.line('b-works').locator('[data-fact]').filter({ hasText: unreadable })).toBeVisible()
       await expect.poll(() => moved(s.list, before)).toEqual([])
       await expect.poll(() => height(s.list.locator('li'))).toHaveLength(1)
       // The short words of a line are whole, side by side with the count of what waits.

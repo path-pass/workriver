@@ -42,6 +42,7 @@ const en = {
     teamleadRemoved: '{{machine}} was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on {{machine}}.',
   },
   beside: {
+    atClose: 'could not check at close: {{details}}',
     cutOff: 'machine cut off since {{since}}',
     cutOffNamed: '{{machine}} cut off since {{since}}',
     older: "this agent's file is older than what was stored from it",
