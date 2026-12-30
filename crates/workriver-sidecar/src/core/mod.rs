@@ -365,6 +365,7 @@ pub struct Core {
     model: Option<String>,
     version: Option<String>,
     stop_reason: Option<String>,
+    no_session: bool,
     /// The first `give` was read: the harness may be started (2.3).
     given: bool,
 
@@ -439,6 +440,7 @@ impl Core {
             model: None,
             version: None,
             stop_reason: None,
+            no_session: false,
             given: false,
             turn: 0,
             span: None,
@@ -944,7 +946,11 @@ impl Core {
             return self.closed(group);
         }
         self.settle_all();
-        self.row("stopped", json!({"reason": reason, "group": group}));
+        let mut body = json!({"reason": reason, "group": group});
+        if self.no_session {
+            body["no_session"] = json!(true);
+        }
+        self.row("stopped", body);
         self.commit();
         self.exit(0);
     }

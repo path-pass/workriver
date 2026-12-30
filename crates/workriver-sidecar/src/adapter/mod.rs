@@ -146,6 +146,8 @@ pub enum Fact {
     Model(String),
     /// It refused its handshake or its session's start.
     Failed { reason: String },
+    /// A resume failed because the requested conversation no longer exists (5B.2).
+    NoSession { reason: String },
     /// A harness turn runs. It is no prompt's turn: only `Accepted` and `Echo` say which turn a
     /// prompt is in.
     TurnStarted { turn: String },

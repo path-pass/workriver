@@ -25,6 +25,10 @@ impl Core {
                     self.row("state", json!({"state": state, "runs_model": self.model}));
                 }
             }
+            Fact::NoSession { reason } => {
+                self.no_session = true;
+                self.fact(Fact::Failed { reason });
+            }
             Fact::Failed { reason } => {
                 self.row("notice", json!({"text": reason, "level": "error"}));
                 self.stop_reason.get_or_insert(reason);

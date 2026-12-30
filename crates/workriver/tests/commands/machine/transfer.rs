@@ -399,7 +399,7 @@ fn a_forwarded_stopped_ends_the_agents_local_write_right() {
     let (mut ws,conn,_stop) = connect_sidecar(&r,&relay,&a);
     let sender = || m.sidecars.sender(&a.1.agent_token,|id,g| (id.clone(),g));
     assert_eq!(sender(),Some((a.1.agent.clone(),1)));
-    let stopped = ToDaemon::Stopped { seq:1,reason:None };
+    let stopped = ToDaemon::Stopped { seq:1,reason:None,no_session:false };
     r.rt.block_on(ws.send(Message::Text(stopped.encode().into()))).unwrap();
     assert!(matches!(m.queue.next_report(),Event::Frame{conn:c,frame} if c==conn && frame==stopped));
     assert_eq!(sender(),None);

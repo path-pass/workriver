@@ -654,7 +654,7 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 |---|---|---|
 | `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `unusable?` (+: the reason, present while the sidecar's note "the harness cannot be used" stands; **what a `hello` states of it is what holds**: present, the fact is set; absent, it is emptied; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
 | `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?`, `runs_mode?` | The first after "up" carries the session and any model and version reported (X11). A later one carries `runs_model` when the session first names its model or changes it (5B.1). `runs_mode`: the session mode the harness itself reports, where it reports one (10.2); recorded and shown, never set or checked |
-| `stopped` | `seq`, `reason?` | The harness died or never came up |
+| `stopped` | `seq`, `reason?`, `no_session?` | The harness died or never came up. Only a missing resume target (5B.2) carries `no_session: true`. Absent means false. An older data service ignores the field and records the usual launch failure (3.2) |
 | `unusable` (+) | `seq`, `reason`, `text?` | The note is set: a turn failed, or a write was answered, with an error that means the harness cannot be used now. `reason`: `quota`, `sign_in`; the adapter's list (8.2) |
 | `usable` (+) | `seq` | The note ended (8.2) |
 | `entry` (+) | `id`, `state` (`todo` / `begun` / `ended`), `result` and `reason?` (an ended entry's only), `generation?`, `turn?` | **One entry of the file as it is, after its commit** ([delivery.md](delivery.md) section 6): when it is made, begun, put back to do or ended, and for each delivery of a `give`. An ended entry names its `result`: one that does not is no frame (3.2). `generation` and `turn` as the entry has them (4.1): from begun on. Not an event, no `seq`, never replayed: one that was lost is made again when the next `give` names its delivery |
@@ -775,13 +775,13 @@ refused at `hello`: a `give` whose outer part does not parse is a frame that doe
   zero. A reconnect never resets the position.
 - **A notice with a `seq` is applied only if it is above the agent's position**, and that
   position is written **in the same unit**. So a crash, a store fault or a dropped binding
-  before the commit leaves the position behind, and the next binding replays the notice. A
-  notice at or below the position is dropped silently.
+  before the commit leaves the position behind. If the same start binds again,
+  it replays the notice. A notice at or below the position is dropped silently.
 - **A notice that runtime.md 12.3's conditions refuse moves the position all the same**: it was read
   and decided; only a unit that failed leaves the position behind.
 - **A report that cannot be applied is a fault of ours**: the failure is logged and ends
-  the binding, the position does not move, and the report comes again at the next binding;
-  nothing skips it, and only one line of "needs you" counts it (runtime.md 12.7).
+  the binding. The position does not move. Only one line of "needs you" counts
+  the failure (runtime.md 12.7).
 - **A `hello` whose `file` is not the one a position names** is of a file that replaced
   it: the position is at the new file's beginning, and every row of the start in it is
   applied above 0. What the lost rows said is not known and is not made up. A `hello` of
@@ -1064,7 +1064,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `usable` | | `usable` |
 | `notice` | `text`, `level`, `show`: whether the user must see it | `notice`, only where `show` is true |
 | `compacted` | | `compacted` |
-| `stopped` | `reason?`, `group`: what the end of the group's members left (2.8) | `stopped` |
+| `stopped` | `reason?`, `group`: what the end of the group's members left (2.8), `no_session?` (5B.2) | `stopped` |
 | `closed` | `outcome` | `closed` |
 | `other` | `native`: a frame the adapter has no kind for, whole: for Codex a reply to no call of its own with its result, an item of a kind it does not map with its method, a line that is not JSON as its text | — |
 | `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1) | — |
@@ -1292,7 +1292,8 @@ record, the turns, the situation and the notices.
   For a fresh session (`Loaded.fresh`), `host::resumable` clears `resume` before
   making the core and adapter. The harness starts a new session and "up" says
   `resumed: false`. For Codex this skips a resume that could itself fall back
-  to a new thread. Why Claude needs it is in 5B.2.
+  to a new thread. Claude can also report a missing session after this check.
+  Its fallback needs a new process (5B.2).
 - **A `thread/start` that Codex refuses is the launch's failure, and its reason is
   Codex's own message, whole** (`Failed {reason}`, section 10; 2.7 shows a failed
   launch with its reason). **Whatever the error is**: the adapter forwards Codex's
@@ -2073,8 +2074,30 @@ A session that took no input leaves no file, and its resume fails before the
 handshake (f2). The adapter does no I/O. The sidecar applies 5.1 to its own
 file. For a session created here with no prompt result proving input, it starts
 a new session. It still tries to resume a session this file did not create,
-such as a manager's session moved here with no proof of input here. If its file
-is missing, the start fails with Claude's words and the user starts the agent anew.
+such as a manager's session moved here with no proof of input here.
+
+**Missing resume target.** With `--resume`, before "up", Claude Code 2.1.345,
+2.1.346 and 2.1.354 returned a `result` with `startup_failure_reason` equal to
+`resume_target_not_found` and exited with status 1. Only when the field is
+absent does the adapter look for "No conversation found" in `errors`.
+It reports `NoSession` with the reason. The core ends the harness as for
+`Failed` and marks the `stopped` row `no_session: true`. The same row supplies
+the notice whether sent at once or after waiting for `events` (3.5).
+
+For a manager, teamlead or worker still `starting` with no close owed, the
+data service applies that notice in one transaction. After the usual position,
+generation and machine checks it records the old generation's position first,
+then marks the agent stopped, clears its session and claims the next generation.
+The team stays as it was and no launch failure is announced. This start has
+no `--resume`, so it cannot repeat the fallback. A close already owed and
+all other failures follow the ordinary rules.
+
+**Only a committed notice starts a fresh session.** The sidecar exits after
+handing off its last frame without waiting for the commit. Offline it exits
+with the row in its file. A later generation sends only its own rows.
+If the notice is lost or the transaction rolls back and the sidecar is gone,
+the ordinary launch failure keeps the session. Restarting the agent (for a
+worker, the teamlead's `agent resume`) tries the old session again.
 
 **Measured on 2.1.354 (f7).** Killed at the first prompt's `started` (5B.1),
 the CLI left no session file and `--resume` reported "No conversation found".
@@ -2232,8 +2255,9 @@ not measured.
 2. A message never joins a turn already running (`later`).
 3. A turn Claude starts by itself shows the agent idle (5B.1; the manager's decision).
 4. The manager's original rule on errors changed for sign-in and quota before model output (5B.4).
-5. An agent that never got a message, started again, gets a new conversation; one whose
-   conversation is not on this machine is resumed as before (5B.2).
+5. An agent that never got a message starts a new conversation on restart.
+   When Claude reports a missing conversation and the data service records it,
+   the agent starts again automatically with a new conversation (5B.2).
 6. A turn Claude marks as an error is a failed turn with Claude's words, also when the model
    answered in it (its message still took effect).
 7. A Claude approval is a card of a new kind, `tool`, with three actions: run it, decline,

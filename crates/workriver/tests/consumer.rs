@@ -1319,12 +1319,118 @@ fn a_failed_launch_may_be_claimed_again_at_once() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness\nfrom a path".into()) } });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness\nfrom a path".into()), no_session: false } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.agent(&x).start_error.as_deref().map(Cause::of), Some(Cause::Reported { text: "no harness\nfrom a path".into() }));
     assert_eq!(t.k.w.n.posted("agent")[0].text, format!("Agent {x} could not start."));
     assert_eq!(kinds_of(&t, &x), [json!({"agent": x.as_str(), "event": {"kind": "did_not_start"}})]);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
+}
+
+fn missing_session(t: &T, a: &AgentId) -> Event {
+    let conn = t.consumer.borrow().bound(a).unwrap().0;
+    let frame = serde_json::from_value(json!({"method":"stopped", "params":{
+        "seq":100, "reason":"No conversation found", "no_session":true
+    }})).unwrap();
+    Event::Frame { conn, frame }
+}
+
+fn assert_launch(t: &T, a: &AgentId, generation: u32, resume: Option<&str>) {
+    let last = t.m.last_launch.lock().unwrap();
+    let l = last.as_ref().unwrap();
+    assert_eq!((&l.agent, l.generation, l.resume.as_deref()), (a, generation, resume));
+}
+
+fn resuming_claude(t: &T, a: &AgentId) -> u32 {
+    t.k.w.n.raw().execute("UPDATE agent SET session='old', harness='claude' WHERE id=?1", [a.as_str()]).unwrap();
+    claimed(t, a, t.agent(a).role() == Role::Teamlead);
+    t.defer_up.set(true);
+    t.run();
+    let g = t.agent(a).generation;
+    assert_launch(t, a, g, Some("old"));
+    g
+}
+
+/// The position belongs to the old start. Recording a launch failure even briefly
+/// would tell someone or stop the team before the fresh start.
+#[test]
+fn a_missing_session_starts_each_role_anew_once() {
+    for role in [Role::Manager, Role::Teamlead, Role::Worker] {
+        let t = T::new();
+        let a = match role {
+            Role::Manager => t.k.w.manager.id.clone(),
+            Role::Teamlead => lead_of(&t),
+            Role::Worker => t.x(),
+        };
+        let raw = t.k.w.n.raw();
+        let team = || raw.query_row("SELECT state, fail_reason FROM team WHERE intent_id=?1",
+            [t.crew.team.intent.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).unwrap();
+        let g = resuming_claude(&t, &a);
+        let before = (team(), kinds_of(&t, &a));
+        let event = missing_session(&t, &a);
+        t.handle(event.clone());
+        t.no_failures();
+        assert_eq!(t.position(&a), Some((g, 100)));
+        let next = t.agent(&a);
+        assert_eq!((next.generation, next.state, next.session, next.start_error), (g + 1, AgentState::Starting, None, None), "{role:?}");
+        assert_eq!((team(), kinds_of(&t, &a)), before);
+        t.handle(event);
+        assert!(t.consumer.borrow().bound(&a).is_none(), "the stale binding is refused");
+        assert_eq!(t.agent(&a).generation, g + 1);
+        t.run();
+        assert_launch(&t, &a, g + 1, None);
+        assert_eq!(t.agent(&a).generation, g + 1);
+    }
+}
+
+#[test]
+fn a_close_already_owed_prevents_a_missing_session_restart() {
+    let t = T::new();
+    let x = t.x();
+    let g = resuming_claude(&t, &x);
+    t.ag().close(&t.crew.team.tl, &x, g).unwrap();
+    t.handle(missing_session(&t, &x));
+    assert_eq!(t.position(&x), Some((g, 100)));
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).generation, g);
+    assert_eq!(t.state(&close_of(&t, &x)).0, State::Effect);
+    t.no_failures();
+}
+
+/// Failure after moving the position must roll it back. No replay after exit:
+/// only the user's restart leads to a second report. A normal failure then sticks.
+#[test]
+fn a_missing_session_only_restarts_on_commit() {
+    let t = T::new();
+    let x = t.k.w.manager.id.clone();
+    t.k.w.n.raw().execute("UPDATE agent SET launch_try = 0 WHERE role = 'manager'", []).unwrap();
+    let g = resuming_claude(&t, &x);
+    let before = t.position(&x);
+    fault_on(&t, "agent", "fail_claim", Some("NEW.generation > OLD.generation"));
+    t.handle(missing_session(&t, &x));
+    fault_on(&t, "agent", "fail_claim", None);
+    assert_eq!(t.position(&x), before);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert_eq!(t.failures.borrow_mut().drain(..).count(), 1);
+    t.kill(&x);
+    let row = t.agent(&x);
+    assert_eq!((row.generation, row.state, row.session.as_deref()), (g, AgentState::Stopped, Some("old")));
+    assert_eq!(row.start_error.as_deref().map(Cause::of), Some(Cause::SidecarExited));
+    start_again(&t, true).unwrap();
+    t.run();
+    assert_launch(&t, &x, g + 1, Some("old"));
+    t.handle(missing_session(&t, &x));
+    t.run();
+    assert_launch(&t, &x, g + 2, None);
+    let conn = t.consumer.borrow().bound(&x).unwrap().0;
+    let frame = serde_json::from_value(json!({"method":"stopped", "params":{"seq":101, "reason":"bad model"}})).unwrap();
+    t.handle(Event::Frame { conn, frame });
+    t.run();
+    let row = t.agent(&x);
+    assert_eq!((row.generation, row.state), (g + 2, AgentState::Stopped));
+    assert_eq!(row.start_error.as_deref().map(Cause::of), Some(Cause::Reported { text: "bad model".into() }));
+    t.no_failures();
 }
 
 /// The generation is read again in the unit that moves a position: a live frame whose unit
@@ -1354,7 +1460,7 @@ fn the_sidecar_s_own_live_stopped_may_be_claimed_again_at_once() {
     let t = up();
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()), no_session: false } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
@@ -1486,7 +1592,7 @@ fn lead_closed_thirty() {
     t.kill(&t.x());
     for id in &workers {
         let conn = t.consumer.borrow().bound(id).unwrap().0;
-        t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None } });
+        t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None, no_session: false } });
     }
     assert!(t.agent(lead).accounted());
     assert_eq!(t.state(&user).0, State::Waiting);
@@ -1534,7 +1640,7 @@ fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next
     // row, which raises its thing; the commit puts `Event::Give` on the queue, and its
     // handling gives it to the teamlead's sidecar.
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()) } }, t.clock.get());
+    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("the harness ended".into()), no_session: false } }, t.clock.get());
     assert!(h.failures.is_empty(), "{:?}", h.failures);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     let told: i64 = t.k.w.n.raw().query_row("SELECT count(*) FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
@@ -2532,7 +2638,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
                 assert_eq!((a.state, a.turn), (live(state), turn), "{what}");
             }
             ToDaemon::Stopped { reason, .. } => {
-                frame(ToDaemon::Stopped { seq: at + 1, reason });
+                frame(ToDaemon::Stopped { seq: at + 1, reason, no_session: false });
                 assert_eq!(t.agent(&x).state, AgentState::Stopped, "{what}");
             }
             ToDaemon::Unusable { reason, text, .. } => {
@@ -4755,7 +4861,7 @@ fn an_answer_its_agent_was_not_given_is_told_to_the_teamlead() {
         assert_eq!(t.state(&row).0, if case == "not sure" || case == "given" { State::Begun } else { State::Waiting }, "{case}");
         let stop = || {
             let conn = t.consumer.borrow().bound(&x).unwrap().0;
-            t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None } });
+            t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None, no_session: false } });
             assert_eq!(t.agent(&x).state, AgentState::Stopped);
         };
         let close = || {

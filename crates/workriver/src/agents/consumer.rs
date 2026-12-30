@@ -671,6 +671,19 @@ impl Consumer {
             if !ag.served(B::view(unit), id)? {
                 return Ok(None);
             }
+            // A missing resume target (sidecar.md 5B.2) leaves the launch in progress.
+            // Record this start's position while the row still names it, then claim
+            // the fresh start in the same unit, without failing the team or notifying.
+            if let ToDaemon::Stopped { no_session: true, .. } = frame
+                && let Some((mut current, false)) = ag.live(unit, id, generation)?
+                && current.state == AgentState::Starting
+            {
+                moved(unit)?;
+                stopped(&mut current);
+                current.session = None;
+                new_generation(ag.b, unit, current)?;
+                return Ok(None);
+            }
             // What it says of the agent is evidence only before that generation's close is
             // accounted for (permissions.md 7.1: rule_in's arms ask `live`); an `entry` is
             // taken whatever start made it, and R6 alone answers it.
