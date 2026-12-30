@@ -524,6 +524,12 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
 | `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of `macos` and `macos-again`, the one that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped |
 
+On both systems, the [acceptance machine](accept-ec2.md)'s own offline tests
+(`accept_machine`, feature `rig-tests`) run only when its `tests/accept/machine/` directory,
+`tests/accept_machine.rs`, the sidecar's `Cargo.toml`, `mise.toml` or `suite.yml` changes.
+CI compares the tested merge to the PR base, or the pushed tree to the previous tip of
+`next`. It includes these tests on manual runs and whenever the comparison fails.
+
 The macOS half is there because the product is used on a Mac: a caller's process, the process
 tests and WebKit are the system's own. It is one job because GitHub does not always have a
 machine to give: a job that gets none in 15 minutes is ended. An account has 5 macOS jobs at once

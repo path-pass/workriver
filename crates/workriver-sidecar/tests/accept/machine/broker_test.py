@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """broker.py against a stand-in upstream on 127.0.0.1 (docs/design/next/accept-ec2.md, 2.2): no
 real key, no AWS, no model, no host outside. Run by the test accept_machine (cargo test -p
-workriver-sidecar --test accept_machine), or by hand:
+workriver-sidecar --features rig-tests --test accept_machine), or by hand:
 
     python3 -I crates/workriver-sidecar/tests/accept/machine/broker_test.py
 

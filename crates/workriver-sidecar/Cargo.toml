@@ -39,6 +39,8 @@ procfs = { version = "0.18.0", default-features = false }
 # The fake harness's adapter and the rig over the real core (src/testing.rs), for this
 # crate's tests and the daemon's (N2.2).
 testing = ["dep:tempfile"]
+# Offline tests of the EC2 and container scripts (accept-ec2.md).
+rig-tests = []
 
 [dev-dependencies]
 # This crate's own tests use its `testing` module.
@@ -70,6 +72,10 @@ harness = false
 [[test]]
 name = "codex_real"
 harness = false
+
+[[test]]
+name = "accept_machine"
+required-features = ["rig-tests"]
 
 # The real-model acceptance (docs/design/next/accept.md): a main of its own, run by hand with
 # `ACCEPT=dry|live`; without it, it runs nothing.
