@@ -2076,10 +2076,16 @@ file. For a session created here with no prompt result proving input, it starts
 a new session. It still tries to resume a session this file did not create,
 such as a manager's session moved here with no proof of input here.
 
-**Missing resume target.** With `--resume`, before "up", Claude Code 2.1.345,
+**No conversation found to resume.** With `--resume`, before "up", Claude Code 2.1.345,
 2.1.346 and 2.1.354 returned a `result` with `startup_failure_reason` equal to
-`resume_target_not_found` and exited with status 1. Only when the field is
-absent does the adapter look for "No conversation found" in `errors`.
+`resume_target_not_found` and exited with status 1. The report cannot tell a
+missing conversation from one Claude temporarily cannot read. On 2.1.354 and
+2.1.345 an unknown session ID, an unreadable session file or directory, and a
+`CLAUDE_CONFIG_DIR` that did not exist at launch all produced the same frame
+(including `errors`), apart from `uuid`.
+
+Only when `startup_failure_reason` is absent does the adapter look for
+"No conversation found" in `errors`.
 It reports `NoSession` with the reason. The core ends the harness as for
 `Failed` and marks the `stopped` row `no_session: true`. The same row supplies
 the notice whether sent at once or after waiting for `events` (3.5).

@@ -681,7 +681,11 @@ impl Consumer {
                 moved(unit)?;
                 stopped(&mut current);
                 current.session = None;
-                new_generation(ag.b, unit, current)?;
+                // Like X10, this automatic start keeps the short-run count.
+                let short_runs = current.short_runs;
+                let mut claimed = new_generation(ag.b, unit, current)?;
+                claimed.short_runs = short_runs;
+                ag.b.update_agent(O, unit, &claimed)?;
                 return Ok(None);
             }
             // What it says of the agent is evidence only before that generation's close is

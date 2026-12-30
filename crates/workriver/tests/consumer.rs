@@ -2061,6 +2061,39 @@ fn a_role_that_keeps_ending_soon_is_started_again_after_a_growing_wait_and_not_a
     }
 }
 
+/// Losing the session at every recovery must not give a short-lived role
+/// another five starts. The failed resume itself does not count as a run.
+#[test]
+fn a_missing_session_keeps_the_count_until_the_fifth_short_run() {
+    for manager in [false, true] {
+        let t = up_with_its_waits_held();
+        let a = if manager { t.k.w.manager.id.clone() } else { lead_of(&t) };
+        t.k.w.n.raw().execute("UPDATE agent SET harness='claude', launch_try=0 WHERE id=?1", [a.as_str()]).unwrap();
+        comes_up(&t, &a);
+        for count in 1..5 {
+            ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+            t.k.w.n.raw().execute("UPDATE agent SET session='old' WHERE id=?1", [a.as_str()]).unwrap();
+            t.defer_up.set(true);
+            waited(&t, &a, Duration::from_secs(30));
+            let claimed = t.agent(&a);
+            assert_eq!((claimed.state, claimed.short_runs), (AgentState::Starting, count));
+            assert_launch(&t, &a, claimed.generation, Some("old"));
+            t.handle(missing_session(&t, &a));
+            let fresh = t.agent(&a);
+            assert_eq!((fresh.generation, fresh.short_runs), (claimed.generation + 1, count));
+            t.defer_up.set(false);
+            t.run();
+            assert!(t.agent(&a).state.running());
+        }
+        ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+        waited(&t, &a, Duration::from_secs(30));
+        let row = t.agent(&a);
+        assert_eq!((row.generation, row.state, row.short_runs), (9, AgentState::Stopped, 5));
+        assert_eq!(not_started_again(&t), (vec![(manager, 5, Cause::Reported { text: "exited".into() })], 1));
+        t.no_failures();
+    }
+}
+
 /// Ten minutes up end the count: the next end is the first again.
 #[test]
 fn a_role_that_was_up_for_ten_minutes_is_counted_from_the_first_again() {
