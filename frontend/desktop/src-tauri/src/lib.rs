@@ -162,9 +162,17 @@ fn tell(_v: Value) {
     hooks::tell(_v);
 }
 
-/// Gives `v` the keys; the test build's never.
+/// Gives `v` the keys of the window (they come while the client is the active application, which this
+/// does not make it).
 fn focus(v: &Webview) -> tauri::Result<()> {
-    if TEST { Ok(()) } else { v.set_focus() }
+    tell(json!({"focus": v.label()}));
+    v.set_focus()
+}
+
+/// Gives the keys to `v`, the page's view or the settings', while the terminal is folded: they are
+/// never taken from an open one, where the user may be typing a password.
+fn focus_above(v: &Webview) -> tauri::Result<()> {
+    if *lock(&client(v.app_handle()).pane) == Pane::Collapsed { focus(v) } else { Ok(()) }
 }
 
 /// Tells a bundled document something, which no other document hears: as an event of its window,
@@ -231,8 +239,13 @@ fn upper_frame(app: &AppHandle) -> tauri::Result<Rect> {
     Ok(frames(size.width, size.height, *lock(&client(app).pane)).page)
 }
 
+/// Puts a view of `b` in the window at `r`. What it shows takes no keys by itself: they go to it by
+/// the user's click or by [`focus`]. Nor is it "focused" as it is made: wry makes the client the
+/// active application then, and a page loaded again while the user is in another would take them.
 fn add(app: &AppHandle, b: WebviewBuilder<tauri::Wry>, r: Rect) -> tauri::Result<Webview> {
-    let v = app.get_window(WINDOW).ok_or(tauri::Error::WindowNotFound)?.add_child(b, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h))?;
+    let v = app.get_window(WINDOW).ok_or(tauri::Error::WindowNotFound)?.add_child(b.focused(false), LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h))?;
+    // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+    v.with_webview(|w| unsafe { webkit::take_no_keys(w.inner()) })?;
     #[cfg(feature = "test-hooks")]
     hooks::drawn_though_covered(&v);
     Ok(v)
@@ -264,16 +277,13 @@ fn settle(app: &AppHandle) -> tauri::Result<()> {
                     tell(json!({"document": SETTINGS}));
                 }
             });
-            focus(&add(app, b, r)?)?;
+            focus_above(&add(app, b, r)?)?;
         }
         (Some(s), false) => {
             s.close()?;
             if let Some(p) = &page {
                 p.show()?;
-                // Not from under the user's hands in the terminal.
-                if *lock(&c.pane) == Pane::Collapsed {
-                    focus(p)?;
-                }
+                focus_above(p)?;
             }
         }
         (Some(s), true) => event(&s, "workriver-settings", &settings_state(app))?,
@@ -364,7 +374,7 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
             }
         });
     let p = add(app, b, upper_frame(app)?)?;
-    if lock(&c.place).shows_settings() { p.hide() } else { focus(&p) }
+    if lock(&c.place).shows_settings() { p.hide() } else { focus_above(&p) }
 }
 
 /// Asks the page's document whether its code ran, while that is not known, and loads the page again

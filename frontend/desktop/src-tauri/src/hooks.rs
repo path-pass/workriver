@@ -9,6 +9,7 @@
 //!   <the window's title>}`, from the window's top left, in points).
 //! - `{"ime": "<view>", "marked": [<text>…], "text": <text>}`: an input method's composition in
 //!   the view, as AppKit gives it to the view: each marked text in turn, then the text committed.
+//! - `{"keys": true}`: whose the window's keys are (`{"keys": "<view>"}`).
 //! - `{"menu": "terminal" | "settings"}`: what that item of the menu (and its key) does.
 //! - `{"ask": "<url>"}`: the client's own ask of an address (`{"ask": "<url>", "error": …}`).
 //! - `{"end_process": "<view>"}`: the process that runs the view's document ends, as by a crash.
@@ -38,6 +39,7 @@ pub fn tell(v: Value) {
 
 /// Reads the test's lines on a thread of their own until standard input ends.
 pub fn listen(app: AppHandle) {
+    say_activation();
     let mut env: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
     env.sort();
     tell(json!({"ready": std::process::id(), "env": env}));
@@ -100,6 +102,14 @@ pub fn listen(app: AppHandle) {
                         });
                     }
                     None => tell(json!({"ime": label, "error": "no such view"})),
+                }
+            } else if asked["keys"] == true {
+                for (l, v) in app.webviews() {
+                    let _ = v.with_webview(move |w| {
+                        if has_keys(&w) {
+                            tell(json!({"keys": l}));
+                        }
+                    });
                 }
             } else if let Some(item) = asked["menu"].as_str() {
                 let (a, item) = (app.clone(), item.to_string());
@@ -238,6 +248,30 @@ fn compose(w: &tauri::webview::PlatformWebview, marked: &[String], text: &str) -
         let _: () = msg_send![view, insertText: &*t, replacementRange: none];
     }
     true
+}
+
+/// Says when the client asks to be the active application (`{"activated": true}`), and does not let
+/// it: no test takes the user's focus.
+fn say_activation() {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::sel;
+    unsafe extern "C-unwind" fn said(_: *mut AnyObject, _: Sel) {
+        tell(json!({"activated": true}));
+    }
+    if let Some(m) = AnyClass::get(c"NSApplication").and_then(|c| c.instance_method(sel!(activate))) {
+        // SAFETY: `activate` takes and returns nothing, as `said`.
+        unsafe { m.set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel), Imp>(said)) };
+    }
+}
+
+/// Whether the window's keys go to `w`: its first responder is the view, or one within it.
+fn has_keys(w: &tauri::webview::PlatformWebview) -> bool {
+    // SAFETY: the live WKWebView and its window, on the main thread, where `with_webview` runs this.
+    unsafe {
+        let view: &NSView = &*w.inner().cast::<NSView>();
+        let first = view.window().and_then(|w| w.firstResponder());
+        first.and_then(|r| r.downcast::<NSView>().ok()).is_some_and(|r| r.isDescendantOf(view))
+    }
 }
 
 /// Whether WebKit installed its Screen Time controller in `w` (`_screenTimeWebpageController`,

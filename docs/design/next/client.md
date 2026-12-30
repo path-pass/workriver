@@ -93,6 +93,13 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   `unstable` feature.
 - **PROPOSED, not confirmed** (the manager's reading): a "maximize" that gives the pane
   the whole window and back; one terminal with one shell in the first version, no tabs.
+- **Neither the client nor a page takes the keyboard from the user.** The client gives the keys to
+  the page or the settings only while the terminal is folded: from an open one, where a password
+  may be half typed, they go only by the user's own click or key. WebKit would give them to a page
+  whose script, or whose load, puts the focus in a field; the client switches that off
+  (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
+  the switch. And a view the client makes (a page loaded again) does not bring it in front of
+  another application.
 - **A second start of the client** brings the running window forward and does nothing
   else: its arguments and its directory are not read. **By the framework's single-instance
   plugin** (the user: «可以»; `tauri-plugin-single-instance`, Apache-2.0 OR MIT). On macOS the

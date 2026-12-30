@@ -51,6 +51,12 @@ fn drawn(c: &mut Client) -> bool {
     c.eval("page", "document.getElementById('here')?.textContent") == "the page"
 }
 
+/// Whose the window's keys are.
+fn keys(c: &mut Client) -> Value {
+    c.send(json!({"keys": true}));
+    c.wait(|v| v.get("keys").is_some(), SHORT)["keys"].clone()
+}
+
 /// What the client's bar says of the page service.
 fn bar(c: &mut Client) -> String {
     text(&c.eval("terminal", "document.getElementById('reach').textContent"))
@@ -441,6 +447,76 @@ fn the_menu_opens_the_settings_over_the_page_and_they_are_left_for_it() {
     assert!(after.iter().filter_map(|v| v["asked"].as_str()).all(|u| u == other.url()), "{after:?}");
     let kept: Value = serde_json::from_slice(&std::fs::read(home.settings()).unwrap()).unwrap();
     assert_eq!(kept, json!({"url": other.url()}));
+    assert!(c.quit().success());
+}
+
+/// The client gives the keys to the page or the settings while the terminal is folded, and never
+/// takes them from an open one: who types a password there must not type its end into a page.
+/// Nor does a document take them that focuses a field as it loads, as the settings and this page do.
+#[test]
+fn the_keys_stay_in_an_open_terminal() {
+    let _one = one_at_a_time();
+    let mut service = Service::with_page("<!doctype html><title>stand-in</title><input autofocus>");
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let given = |seen: &[Value]| seen.iter().filter_map(|v| v["focus"].as_str()).filter(|l| *l != "terminal").map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(given(&c.seen), ["page"], "with the terminal folded the page has them");
+    assert_eq!(keys(&mut c), "page");
+    let settings_and_back = |c: &mut Client| {
+        c.send(json!({"menu": "settings"}));
+        c.wait(|v| v["shown"] == "settings", SHORT);
+        c.send(json!({"menu": "settings"}));
+        c.wait(|v| v["shown"] == "page", SHORT);
+    };
+    let from = c.seen.len();
+    settings_and_back(&mut c);
+    assert_eq!(given(&c.seen[from..]), ["settings", "page"]);
+    // By its menu item, which gives it the keys as a user's click in it does.
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    assert_eq!(keys(&mut c), "terminal");
+    let from = c.seen.len();
+    settings_and_back(&mut c);
+    assert_eq!(keys(&mut c), "terminal", "after the settings");
+    // A load of the client's own: the page's process ended.
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    c.during(Duration::from_millis(500));
+    assert_eq!(keys(&mut c), "terminal", "after the page was loaded again");
+    // The settings for want of a page, and the page once it is back.
+    service.stop();
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["shown"] == "settings", LONG);
+    service.again();
+    c.wait(|v| v["shown"] == "page", LONG);
+    c.during(Duration::from_millis(500));
+    assert_eq!(given(&c.seen[from..]), [""; 0], "taken from the terminal");
+    assert_eq!(keys(&mut c), "terminal");
+    // Nor from another application: a page loaded while the user is in one stays behind it.
+    assert!(c.seen.iter().all(|v| v.get("activated").is_none()), "the client made itself the active application");
+    assert!(c.quit().success());
+}
+
+/// A script of the page moves the focus within the page, never the keys to it. AppKit gives them to
+/// the page still, as it does for a user's click, and what is typed then reaches the field. (A
+/// test's own click goes to the view without the window, which is what gives the keys.)
+#[test]
+fn a_script_of_the_page_never_takes_the_keys_from_the_terminal() {
+    let _one = one_at_a_time();
+    let service = Service::with_page("<!doctype html><title>stand-in</title><input id=i style='position:fixed;inset:0'>");
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    late(&mut c, "(() => { const i = document.getElementById('i'); i.blur(); window.focus(); i.focus() })()");
+    assert!(until(SHORT, || c.eval("page", "document.activeElement.id") == "i"));
+    c.during(Duration::from_millis(500));
+    assert_eq!(keys(&mut c), "terminal");
+    c.send(json!({"ime": "page", "marked": [], "text": "typed"}));
+    assert_eq!(c.wait(|v| v["ime"] == "page", SHORT)["ok"], true);
+    assert_eq!(keys(&mut c), "page");
+    assert!(until(SHORT, || c.eval("page", "document.getElementById('i').value") == "typed"));
     assert!(c.quit().success());
 }
 

@@ -1,5 +1,6 @@
-//! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, and the
-//! one question the client asks the page ([`ask_page`]).
+//! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, the keys
+//! that a document may not take ([`take_no_keys`]), and the one question the client asks the page
+//! ([`ask_page`]).
 //!
 //! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
 //! the system's extension service for its Screen Time controller synchronously, on the main thread,
@@ -35,6 +36,27 @@ pub fn page_configuration(in_memory: bool) -> Option<Retained<WKWebViewConfigura
             eprintln!("WebKit's Screen Time could not be turned off: the page view keeps it as WebKit has it");
         }
         Some(config)
+    }
+}
+
+/// Keeps what `view` shows from giving the window's keys to `view`. WebKit does that when a field of
+/// a document gets the focus, also by a script or as the document loads: from under the user's hands
+/// in the terminal. The user's click gives them still, and so does the client. The switch is WebKit's
+/// own, not in its public headers; where WebKit does not answer to it, the client says so.
+///
+/// # Safety
+///
+/// `view` is a live WKWebView, and this runs on the main thread.
+pub unsafe fn take_no_keys(view: *mut c_void) {
+    // SAFETY: the caller's; the selector is checked before it is sent, and takes a BOOL.
+    unsafe {
+        let view = &*(view as *mut AnyObject);
+        let takes: bool = msg_send![view, respondsToSelector: sel!(_setShouldSuppressFirstResponderChanges:)];
+        if takes {
+            let _: () = msg_send![view, _setShouldSuppressFirstResponderChanges: true];
+        } else {
+            eprintln!("WebKit does not let the client keep a page from taking the keyboard: a page may take it from the terminal");
+        }
     }
 }
 
