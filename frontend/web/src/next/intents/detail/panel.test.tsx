@@ -31,6 +31,10 @@ vi.mock('../../api/calls', () => ({
   },
   linkCommit: got.link,
   unlinkCommit: got.unlink,
+  task: async (id: string) => {
+    got.asked.push(id)
+    return row(6, { kind: 'gate', subkind: 'decide' })
+  },
   taskWhole: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
@@ -739,14 +743,24 @@ describe('its output', () => {
   })
 
   const said = (o: object) => ({ output: version(2, 1, { gate: true, task_no: 6 }), files: [], ...o })
+  it.each([true, false])('an answer given to another task uses the original gate’s words, even while the list is loading (%s)', async unread => {
+    const output = version(2, 6, { gate: true })
+    got.output = { output, answer: { result: 'problem' }, text: 'New colours', files: [] }
+    await draw(whole({ kind: 'gate', subkind: 'deploy', state: 'waiting', agent: null, given: [{ id: output.id, used: 'input', output }] }), { unread, list: [row(6, { kind: 'gate', subkind: 'decide' })] })
+    await press(input().querySelector('[data-given] [data-output]')!)
+    await settle()
+    expect(shown()!.querySelector('[data-output-body]')!.textContent).toBe('ResultNeeds changesYour wordsNew colours')
+    expect(got.asked).toEqual(unread ? [output.id, ID(6)] : [output.id])
+  })
+
   it.each([
     ['an option picked, with words', { answer: { result: 'answered', picked: 'a', option: 'Use *the* keychain' }, text: 'Only on macOS' }, 'ResultAnswerOption picked (the teamlead’s words)Use *the* keychainYour wordsOnly on macOS'],
     ['Other', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedOtherYour wordsNeither'],
-    ['confirmed, no word', { answer: { result: 'done' } }, 'ResultDoneYou wrote nothing with it.'],
-    ['a problem', { answer: { result: 'problem' }, text: 'It broke' }, 'ResultProblemYour wordsIt broke'],
+    ['confirmed, no word', { answer: { result: 'done' } }, 'ResultOKYou wrote nothing with it.'],
+    ['a problem', { answer: { result: 'problem' }, text: 'It broke' }, 'ResultNeeds changesYour wordsIt broke'],
   ])('an answer to a gate comes in its parts, each said whose it is: %s', async (_, o, words) => {
     got.output = said(o)
-    await draw(whole({ kind: 'gate', state: 'answered', agent: null, output: version(2, 1, { gate: true, task_no: 6 }), answers: [{ id: 'm6', result: 'done', text: null, at: '2026-11-20T12:00:00Z', files: [] }] } as unknown as Partial<TaskDetail>))
+    await draw(whole({ kind: 'gate', subkind: 'test', state: 'answered', agent: null, output: version(2, 1, { gate: true, task_no: 6 }), answers: [{ id: 'm6', result: 'done', text: null, at: '2026-11-20T12:00:00Z', files: [] }] } as unknown as Partial<TaskDetail>))
     expect(link().textContent).toBe('d2 v1 Your answer to gate #6: task 1')
     await press(link())
     await settle()

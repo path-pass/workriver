@@ -610,10 +610,15 @@ the present page's panel: the same order, words and marks, on what the new recor
   has a newer version, "v2 exists", a link to that; what a review reads apart, above its text. With none: "Given no output: the text alone."
 - **A gate shows what it asks about**: the versions it was given (task-panel.md 2.15), before it waits, while it does
   and once it is answered; the answer never waits for one to be opened or read. With none it is a plain question, and nothing is said of it.
-- **A gate is answered here and nowhere else** (W26; the user, 2026-12-26), in the present page's
-  form: "Done", picked at first, and "Problem"; a note, which "Problem" needs (files alone do not
-  say what failed, nor does a note with nothing left of it once chat has removed what hides text,
-  chat.md 3.2); "Add files", and files pasted into the note or dropped on the form, of any kind,
+- **A gate is answered here and nowhere else** (W26). A manual test and a design confirmation
+  without options ask for "OK" or "Needs changes" (「可以」/「要修改」, 「OK」/「要修正」).
+  A manual deploy asks for "Done" or "Problem". The first is picked initially. The same words
+  appear on each answer in the panel and when its numbered output is opened. The record and
+  the message to the agent still use `done` and `problem`.
+  "Needs changes" requires a note saying what to change, "Problem" one saying what went wrong.
+  The hint names the result and says what to write. Files alone and a note left empty after
+  chat removes what hides text (chat.md 3.2) do not suffice. "Add files", and files pasted
+  into the note or dropped on the form, of any kind,
   each with a ✕, with the limits of a post (14.2); "Submit". The teamlead opens the files with
   `workriver output show`, as its own copies (machines.md section 6).
   - **A gate with options is a question** (the user, 2026-12-26: «关卡给几个选项让你点 需要»), the present page's form: "Answer", picked
@@ -1746,9 +1751,10 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 
 ### 8.2 A gate (W26)
 
-One line in its thread: its name, what it is, its title, where it stands ("waiting for you",
-"answered: done", or the words of the option picked), and the way to its panel, where what it asks, its answers and its form are
-(5.1a). The message that tells the teamlead of an answer is one line too; its note and files are
+One line in its thread: its name, what it is, its title, where it stands ("waiting for you"
+or the answer in section 9's words), and the way to its panel, where what it asks, its answers and its form are
+(5.1a). The message that tells the teamlead of an answer is one line too, with the same result.
+These words also apply to the cards in lists. The note and files are
 drawn with the answer. **What only the user can do** is called by the gate's kind (5.1); where no
 kind is said (a notification), "manual step", 「要你动手」, 「手動ステップ」.
 
@@ -1756,7 +1762,7 @@ kind is said (a notification), "manual step", 「要你动手」, 「手動ス�
 user can run comes as a gate** (decision 150), not as a kind of its own: the gate's text
 has the command in a code block, with full paths; the block has "copy", as every code
 block on the page has; the user runs it (in the client's terminal, or anywhere) and
-answers the gate: "Done", or "Problem" with what happened. A gate whose predecessor
+answers in the words of that gate's kind (5.1a). A gate whose predecessor
 was dropped never comes to wait (permissions.md X17): it has no card, and its panel says why.
 One that waits already says so and is still answerable.
 
@@ -1939,7 +1945,7 @@ does not change this. The quiet form (7.1) stays in the second ink.
 | Approval answer | "answered: <option>"; a `question`: "answered" and its answers. While it waits with its agent in reach, "on its way…". Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stop sent"; before any result, while its agent runs and can be reached, "stopping…" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
-| Gate answer | "answered: done" / "answered: problem" |
+| Gate answer | Manual test or design confirmation without options, "answered: OK" / "answered: Needs changes". Deploy, "answered: done" / "answered: problem". With options, "answered: <option>", "answered: Other" or "answered: problem" |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
 
 **The reasons**, in the dictionaries, by code. A delivery's ([delivery.md](delivery.md)
@@ -2051,7 +2057,7 @@ all the same and refused in place.
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Section 9's words**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
-| W26 | Answer a gate, or pick one of its options | Its panel | problem, Other, an option that asks for it: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
+| W26 | Answer a gate, or pick one of its options | Its panel (5.1a) | "Needs changes", "Problem", "Other" and options that ask for it require a note. "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
 | W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |

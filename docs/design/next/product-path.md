@@ -227,7 +227,7 @@ the design only in Chinese, or not at all, is marked [O8].
     presses; so also in step 20) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
-15. **User** · `i1#2`'s card: "pass" (page.md 8.2) · "answered: pass" (page.md 9); the
+15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
 16. **Teamlead** · rule L3 · the project's "merges": one request, `notes`,
     `feat/second-line`, its commit, "no review of this commit"; then `i1`'s flow, opened

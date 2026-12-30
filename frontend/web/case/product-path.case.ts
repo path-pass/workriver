@@ -338,10 +338,10 @@ test('the product path', async ({ page, beside, c }) => {
     await view('Flow')
     await task('i1#2').click() // its panel holds the form
     const panel = middle.locator('[data-task-panel]')
-    await panel.getByRole('button', { name: 'Submit' }).click() // "Done" is picked at first
-    await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Done')
+    await panel.getByRole('button', { name: 'Submit' }).click() // "OK" is picked at first
+    await expect(panel.locator('[data-answer="confirmed"]')).toContainText('OK')
     await right.getByRole('tab', { name: 'Conversation' }).click()
-    await expect(right.locator('[data-card="gate"]')).toContainText('answered: done')
+    await expect(right.locator('[data-card="gate"]')).toContainText('answered: OK')
     await expect(number(i1)).toHaveCount(0)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(project).toBeVisible()

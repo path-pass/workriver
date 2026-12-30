@@ -179,6 +179,21 @@ describe("a task's events", () => {
     expect(shown).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['test', false, 'OK', 'Needs changes'],
+    ['decide', false, 'OK', 'Needs changes'],
+    ['deploy', false, 'done', 'problem'],
+    ['decide', true, 'Other', 'problem'],
+  ] as const)('%s with options %s: the card and receipt agree on each result', async (subkind, choice, yes, no) => {
+    for (const kind of ['gate', 'gate_answered'] as const) {
+      const m = of(f.threads.gate, kind)
+      for (const [result, word] of [[choice ? 'answered' : 'done', yes], ['problem', no]] as const) {
+        await draw({ ...m, record: { ...m.record!, task: { ...m.record!.task!, subkind, choice, result } } })
+        expect(text()).toContain('· answered: ' + word + 'see it')
+      }
+    }
+  })
+
   it('a gate answered: its card and the notice are one line each, with the result and a link; its note and files are in its panel', async () => {
     await draw(of(f.threads.gate, 'gate'))
     expect(text()).toContain('· answered: problemsee it')
