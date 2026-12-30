@@ -71,7 +71,8 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   first. One that a script starts by itself or a frame starts is dropped, and so is one of
   which WebKit does not say. It is saved in the account's Downloads folder, under the last part
   of the name the page gives, without a leading dot, numbered when the name is taken, and never
-  over a file. The client's own bar says for a while which file was saved, or that it could not
+  over a file. WebKit marks it as downloaded, so that the system asks before it opens a program.
+  The client's own bar says for a while which file was saved, or that it could not
   be (`src-tauri/src/download.rs`).
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's

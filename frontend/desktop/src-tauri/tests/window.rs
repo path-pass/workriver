@@ -502,6 +502,9 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     assert_eq!(v, json!({"saved": "a (1).txt", "ok": true}));
     assert_eq!(std::fs::read_to_string(downloads.join("a.txt")).unwrap(), "the user's own");
     assert!(std::fs::read_to_string(downloads.join("a (1).txt")).unwrap().contains("the page"));
+    // Marked as what a browser saves is, so that the system asks before it opens a program.
+    let mark = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(downloads.join("a (1).txt")).output().unwrap();
+    assert!(mark.status.success(), "the file has no quarantine: {}", String::from_utf8_lossy(&mark.stderr));
     assert!(until(SHORT, || text(&c.eval("terminal", "document.getElementById('saved').textContent")).contains("a (1).txt")));
     c.shot("saved.png");
     // A link of the page's, clicked; a name that would hide the file.
