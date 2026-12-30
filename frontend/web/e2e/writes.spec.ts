@@ -314,6 +314,44 @@ test.describe('accepted', () => {
     await expect(line.getByRole('button', { name: 'Start again' })).toHaveCount(0)
   })
 
+  test('W13: Reopen stays at the foot of an empty channel, with or without a box, and out of threads', async ({ page, d }) => {
+    await page.route(u => u.pathname === '/api/chat', r => rewrite(r, body => {
+      body.messages = []
+      delete body.older
+      delete body.newer
+    }))
+    await enter(page, d, 'harbor')
+    await pick(page, 'i1')
+    const channel = page.locator('aside').filter({ has: page.locator('[data-conversation-title]') })
+    const reopen = channel.getByRole('button', { name: 'Reopen' })
+    const box = channel.locator('[data-composer]')
+    const gaps = () => reopen.evaluate(button => {
+      const column = button.closest('aside')!
+      const bar = button.parentElement!.getBoundingClientRect()
+      const input = column.querySelector('[data-composer]')?.getBoundingClientRect()
+      return {
+        between: Math.round((input?.top ?? bar.bottom) - bar.bottom),
+        below: Math.round(column.getBoundingClientRect().bottom - (input ?? bar).bottom),
+      }
+    })
+    await expect(channel.locator('[data-conversation-list]')).toHaveAttribute('data-count', '0')
+    await expect(box).toBeVisible()
+    expect.soft(await gaps()).toEqual({ between: 0, below: 0 })
+
+    await row(page, 'i1').locator('[data-act=done]').click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Mark done' }).click()
+    await expect(box).toHaveCount(0)
+    expect.soft(await gaps()).toEqual({ between: 0, below: 0 })
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.reload()
+    await channel.locator('[data-reply]').first().click()
+    await expect(channel.locator('[data-back]')).toBeVisible()
+    await expect(channel.locator('[data-conversation-list] [data-message]').first()).toBeVisible()
+    await expect(reopen).toHaveCount(0)
+    await expect(box).toHaveCount(0)
+  })
+
   test('W13: reopen a done intent from its channel and continue writing there', async ({ page, d }) => {
     await enter(page, d, 'harbor')
     await pick(page, 'i1')

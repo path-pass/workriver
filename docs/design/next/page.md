@@ -1494,9 +1494,11 @@ conversation stays the one that was open.
   a wheel turned down or sideways there, or a key toward the newest, lets go of nothing: the
   next message still comes into view (the user, 2026-12-30). Back at the bottom of a list that
   reaches the newest, it follows again.
-- **The input box** stays at the bottom of the column, including while the list loads,
-  when it is empty and when the read fails. In a channel or a thread it has the same
-  thin border and padding as other fields. It grows and shrinks with the text and
+- **The input box** and the channel's Reopen bar (W13) stay together at the bottom of the
+  column, including while the list loads, when it is empty and when the read fails.
+  Either alone stays at the bottom too. A done intent's threads have neither.
+  In a channel or a thread the box has the same thin border and padding as other
+  fields. It grows and shrinks with the text and
   column width, from one line to eight including wraps, then scrolls. A conversation
   at the bottom stays there as the box grows. Without CSS `field-sizing: content`
   only explicit line breaks grow the box and wrapped lines scroll within it.
