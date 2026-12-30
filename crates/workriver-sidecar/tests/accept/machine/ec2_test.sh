@@ -1,6 +1,6 @@
 #!/bin/bash
 # ec2.sh against a stand-in AWS CLI (__fixtures__/aws): no AWS call, no machine. Run by the
-# test accept_machine (cargo test -p workriver-sidecar --test accept_machine), or by hand:
+# test accept_machine (cargo test -p workriver-sidecar --features rig-tests --test accept_machine), or by hand:
 #
 #   bash crates/workriver-sidecar/tests/accept/machine/ec2_test.sh
 #

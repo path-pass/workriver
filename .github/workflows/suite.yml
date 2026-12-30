@@ -76,10 +76,23 @@ jobs:
     env:
       PROCESS_JOBS: 4
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &test-checkout
+        uses: &checkout-action actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A PR tests the merge, whose first parent is the base. A push can span many commits.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+      - &rig
+        name: Include the acceptance machine's own tests when it changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Also run them on a manual run or if the base is unavailable.
+          if [[ -z "$BASE" ]] || ! changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
+            crates/workriver-sidecar/tests/accept/machine/ crates/workriver-sidecar/tests/accept_machine.rs \
+            crates/workriver-sidecar/Cargo.toml mise.toml .github/workflows/suite.yml) || [[ -n "$changed" ]]; then
+            echo 'RIG_TESTS=--features=workriver-sidecar/rig-tests' >> "$GITHUB_ENV"
+          fi
       - &peak
         run: .github/peak.sh start
       # The versions of mise.toml (rust, pnpm, node): a change of the pin changes CI.
@@ -96,7 +109,7 @@ jobs:
       - run: mkdir -p logs
       - id: check
         name: cargo check --workspace --all-targets --features dev
-        run: cargo check --workspace --all-targets --features dev 2>&1 | tee logs/cargo-check.log
+        run: cargo check --workspace --all-targets --features dev $RIG_TESTS 2>&1 | tee logs/cargo-check.log
       # The store's connection is public only under the tests' feature `stand-in`, which `dev`
       # and every test build turn on: the library without it is where a statement outside the
       # store does not compile (services.md U6).
@@ -118,7 +131,7 @@ jobs:
         run: |
           # Use a bare environment's soft limit to catch leaked descriptors. Keep the runner's hard limit.
           ulimit -Sn 1024
-          cargo test --workspace --no-fail-fast 2>&1 | tee logs/cargo-test.log
+          cargo test --workspace --no-fail-fast $RIG_TESTS 2>&1 | tee logs/cargo-test.log
       - id: install
         name: pnpm install --frozen-lockfile
         if: ${{ !cancelled() }}
@@ -191,7 +204,8 @@ jobs:
       # First: a machine was got. Absent from the outputs of a job that got none.
       - id: began
         run: echo began=true >> "$GITHUB_OUTPUT"
-      - *checkout
+      - *test-checkout
+      - *rig
       - *peak
       - *mise
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -218,7 +232,7 @@ jobs:
               t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent \
               v1 w2 w4; do skip+=(--skip "$name"); done
           fi
-          cargo test --workspace --no-fail-fast -- --exact "${skip[@]}" 2>&1 | tee logs/cargo-test.log
+          cargo test --workspace --no-fail-fast $RIG_TESTS -- --exact "${skip[@]}" 2>&1 | tee logs/cargo-test.log
       # Apart from the suite: a red here says that a close missed its deadlines on this machine,
       # not that it did a wrong thing.
       - id: deadlines
@@ -370,7 +384,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - *checkout
+      - &checkout
+        uses: *checkout-action
+        with:
+          persist-credentials: false
       - *peak
       - *mise
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

@@ -7,6 +7,9 @@ Every AWS call the manager makes for a single-machine run is in one script,
 command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>.<creation>`, and is
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
 
+Before starting any EC2 instance, run the offline script tests from the repository root with
+`cargo test -p workriver-sidecar --features rig-tests --test accept_machine`.
+
 A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mantle, which needs
 no secret; run, section 3.1 of accept.md), **the Claude half** (Claude Code on Anthropic's API
 through the key broker of section 2.2: built, not yet run), **path-codex** and **path-claude** (one whole path each, direct network, section 4.2), or **signin** (what the Claude CLI
