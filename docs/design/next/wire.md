@@ -213,12 +213,15 @@ page has its own `Conversation`, a place), and `Names` is a transparent map.
 
 ## 4. The thin task row
 
-`GET /api/intents/{id}/tasks` answers `Items<TaskRow>`, the fields the page already
-types and its four readers use (the flow, `W/intents/nodes.ts:25`; the agents view; a
-thread's head; a task's panel; `@` completion): `id`, `intent`, `no`, `line`, `kind`, `subkind?`, `title`, `state`,
-`agent`, `blind`, `after`, and `untested?`, there for an implement task delivered with no check
-run. Everything else is `GET /api/tasks/{id}`'s, whose `TaskDetail`
-is `TaskRow` flattened with the rest (text, thread root, delivery note, evidence,
+`GET /api/intents/{id}/tasks` answers `Items<TaskRow>`. The fields shared with a task's
+detail are `id`, `intent`, `no`, `line`, `kind`, `subkind?`, `title`, `state`, `agent`,
+`blind`, `choice?`, `after` and `blocks?`. Only the list adds `untested?` for an
+implement task delivered with no check run, `linked?` for commits linked by hand and
+`review_of?` for the task under review or the task that handed in the reviewed
+version (page.md 5.1). A blind worker receives none of these three fields.
+
+`GET /api/tasks/{id}` returns `TaskOne`. Its `task` is a `TaskDetail`, the shared
+fields flattened with the rest (text, thread root, delivery note, evidence,
 findings, notes, a gate's answers, who made it and when; `output?`: the number and title of what it handed in, or of the answer a gate accepted, with the version it was made from as `base?`; `more?`: what it handed in
 with that, each its `output`, `text?` (its beginning), `long` and `files`; neither for a
 blind worker; `given?`: each version the teamlead gave it, `id` and `used` (`input`, `review` or `revise`), with its `output` and, when
@@ -227,10 +230,10 @@ its document has a newer one, that as `newer`; the two ids alone for a blind wor
 `names?` is the page's alone: no agent is sent it. The list, `GET /api/intents/{id}/outputs`, is whole, never in pages; the CLI reads 5 MiB of an
 answer at most.
 
-`work::tasks` reads the task rows, their `after` (`deps_of`) and which have no check
-(`unchecked_in`) and nothing else: today's
-`details` also reads findings, evidence, notes and every delivery note's text from chat
-(`B/work/mod.rs:1531-1563`). Blind workers keep R8: their one task, as a row.
+`work::tasks` reads the task rows and their `after` (`deps_of`). For a blind worker
+it stops there (R8, its one task). For other readers it also reads `unchecked_in`,
+`commit_links` and, for reviews without a named task, `document_reviews`.
+Findings, evidence, notes and delivery note text stay in the detail read.
 
 **Size on the year set's large intent** (1,500 tasks, 4,000 findings; perf.md 1), estimated
 from the generator's texts (`B/dev/seed/words.rs`; not measured): a thin row is about

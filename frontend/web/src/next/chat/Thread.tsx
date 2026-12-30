@@ -44,8 +44,12 @@ export function Conversation({ of, at, head, talk, intentNo, task, footer }: { o
   return (
     <CardPlace.Provider value={{ intentNo }}>
       <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} ready={talk.ready} outbox={outbox} opened={opened} />
-      {footer}
-      {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
+      {(footer || talk.open) && (
+        <div className="mt-auto flex-none">
+          {footer}
+          {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
+        </div>
+      )}
     </CardPlace.Provider>
   )
 }

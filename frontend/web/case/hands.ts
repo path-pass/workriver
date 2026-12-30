@@ -33,7 +33,7 @@ export function hands(page: Page) {
     await dialog('New intent').getByLabel('Goal').fill(goal)
     await dialog('New intent').getByRole('button', { name: 'Add' }).click()
     await left.getByRole('button', { name: `Actions of ${name}` }).click()
-    await page.getByRole('button', { name: 'Delegate…' }).last().click()
+    await page.getByRole('button', { name: 'Delegate' }).last().click()
     await choose(dialog(`Delegate ${name}`), 'Machine', machine)
     await dialog(`Delegate ${name}`).getByRole('button', { name: 'Delegate' }).click()
     await expect(left.locator(`[data-intent="${name}"] [data-machine]`)).toHaveText(machine)

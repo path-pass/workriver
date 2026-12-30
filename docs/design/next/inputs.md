@@ -125,7 +125,8 @@ After `accepted` a receipt never becomes `not_accepted`.
 
 **What the user sent and did not get through** (an end `not_done` or `unknown`)
 shows its state, and the user is told by one system message that @s the user (the user's
-decision 125; [delivery.md](delivery.md) section 9).
+decision 125; [delivery.md](delivery.md) section 9). A stop whose turn had already
+ended shows its state without a message.
 
 ### 1.5 Taking back
 

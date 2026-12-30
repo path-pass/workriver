@@ -389,7 +389,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 | Work rules, merges | `post_to` or `post_quiet` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post_to` or `post_quiet` with a record, inside their own transaction | A gate answered, an approval settled |
-| `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | The notice to the sender of what ended `not_done` or `unknown`. (The message a close leaves in the agent's place is written by `agents`, in the unit that records the agent closed, also for a close the machine service ended; a stop that took effect leaves none as built: [permissions.md](permissions.md) X7) |
+| `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | The notice to the sender under [delivery.md](delivery.md) section 9. (The message a close leaves in the agent's place is written by `agents`, in the unit that records the agent closed, also for a close the machine service ended; a stop that took effect leaves none as built: [permissions.md](permissions.md) X7) |
 | `delivery` | `Addressed`, through the `Deliver` it built; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
 | `node` | `new` with `work`'s `team_of` and `delivery::deliverer`; `reader` for the modules not built yet | Assemble |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and the routing (`Routed`) | Section 5 |
@@ -489,7 +489,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |
-| Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
+| Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, except for a stop with `turn_ended`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 In the manager's reading (2026-12-14), the fixed sentence rule covers what workriver

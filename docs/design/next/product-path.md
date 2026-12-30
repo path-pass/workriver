@@ -209,7 +209,7 @@ the design only in Chinese, or not at all, is marked [O8].
 10. **User** · `i1`'s "⋯" → "delegate to a machine", `case-host`, confirmed once
     (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
     `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2), folded by default:
-    the user turns on "Messages between agents are shown", reads it and turns it off. The teamlead
+    the user turns on "Shown: agent → agent, workriver → agent", reads it and turns it off. The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
     line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
     The consumer runs X1, X17 and X3.
@@ -227,7 +227,7 @@ the design only in Chinese, or not at all, is marked [O8].
     presses; so also in step 20) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
-15. **User** · `i1#2`'s card: "pass" (page.md 8.2) · "answered: pass" (page.md 9); the
+15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
 16. **Teamlead** · rule L3 · the project's "merges": one request, `notes`,
     `feat/second-line`, its commit, "no review of this commit"; then `i1`'s flow, opened
@@ -283,7 +283,7 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O5 | The brief's first line for the manager and the worker; where it prints the project's id, a repository's base and worktrees, a merge request's id and commit (agents-cli.md 6 gives the teamlead's skeleton only) | C2 fixes the four first lines; the script reads them |
 | O6 | What an agent is given for a merge request (its `about` kind's spelling), for a gate answered, and what `task show` prints of a gate's answer (agents-cli.md 5.2 fixes the notices of steps 10 and 19, not these details) | C2 slice 1 fixes the three sentences |
 | O7 | The sign-in form's words (page.md 11: "the account's name and password") | “Account name”, “Password”, “Sign in” |
-| O8 | English words the design gives only in Chinese or not at all: "添加项目", "机器", "还没有机器", the intent list's "＋", the row's "⋯", W12's confirmation, and the fields of W1 (none in page.md; data.md 6.1 needs a title and two harnesses) and of W8 | The en dictionary's words today: "Add a project" (Title, Manager, Teamlead, Harness, Model, "Add"), "Machines", "New intent", "Actions of i1", "Delegate…", "Delegate" |
+| O8 | English words the design gives only in Chinese or not at all: "添加项目", "机器", "还没有机器", the intent list's "＋", the row's "⋯", W12's confirmation, and the fields of W1 (none in page.md; data.md 6.1 needs a title and two harnesses) and of W8 | The en dictionary's words today: "Add a project" (Title, Manager, Teamlead, Harness, Model, "Add"), "Machines", "New intent", "Actions of i1", "Delegate", "Delegate" |
 | O9 | The repository form's words and where a local path's machine is picked | Today's: "Add a repository", "A folder on a machine", "Machine", "Folder" |
 | O10 | No unit names X12 for the product: RX is X1, X2, X17, X3 | It runs already; RX's acceptance includes step 8 |
 | O11 | The rehearsal's second intent and its refused push are not in machines.md 12.2 | Added to Z1 (b) |

@@ -18,6 +18,7 @@ import { clean, tooMuch } from '../../chat/compose'
 import { RefsContext } from '../../chat/refs'
 import { SaidLine } from '../../chat/StateLine'
 import { TooMuch } from '../../chat/TooMuch'
+import { asksForApproval, gateResult } from '../kinds'
 import { useIntentText } from '../text'
 import { AnswersContext, gateMessage } from './answers'
 import { DeliveryLine } from './DeliveryLine'
@@ -107,7 +108,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
           onChange={e => onText(e.target.value)} onPaste={onPaste}
         />}
       </DraftText>
-      {noteMissing && <p className="text-xs text-del" role="alert">{words ? shared(words.missing) : t('gate.needNote')}</p>}
+      {noteMissing && <p className="text-xs text-del" role="alert">{words ? shared(words.missing) : t(asksForApproval(gate.its) ? 'gate.needChangesNote' : 'gate.needNote')}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <AttachButton onAdd={add} disabled={late !== undefined} />
         <span className="text-xs text-ink-2">{t('attach.hint')}</span>
@@ -137,8 +138,8 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
         }}
       >
         {/* The picked one must read as picked in both themes: its own colour, not a grey tint. */}
-        <ToggleGroupItem value={choice ? 'answered' : 'done'} className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{t(choice ? 'gate.answered' : 'gate.done')}</ToggleGroupItem>
-        <ToggleGroupItem value="problem" className="h-7 px-3 text-xs data-[state=on]:border-del data-[state=on]:bg-del-row data-[state=on]:font-semibold data-[state=on]:text-del">{t('gate.problem')}</ToggleGroupItem>
+        <ToggleGroupItem value={choice ? 'answered' : 'done'} className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{gateResult(t, gate.its, choice ? 'answered' : 'done')}</ToggleGroupItem>
+        <ToggleGroupItem value="problem" className="h-7 px-3 text-xs data-[state=on]:border-del data-[state=on]:bg-del-row data-[state=on]:font-semibold data-[state=on]:text-del">{gateResult(t, gate.its, 'problem')}</ToggleGroupItem>
       </ToggleGroup>
       {asked ? <ChoiceSurface choice={asked} picked={picked} disabled={late !== undefined} onPick={v => { update({ picked: v }); setNoteMissing(false) }}>{noteBlock}</ChoiceSurface> : noteBlock}
       <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => close(gate.id)} /></>}>
@@ -160,10 +161,10 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
   return (
     <li className="flex flex-col gap-1" data-answer={a.refused ? 'not_accepted' : a.id === undefined ? 'here' : 'confirmed'}>
       <div className="text-xs text-ink-2">
-        <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{t(`gate.${a.result}`)}</span> · {when(Date.parse(a.at))}
+        <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{gateResult(t, gate.its, a.result)}</span> · {when(Date.parse(a.at))}
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
       </div>
-      {a.id !== undefined && !a.refused && gate.output.version && <div><OutputLink o={gate.output.version} /></div>}
+      {a.id !== undefined && !a.refused && gate.output.version && <div><OutputLink gate={gate.its} o={gate.output.version} /></div>}
       {a.picked !== undefined && <Chose choice={choice} value={a.picked} />}
       {a.note && <div><Prose text={a.note} /></div>}
       <Files list={a.files} />

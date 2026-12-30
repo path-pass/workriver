@@ -46,8 +46,7 @@ export function AgentLine({ picked, open, onPick, onWaiting, ...about }: LinePro
     a.runs_model ? t('facts.runs', { model: visible(a.runs_model), version: visible(a.runs_version ?? '') }) : t('facts.notReported'),
     t('facts.since', { since: when(a.state_since_ms) }),
   ].filter(Boolean)
-  const [fact] = s.facts
-  const more = s.facts.length - 1
+  const [fact, ...more] = s.facts
   const stop = (on: Agent) => {
     acted.begin(on)
     void acted.run(() => calls.stopTurn(on.id, { generation: on.generation, turn: on.turn }))
@@ -73,7 +72,11 @@ export function AgentLine({ picked, open, onPick, onWaiting, ...about }: LinePro
       </div>
       <p className="mt-1 flex h-4 min-w-0 items-baseline gap-2 text-xs">
         <span className={cn('min-w-0 flex-1 truncate', s.state?.tone)} data-says="">{s.state?.text}</span>
-        {more > 0 && <span className="flex-none text-ink-2" data-more="">{t('more', { count: more })}</span>}
+        {more.length > 0 && (
+          <Tip text={<span className="whitespace-pre-line">{more.map(f => f.text).join('\n')}</span>}>
+            <span className="flex-none whitespace-nowrap text-ink-2" data-more="">{t('more', { count: more.length })}</span>
+          </Tip>
+        )}
       </p>
       <div className="mt-0.5 flex h-4 min-w-0 items-baseline gap-1.5 text-xs">
         {s.ended && <span className={cn('flex-none', s.ended.tone)} data-outcome={s.ended.id}>{s.ended.text}</span>}

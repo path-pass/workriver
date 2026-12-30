@@ -7,7 +7,7 @@ const en = {
   folded_other: '{{count}} folded',
   foldedMore_one: '{{count}}+ folded',
   foldedMore_other: '{{count}}+ folded',
-  foldedTip: 'Messages between agents: show these',
+  foldedTip: 'Show these messages',
   toNewest: 'To the newest',
   toNewestHeard: 'To the newest: new messages came',
   you: 'You',

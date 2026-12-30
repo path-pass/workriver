@@ -242,13 +242,13 @@ export function Detail({ unit, n, made = {}, finding, onPick, link = '', waits, 
       ))}
     </div>
   )
-  const given = <Given list={n.input.given.filter(g => g.used !== 'review')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
+  const given = <Given byId={byId} list={n.input.given.filter(g => g.used !== 'review')} title={t('task.given')} none={n.input.given.length === 0 ? t('task.givenNone') : undefined} />
   const committed = made.own && <Committed task={n.id} made={made.own} under={!!n.output.note || n.output.evidence.length > 0 || n.kind === 'review'} awaited={n.its.kind === 'implement'} />
   let head: ReactNode, input: ReactNode, output: ReactNode
   if (n.kind === 'review') {
     const of = n.input.of
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
-    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}{made.reviewed && <Changed made={made.reviewed} over={over} />}<Given list={n.input.given.filter(g => g.used === 'review')} title={t('io.reads')} /><Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{given}{caused}</>
+    input = <>{of && <div className="mb-1"><Slot text={t('io.changesOf', { label: SLOT })}>{chip(of)}</Slot>{n.input.sha && <span className="font-mono text-xs text-ink-2"> · {visible(n.input.sha.slice(0, 8))}</span>}</div>}{made.reviewed && <Changed made={made.reviewed} over={over} />}<Given byId={byId} list={n.input.given.filter(g => g.used === 'review')} title={t('io.reads')} /><Prose text={n.input.text || n.title} /><Added n={n} came={came} always={several} again={again} />{given}{caused}</>
     const note = n.output.note && <div className="mt-2"><Delivered out={n.output} /></div>
     // Tests report first; what they found is after it.
     const tests = n.its.kind === 'tests'
@@ -267,7 +267,7 @@ export function Detail({ unit, n, made = {}, finding, onPick, link = '', waits, 
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       <Prose text={n.input.text || n.title} />
       <Added n={n} came={came} always={several} again={again} />
-      <Given list={n.input.given} title={t('gate.asks')} />
+      <Given byId={byId} list={n.input.given} title={t('gate.asks')} />
       {caused}
     </>
     output = <><GateOutput unit={unit} gate={n} /><Checks n={n} /></>

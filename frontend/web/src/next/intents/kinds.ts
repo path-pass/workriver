@@ -1,11 +1,19 @@
 // What a task is called and which icon it has, by its kind and its own kind (a review's reviewer,
 // a gate's): one place for the flow, its panel, a message's card and "needs you".
-import type { TaskRow } from '../api/wire'
+import type { GateResult, TaskRow } from '../api/wire'
 import type { Look } from './graph'
 import type { useIntentText } from './text'
 
 type T = ReturnType<typeof useIntentText>['t']
 export type Kinded = Pick<TaskRow, 'kind' | 'subkind' | 'choice'>
+
+/** A try-out or a design without options asks whether the work is acceptable. */
+export const asksForApproval = (n: Kinded) => !n.choice && (n.subkind === 'test' || n.subkind === 'decide')
+
+export function gateResult(t: T, n: Kinded | undefined, result: GateResult): string {
+  if (n && asksForApproval(n) && result !== 'answered') return t(result === 'done' ? 'gate.ok' : 'gate.needsChanges')
+  return t(`gate.${result}`)
+}
 
 /** A kind's words. A name of its own that the page does not know is drawn as its kind's. */
 export function kindName(t: T, n: Kinded): string {

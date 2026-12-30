@@ -1,5 +1,5 @@
-//! Section 9 through chat (delivery.md): one system message to whoever sent a delivery that
-//! ended `not_done` or `unknown`, posted in the unit that records the end. Its recipient is
+//! Section 9 through chat (delivery.md): a failure notice is one system message posted
+//! in the unit that records the end. Its recipient is
 //! the sender (the user: it @s the user; an agent: a message to it, whose own delivery chat
 //! writes in the same unit), its record the failed thing (`delivery_failed`).
 //!
@@ -80,6 +80,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
                 (sender, found(&m)?)
             }
             Kind::Answer => (by(d)?, found(&self.things.card(view, &d.thing)?)?),
+            // The delivery records the result, but there was nothing left to stop.
+            Kind::Stop if d.state == State::NotDone && d.reason.as_deref() == Some(reason::TURN_ENDED) => return Ok(()),
             Kind::Stop | Kind::Close => (by(d)?, self.things.place_for(view, &d.agent)?),
         };
         let (to, agent) = match &sender {

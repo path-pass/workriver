@@ -67,7 +67,7 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
     !!a.leftovers && { id: 'leftovers', text: t('leftovers', { count: a.leftovers }), tone: TONE.hold },
     ...orders.filter(o => !unheard(o)).map(o => ({ id: o.id, text: order(o), tone: QUIET })),
     l.note && { id: 'note', text: say(l.note), tone: QUIET },
-    a.blind && {
+    a.state !== 'closed' && a.blind && {
       id: 'blind',
       text: `${t('blind.tag')}: ${blind?.state === 'delivered' ? t('blind.delivered') : t('blind.madeFor', { task: blind ? `i${intentNo}#${blind.no}` : a.blind })}`,
       tone: QUIET,

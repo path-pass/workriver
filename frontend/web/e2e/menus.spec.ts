@@ -31,7 +31,7 @@ async function menuOf13(page: Page, d: Daemon, before: string[], after: string[]
   await enter(page, d, 'harbor')
   await pick(page, 'i13')
   await row(page, 'i13').getByRole('button', { name: 'Actions of i13' }).click()
-  await expect(item(page, 'Split…')).toBeVisible()
+  await expect(item(page, 'Split')).toBeVisible()
   return async () => {
     expect((await d.api.post(`/api/intents/${id}/edit`, { title: changed })).status).toBe(200)
     await expect(row(page, 'i13')).toContainText(changed)
@@ -46,7 +46,7 @@ for (const [what, before, after] of [
     fixedTest(`an item above ${what} ${pressed ? 'while the mouse is pressed' : 'just before the press'}: the act aimed at is the act done`, async ({ page, d }) => {
       const change = await menuOf13(page, d, [...before], [...after])
       // The last item, so that a menu one item shorter has nothing there; one in the middle, so that another act takes its place.
-      const [name, dialog] = pressed ? ['Split…', 'Split from i13'] : ['Supersede…', 'Supersede i13']
+      const [name, dialog] = pressed ? ['Split', 'Split from i13'] : ['Supersede', 'Supersede i13']
       await aim(page, item(page, name!))
       if (pressed) await page.mouse.down()
       await change()

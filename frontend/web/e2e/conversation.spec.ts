@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, test } from './fixtures'
+import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -112,9 +112,12 @@ test('a restart tells the user and keeps the instructions to the manager folded 
   for (const m of toUser) await expect(message(m)).toBeVisible()
   // once: with the others drawn, it is not among them.
   expect(await message(instructions).count()).toBe(0)
-  const toggle = page.getByRole('switch', { name: 'Messages between agents are shown' })
+  const toggle = page.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' })
+  const label = page.locator('[data-conversation-title] label')
+  await expect(label).toHaveText('Folded: agent → agent, workriver → agent')
   await expect(toggle).not.toBeChecked()
   await toggle.click()
+  await expect(label).toHaveText('Shown: agent → agent, workriver → agent')
   await expect(message(instructions)).toBeVisible()
   await page.reload()
   await expect(toggle).toBeChecked()
@@ -714,4 +717,167 @@ test('sending clears the unknown id hint together with the box', async ({ page, 
   // once: what the page recorded as the box was cleared.
   expect(await sent.evaluate(s => s.first)).toEqual({ hint: false, bottom: withoutHint })
   await expect(row(page, 'look at i99999')).toBeVisible()
+})
+
+test('the manager input stays at the foot of the column even with no messages', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.route(u => u.pathname === '/api/chat', async route => {
+    const response = await route.fetch()
+    const { records, upto } = await response.json()
+    await route.fulfill({ response, json: { records, upto, messages: [] } })
+  })
+  const path = `/p/${id}`
+  await open(page, d, path)
+  const gap = () => page.locator('[data-composer]').evaluate(el =>
+    Math.round(el.closest('aside')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom))
+  for (const empty of [true, false]) {
+    if (!empty) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.reload()
+      await expect(page.locator('[data-conversation-list] [data-row]').first()).toBeVisible()
+    } else await expect(page.locator('[data-conversation-list]')).toHaveAttribute('data-count', '0')
+    for (const height of [480, 960]) {
+      await page.setViewportSize({ width: 1440, height })
+      await expect.poll(gap).toBe(0)
+    }
+  }
+})
+
+test('the input grows with wrapped text, up to eight lines, in a channel and its thread', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await open(page, d, `/p/${id}`)
+  const input = box(page)
+  const resize = page.getByRole('separator', { name: 'Resize the right column' })
+  const scroll = page.locator('[data-conversation-list] [data-scroller]')
+  const bottom = () => scroll.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  const size = () => input.evaluate(e => {
+    const style = getComputedStyle(e)
+    const room = e.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+    return { lines: Math.round(room / parseFloat(style.lineHeight)), overflow: e.scrollHeight > e.clientHeight + 1 }
+  })
+  const lines = async () => (await size()).lines
+  await resize.press('Home')
+  await expect.poll(size).toEqual({ lines: 1, overflow: false })
+  await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  await input.fill('x')
+  await expect(input).toHaveCSS('outline-style', 'none')
+  await expect(input).toHaveCSS('border-top-width', '1px')
+  await expect(input).toHaveCSS('padding', '6px 10px')
+  await expect.poll(size).toEqual({ lines: 1, overflow: false })
+  const text = 'A single line that wraps. '.repeat(4)
+  await input.fill(text)
+  await expect.poll(lines).toBeGreaterThan(1)
+  await expect.poll(async () => (await size()).overflow).toBe(false)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const narrow = await lines()
+  await resize.press('End')
+  await expect.poll(lines).toBeLessThan(narrow)
+  const draft = '输入文字后自动换行。'.repeat(6)
+  await input.fill(draft.slice(0, 10))
+  await input.press('End')
+  await page.keyboard.insertText(draft.slice(10))
+  await page.reload()
+  await expect(input).toHaveValue(draft)
+  await expect.poll(lines).toBeGreaterThan(1)
+  await input.fill('')
+  await expect.poll(lines).toBe(1)
+  await input.focus()
+  await page.keyboard.insertText(Array.from({ length: 20 }, (_, n) => String(n)).join('\n'))
+  await expect.poll(size).toEqual({ lines: 8, overflow: true })
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  await input.press('Enter')
+  await expect(page.locator('[data-back]')).toBeVisible()
+  await expect(input).toHaveValue('')
+  await expect.poll(lines).toBe(1)
+  await input.fill(draft)
+  await expect(input).toHaveCSS('outline-style', 'none')
+  await expect(input).toHaveCSS('padding', '6px 10px')
+  await expect.poll(lines).toBeGreaterThan(1)
+})
+
+test('replacing a multiline draft keeps the conversation following new messages', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await open(page, d, `/p/${id}`)
+  const input = box(page)
+  const scroll = page.locator('[data-conversation-list] [data-scroller]')
+  const bottom = () => scroll.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  const height = () => input.evaluate(e => e.clientHeight)
+  const empty = await height()
+  await input.fill('one\ntwo')
+  // Start the replacement after the list has finished following the first edit.
+  await settled(page)
+  await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const two = await height()
+  await input.selectText()
+  await page.keyboard.insertText('one\ntwo\nthree\nfour\nfive\nsix')
+  await expect(input).toHaveValue('one\ntwo\nthree\nfour\nfive\nsix')
+  await expect.poll(height).toBeGreaterThan(two)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const text = 'Arrived after replacing the draft'
+  const response = await d.api.post('/api/chat/post', { place: `project:${id}`, text })
+  expect(response.status).toBe(200)
+  await expect(row(page, text)).toBeInViewport()
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+
+  // A composition can end without an input event after beforeinput.
+  await input.evaluate(el => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertCompositionText', isComposing: true, data: '字' }))
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  })
+  await expect.poll(() => input.evaluate(e => e.style.minHeight)).toBe('')
+  await input.selectText()
+  await input.press('Backspace')
+  await expect(input).toHaveValue('')
+  await expect.poll(height).toBe(empty)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+})
+
+test('committing a composition on a wrapped line keeps the conversation following', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await open(page, d, `/p/${id}`)
+  const input = box(page)
+  const scroll = page.locator('[data-conversation-list] [data-scroller]')
+  const bottom = () => scroll.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  // Find the first character on the second line with this browser's fonts.
+  const draft = await input.evaluate((el: HTMLTextAreaElement) => {
+    const one = el.clientHeight
+    while (el.clientHeight === one && el.value.length < 200) el.value += '中'
+    if (el.clientHeight === one) throw new Error('the draft did not wrap')
+    const value = el.value
+    el.value = ''
+    return value
+  })
+  await input.fill(draft)
+  await settled(page)
+  await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  // WebKit commits marked text as two edits in the same turn.
+  const minHeight = await input.evaluate((el: HTMLTextAreaElement) => {
+    const edit = (inputType: string, data: string, from: number) => {
+      const init = { bubbles: true, inputType, data }
+      el.dispatchEvent(new InputEvent('beforeinput', init))
+      el.setRangeText(data, from, el.value.length, 'end')
+      el.dispatchEvent(new InputEvent('input', init))
+    }
+    edit('deleteCompositionText', '', el.value.length - 1)
+    edit('insertFromComposition', '文', el.value.length)
+    return el.style.minHeight
+  })
+  // once: the commit itself must release the height before the next frame.
+  expect(minHeight).toBe('')
+  await expect(input).toHaveValue(draft.slice(0, -1) + '文')
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const text = 'Arrived after committing the composition'
+  const response = await d.api.post('/api/chat/post', { place: `project:${id}`, text })
+  expect(response.status).toBe(200)
+  await expect(row(page, text)).toBeInViewport()
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
 })

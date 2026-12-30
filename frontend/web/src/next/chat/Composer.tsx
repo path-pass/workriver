@@ -90,6 +90,37 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [hash, setHash] = useState<{ at: number; query: string; on: number } | null>(null)
   const [seen, setSeen] = useState<Seen>(NONE)
   const box = useRef<HTMLTextAreaElement>(null)
+  // WebKit lays out the deletion before inserting the replacement. A shorter
+  // box then clamps the list's scrollTop and looks like the reader scrolled up.
+  useLayoutEffect(() => {
+    const el = box.current!
+    let frame: number | undefined
+    function release() {
+      if (frame === undefined) return
+      cancelAnimationFrame(frame)
+      frame = undefined
+      el.style.minHeight = ''
+    }
+    function hold() {
+      if (frame !== undefined) return
+      el.style.minHeight = `${el.offsetHeight}px`
+      // An interrupted edit (including composition) may never send input.
+      frame = requestAnimationFrame(release)
+    }
+    function onInput(event: Event) {
+      // WebKit deletes marked text in a separate edit before committing it.
+      if (event instanceof InputEvent && event.inputType === 'deleteCompositionText') return
+      release()
+    }
+    el.addEventListener('beforeinput', hold)
+    el.addEventListener('input', onInput)
+    return () => {
+      el.removeEventListener('beforeinput', hold)
+      el.removeEventListener('input', onInput)
+      release()
+    }
+  }, [])
+
   // Follow only the last new channel post from this box. Starting another draft cancels
   // the jump, and leaving the conversation unmounts the box that would have opened it.
   const { openThread } = useContext(RowContext)
@@ -353,16 +384,18 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
             />
           </PopoverContent>
         </Popover>
+        {/* Keep the empty box one row high even with a long placeholder. Older
+            engines use rows for explicit breaks and scroll wrapped lines. */}
         <textarea
           ref={box}
-          rows={Math.min(8, Math.max(1, text.split('\n').length))}
+          rows={Math.min(8, text.split('\n').length)}
           value={text}
           onChange={e => onChange(e.target.value, e.target.selectionStart)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           aria-label={t('compose.box')}
           placeholder={t('compose.placeholder')}
-          className="min-h-7 flex-1 resize-none bg-transparent py-1 text-sm outline-none"
+          className="field max-h-[calc(8lh+14px)] min-w-0 flex-1 field-sizing-content resize-none text-sm placeholder:truncate placeholder-shown:field-sizing-fixed"
           data-box=""
         />
         <button type="button" className="mt-1 flex-none text-ink-2 hover:text-ink" aria-label={t('compose.attach')} title={t('compose.attach')} onClick={() => fileInput.current?.click()}>

@@ -12,7 +12,7 @@ import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
 import type { RecordKind, Said, TaskCard } from '../../api/wire'
 import { useNotice } from '../../agents/text'
-import { kindName } from '../../intents/kinds'
+import { asksForApproval, gateResult, kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
 import { NotHere, RefsContext, Unnamed } from '../refs'
@@ -155,7 +155,10 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
   const title = visible(task.title)
   const open = () => goToTask(m.project, { id: task.id, intent: task.intent, root: task.thread_root })
   // Of a gate: where it stands, with what it was answered.
-  const outcome = task.result === null ? t(`head.states.${task.state}`) : t('ask.answered', { given: task.picked === undefined ? t(`card.gate.${task.result}`) : visible(task.picked) })
+  const outcome = task.result === null ? t(`head.states.${task.state}`) : t('ask.answered', {
+    given: task.picked !== undefined ? visible(task.picked)
+      : asksForApproval(task) ? gateResult(intents.t, task, task.result) : t(`card.gate.${task.result}`),
+  })
   switch (kind) {
     case 'task':
       return (

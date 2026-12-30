@@ -122,7 +122,7 @@ test('the product path', async ({ page, beside, c }) => {
    * Read with the switch on, then folded again: every other step sees the page as it is by default.
    */
   const toAgent = async (text: string, read = (m: Locator) => expect(m).toBeVisible()) => {
-    const shown = right.getByRole('switch', { name: 'Messages between agents are shown' })
+    const shown = right.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' })
     await expect(shown).not.toBeChecked()
     await shown.click()
     await read(message(text))
@@ -279,7 +279,7 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(10, 'delegate it; the team starts', TURN, async () => {
     await left.getByRole('button', { name: 'Actions of i1' }).click()
-    await page.getByRole('button', { name: 'Delegate…' }).last().click()
+    await page.getByRole('button', { name: 'Delegate' }).last().click()
     await choose(dialog('Delegate i1'), 'Machine', 'case-host')
     await dialog('Delegate i1').getByRole('button', { name: 'Delegate' }).click()
     await says('i1 Second line S', 'Waiting to start', 'case-host')
@@ -338,10 +338,10 @@ test('the product path', async ({ page, beside, c }) => {
     await view('Flow')
     await task('i1#2').click() // its panel holds the form
     const panel = middle.locator('[data-task-panel]')
-    await panel.getByRole('button', { name: 'Submit' }).click() // "Done" is picked at first
-    await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Done')
+    await panel.getByRole('button', { name: 'Submit' }).click() // "OK" is picked at first
+    await expect(panel.locator('[data-answer="confirmed"]')).toContainText('OK')
     await right.getByRole('tab', { name: 'Conversation' }).click()
-    await expect(right.locator('[data-card="gate"]')).toContainText('answered: done')
+    await expect(right.locator('[data-card="gate"]')).toContainText('answered: OK')
     await expect(number(i1)).toHaveCount(0)
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(project).toBeVisible()

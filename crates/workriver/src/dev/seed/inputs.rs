@@ -285,8 +285,8 @@ impl Gen {
         Ok(gate)
     }
 
-    /// The user's stops and closes (W28, W29): a stop of an idle worker's last turn that took
-    /// effect, and the same again after its turn ended; a stop of a worker's turn and a close
+    /// The user's stops and closes (W28, W29): a stop the sidecar could not read (an unread
+    /// notice), then a retry after the turn ended (no notice); a stop of a worker's turn and a close
     /// of another, both waiting for their machine; a close of the first start of the worker on
     /// its second start whose first was never closed, over at once (delivery.md R8).
     fn orders(&self, live: &[Live], tick: &mut impl FnMut() -> SystemTime) -> anyhow::Result<()> {
@@ -301,7 +301,7 @@ impl Gen {
         let (xc, closing) = pick(&|x, _| x != 0, "on a machine other than the first")?;
         tick();
         let stop = self.stop(xi, &idle)?;
-        self.stated(xi, &idle, &stop, DState::Effect, None)?;
+        self.stated(xi, &idle, &stop, DState::NotDone, Some(delivery::reason::CANNOT_READ))?;
         tick();
         let again = self.stop(xi, &idle)?;
         self.stated(xi, &idle, &again, DState::NotDone, Some(delivery::reason::TURN_ENDED))?;

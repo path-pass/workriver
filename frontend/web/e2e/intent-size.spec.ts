@@ -13,7 +13,7 @@ test('new intent carries its size into the list and edit can clear it', async ({
   const picked = page.locator('[data-level="two"] .picked[data-intent]')
   await expect(picked.locator('[data-size]')).toHaveText('L')
   const name = (await picked.getAttribute('data-intent'))!
-  await act(page, name, 'Edit…')
+  await act(page, name, 'Edit')
   await expect(form.getByLabel('Size')).toHaveText('L')
   await choose(form, page, 'Size', 'none')
   await form.getByRole('button', { name: 'Save' }).click()
@@ -28,7 +28,7 @@ test('new intent carries its size into the list and edit can clear it', async ({
 test('edit sets the size of an existing intent', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await pick(page, 'i12')
-  await act(page, 'i12', 'Edit…')
+  await act(page, 'i12', 'Edit')
   const form = page.getByRole('dialog')
   await choose(form, page, 'Size', 'M')
   await form.getByRole('button', { name: 'Save' }).click()

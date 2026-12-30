@@ -113,6 +113,19 @@ function draw(fake: Layouter, tasks: TaskRow[], pickedLine: string | null = null
 
 const three = () => [task(1), task(2, { after: ['t1'] }), task(3, { after: ['t1'], line: 'l2' })]
 
+it('draws the review subject once without making it a prerequisite', async () => {
+  const fake = new Fake()
+  const review = task(2, { kind: 'review', state: 'doing', review_of: 't1' })
+  const subject = task(1, { kind: 'gate', state: 'waiting' })
+  draw(fake, [subject, review])
+  await fake.answer()
+  expect(lines.map(e => [e.source, e.target])).toEqual([['t1', 't2']])
+  expect(drawn.find(n => n.id === 't2')!.data.waits).toBe(false)
+  expect(lines[0]!.className).not.toContain('waits')
+  expect(shapeOf([subject, { ...review, after: ['t1'] }]).edges).toEqual([['t1', 't2']])
+  expect(shapeOf([review]).edges).toEqual([])
+})
+
 describe('a node says its kind (page.md 5.1)', () => {
   it('by the word of its own kind, and whether finished work has no check', async () => {
     const fake = new Fake()
@@ -489,7 +502,7 @@ describe('the line key (page.md 5.1)', () => {
     await draw(ls, null)
     expect(strip()).toBeNull()
     await draw(ls, 'l2')
-    expect(strip()!.textContent).toBe('fontsfeat/pdf-fonts ← mainEnd this line…Text in the PDF is searchable.')
+    expect(strip()!.textContent).toBe('fontsfeat/pdf-fonts ← mainEnd this lineText in the PDF is searchable.')
     expect(host.querySelector('[data-handoff]')).toBeNull()
     expect(read.messages, 'nothing read until its line is picked').toEqual([])
     await draw(ls, 'l1')

@@ -11,7 +11,7 @@
 //! 2. Every message to an agent or a role has its row, written in the unit of its post; the
 //!    only other rows are the notices of section 9, posted by the system.
 //! 3. Whoever sent a delivery that ended `not_done` or `unknown` is told once, and nobody else
-//!    and of nothing else (the system as sender is nobody).
+//!    and of nothing else (the system as sender is nobody; a stop of a turn already over tells nobody).
 //! 4. What a `give` carries to an agent is each of its rows not ended, by (order number,
 //!    written number), void where its take-back was asked, `begun` where it is.
 //!
@@ -278,7 +278,11 @@ impl Sim {
         // 3: the notices.
         let told = notices(&self.k);
         for (t, r) in &self.rows {
-            let failed = matches!(r.state, State::NotDone | State::Unknown);
+            let failed = match r.state {
+                State::Unknown => true,
+                State::NotDone => r.kind != Kind::Stop || r.reason.as_deref() != Some(reason::TURN_ENDED),
+                _ => false,
+            };
             let want = match (&r.told, failed) {
                 (Some(who), true) => Some((1, Some(who.clone()))),
                 _ => None,

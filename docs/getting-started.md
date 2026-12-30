@@ -78,7 +78,7 @@ and click **Sign in**. You'll see **Add your first project**.
    Click **Add**, check that the repository is listed and close settings.
 4. Under **To-dos**, click **＋ to-do** and enter a title such as “Add a usage example to
    the README”. Click **Add**, then **Start** on that row. This opens a draft.
-5. Click **Delegate…**, select the Mac and click **Delegate**. The teamlead starts on the
+5. Click **Delegate**, select the Mac and click **Delegate**. The teamlead starts on the
    Mac. When an agent needs approval, an answer or a step only you can take, open
    **Needs you** on the right and select the item.
 

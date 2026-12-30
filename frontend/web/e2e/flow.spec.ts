@@ -175,7 +175,7 @@ async function delivered(d: Daemon) {
 const tab = (page: Page, n: number) => page.getByRole('tablist').filter({ hasText: 'Needs you' }).getByRole('tab').nth(n)
 
 /** The delivery is told to the teamlead: folded until the switch shows what is between agents. */
-const between = (page: Page) => page.getByRole('switch', { name: 'Messages between agents are shown' })
+const between = (page: Page) => page.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' })
 
 for (const width of [1440, 900])
   test(`a task's thread folds what is between agents, a press shows a run where it is, the switch all of it, at ${width} px`, async ({ page, d }) => {
@@ -373,12 +373,12 @@ test(`at ${what} every button of a panel is in reach and its facts are there: bo
   await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
   const p = panel(page, t.id), foot = p.locator('[data-foot]')
   const facts = () => p.locator('[data-facts]').evaluate(e => e.clientHeight)
-  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('button', { name: 'Add to what it asks' }).click()
   await foot.getByRole('textbox').fill('As CSV')
   await foot.locator('input[type="file"]').setInputFiles([1, 2, 3, 4, 5, 6].map(n => ({ name: `a-long-name-of-a-file-${n}.log`, mimeType: 'text/plain', buffer: Buffer.from('x') })))
   await foot.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(foot.getByRole('alert')).toBeVisible()
-  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('button', { name: 'No longer needed' }).click()
   await foot.getByRole('textbox', { name: 'Why it is no longer needed' }).fill(long)
   await expect(foot.getByRole('button', { name: 'Mark no longer needed' })).toBeEnabled()
   await expect.poll(() => outOfReach(p)).toEqual([])
@@ -403,7 +403,7 @@ test(`a task ${state} elsewhere takes nothing from who is writing to it: the fie
   await page.setViewportSize({ width: 1440, height: 900 })
   await openFlow(page, d, i.project, i.id, `&task=${t.id}`)
   const foot = panel(page, t.id).locator('[data-foot]')
-  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('button', { name: 'Add to what it asks' }).click()
   const field = foot.getByRole('textbox')
   await field.fill('As CSV')
   await foot.locator('input[type="file"]').setInputFiles({ name: 'run.log', mimeType: 'text/plain', buffer: Buffer.from('x') })
@@ -440,12 +440,12 @@ test(`${end} elsewhere at ${width} px${both ? ', an addition open too' : ''}: th
   if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
   const foot = panel(page, t.id).locator('[data-foot]')
   if (both) {
-    await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+    await foot.getByRole('button', { name: 'Add to what it asks' }).click()
     await foot.getByRole('textbox').fill('As CSV')
     await foot.locator('input[type="file"]').setInputFiles({ name: 'run.log', mimeType: 'text/plain', buffer: Buffer.from('x') })
     await expect(foot.locator('[data-file]')).toBeVisible()
   }
-  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('button', { name: 'No longer needed' }).click()
   const reason = foot.getByRole('textbox', { name: 'Why it is no longer needed' })
   await reason.fill('nobody asks for it')
   await expect(reason).toBeFocused()
@@ -482,7 +482,7 @@ test('an answer and a drop in their seconds, their panels closed, are not sent o
   await panel(page, g.id).getByRole('textbox').fill('Saw it')
   await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
   await node(page, t.id).click()
-  await panel(page, t.id).getByRole('button', { name: 'No longer needed…' }).click()
+  await panel(page, t.id).getByRole('button', { name: 'No longer needed' }).click()
   await panel(page, t.id).getByRole('textbox').fill('nobody asks for it')
   await panel(page, t.id).getByRole('button', { name: 'Mark no longer needed' }).click()
   await panel(page, t.id).locator('[data-close]').click()
@@ -528,7 +528,7 @@ test(`under a long goal at ${width} by ${height} px the column scrolls: the pane
     const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
     return r.top >= 0 && r.bottom <= innerHeight && top !== null && e.contains(top)
   })
-  for (const b of [p.locator('[data-close]'), p.locator('[data-io="input"] h3'), p.locator('[data-io="output"] h3'), p.getByRole('button', { name: 'Add to what it asks…' }), p.getByRole('button', { name: 'No longer needed…' })])
+  for (const b of [p.locator('[data-close]'), p.locator('[data-io="input"] h3'), p.locator('[data-io="output"] h3'), p.getByRole('button', { name: 'Add to what it asks' }), p.getByRole('button', { name: 'No longer needed' })])
     await expect.poll(() => seen(b)).toBe(true)
   await p.locator('[data-close]').click()
   await expect(p).toHaveCount(0)
@@ -886,15 +886,15 @@ test('the user adds to a task and to a finding, and marks the task no longer nee
   await page.setViewportSize({ width: 1440, height: 900 })
   await openFlow(page, d, project, intent, `&task=${tests}&finding=${finding}`)
   const row = panel(page, tests).locator(`[data-finding="${finding}"]`)
-  await row.getByRole('button', { name: 'Add to this finding…' }).click()
-  await row.getByRole('textbox', { name: 'Add to this finding…' }).fill('With an empty list too')
+  await row.getByRole('button', { name: 'Add to this finding' }).click()
+  await row.getByRole('textbox', { name: 'Add to this finding' }).fill('With an empty list too')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(row).toContainText('You added')
   await expect.poll(async () => brief((await now(tests)).findings[0]!.notes)).toEqual([['user', 'With an empty list too', []]])
 
   await openFlow(page, d, project, intent, `&task=${task}`)
   const p = panel(page, task), foot = p.locator('[data-foot]')
-  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('button', { name: 'Add to what it asks' }).click()
   await foot.getByRole('textbox').fill('As CSV')
   await foot.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('a picture') })
   await foot.getByRole('button', { name: 'Add', exact: true }).click()
@@ -902,7 +902,7 @@ test('the user adds to a task and to a finding, and marks the task no longer nee
   await expect(p.locator('[data-io="input"] li').filter({ hasText: 'As CSV' }).locator('img, a, button').first()).toBeVisible()
   await expect.poll(async () => brief((await now(task)).notes)).toEqual([['user', 'As CSV', ['shot.png']]])
 
-  await foot.getByRole('button', { name: 'No longer needed…' }).click()
+  await foot.getByRole('button', { name: 'No longer needed' }).click()
   await foot.getByRole('textbox').fill('nobody asks for it')
   await foot.getByRole('button', { name: 'Mark no longer needed' }).click()
   await foot.getByRole('button', { name: 'Undo' }).click()
@@ -1236,7 +1236,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(page.locator('.react-flow').getByRole('button', { name: 'Legend' })).toHaveCount(0)
   await expect(lines).toHaveCount(0)
   await legend.click()
-  await expect(lines).toHaveText(['Main prerequisite', 'Another prerequisite', 'Flowing now', 'Waiting for you', 'Flowed'])
+  await expect(lines).toHaveText(['Main prerequisite', 'Other prerequisite or review', 'Flowing now', 'Waiting for you', 'Flowed'])
   await expect.poll(async () => {
     const [box, graph] = [await page.getByRole('dialog', { name: 'Legend' }).boundingBox(), await page.locator('.react-flow').boundingBox()]
     return box!.y + box!.height <= graph!.y

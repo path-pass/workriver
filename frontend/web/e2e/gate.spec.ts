@@ -47,7 +47,7 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   await expect(row, 'the list stays beside it').toBeVisible()
 
   const form = panel.locator('[data-gate-form]')
-  await form.getByRole('radio', { name: 'Problem' }).click()
+  await form.getByRole('radio', { name: 'Needs changes' }).click()
   await form.getByRole('button', { name: 'Submit' }).click()
   await expect(form.getByRole('alert')).toBeVisible()
   await form.locator('textarea').fill('the page is blank')
@@ -77,6 +77,7 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   // once: the answer is recorded, and the form that sends one is gone.
   expect(posts).toHaveLength(1)
   const answer = panel.locator('[data-answer="confirmed"]')
+  await expect(answer).toContainText('Needs changes')
   await expect(answer).toContainText('the page is blank')
   await expect(answer).toContainText('To the teamlead:')
   await expect(answer.locator('[data-files] img')).toBeVisible()
@@ -85,10 +86,10 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   // Its thread: one line each, no form and no picture there.
   await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
   const thread = page.locator('aside').last()
-  await expect(thread.locator('[data-card="gate"] [data-head-line]')).toContainText('answered: problem')
+  await expect(thread.locator('[data-card="gate"] [data-head-line]')).toContainText('answered: Needs changes')
   // The message that tells the teamlead is workriver's to an agent: hidden until asked for.
-  await thread.getByRole('switch', { name: 'Messages between agents are shown' }).click()
-  await expect(thread.locator('[data-card="gate_answered"] [data-head-line]')).toContainText('answered: problem')
+  await thread.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' }).click()
+  await expect(thread.locator('[data-card="gate_answered"] [data-head-line]')).toContainText('answered: Needs changes')
   await expect(thread.locator('[data-files], [data-gate-form]')).toHaveCount(0)
 })
 

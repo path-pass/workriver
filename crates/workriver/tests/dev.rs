@@ -1369,7 +1369,8 @@ fn has_shape(data: &Path, want: &Shape) {
     // The receipts' kind's messages and notices, and its workers, come beside them too; and
     // the inputs' posts (A2): the requests' cards, the posts of the gates made to answer.
     let receipts = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_A_RECEIPT);
-    assert_eq!(n(&receipts), want.projects * 6 + n("SELECT COUNT(*) FROM delivery WHERE state IN ('not_done', 'unknown')"));
+    let notices = n("SELECT COUNT(*) FROM delivery WHERE state = 'unknown' OR (state = 'not_done' AND NOT (kind = 'stop' AND reason IS 'turn_ended'))");
+    assert_eq!(n(&receipts), want.projects * 6 + notices);
     let inputs = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_AN_INPUT);
     // And the attachments' posts (A5b), each with its files.
     let with_files = format!("SELECT COUNT(*) FROM message WHERE NOT ({})", workriver::store::seed::NOT_WITH_FILES);
@@ -1537,7 +1538,12 @@ fn the_demo_has_inputs_of_every_kind() {
     // Answers: each a delivery, that got through or came after its request ended, with the
     // notice on the request's card.
     assert_eq!(rows("SELECT d.state || coalesce(' ' || d.reason, '') FROM approval_answer x JOIN delivery d ON d.thing_id = x.id ORDER BY 1"), ["effect", "effect", "effect", "effect", "not_done request_ended"]);
-    assert_eq!(n("SELECT COUNT(*) FROM message m JOIN delivery d ON d.thing_id = m.record_id WHERE m.record_kind = 'delivery_failed' AND d.kind IN ('answer', 'stop')"), 2);
+    // Only the failed answer and unreadable stop leave unread notices. The late stop stays quiet.
+    assert_eq!(rows("SELECT d.kind || ' ' || d.reason FROM message m JOIN delivery d ON d.thing_id = m.record_id
+        LEFT JOIN chat_read r ON r.project_id = m.project_id AND r.intent_id = coalesce(m.intent_id, '') AND r.thread_root = coalesce(m.thread_root, '')
+        WHERE m.record_kind = 'delivery_failed' AND m.recipient = 'human' AND d.kind IN ('answer', 'stop')
+          AND m.void_at IS NULL AND m.pos > coalesce(r.upto, 0) ORDER BY 1"),
+        ["answer request_ended", "stop cannot_read"]);
     // Gates: both results, and the refusals.
     assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer ORDER BY 1"), [
         "answered confirmed",
@@ -1547,11 +1553,11 @@ fn the_demo_has_inputs_of_every_kind() {
         "done not_accepted not_waiting",
         "problem confirmed"
     ]);
-    // The user's stops and closes: ended each way, and waiting.
+    // The user's stops and closes: both stop results, a close that took effect, and both waiting.
     assert_eq!(rows("SELECT kind || ' ' || state || coalesce(' ' || reason, '') FROM delivery WHERE by = 'human' AND kind IN ('stop', 'close') ORDER BY 1"), [
         "close effect",
         "close waiting",
-        "stop effect",
+        "stop not_done cannot_read",
         "stop not_done turn_ended",
         "stop waiting"
     ]);

@@ -1058,7 +1058,7 @@ each port method takes its owner's witness and, where it leans on the backend, h
     `not_done`, `request_ended`.
 24a. Who learns that it did not get through (decisions 114, 117, 125): a delivery the user
     or an agent sent that ends `not_done` or `unknown` posts one system message
-    to its sender, in the unit that writes the end, whatever its kind; for the user it is
+    to its sender in the unit that writes the end, except a stop with `turn_ended`. For the user it is
     an unread message that @s the user, counted under "needs you" and gone from it when
     read; nothing else puts a failed thing under "needs you"; a notice that fails posts
     nothing; a system message that fails posts nothing; nothing is deleted.
