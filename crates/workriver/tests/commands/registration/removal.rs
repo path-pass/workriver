@@ -5,6 +5,16 @@ use node::world::Team;
 
 const REMOVED: &str = r#"{"kind":"machine_removed"}"#;
 
+/// One read. A signal that interrupts it shows no silence: it is read again, for the whole time.
+fn uninterrupted(peer: &mut Peer) -> tungstenite::Result<Message> {
+    loop {
+        match peer.read() {
+            Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            got => return got,
+        }
+    }
+}
+
 impl Rig {
     pub(super) fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
 
@@ -324,7 +334,7 @@ fn remove_races_a_live_read_before_the_link_ends() {
         let late = s.spawn(load);
         // A request handed over would stand before the close.
         peer.get_ref().set_read_timeout(Some(Duration::from_millis(300))).unwrap();
-        match peer.read() {
+        match uninterrupted(&mut peer) {
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Ok(Message::Ping(_)) => {}
             other => { r.server.removed(&mid(B)); panic!("the machine was asked: {other:?}") }
@@ -394,7 +404,7 @@ fn removal_blocks_redispatch_before_unbinding() {
     crate::agents::remove_machine(r.w.n.b,&r.w.user,&r.w.n.me,&mid(B)).unwrap();
     send();
     peer.get_ref().set_read_timeout(Some(Duration::from_millis(300))).unwrap();
-    match peer.read() {
+    match uninterrupted(&mut peer) {
         Err(tungstenite::Error::Io(e)) if matches!(e.kind(),std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {}
         Ok(Message::Ping(_)) => {}
         other => panic!("order sent after removal: {other:?}"),
