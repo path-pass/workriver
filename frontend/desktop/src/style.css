@@ -1,0 +1,30 @@
+:root { color-scheme: light dark; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+html, body { margin: 0; height: 100%; }
+[hidden] { display: none !important; }
+/* The page's own colours (frontend/web/src/index.css): the settings stand in its place. */
+.settings { --canvas: light-dark(oklch(97.4% 0.006 232), oklch(17% 0.012 242)); --surface: light-dark(oklch(100% 0 0), oklch(21% 0.015 242)); --line-2: light-dark(oklch(76% 0.016 232), oklch(44% 0.022 242)); --ink: light-dark(oklch(24% 0.022 242), oklch(93.5% 0.008 232)); --ink-2: light-dark(oklch(45% 0.022 242), oklch(74% 0.016 232)); --you: light-dark(oklch(52% 0.2 296), oklch(73% 0.16 296)); --on-you: light-dark(oklch(99% 0 0), oklch(17% 0.02 296)); --amber-ink: light-dark(oklch(41% 0.1 62), oklch(89% 0.1 86)); }
+.settings { background: var(--canvas); color: var(--ink); display: flex; align-items: center; justify-content: center; }
+.settings form { width: min(30rem, 100% - 3rem); display: grid; gap: .5rem; }
+.settings h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .5rem; }
+.settings label { color: var(--ink-2); font-size: 13px; }
+.settings input { font: 13px/1.4 ui-monospace, Menlo, monospace; color: inherit; background: var(--surface); border: 1px solid var(--line-2); border-radius: 6px; padding: .45rem .6rem; }
+.settings p { margin: 0; min-height: 2lh; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.settings p.wrong { color: var(--amber-ink); }
+.settings .buttons { display: flex; gap: .5rem; }
+.settings button { font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: .3rem .9rem; }
+.settings button[type="submit"] { background: var(--you); border-color: var(--you); color: var(--on-you); }
+.settings :focus-visible { outline: 2px solid var(--you); outline-offset: 1px; }
+.terminal { height: 100%; display: flex; flex-direction: column; background: #1e1e1e; color: #ddd; overflow: hidden; }
+.terminal .handle { flex: none; height: 4px; cursor: ns-resize; background: #333; touch-action: none; }
+.terminal .bar { flex: none; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: .25rem; padding: 0 .5rem; font-size: 12px; border-bottom: 1px solid #333; user-select: none; -webkit-user-select: none; }
+.terminal .bar .reach, .terminal .bar .saved { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal .bar .reach { flex: 1; color: #e8c477; }
+.terminal .bar button { font: inherit; color: inherit; background: none; border: 0; border-radius: 4px; padding: 0 .4rem; height: 20px; flex: none; display: inline-flex; align-items: center; gap: .35rem; }
+.terminal .bar button:hover { background: #333; }
+.terminal .bar .icon { width: 22px; justify-content: center; padding: 0; font-size: 14px; }
+.terminal .chevron::before { content: "▴"; }
+.terminal[data-pane="open"] .chevron::before, .terminal[data-pane="max"] .chevron::before { content: "▾"; }
+.terminal .screen { flex: 1; min-height: 0; padding: 2px 0 0 4px; }
+.terminal[data-pane="collapsed"] .screen { display: none; }
+/* What a whole number of lines leaves of the pane: xterm.js's own style has it black. */
+.terminal .xterm .xterm-viewport { background-color: #1e1e1e; }

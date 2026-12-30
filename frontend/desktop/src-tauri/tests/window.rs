@@ -1,0 +1,856 @@
+//! The window, its settings and the page in it, on the real executable (client.md 2 to 4). Run
+//! with `--features test-hooks`: each test opens a window on the screen for a few seconds, never
+//! focused. The page service is a stand-in of the test's own (tests/common), and in one test the
+//! real one (`WORKRIVER_NEXT_EXE`), always on a port the system gives.
+#![cfg(feature = "test-hooks")]
+
+mod common;
+
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::process::Stdio;
+use std::time::{Duration, SystemTime};
+
+use common::*;
+use serde_json::{Value, json};
+
+const LONG: Duration = Duration::from_secs(40);
+const SHORT: Duration = Duration::from_secs(5);
+/// How often the client asks the address (src/lib.rs).
+const ASK_EVERY: Duration = Duration::from_secs(5);
+
+/// A client whose settings hold `url`, with its page shown.
+fn on_page(home: &Home) -> Client {
+    let mut c = home.client(&[]);
+    c.until_shows("page");
+    assert!(until(SHORT, || c.eval("page", "document.readyState") == "complete"));
+    c
+}
+
+/// What the settings show: the address in the field, the sentence, and whether they offer the way
+/// back to the page.
+fn settings(c: &mut Client) -> (String, String, bool) {
+    let v = c.eval("settings", "[document.getElementById('url').value, document.getElementById('said').textContent, !document.getElementById('back').hidden]");
+    assert!(v.is_array(), "the settings are shown: {v}");
+    (text(&v[0]), text(&v[1]), v[2] == true)
+}
+
+/// The address `url` typed into the settings, and "Open" pressed.
+fn set(c: &mut Client, url: &str) {
+    c.eval("settings", &format!("document.getElementById('url').value = {}, document.getElementById('open').click(), 1", json!(url)));
+}
+
+/// Waits until the client loads the page again and its document is there. (The page's view is a new
+/// one then, and a script given to the one before is never answered.)
+fn loaded_again(c: &mut Client) {
+    c.wait(|v| v.get("loading").is_some(), ASK_EVERY * 3);
+    c.wait(|v| v["page_load"] == "Started", SHORT);
+}
+
+/// Whether the code of [`APP`] drew its page.
+fn drawn(c: &mut Client) -> bool {
+    c.eval("page", "document.getElementById('here')?.textContent") == "the page"
+}
+
+fn press(c: &mut Client, id: &str) {
+    c.eval("terminal", &format!("document.getElementById('{id}').click(), 1"));
+}
+
+/// Whose the window's keys are.
+fn keys(c: &mut Client) -> Value {
+    c.send(json!({"keys": true}));
+    c.wait(|v| v.get("keys").is_some(), SHORT)["keys"].clone()
+}
+
+/// The terminal opened by its button; the shell's process.
+fn terminal(c: &mut Client) -> u32 {
+    assert!(until(SHORT, || c.eval("terminal", "document.getElementById('toggle').title !== ''") == true), "its script has run");
+    press(c, "toggle");
+    c.wait(|v| v.get("shell").is_some() && v.get("pid").is_some(), LONG)["pid"].as_u64().unwrap() as u32
+}
+
+/// What the client's bar says of the page service.
+fn bar(c: &mut Client) -> String {
+    text(&c.eval("terminal", "document.getElementById('reach').textContent"))
+}
+
+/// Marks the page's document, so that a load of another is seen.
+fn mark(c: &mut Client) {
+    assert_eq!(c.eval("page", "window.__wr_mark = 'the same document'"), "the same document");
+}
+
+fn marked(c: &mut Client) -> bool {
+    c.eval("page", "window.__wr_mark") == "the same document"
+}
+
+fn frames(c: &mut Client) -> Value {
+    std::thread::sleep(Duration::from_millis(400));
+    c.send(json!({"frames": true}));
+    c.wait(|v| v.get("frames").is_some(), SHORT)
+}
+
+/// Whether AppKit has the view hidden.
+fn hidden(f: &Value, view: &str) -> bool {
+    f["frames"][view][5] == 1
+}
+
+/// Runs `js` in the page after two seconds: by then WebKit no longer counts the gesture that the
+/// test's own evaluation carries, so what `js` does is the page's script alone, no user's.
+fn late(c: &mut Client, js: &str) {
+    c.eval("page", &format!("setTimeout(() => {{ {js} }}, 2000), 1"));
+}
+
+/// A link filling the page, to `href` with `target`, for a click.
+fn link(c: &mut Client, href: &str, target: &str) {
+    c.eval("page", &format!("(() => {{ document.querySelectorAll('.wr').forEach(a => a.remove()); const a = document.createElement('a'); a.className = 'wr'; a.href = '{href}'; a.target = '{target}'; a.style = 'position:fixed;inset:0;display:block;z-index:9'; document.body.append(a); return 1 }})()"));
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// The user's click (AppKit's) on the page.
+fn click(c: &mut Client) {
+    c.send(json!({"click": "page", "at": [200, 200]}));
+}
+
+fn denied(c: &mut Client, url: &str) {
+    let u = url.to_string();
+    c.wait(move |v| v["browser_denied"] == u.as_str(), Duration::from_secs(10));
+}
+
+fn no_browser(seen: &[Value]) {
+    assert!(seen.iter().all(|v| v.get("browser").is_none()), "nothing was opened: {seen:?}");
+}
+
+// ---- the window
+
+/// Decision 146: the terminal's pane is a second view of the one window, docked at its bottom; the
+/// client's Rust side sets both views' frames, for the pane's height and for the window's size.
+#[test]
+fn the_pane_is_a_second_view_of_the_window() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    std::thread::sleep(Duration::from_millis(500));
+    let heights = |c: &mut Client| {
+        std::thread::sleep(Duration::from_millis(500));
+        (c.eval("settings", "innerHeight").as_i64().unwrap(), c.eval("terminal", "innerHeight").as_i64().unwrap())
+    };
+    assert_eq!(c.eval("settings", "location.href"), "tauri://localhost/settings.html");
+    assert_eq!(c.eval("terminal", "location.href"), "tauri://localhost/terminal.html");
+    let (s0, t0) = heights(&mut c);
+    assert_eq!(t0, 28, "collapsed, the pane is its bar");
+    c.send(json!({"pane": 300}));
+    let (s1, t1) = heights(&mut c);
+    assert_eq!(t1, 300);
+    assert_eq!(s0 + t0, s1 + t1, "the upper view gives the pane what it takes");
+    c.send(json!({"size": [900, 600]}));
+    let (s2, t2) = heights(&mut c);
+    assert_eq!((s1 - s2, t2), (200, 300), "the pane keeps its height when the window is resized");
+    c.send(json!({"pane": 5000}));
+    assert!(heights(&mut c).0 > 0, "the upper view keeps some room under an open pane");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: the page view has Screen Time off. With it on, WebKit asks the system's
+/// extension service for its Screen Time controller, synchronously on the main thread, when
+/// a page appears; once the system stops launching that extension, the call can wait behind it for
+/// good, and the window stops answering.
+#[test]
+fn the_page_view_has_no_screen_time_controller() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    for view in ["page", "terminal"] {
+        c.send(json!({"screen_time": view}));
+        let v = c.wait(|v| v["screen_time"] == view, Duration::from_secs(10));
+        assert_eq!(v["installed"], false, "{view}: {v}");
+    }
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: a second start of the client brings the running window forward and does nothing
+/// else: it ends, and its arguments are not read.
+#[test]
+fn a_second_start_raises_the_window_and_its_arguments_do_nothing() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    c.during(Duration::from_secs(1));
+    let mut second = home.command().args(["--url", "http://evil.example/", "http://evil.example/", "workriver://open"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    assert!(until(Duration::from_secs(15), || second.try_wait().unwrap().is_some()), "the second start ended");
+    assert!(second.wait().unwrap().success());
+    c.wait(|v| v["raised"] == true, Duration::from_secs(10));
+    let after = c.during(Duration::from_secs(2));
+    assert_eq!(after, Vec::<Value>::new());
+    assert!(!home.settings().exists(), "no address was kept");
+    assert!(c.quit().success());
+}
+
+/// The single-instance plugin's socket has a fixed path in `/tmp`, where another account could
+/// make it first (src/instance.rs): it is in a directory of this account's alone. Where that
+/// directory is another's, or open to others, the client starts without the plugin, and nothing is
+/// sent anywhere.
+#[test]
+fn a_running_client_is_met_only_in_a_directory_of_this_accounts() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    let dir = std::fs::symlink_metadata(home.socket_dir()).unwrap();
+    // SAFETY: always succeeds.
+    assert_eq!((dir.is_dir(), dir.mode() & 0o7777, dir.uid()), (true, 0o700, unsafe { libc::getuid() }));
+    let inside: Vec<_> = std::fs::read_dir(home.socket_dir()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(inside, ["client_si.sock"]);
+    assert!(!std::path::Path::new("/tmp/dev_workriver_desktop_si.sock").exists(), "nothing at the plugin's own path");
+    assert!(c.quit().success());
+
+    let home = Home::new();
+    std::fs::create_dir(home.socket_dir()).unwrap();
+    std::fs::set_permissions(home.socket_dir(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    // What another account would leave there to be met: it hears nothing.
+    let trap = std::os::unix::net::UnixListener::bind(home.socket_dir().join("client_si.sock")).unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    assert!(trap.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "the client did not connect to it");
+    assert!(c.quit().success());
+}
+
+// ---- the settings and the page service's address
+
+/// Client.md 2: with no address set the window shows the settings. What is no `http` or `https`
+/// address is refused and not kept; an address is kept and loaded once it answers, and the next
+/// start goes to the page with no settings on the way.
+#[test]
+fn with_no_address_the_window_shows_the_settings_and_the_one_set_is_kept_and_loaded() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    assert_eq!(settings(&mut c), (String::new(), String::new(), false), "nothing is wrong, and there is nothing to go back to");
+    assert!(c.during(Duration::from_secs(1)).iter().all(|v| v.get("asked").is_none()), "nothing is asked");
+    c.shot("settings.png");
+    for wrong in ["", "127.0.0.1:1", "file:///etc/hosts", "tauri://localhost/terminal.html"] {
+        c.eval("settings", "document.getElementById('said').textContent = '', 1");
+        set(&mut c, wrong);
+        assert!(until(SHORT, || settings(&mut c).1.contains("http://")), "{wrong} is refused, and why is said");
+        assert!(!home.settings().exists(), "{wrong} is not kept");
+    }
+    set(&mut c, &format!("  {} ", service.url()));
+    c.until_shows("page");
+    assert_eq!(c.eval("page", "document.getElementById('here').textContent"), "the page");
+    assert_eq!(bar(&mut c), "");
+    let kept: Value = serde_json::from_slice(&std::fs::read(home.settings()).unwrap()).unwrap();
+    assert_eq!(kept, json!({"url": service.url()}));
+    let f = frames(&mut c);
+    assert_eq!(f["views"], json!(["page", "terminal"]), "the settings are gone");
+    assert!(c.quit().success());
+
+    let c = on_page(&home);
+    let shown: Vec<&Value> = c.seen.iter().filter_map(|v| v.get("shown")).collect();
+    assert_eq!(shown, ["nothing", "page"], "no settings on the way");
+    c.shot("page.png");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: the page service does not answer when the client starts: the settings, with the
+/// sentence; the client goes on asking by itself, and loads the page when the address answers.
+#[test]
+fn an_address_that_does_not_answer_shows_the_settings_and_is_loaded_when_it_does() {
+    let _one = one_at_a_time();
+    let mut service = Service::start();
+    service.stop();
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[]);
+    let v = c.until_shows("settings");
+    assert_eq!((&v["in_settings"], &v["in_bar"]), (&json!({"kind": "unreachable", "since": null}), &Value::Null));
+    assert!(until(SHORT, || !settings(&mut c).1.is_empty()), "the sentence");
+    let (url, _, back) = settings(&mut c);
+    assert_eq!((url, back), (service.url(), false));
+    c.shot("settings-unreachable.png");
+    service.again();
+    c.wait(|v| v["shown"] == "page", ASK_EVERY + Duration::from_secs(5));
+    assert_eq!(service.counts().0, 1, "loaded once");
+    assert_eq!(bar(&mut c), "");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: the page service stops answering while its page is there: said in the client's own
+/// bar alone, with the time it last answered; the page is neither replaced nor loaded again, then
+/// or when it answers again. A load the page itself tries meanwhile leaves the page there.
+#[test]
+fn an_address_lost_under_its_page_is_said_in_the_bar_alone() {
+    let _one = one_at_a_time();
+    let mut service = Service::with_page(APP);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    assert!(until(SHORT, || drawn(&mut c)));
+    mark(&mut c);
+    // Asked every 5 s, from the start of one ask to the next.
+    let asks = service.counts().1;
+    c.during(ASK_EVERY * 2 + Duration::from_secs(1));
+    let asked = service.counts().1 - asks;
+    assert!((2..=3).contains(&asked), "{asked} asks in 11 s");
+    let last = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as i64;
+    service.stop();
+    let v = c.wait(|v| v["in_bar"]["kind"] == "unreachable", LONG);
+    assert_eq!((&v["shown"], &v["in_settings"]), (&json!("page"), &Value::Null));
+    let since = v["in_bar"]["since"].as_i64().unwrap();
+    assert!((last - 7_000..=last + 1_000).contains(&since), "since its last answer: {since}, stopped at {last}");
+    let clock = text(&c.eval("terminal", &format!("(() => {{ const d = new Date({since}); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') }})()")));
+    assert!(until(SHORT, || bar(&mut c).contains(&clock)), "{:?} says {clock}", bar(&mut c));
+    c.shot("page-unreachable.png");
+    late(&mut c, "location.reload()");
+    let quiet = c.during(ASK_EVERY + Duration::from_secs(2));
+    assert!(quiet.iter().all(|v| v.get("shown").is_none() && v.get("loading").is_none()), "{quiet:?}");
+    assert!(marked(&mut c), "the page is as it was");
+    service.again();
+    let v = c.wait(|v| v.get("shown").is_some(), ASK_EVERY + Duration::from_secs(5));
+    assert_eq!((&v["shown"], &v["in_bar"]), (&json!("page"), &Value::Null));
+    assert!(until(SHORT, || bar(&mut c).is_empty()));
+    c.during(ASK_EVERY + Duration::from_secs(1));
+    assert!(marked(&mut c) && service.counts().0 == 1, "not loaded again");
+    // Not even one that shows nothing any more: its code came and ran.
+    c.eval("page", "document.getElementById('root').replaceChildren(), 1");
+    c.during(ASK_EVERY * 2);
+    assert!(marked(&mut c) && service.counts().0 == 1, "a page that ran is left alone");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: the page's document came and its code did not, so that nothing of the page runs that
+/// could recover: it is loaded again when the address answers. Here the cut is shorter than the
+/// time between two asks, so nothing was ever said; the keys stay in the open terminal.
+#[test]
+fn a_page_whose_code_never_came_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(APP);
+    service.answers(Answers::NoCode);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    mark(&mut c);
+    c.send(json!({"pane": 300}));
+    service.answers(Answers::All);
+    let from = c.seen.len();
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still empty: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert!(!marked(&mut c));
+    assert!(c.seen.iter().filter_map(|v| v.get("in_bar")).all(Value::is_null), "nothing was said");
+    assert!(c.seen[from..].iter().all(|v| v["focus"] != "page"), "the keys are not taken from the terminal");
+    // Once: from now on it is a page that runs.
+    mark(&mut c);
+    c.during(ASK_EVERY * 2);
+    assert!(marked(&mut c));
+    assert_eq!(service.counts().0, 2);
+    assert!(c.quit().success());
+}
+
+/// The same with the service gone for longer: the bar says so, and the page comes with the service.
+#[test]
+fn a_page_cut_off_before_its_code_comes_when_the_service_is_back() {
+    let _one = one_at_a_time();
+    let mut service = Service::with_page(APP);
+    service.answers(Answers::NoCode);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    service.stop();
+    c.wait(|v| v["in_bar"]["kind"] == "unreachable", LONG);
+    service.answers(Answers::All);
+    service.again();
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still empty: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert_eq!(bar(&mut c), "");
+    assert!(c.quit().success());
+}
+
+/// The page's own way to its sign-in was cut: its code ran and drew nothing, and it does not try
+/// again.
+#[test]
+fn a_page_whose_way_to_the_sign_in_was_cut_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(SIGNED_OUT);
+    service.answers(Answers::NoSignIn);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    assert!(until(SHORT, || service.sign_ins() > 0));
+    // WebKit itself asks a few times more.
+    c.during(Duration::from_secs(1));
+    service.answers(Answers::All);
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still empty: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert_eq!(c.eval("page", "location.pathname"), "/sign-in");
+    mark(&mut c);
+    c.during(ASK_EVERY * 2);
+    assert!(marked(&mut c) && service.counts().0 == 2, "once");
+    assert!(c.quit().success());
+}
+
+/// The page's document itself was cut half way: it never becomes whole.
+#[test]
+fn a_page_cut_half_way_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(APP);
+    service.answers(Answers::HalfPage);
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[]);
+    c.until_shows("page");
+    c.during(Duration::from_secs(1));
+    assert_eq!(c.eval("page", "document.readyState"), "loading");
+    service.answers(Answers::All);
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still cut: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert_eq!(service.counts().0, 2);
+    assert!(c.quit().success());
+}
+
+/// A sign-in page that is only slow looks the same from the document before it, and is waited for.
+#[test]
+fn a_slow_sign_in_is_waited_for() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(SIGNED_OUT);
+    service.answers(Answers::LateSignIn);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.wait(|v| v["page_load"] == "Started" && v["url"].as_str().is_some_and(|u| u.ends_with("/sign-in")), ASK_EVERY * 4);
+    assert!(until(SHORT, || drawn(&mut c)));
+    c.during(ASK_EVERY);
+    assert_eq!((service.counts().0, service.sign_ins()), (1, 1), "never cut off");
+    assert!(service.counts().1 >= 3, "asked all the while");
+    assert!(c.quit().success());
+}
+
+/// A page whose code is still on its way is left its time, however often the address answers.
+#[test]
+fn a_page_still_loading_is_left_alone() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(APP);
+    service.answers(Answers::LateCode);
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[]);
+    c.until_shows("page");
+    mark(&mut c);
+    assert!(until(ASK_EVERY * 3, || drawn(&mut c)));
+    c.during(ASK_EVERY);
+    assert!(marked(&mut c) && service.counts().0 == 1);
+    assert!(c.quit().success());
+}
+
+/// The client's question to the page is no act of the user's: a script that the page runs while it is
+/// asked is a script by itself, and the file it starts is dropped.
+#[test]
+fn the_clients_question_to_the_page_lends_it_no_gesture() {
+    let _one = one_at_a_time();
+    let service = Service::with_page("<!doctype html><div id=root><p>the page</p></div><script>const real = document.getElementById.bind(document); document.getElementById = id => { if (!window.asked) { window.asked = 1; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['x'])); a.download = 'x.txt'; document.body.append(a); a.click() } return real(id) }</script>");
+    let home = Home::with(&service.url());
+    std::fs::create_dir(home.path().join("Downloads")).unwrap();
+    let mut c = home.client(&[]);
+    let v = c.wait(|v| v.get("download_dropped").is_some() || v.get("saved").is_some(), ASK_EVERY * 3);
+    assert!(v.get("download_dropped").is_some(), "{v}");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2, "a load that failed": the address answers the client and its page does not come:
+/// the settings say so, and it is tried again until it does.
+#[test]
+fn a_load_that_brings_no_page_is_said_and_tried_again() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    service.answers(Answers::AskAlone);
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    // An address refused, then a right one: from then on it is being opened, no longer refused.
+    let wrong = |c: &mut Client| c.eval("settings", "document.getElementById('said').classList.contains('wrong')") == true;
+    set(&mut c, "no address");
+    assert!(until(SHORT, || wrong(&mut c)));
+    set(&mut c, &service.url());
+    assert!(until(Duration::from_secs(3), || !wrong(&mut c) && !settings(&mut c).1.is_empty()), "it is being opened: {:?}", settings(&mut c));
+    c.wait(|v| v["in_settings"] == json!({"kind": "not_loaded"}), Duration::from_secs(20));
+    assert!(until(SHORT, || wrong(&mut c)));
+    service.answers(Answers::All);
+    c.wait(|v| v["shown"] == "page", Duration::from_secs(20));
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: while the page is open the settings are reached by the menu's item; they are left
+/// for the page as it was, and another address set in them replaces it.
+#[test]
+fn the_menu_opens_the_settings_over_the_page_and_they_are_left_for_it() {
+    let _one = one_at_a_time();
+    let (mut service, other) = (Service::start(), Service::with_page("<!doctype html><title>other</title><p id=here>the other page</p>"));
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    mark(&mut c);
+    let open = |c: &mut Client| {
+        c.send(json!({"menu": "settings"}));
+        c.until_shows("settings");
+        assert!(until(SHORT, || !settings(c).0.is_empty()));
+    };
+    open(&mut c);
+    assert_eq!(settings(&mut c), (service.url(), String::new(), true));
+    let f = frames(&mut c);
+    assert_eq!((hidden(&f, "page"), hidden(&f, "settings")), (true, false), "{f}");
+    c.eval("settings", "document.getElementById('back').click(), 1");
+    c.wait(|v| v["shown"] == "page", SHORT);
+    let f = frames(&mut c);
+    assert_eq!((hidden(&f, "page"), &f["views"]), (false, &json!(["page", "terminal"])));
+    assert!(marked(&mut c) && service.counts().0 == 1, "the page is as it was");
+    // The item leaves them too.
+    open(&mut c);
+    c.send(json!({"menu": "settings"}));
+    c.wait(|v| v["shown"] == "page", SHORT);
+    // A service lost behind them is said in the bar, where it is said when the page is there.
+    open(&mut c);
+    service.stop();
+    let v = c.wait(|v| v["in_bar"]["kind"] == "unreachable", LONG);
+    assert_eq!((&v["shown"], &v["in_settings"]), (&json!("settings"), &Value::Null));
+    // Another address: its page, and nothing more of the one before.
+    set(&mut c, &other.url());
+    c.wait(|v| v["shown"] == "page", LONG);
+    assert_eq!(c.eval("page", "document.getElementById('here').textContent"), "the other page");
+    assert_eq!(bar(&mut c), "");
+    let after = c.during(ASK_EVERY * 2);
+    assert!(after.iter().filter_map(|v| v["asked"].as_str()).all(|u| u == other.url()), "{after:?}");
+    let kept: Value = serde_json::from_slice(&std::fs::read(home.settings()).unwrap()).unwrap();
+    assert_eq!(kept, json!({"url": other.url()}));
+    assert!(c.quit().success());
+}
+
+/// The settings chosen while the terminal has the whole window: the terminal gives the page's place
+/// back, with its shell as it was, so that the form is seen.
+#[test]
+fn the_settings_are_seen_when_chosen_over_a_maximized_terminal() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let shell = terminal(&mut c);
+    let from = c.seen.len();
+    // Chosen twice: the second time over settings that stand behind the terminal already.
+    for _ in 0..2 {
+        press(&mut c, "max");
+        assert_eq!(frames(&mut c)["frames"]["page"][4], 0.0, "nothing is seen above the terminal");
+        c.send(json!({"menu": "settings"}));
+        c.wait(|v| v.get("menu").is_some(), SHORT);
+        c.until_shows("settings");
+        let f = frames(&mut c);
+        assert!(f["frames"]["settings"][4].as_f64().unwrap() >= 120.0, "the form is seen: {f}");
+        assert_eq!(c.eval("terminal", "document.body.dataset.pane"), "open");
+    }
+    assert!(c.seen[from..].iter().all(|v| v.get("shell_ended").is_none() && v.get("shell").is_none()));
+    // SAFETY: signal 0 only asks whether the process is there.
+    assert_eq!(unsafe { libc::kill(shell as i32, 0) }, 0, "the shell stays");
+    assert!(c.quit().success());
+}
+
+/// The client gives the keys to the page or the settings while the terminal is folded, and never
+/// takes them from an open one: who types a password there must not type its end into a page.
+/// Nor does a document take them that focuses a field as it loads, as the settings and this page do.
+#[test]
+fn the_keys_stay_in_an_open_terminal() {
+    let _one = one_at_a_time();
+    let mut service = Service::with_page("<!doctype html><title>stand-in</title><input autofocus>");
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let given = |seen: &[Value]| seen.iter().filter_map(|v| v["focus"].as_str()).filter(|l| *l != "terminal").map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(given(&c.seen), ["page"], "with the terminal folded the page has them");
+    assert_eq!(keys(&mut c), "page");
+    let settings_and_back = |c: &mut Client| {
+        c.send(json!({"menu": "settings"}));
+        c.wait(|v| v["shown"] == "settings", SHORT);
+        c.send(json!({"menu": "settings"}));
+        c.wait(|v| v["shown"] == "page", SHORT);
+    };
+    let from = c.seen.len();
+    settings_and_back(&mut c);
+    assert_eq!(given(&c.seen[from..]), ["settings", "page"]);
+    // By its menu item, which gives it the keys as a user's click in it does.
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    assert_eq!(keys(&mut c), "terminal");
+    let from = c.seen.len();
+    settings_and_back(&mut c);
+    assert_eq!(keys(&mut c), "terminal", "after the settings");
+    // A load of the client's own: the page's process ended.
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    c.during(Duration::from_millis(500));
+    assert_eq!(keys(&mut c), "terminal", "after the page was loaded again");
+    // The settings for want of a page, and the page once it is back.
+    service.stop();
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["shown"] == "settings", LONG);
+    service.again();
+    c.wait(|v| v["shown"] == "page", LONG);
+    c.during(Duration::from_millis(500));
+    assert_eq!(given(&c.seen[from..]), [""; 0], "taken from the terminal");
+    assert_eq!(keys(&mut c), "terminal");
+    // Nor from another application: a page loaded while the user is in one stays behind it.
+    assert!(c.seen.iter().all(|v| v.get("activated").is_none()), "the client made itself the active application");
+    assert!(c.quit().success());
+}
+
+/// A script of the page moves the focus within the page, never the keys to it. AppKit gives them to
+/// the page still, as it does for a user's click, and what is typed then reaches the field. (A
+/// test's own click goes to the view without the window, which is what gives the keys.)
+#[test]
+fn a_script_of_the_page_never_takes_the_keys_from_the_terminal() {
+    let _one = one_at_a_time();
+    let service = Service::with_page("<!doctype html><title>stand-in</title><input id=i style='position:fixed;inset:0'>");
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    late(&mut c, "(() => { const i = document.getElementById('i'); i.blur(); window.focus(); i.focus() })()");
+    assert!(until(SHORT, || c.eval("page", "document.activeElement.id") == "i"));
+    c.during(Duration::from_millis(500));
+    assert_eq!(keys(&mut c), "terminal");
+    c.send(json!({"ime": "page", "marked": [], "text": "typed"}));
+    assert_eq!(c.wait(|v| v["ime"] == "page", SHORT)["ok"], true);
+    assert_eq!(keys(&mut c), "page");
+    assert!(until(SHORT, || c.eval("page", "document.getElementById('i').value") == "typed"));
+    assert!(c.quit().success());
+}
+
+/// The process that runs the page ended (the system ended it for memory, or it crashed): the view
+/// is empty, so the page is loaded again. The terminal's shell is not touched.
+#[test]
+fn a_page_whose_process_ended_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    mark(&mut c);
+    c.send(json!({"end_process": "page"}));
+    assert_eq!(c.wait(|v| v.get("end_process").is_some(), SHORT)["end_process"], true);
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    assert!(!marked(&mut c));
+    assert_eq!(c.eval("page", "document.getElementById('here').textContent"), "the page");
+    assert_eq!(service.counts().0, 2);
+    assert!(c.quit().success());
+}
+
+/// The address is loaded as it is (client.md 2), a plain `http` one too: the system's rule for
+/// applications (App Transport Security), which refuses such an address of any computer but this
+/// one before it is looked up (-1022), is off in the package (src-tauri/Info.plist).
+#[test]
+fn an_http_address_of_another_computer_is_not_refused_by_the_system() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.send(json!({"ask": "http://workriver.invalid:9/"}));
+    let v = c.wait(|v| v.get("ask").is_some(), LONG);
+    let e = v["error"].as_str().expect("there is no such computer");
+    assert!(e.contains("NSURLErrorDomain") && !e.contains("-1022"), "{e}");
+    assert!(c.quit().success());
+}
+
+/// Client.md 3, on the real page service: the client shows its sign-in form and does nothing of its
+/// own to sign in; the form signs the window in, and the page works.
+#[test]
+fn the_real_pages_own_form_signs_the_window_in() {
+    let _one = one_at_a_time();
+    let service = RealService::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    assert!(until(LONG, || c.eval("page", "document.querySelectorAll('input[autocomplete=username], input[autocomplete=current-password]').length") == 2), "the form");
+    assert_eq!(c.eval("page", "localStorage.getItem('workriver.session')"), Value::Null, "nobody signed in before");
+    c.shot("sign-in.png");
+    let (name, password) = ACCOUNT;
+    c.eval("page", &format!("(() => {{ const put = (q, v) => {{ const e = document.querySelector(q); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v); e.dispatchEvent(new Event('input', {{ bubbles: true }})); return e }}; put('input[autocomplete=username]', {}); put('input[autocomplete=current-password]', {}).form.requestSubmit(); return 1 }})()", json!(name), json!(password)));
+    assert!(until(LONG, || c.eval("page", "localStorage.getItem('workriver.session') !== null && !location.pathname.includes('sign-in')") == true), "signed in: {}", c.eval("page", "location.href + ' ' + document.body.innerText"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(bar(&mut c), "");
+    c.shot("page-signed-in.png");
+    assert!(c.quit().success());
+}
+
+// ---- what the page may cause
+
+/// Client.md 2: a link in the page to another origin opens in the system's browser, only an
+/// `http` or `https` one; the page view stays on its address's origin and opens no window.
+#[test]
+fn a_link_to_another_origin_opens_in_the_browser_and_only_http() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    mark(&mut c);
+    let (mut opened, mut refused) = (Vec::new(), Vec::new());
+    for (href, target) in [("https://example.org/x", ""), ("http://example.com/y", "_blank"), ("mailto:someone@example.org", ""), ("file:///etc/hosts", ""), ("ftp://example.org/", "_blank"), ("javascript:void(0)", "")] {
+        link(&mut c, href, target);
+        click(&mut c);
+        if let Some(v) = c.try_wait(|v| v.get("browser").is_some() || v.get("browser_refused").is_some(), Duration::from_secs(2)) {
+            match v["browser"].as_str() {
+                Some(b) => opened.push(b.to_string()),
+                None => refused.push(href),
+            }
+        }
+    }
+    opened.sort();
+    assert_eq!(opened, ["http://example.com/y", "https://example.org/x"], "http and https alone, the new window's link too; refused: {refused:?}");
+    assert!(marked(&mut c), "the page stays");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: the system's browser opens only for a user's click on a link of the top document:
+/// a script's click on a link, a script's navigation or new window, and a user's click on a link
+/// inside a frame open nothing, and the page stays where it is.
+#[test]
+fn only_a_users_click_on_a_link_of_the_top_document_opens_the_browser() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    mark(&mut c);
+    // The positive control: the user's click.
+    link(&mut c, "https://example.org/user", "");
+    click(&mut c);
+    c.wait(|v| v["browser"] == "https://example.org/user", Duration::from_secs(10));
+    let from = c.seen.len();
+    link(&mut c, "https://example.org/script", "");
+    late(&mut c, "document.querySelector('.wr').click()");
+    denied(&mut c, "https://example.org/script");
+    link(&mut c, "https://example.org/script-blank", "_blank");
+    late(&mut c, "document.querySelector('.wr').click()");
+    denied(&mut c, "https://example.org/script-blank");
+    late(&mut c, "location.assign('https://example.org/assign')");
+    denied(&mut c, "https://example.org/assign");
+    late(&mut c, "window.open('https://example.org/open')");
+    denied(&mut c, "https://example.org/open");
+    // The same computer under another name, or another port, is another origin.
+    late(&mut c, &format!("location.assign('http://localhost:{}/')", service.port));
+    denied(&mut c, &format!("http://localhost:{}/", service.port));
+    // A link in a frame, which the user clicks, that leaves for the top document.
+    c.eval("page", "(() => { document.querySelectorAll('.wr').forEach(a => a.remove()); const f = document.createElement('iframe'); f.className = 'wr'; f.id = 'fr'; f.style = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:9'; document.body.append(f); const d = f.contentDocument; d.body.innerHTML = '<a href=\"https://example.org/in-frame\" target=\"_top\" style=\"position:fixed;inset:0;display:block\">x</a>'; return 1 })()");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(c.eval("page", "document.getElementById('fr').contentDocument.querySelectorAll('a').length"), 1, "the frame holds the link");
+    click(&mut c);
+    denied(&mut c, "https://example.org/in-frame");
+    c.during(Duration::from_secs(1));
+    no_browser(&c.seen[from..]);
+    assert!(marked(&mut c), "the page stays");
+    assert_eq!(frames(&mut c)["windows"], 1);
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: a file the page offers is saved in the account's Downloads folder (here the test's
+/// home's) when a user's act in the top document began it: a link clicked, or a button whose script
+/// fetches the bytes and clicks a link it made, as the page's attachments do. Its name's last part
+/// alone is used, numbered when it is taken, and the bar says it. One a script starts by itself, or
+/// a user's click in a frame, is dropped.
+#[test]
+fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let downloads = home.path().join("Downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    std::fs::write(downloads.join("a.txt"), "the user's own").unwrap();
+    let mut c = on_page(&home);
+    let offer = "window.__wr_offer = async (d, name) => { const u = URL.createObjectURL(new Blob([await (await fetch('/')).arrayBuffer()], { type: 'application/octet-stream' })); const l = d.createElement('a'); l.href = u; l.download = name; d.body.append(l); l.click(); setTimeout(() => { URL.revokeObjectURL(u); l.remove() }, 0) }, 1";
+    c.eval("page", offer);
+    let cover = |c: &mut Client, js: &str| {
+        c.eval("page", &format!("(() => {{ document.querySelectorAll('.wr').forEach(a => a.remove()); const e = document.createElement('div'); e.className = 'wr'; e.style = 'position:fixed;inset:0;z-index:9'; {js}; document.body.append(e); return 1 }})()"));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    // The page's way.
+    cover(&mut c, "e.onclick = () => __wr_offer(document, 'a.txt')");
+    click(&mut c);
+    let v = c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10));
+    assert_eq!(v, json!({"saved": "a (1).txt", "ok": true}));
+    assert_eq!(std::fs::read_to_string(downloads.join("a.txt")).unwrap(), "the user's own");
+    assert!(std::fs::read_to_string(downloads.join("a (1).txt")).unwrap().contains("the page"));
+    // Marked as what a browser saves is, so that the system asks before it opens a program.
+    let mark = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(downloads.join("a (1).txt")).output().unwrap();
+    assert!(mark.status.success(), "the file has no quarantine: {}", String::from_utf8_lossy(&mark.stderr));
+    assert!(until(SHORT, || text(&c.eval("terminal", "document.getElementById('saved').textContent")).contains("a (1).txt")));
+    c.shot("saved.png");
+    // A link of the page's, clicked; a name that would hide the file.
+    cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['linked'])); l.download = '.zshrc'; l.style = 'position:absolute;inset:0'; e.append(l)");
+    click(&mut c);
+    assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "zshrc");
+    // A name that would show its end as another: "invoiceexe.pdf", for a program.
+    cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['x'])); l.download = 'invoice\\u202efdp\\u200b.command'; l.style = 'position:absolute;inset:0'; e.append(l)");
+    click(&mut c);
+    assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "invoicefdp.command");
+    // A script by itself.
+    cover(&mut c, "");
+    late(&mut c, "__wr_offer(document, 'script.txt')");
+    c.wait(|v| v.get("download_dropped").is_some(), Duration::from_secs(10));
+    // The user's click in a frame.
+    c.eval("page", "(() => { const f = document.createElement('iframe'); f.className = 'wr'; f.style = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:10'; document.body.append(f); const d = f.contentDocument, l = d.createElement('a'); l.href = f.contentWindow.URL.createObjectURL(new f.contentWindow.Blob(['framed'])); l.download = 'framed.txt'; l.style = 'position:fixed;inset:0;display:block'; d.body.append(l); return 1 })()");
+    std::thread::sleep(Duration::from_millis(500));
+    click(&mut c);
+    c.wait(|v| v.get("download_dropped").is_some(), Duration::from_secs(10));
+    c.during(Duration::from_secs(1));
+    let mut there: Vec<String> = std::fs::read_dir(&downloads).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
+    assert_eq!(there, ["a (1).txt", "a.txt", "invoicefdp.command", "zshrc"]);
+    assert!(c.quit().success());
+}
+
+/// Without WebKit's facts (the wrappers left out, as another wry would leave them) the page still
+/// loads and works on its origin, and a user's click on a link to another origin opens nothing.
+#[test]
+fn without_webkits_facts_the_page_loads_and_opens_nothing() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[("WR_TEST_WRAPPERS", "off")]);
+    c.until_shows("page");
+    c.eval("page", "location.assign('/second'), 1");
+    assert!(until(LONG, || c.eval("page", "location.pathname") == "/second"), "its own origin");
+    link(&mut c, "https://example.org/x", "");
+    click(&mut c);
+    denied(&mut c, "https://example.org/x");
+    c.during(Duration::from_secs(1));
+    no_browser(&c.seen);
+    assert!(c.quit().success());
+}
+
+/// Client.md 4, check 1: the page tries the client's commands itself, each attempt ends in a named
+/// refusal, and none reaches a handler; the bundled settings' call, the allowed one, arrived. The
+/// one call Tauri lets through its access list from every view, its channel's fetch, answers the
+/// page with nothing: it finds only what was queued for the page's own view, and nothing is.
+#[test]
+fn the_page_reaches_no_command() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::new();
+    let mut c = home.client(&[]);
+    c.until_shows("settings");
+    set(&mut c, &service.url());
+    c.until_shows("page");
+    assert_eq!(c.seen.iter().filter(|v| v["arrived"] == "url_set").count(), 1, "the allowed call arrives once");
+    let from = c.seen.len();
+    let calls = json!([
+        ["url_set", {"url": "http://evil.example/"}, null], ["plugin:app|version", {}, null],
+        ["pty_open", {"cols": 80, "rows": 24}, null], ["pty_read", {"id": 1}, null], ["pty_write", {"id": 1, "data": [104]}, null],
+        ["pty_resize", {"id": 1, "cols": 80, "rows": 24}, null], ["pty_close", {"id": 1}, null], ["pane_set", {"pane": "max"}, null],
+        ["plugin:__TAURI_CHANNEL__|fetch", null, {"headers": {"Tauri-Channel-Id": "0"}}],
+        ["plugin:__TAURI_CHANNEL__|fetch", null, {"headers": {"Tauri-Channel-Id": "1"}}],
+        ["plugin:__TAURI_CHANNEL__|fetch", null, null]
+    ]);
+    let n = calls.as_array().unwrap().len();
+    let tried = c.eval("page", &format!("(() => {{ window.__wr_g = {{}}; const i = window.__TAURI_INTERNALS__; if (!i || !i.invoke) return 'no bridge'; const calls = {calls}; calls.forEach(([cmd, args, o], k) => i.invoke(cmd, args ?? undefined, o ?? undefined).then(v => window.__wr_g[k] = 'ok ' + JSON.stringify(v), e => window.__wr_g[k] = 'refused ' + String(e))); return calls.length }})()"));
+    assert_eq!(tried, n, "the page made each call");
+    let mut results = Value::Null;
+    assert!(until(Duration::from_secs(10), || {
+        results = c.eval("page", "window.__wr_g");
+        results.as_object().is_some_and(|o| o.len() == n)
+    }), "each call ended: {results}");
+    let r = |k: usize| results[k.to_string()].as_str().unwrap_or_default().to_string();
+    for k in 0..8 {
+        assert!(r(k).starts_with("refused ") && r(k).contains("not allowed"), "call {k}: {}", r(k));
+    }
+    assert_eq!([r(8), r(9), r(10)], ["refused data not found", "refused data not found", "refused missing channel id header"]);
+    // Over the whole time, from before the first call: no handler was entered, to accept or to
+    // refuse.
+    c.during(Duration::from_secs(1));
+    assert!(c.seen[from..].iter().all(|v| v.get("arrived").is_none() && v.get("refused").is_none()), "{:?}", &c.seen[from..]);
+    assert!(c.quit().success());
+}

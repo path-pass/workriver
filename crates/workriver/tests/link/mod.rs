@@ -1345,7 +1345,8 @@ fn frame(wait: &impl Wait, what: &str, by: End, ws: &mut MachineSocket) -> tokio
     wait.until(what, by, || match ws.read() {
         Ok(Message::Ping(_) | Message::Pong(_)) => None,
         Ok(message) => Some(message),
-        Err(Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
+        // Interrupted: a signal (a child that ended) ends a read with a time limit too.
+        Err(Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => None,
         Err(e) => panic!("{what}: {e}"),
     })
 }

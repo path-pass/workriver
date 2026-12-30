@@ -65,7 +65,9 @@ Herdr runtime, delivery of the user's decisions to agents, the manager guide
   is off by default and only the user can turn on. No Herdr names (pane, tab) leave the
   adapter. A workspace is workriver's own record. The runtime's terminal group is a hint
   for display and does not determine permissions or placement in a workspace.
-- Later: a desktop app and an iOS app (Tauri is the candidate for both; not decided).
+- The desktop client (macOS): a Tauri 2 window that loads the page service's URL from its
+  settings, with a local terminal docked at its bottom (`docs/design/next/client.md`).
+- Later: an iOS app (Tauri is the candidate; not decided).
 
 ## Layout
 
@@ -81,7 +83,8 @@ frontend/web/       the web UI; everything a user sees is built here
                     workspace/, planning/, work/, attention/, agents/, conversations/,
                     code/, attachments/, commands/, machines/, session/; shared: content/,
                     ui/ (ui/primitives/: shadcn), lib/, config/, i18n/; mock/ (sample data)
-frontend/desktop/   written anew after the cutover (docs/design/next/client.md), absent until then
+frontend/desktop/   the desktop client (docs/design/next/client.md): src/ (its bundled settings
+                    and terminal documents), src-tauri/ (a Cargo workspace of its own)
 frontend/ios/       iOS shell around the web build (not created yet)
 crates/             Rust workspace, four crates:
   workriver-core/   records/ (Body, Event, State), planning/, work/, conversations/,

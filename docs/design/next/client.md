@@ -3,7 +3,8 @@
 The main document is [README.md](README.md); the architecture is
 [services.md](services.md); the page is [page.md](page.md), whose section 21.6 has the
 client's slices (C1 to C3). This file says what the client is, its window and its
-settings, the rule that isolates its terminal, and how it is packaged.
+settings, the rule that isolates its terminal, and how it is packaged. The window and the
+terminal (C1, C2) are built in `frontend/desktop/`; the packages (C3) are not.
 
 Marks as in page.md: **[one-way]**, **[two-way]**, and **OPEN** for what is the user's to
 decide (page.md 21.9).
@@ -31,7 +32,10 @@ decide (page.md 21.9).
 
 ## 2. The window
 
-`frontend/desktop/` (CLAUDE.md's layout): a Tauri 2 application.
+`frontend/desktop/` (CLAUDE.md's layout): a Tauri 2 application. There, on a Mac, with the
+repository's own node, pnpm and rust (`mise.toml`), `pnpm install --frozen-lockfile`, `pnpm run
+vendor` and `pnpm run app` build an unsigned `workriver.app`, in
+`src-tauri/target/release/bundle/macos/`.
 
 | Part | Is |
 |---|---|
@@ -45,32 +49,70 @@ decide (page.md 21.9).
   files, which the client does not have).
 - **The settings.** The URL is the user's: an `http` or `https` address, kept by the
   client and loaded as it is. With none set, the window shows the settings. While the page
-  is open they are reached by the client's menu item "Settings…" (⌘,), in the menu that
-  already holds the terminal's item.
+  is open they are reached by the client's menu item "Settings" (⌘,), in the menu that
+  already holds the terminal's item; the page stays as it is under them. The names of
+  buttons and menu items carry no trailing "…" (the user, 2026-12-30). An `http` address of
+  another computer is loaded too: `src-tauri/Info.plist` takes the system's refusal off.
 - **When the page service cannot be reached** ([services.md](services.md) U25), the client
   says so in its own text, in its three dictionaries: "cannot reach the page service since
   14:02; if the authentication expired, authenticate again" (the time it last answered).
   The client finds it by asking the URL itself, from its own process, every 5 s while the
-  window is open.
+  window is open. Any answer is one: it asks for the headers alone, and reads no body.
   - **When the page is loaded**, the sentence is shown only in the client's own bar, the
     one along the window's bottom edge (the terminal's bar, below). The page is not
-    replaced and not loaded again: it recovers by itself (page.md section 11).
+    replaced and not loaded again: it recovers by itself (page.md section 11). A page that was
+    cut off as it came (the service went away in between) has nothing that could recover, and is
+    white: its document came half, its code did not come, or its own way to the sign-in page
+    failed. So when the URL answers and WebKit says that the view is loading nothing, the client
+    asks the document that is there, until it once said yes, whether its code ran. A document that
+    was never complete, or whose `#root` is still empty 3 s after it was, is loaded again. A page
+    that ran, one that WebKit is still loading, however slowly, and a complete one without a
+    `#root` are left alone. The answer is the page's own word and does nothing but this. The
+    question lends the page's scripts no act of the user's: it is put by a call of WebKit's own,
+    and where WebKit does not answer to it nothing is asked (`src-tauri/src/webkit.rs`).
   - **When the page did not load** (at the start, or a load that failed), the window shows
     the settings with the sentence; the client goes on asking by itself and loads the page
     when the URL answers.
+- **When the page's own process ends** (a crash, or the system short of memory), the client
+  loads the page again: WebKit would leave the view white.
+- **A file the page offers** (an attachment) is saved when WebKit says a user's act in the top
+  document started it: a link clicked, or the page's button, whose script fetches the bytes
+  first. One that a script starts by itself or a frame starts is dropped, and so is one of
+  which WebKit does not say. It is saved in the account's Downloads folder, under the last part
+  of the name the page gives, without a leading dot, a control character, or a character that
+  turns the direction of the text or is not seen (one can make a program look like a ".pdf"),
+  numbered when the name is taken, and never over a file. WebKit marks it as downloaded, so that
+  the system asks before it opens a program. The client's own bar says for a while which file was
+  saved, or that it could not be (`src-tauri/src/download.rs`).
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
   bottom edge with the button that opens it; open, it is full width, with a handle on its
   top edge that is dragged for its height, and the same button (and the client's menu item
   and key, Ctrl+`) collapses it. The bar, the button and the handle are in the `terminal`
   document, which asks for its size by one command (section 4); the client clamps it to the
-  window and remembers the height. A separate window only if two views in one window fail
-  (Tauri 2's `unstable` feature; C1's first commit tries it).
+  window and remembers the height while it runs. Two views in one window are Tauri 2's
+  `unstable` feature.
 - **PROPOSED, not confirmed** (the manager's reading): a "maximize" that gives the pane
   the whole window and back; one terminal with one shell in the first version, no tabs.
+- **Neither the client nor a page takes the keyboard from the user.** The client gives the keys to
+  the page or the settings only while the terminal is folded: from an open one, where a password
+  may be half typed, they go only by the user's own click or key. WebKit would give them to a page
+  whose script, or whose load, puts the focus in a field; the client switches that off
+  (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
+  the switch. And a view the client makes (a page loaded again) does not bring it in front of
+  another application.
+- **Settings chosen while the terminal has the whole window** gives the page's place back first,
+  so that they are seen; the shell stays.
 - **A second start of the client** brings the running window forward and does nothing
-  else: its arguments and its directory are not read. **By the framework's single-instance
-  plugin** (the user: «可以»): a dependency to add, its licence checked and reported then.
+  else. The plugin hands its arguments and its directory to the running client, which ignores
+  them. **By the framework's single-instance plugin** (the user: «可以»;
+  `tauri-plugin-single-instance`, Apache-2.0 OR MIT). On macOS the plugin meets the running
+  client at a Unix socket whose path in `/tmp` is fixed by the application's identifier alone:
+  another account of the computer could take that path first, and then hear the client's start or
+  keep it from starting. So the client gives it a name inside a directory of the account's own
+  (`/tmp/dev_workriver_desktop_<uid>`, mode 0700), and starts without the plugin when that
+  directory is not this account's alone (`src-tauri/src/instance.rs`, written to one version of
+  the plugin, which `Cargo.toml` fixes).
   The client registers no address scheme of its own and opens no link given from outside.
 - **A link in the page to another origin** opens in the system's browser **only when the
   user clicked it** in the top document, and only an `http` or `https` one; the `page` view
@@ -128,8 +170,9 @@ allowed call, which arrives once, and its refused calls, which arrive never:
 4. **The pty's commands carry bytes and a size, never a program**: the account's login
    shell, as a login shell, in the home. One shell at a time, by number: open ends the one
    before, and nothing that did not open the shell reaches it.
-5. **Nothing of the pty crosses a socket**: the client listens on nothing. The output is
-   read as it is drawn, at most 256 KiB kept unread.
+5. **Nothing of the pty crosses a socket**: the client listens on no network socket; the one
+   socket it listens on is the single instance's (section 2), which carries nothing of the pty.
+   The output is read as it is drawn, at most 256 KiB kept unread.
 6. **The shell's environment is the client's own with every `WORKRIVER_*` removed**;
    the client adds only `TERM`, `COLORTERM`, `LC_CTYPE` when no locale is set, and `SHELL`
    when there is none.
@@ -137,16 +180,23 @@ allowed call, which arrives once, and its refused calls, which arrive never:
    read by a program (OSC 52), no link (OSC 8, or an address in text), no title, no window
    operation, a bell makes nothing; the terminal answers only the cursor's position and the
    device's attributes, and only to the shell that asked. Copy and paste are the user's
-   own; a paste is bracketed when the program asked, with its own marks taken out first.
-8. **The shell ends with the client and with the pane's close**: hang-up to the
-   foreground group, then, after 1.5 s, KILL; what is still there is said. Collapsing keeps
-   the shell. What survives is only what the user detached on purpose.
+   own; a paste is bracketed when the program asked, with its own marks taken out first, and
+   bracketed or not it loses every control character but tab, newline and carriage return: a
+   Ctrl-C in it would leave the bracket, and what follows would run without Return.
+8. **The shell ends with the client and with the pane's close**: when the client is quit, its
+   window closed, or the pane closed, hang-up to the foreground group, then, after 1.5 s, KILL;
+   what is still there is said. Collapsing keeps the shell. What survives is only what the user
+   detached on purpose. A client ended from outside (a signal, a crash) ends nothing itself: its
+   terminal closes, the system hangs up, the shell ends, and a program that handles the hang-up
+   may outlive it, as in any terminal application.
 
 **How these are tested**: the client's test build (a feature no release has) evaluates a
 script in a named view and reports each handler entered; the handlers, capabilities and
-checks are the release's own. Window tests run the packaged application (`WR_DESKTOP_EXE`);
-`tests/pty.rs` and `frontend/desktop/tests/terminal.test.mjs` run without a window. A
-person checks the system's Copy and Paste keys with the real pasteboard, an input method's
+checks are the release's own. Window tests (`src-tauri/tests/window.rs` and `terminal.rs`) run
+the packaged application (`WR_DESKTOP_EXE`), against a page service of their own; they need a
+session with a screen and are not in CI, so who changes the client runs them on a Mac.
+`src-tauri/tests/pty.rs`, `tests/commands.rs`, the unit tests and `frontend/desktop/tests/` run
+without a window, in CI ([code.md](code.md) section 6). A person checks the system's Copy and Paste keys with the real pasteboard, an input method's
 candidate window, and a drag of the handle with the mouse.
 
 - **Libraries**: `@xterm/xterm` 6 with its fit and WebGL add-ons (MIT), `portable-pty` 0.9
