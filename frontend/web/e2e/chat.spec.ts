@@ -1615,7 +1615,7 @@ async function held(page: Page, of: (u: URL) => boolean) {
   }
 }
 
-/** The list waits two seconds at most for its names: here until `giveUp`, whatever the machine's speed. */
+/** The list waits two seconds at most for names and Markdown: here until `giveUp`, whatever the machine's speed. */
 async function patient(page: Page) {
   await page.addInitScript(() => {
     const later: (() => void)[] = []
@@ -1626,13 +1626,7 @@ async function patient(page: Page) {
   return { giveUp: () => page.evaluate(() => (window as unknown as { giveUp: () => void }).giveUp()) }
 }
 
-test('a_thread_is_drawn_once_its_agents_are_read_and_nothing_in_it_changes_height_after', async ({ page, d }) => {
-  test.setTimeout(120_000)
-  const { harbor, address } = await threadNamingAgents(d)
-  await signedIn(page, d)
-  await patient(page)
-  const agents = await held(page, agentsRead)
-  const title = await held(page, u => u.pathname === `/api/projects/${harbor.id}` || u.pathname === '/api/projects')
+async function recordHeights(page: Page) {
   // Each frame from the first with rows: every height the title line, the view and each row had.
   await page.addInitScript(() => {
     const had: Record<string, number[]> = {}
@@ -1652,6 +1646,23 @@ test('a_thread_is_drawn_once_its_agents_are_read_and_nothing_in_it_changes_heigh
     }
     requestAnimationFrame(frame)
   })
+}
+
+async function expectStableHeights(page: Page, ...rows: string[]) {
+  // once: what the page recorded since it was opened.
+  const had = await page.evaluate(() => (window as unknown as { had: Record<string, number[]> }).had)
+  expect(Object.keys(had)).toEqual(expect.arrayContaining(['title line', 'view', ...rows]))
+  expect(Object.entries(had).filter(([, h]) => h.length > 1), 'what changed its height once drawn').toEqual([])
+}
+
+test('a_thread_is_drawn_once_its_agents_are_read_and_nothing_in_it_changes_height_after', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const { harbor, address } = await threadNamingAgents(d)
+  await signedIn(page, d)
+  await patient(page)
+  const agents = await held(page, agentsRead)
+  const title = await held(page, u => u.pathname === `/api/projects/${harbor.id}` || u.pathname === '/api/projects')
+  await recordHeights(page)
   // The messages have come, the agents have not: nothing is drawn.
   const messages = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat')
   await page.goto(`${new URL(page.url()).origin}${address}`)
@@ -1667,12 +1678,9 @@ test('a_thread_is_drawn_once_its_agents_are_read_and_nothing_in_it_changes_heigh
   title.letGo()
   await expect(page.locator('[data-conversation-title] b')).toContainText(/\S/)
   await settled(page)
-  // once: what the page recorded since it was opened.
-  const had = await page.evaluate(() => (window as unknown as { had: Record<string, number[]> }).had)
   // once: a card the settled list shows.
   const card = await list(page).locator('[data-row]').filter({ hasText: 'did not get through to manager' }).last().getAttribute('data-row')
-  expect(Object.keys(had)).toEqual(expect.arrayContaining(['title line', 'view', card]))
-  expect(Object.entries(had).filter(([, h]) => h.length > 1), 'what changed its height once drawn').toEqual([])
+  await expectStableHeights(page, card!)
   await expect(list(page).locator('[data-message]').last()).toBeInViewport()
 })
 
@@ -1724,10 +1732,13 @@ fixedTest('a_thread_opens_at_the_end_of_a_table_drawn_late_and_follows_the_next_
   const root = await say(d, place, 'Made-up root of a long thread')
   const reply = async (text: string) => (await d.api.post<{ message: { id: string } }>('/api/chat/post', { place, root, text })).body.message.id
   // The earlier lists shrink when formatted, while the table grows.
-  for (let k = 1; k <= 32; k++) await reply(`**Report ${k}**\n\n- read the files\n- ran the tests\n\nDone.`)
+  const messages = [root]
+  for (let k = 1; k <= 32; k++) messages.push(await reply(`**Report ${k}**\n\n- read the files\n- ran the tests\n\nDone.`))
   const rows = Array.from({ length: 12 }, (_, i) => `| file-${i + 1}.ts | 12 of 13 | 13 of 13 |`)
   const report = await reply(['## Results', '', '| File | Before | After |', '|---|---|---|', ...rows].join('\n'))
   await signedIn(page, d)
+  await patient(page)
+  await recordHeights(page)
   let delayed = false
   await page.route(u => u.pathname.startsWith('/assets/Markdown'), async r => {
     delayed = true
@@ -1742,6 +1753,7 @@ fixedTest('a_thread_opens_at_the_end_of_a_table_drawn_late_and_follows_the_next_
   await expect(end).toContainText('file-12.ts')
   expect(delayed).toBe(true)
   await settled(page)
+  await expectStableHeights(page, ...messages, report)
   await expect(end).toBeInViewport({ ratio: 1 })
   const next = await reply('Made-up reply after opening')
   await expect(list(page).locator(`[data-message="${next}"]`)).toBeInViewport({ ratio: 1 })
