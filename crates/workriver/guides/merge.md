@@ -12,3 +12,5 @@ On failure use the first command below in place of merge done. Finish only when 
 workriver merge failed "$Q" --file "$REASON"
 workriver team finish "$I" --file "$HANDOFF"
 ```
+
+Finishing the team ends your work: workriver then closes you. Do nothing after it. If more work reaches you before that, ask the manager to open the intent again. It can also be opened again later, and a message then says so: add the new tasks, with new workers under new names, and finish again.

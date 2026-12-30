@@ -389,6 +389,7 @@ stateDiagram-v2
   draft --> delegated: delegated to a machine
   draft --> abandoned
   delegated --> done: intent done
+  done --> delegated: opened again
   delegated --> abandoned: abandoned, or superseded
   done --> [*]
   abandoned --> [*]
@@ -416,6 +417,10 @@ stateDiagram-v2
   row is `finished`; its `handoff_message_id` names a message in this intent's channel;
   every agent of the intent is `closed`; no approval of them is `pending`. A draft cannot
   be done, only abandoned. Abandoning needs nothing.
+- **A done intent can be opened again** for more work, by the user or the manager
+  (section 5.2). It is the same intent: its task and line numbers go on, what it has stays,
+  and its closing note stays until an `intent done` that gives another. **An abandoned
+  intent is never opened again.**
 - An intent's end state wins on the page whatever its team's row says.
 
 ### 5.2 Team
@@ -427,6 +432,7 @@ stateDiagram-v2
   starting --> failed: it could not start; the reason is kept
   failed --> starting: start again
   working --> finished: team finish
+  finished --> working: its intent is opened again
   starting --> stopped: the intent is abandoned
   working --> stopped: the intent is abandoned
   failed --> stopped: the intent is abandoned
@@ -452,9 +458,9 @@ Then it writes the handoff as a message **in the intent's channel, to the manage
 id in `team.handoff_message_id`, and sets `finished`: one transaction.
 Afterwards the teamlead is closed when its turn ends and nothing waits or is in
 progress for it, and nothing starts this
-team again.
+team again but its intent opened again (below).
 
-**`finished` is an end state because everything that adds work is fenced.** `agent start`,
+**`finished` holds because everything that adds work is fenced.** `agent start`,
 `task add`, `task assign`, `task start`, `line add`, `line reopen`, `merge request` each
 check `team.state = working` in their own transaction
 ([permissions.md](permissions.md) section 5). A launch writes the agent's row before it
@@ -462,6 +468,26 @@ spawns, so a launch under way counts as a live worker and refuses the finish; a 
 committed first refuses the launch. `agent resume` is fenced the same way.
 T14 and `team finish` share a `Needs:`: the team's row read by either unit cannot change
 before it commits ([runtime.md](runtime.md) section 12.1).
+
+**More work after the team has finished: `intent start-again --reopen [--machine M]`**, the
+user or the manager, one transaction. It takes an intent whose team is `finished`, done or
+not, in an open project, and refuses every other.
+
+- **It is asked for by name, never read from the state.** A command kept while its machine
+  was cut off is done later ([services.md](services.md) section 6): a restart of a failed
+  team that arrives after the intent is done is refused, and opens nothing.
+- The intent is `delegated`, `start_try` is raised, and the team is `working` at once, not
+  `starting`: a teamlead still open goes on in its present start, and X1 starts one that has
+  ended, once its close is accounted for, as it starts any `working` team's teamlead. It
+  resumes its conversation. That the user closed it holds nothing here: the team had finished.
+- The teamlead is told in the intent's channel, in the same unit, with the id of the last
+  handoff, which stays in `team.handoff_message_id` until the next finish.
+- Its workers stay closed. Closed lines and merged branches stay as they are.
+- **Without `--machine` it goes on where it was**; a machine cut off is waited for, and one
+  removed is refused. **With another machine**, connected and with the teamlead's harness,
+  the teamlead moves in the same unit: it has to be closed or stopped with no close owed, and
+  has a new conversation there ([data.md](data.md) section 2). Only a finished team's intent
+  changes machines.
 
 **What still goes through after `finished` or `stopped`**, and nothing else:
 
@@ -503,8 +529,8 @@ run a second time.
   What is still to close is "a `stopped` team with an agent that is not `closed`", read
   again each time: at the data service's start, and whenever the reaction runs. A run that finds
   the team already `stopped` writes nothing and names only the agents still not closed.
-- **`intent start-again` is refused for a team that is `finished` or `stopped`**: nothing
-  starts such a team. A request that crosses a finish or a stop is recorded and starts
+- **`intent start-again` without `--reopen` is refused for a team that is `finished` or
+  `stopped`**: it starts no such team. A request that crosses a finish or a stop is recorded and starts
   nothing; the page shows the team's end state. For a
   teamlead the user closed it is the user's alone, whatever the team's state (a `failed`
   team included): the user's close took `team.tried` up to the requests made before it,

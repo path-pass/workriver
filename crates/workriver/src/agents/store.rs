@@ -189,8 +189,8 @@ impl Agent {
         (self.state == AgentState::Stopped && self.short_runs >= super::MOST_SHORT_RUNS).then_some(self.short_runs)
     }
 
-    /// Closed without a sweep outcome. A manager may already have moved
-    /// away from the start, so check the current machine before showing W7.
+    /// Closed without a sweep outcome. A manager or a teamlead may already have
+    /// moved away from the start: [`super::closed_by_removal`] asks its machine too.
     pub fn machine_removed(&self) -> bool {
         self.accounted() && self.close_outcome.is_none()
     }

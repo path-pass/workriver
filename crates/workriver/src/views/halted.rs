@@ -109,7 +109,7 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
     for (a, closes) in agents::teamleads_of(b, view, &ids)? {
         let Some(intent) = a.intent().and_then(|i| intents.get(i)) else { continue };
         let is_here = intent.machine.as_ref().is_some_and(|m| machines.contains(m));
-        let word = shown(intent, teams.get(&intent.id), Some((&a, &closes)), 0, None)?;
+        let word = shown(intent, teams.get(&intent.id), Some((&a, &closes)), 0, None, agents::closed_by_removal(b, view, &a)?.is_some())?;
         // Recorded as closed it is gone, whatever its team's state and wherever its machine is; one
         // stopped or lost is while its machine can say so.
         let gone = match a.state {

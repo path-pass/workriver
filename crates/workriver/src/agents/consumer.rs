@@ -1640,7 +1640,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// its teamlead's close (S7, [`Agents::closed_in`]): a teamlead of a team of this machine
     /// that is `finished` (X3's close, or the user's) tells the manager in the intent's
     /// channel that the intent can be done only if it is still delegated here. A generation's close is
-    /// accounted once, and no teamlead of a finished team starts again.
+    /// accounted once. An intent opened again since has no finished team, and nobody is told.
     fn team_closed(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {
         let Some(intent) = a.intent().filter(|_| a.role() == Role::Teamlead) else { return Ok(()) };
         let view = B::view(unit);

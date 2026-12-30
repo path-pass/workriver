@@ -657,3 +657,199 @@ fn move_manager_waits_for_the_new_machine_only_with_a_start() {
         assert_eq!(waiting(), 1);
     }
 }
+
+// --- W13 --reopen on another machine: what is true of a manager's move is true of a teamlead's ---
+
+impl Pair {
+    /// A team here that finished, its teamlead `life`, and its intent reopened on B over the
+    /// page's route. No pass has run since: the teamlead is B's and has not started there.
+    fn taken(&self, life: &str) -> node::world::Team {
+        let r = &self.r;
+        let h = agents::Detected { harness: "codex".into(), path: "/bin/echo".into(), version: None, models: None };
+        agents::record_harnesses(r.w.n.b, &mid(B), &[h]).unwrap();
+        let t = r.w.team("goes to b");
+        let _ = r.w.work().finish_team(&t.tl, &t.intent, "the first round").unwrap();
+        r.w.n.set_life(&t.lead.id, life, false);
+        self.reopen(&t, B);
+        t
+    }
+
+    fn reopen(&self, t: &node::world::Team, machine: &str) {
+        let body = json!({"reopen":{"machine":machine}}).to_string();
+        let (status, answer) = self.r.ask_with("POST", &format!("/api/intents/{}/start-again", t.intent), &body);
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(self.r.w.n.row_of(&t.lead.id).machine, Some(mid(machine)));
+    }
+
+    fn pass_on(&self, machine: &str) { self.r.w.pass_on(&projects::Here { me: mid(machine) }) }
+
+    /// What the page says of the intent of `t`: its word and acts in the sidebar, its row under
+    /// "Needs you", and its teamlead's situation with whether it can be started again.
+    fn said(&self, t: &node::world::Team) -> (Value, Value, Value, Value) {
+        let get = |path: String| { let (code, v) = self.r.ask_page("GET", &path); assert_eq!(code, 200, "{path}: {v}"); v };
+        let of = |items: &Value, id: &str| items.as_array().unwrap().iter().find(|i| i[id] == t.intent.as_str()).cloned().unwrap_or_default();
+        let side = of(&get(format!("/api/projects/{}/sidebar", self.r.w.project))["items"], "id");
+        let need = of(&get("/api/needs".into())["leads"], "intent");
+        let agent = get(format!("/api/agents/{}", t.lead.id))["agent"].clone();
+        (side["shown"].clone(), side["acts"].clone(), need["shown"].clone(), json!([agent["situation"]["row"], agent["start_again"], agent["removed_machine"]]))
+    }
+}
+
+/// X3 reads the team again in its own unit: a pass that saw it finished closes nobody once the
+/// intent is open again.
+#[test]
+fn a_teamlead_the_pass_saw_finished_is_not_closed_after_a_reopening() {
+    for reopened in [true, false] {
+        let r = Rig::new();
+        let t = r.w.team("goes on");
+        let _ = r.w.work().finish_team(&t.tl, &t.intent, "the first round").unwrap();
+        r.w.n.raw().execute("DELETE FROM delivery WHERE agent_id=?1", [t.lead.id.as_str()]).unwrap();
+        if reopened { r.w.work().reopen(&r.w.user, &t.intent, None).unwrap(); }
+        for (_, closed) in r._open.parts().agents.close_finished_teamleads(std::slice::from_ref(&t.lead.id)).unwrap() { closed.unwrap(); }
+        assert_eq!(r.rows(&format!("SELECT count(*) FROM delivery WHERE agent_id='{}' AND kind='close'", t.lead.id)), [[Cell::Integer(i64::from(!reopened))]]);
+    }
+}
+
+/// Its first start stays the old machine's: that machine's output, commands and late reports of
+/// it are taken as before, and the new machine has the next start, with no conversation.
+#[test]
+fn a_moved_teamlead_starts_there_and_its_past_stays_the_old_machines() {
+    let pair = Pair::new();
+    let r = &pair.r;
+    let t = pair.taken("closed");
+    let id = &t.lead.id;
+    let file = |m: &str| if m == A { "a" } else { "b" }.repeat(32);
+    let at = |m: &str, g: u32, status: u16| { pair.output(m, json!({"agent":id,"generation":g,"file":file(m)}), status); };
+    at(A, 1, 200);
+    at(B, 1, 401);
+    pair.pass_on(A);
+    assert_eq!(r.w.n.row_of(id).generation, 1);
+    pair.pass_on(B);
+    let row = r.w.n.row_of(id);
+    assert_eq!((row.machine.clone(), row.generation, row.state, row.session.clone()), (Some(mid(B)), 2, AgentState::Starting, None));
+    for (m, g, status) in [(A, 1, 200), (B, 1, 401), (A, 2, 401), (B, 2, 200)] { at(m, g, status); }
+    // The report of the first start, late.
+    let start = json!({"Start":{"agent":id,"generation":1,"result":{"Ok":1},"before":agents::CloseOutcome::default(),"left":{"Ok":null}}});
+    assert!(r.sent("outcome", B, &pair.table, &start).starts_with("HTTP/1.1 401"));
+    assert!(r.sent("outcome", A, &r.table, &start).starts_with("HTTP/1.1 200"));
+    assert_eq!(r.w.n.row_of(id), row);
+    // A command it gave there and the machine kept is still the teamlead's.
+    let mut kept = r.head(1);
+    kept["agent"] = json!(id);
+    kept["kept"] = json!(true);
+    let said = r.send(&kept, &json!({"place":format!("intent:{}", t.intent),"to":"manager","text":"late"}).to_string(), 200);
+    assert!(said["recorded"].is_string(), "{said}");
+}
+
+/// Stopped on the old machine, it is known dead there, and the new one has nothing of it to
+/// sweep: a close before its start there is over at once, the user's own or that of an
+/// abandoned intent.
+#[test]
+fn a_close_before_a_moved_teamlead_starts_needs_no_sweep() {
+    for how in ["close", "abandon"] {
+        let pair = Pair::new();
+        let r = &pair.r;
+        let t = pair.taken("stopped");
+        let id = &t.lead.id;
+        if how == "close" {
+            let (status, answer) = r.ask_with("POST", &format!("/api/agents/{id}/close"), r#"{"generation":1}"#);
+            assert_eq!((status, &answer["agent"]["situation"]["row"]), (200, &json!("closed")), "{answer}");
+        } else {
+            let _ = r.w.work().abandon(&r.w.user, &t.intent, None).unwrap();
+            pair.pass_on(A);
+            assert_eq!(r.w.n.row_of(id).state, AgentState::Stopped, "it is no longer its team's machine");
+            pair.pass_on(B);
+        }
+        let row = r.w.n.row_of(id);
+        assert_eq!((row.state, row.closed_generation, row.close_outcome), (AgentState::Closed, Some(1), None), "{how}");
+        let open = r.w.n.b.read(|v| crate::delivery::closes_open(r.w.n.b, v, id)).unwrap();
+        assert!(open.is_empty(), "{how}: {open:?}");
+        assert_eq!(r.rows(&format!("SELECT count(*) FROM delivery WHERE agent_id='{id}' AND kind='close'")), [[Cell::Integer(1)]], "{how}");
+        pair.pass_on(B);
+        assert_eq!(r.w.n.row_of(id).generation, 1, "{how}: nothing starts it");
+    }
+}
+
+/// That close has no outcome, as a removal's has none; only a machine that was removed is said
+/// to have been.
+#[test]
+fn a_moved_teamlead_the_user_closed_is_not_said_to_have_lost_its_machine() {
+    let pair = Pair::new();
+    let r = &pair.r;
+    let t = pair.taken("stopped");
+    let id = &t.lead.id;
+    assert_eq!(r.ask_with("POST", &format!("/api/agents/{id}/close"), r#"{"generation":1}"#).0, 200);
+    let closed = json!({"word":"teamlead_closed","by":{"kind":"user"}});
+    let (word, acts, need, agent) = pair.said(&t);
+    assert_eq!((&word, &need), (&closed, &closed));
+    assert!(acts.as_array().unwrap().contains(&json!("start_again")), "{acts}");
+    assert_eq!(agent, json!(["closed", true, null]));
+    // The button starts it on the new machine.
+    assert_eq!(r.ask_page("POST", &format!("/api/intents/{}/start-again", t.intent)).0, 200);
+    pair.pass_on(B);
+    let row = r.w.n.row_of(id);
+    assert_eq!((row.machine, row.generation, row.state), (Some(mid(B)), 2, AgentState::Starting));
+
+    // Beside it, a machine that is gone.
+    r.w.n.set_life(id, "running", false);
+    assert_eq!(r.remove(B).0, 200);
+    let gone = json!({"word":"machine_removed","started":true});
+    let (word, acts, need, agent) = pair.said(&t);
+    assert_eq!((&word, &need), (&gone, &gone));
+    assert!(!acts.as_array().unwrap().contains(&json!("start_again")), "{acts}");
+    assert_eq!(agent, json!(["machine_removed", false, "b"]));
+}
+
+/// The machine it finished on was removed: it is opened again on another, and no longer said to
+/// have lost its machine.
+#[test]
+fn a_finished_intent_of_a_removed_machine_is_reopened_on_another() {
+    let pair = Pair::new();
+    let r = &pair.r;
+    let t = pair.taken("closed");
+    pair.pass_on(B);
+    r.w.n.set_life(&t.lead.id, "running", false);
+    let tl = r.w.n.caller_of(&t.lead);
+    let _ = crate::work::Work { here: &projects::Here { me: mid(B) }, ..r.w.work() }.finish_team(&tl, &t.intent, "the second round").unwrap();
+    assert_eq!(r.remove(B).0, 200);
+    let path = format!("/api/intents/{}/start-again", t.intent);
+    for body in [json!({"reopen":{}}), json!({"reopen":{"machine":B}})] {
+        let (status, no) = r.ask_with("POST", &path, &body.to_string());
+        assert_eq!((status, &no["refused"]["code"]), (422, &json!("projects.machine_removed")), "{no}");
+    }
+    r.w.installed(&["codex"]);
+    pair.reopen(&t, A);
+    let (word, _, need, agent) = pair.said(&t);
+    for said in [&word, &need] { assert_ne!(said["word"], "machine_removed"); }
+    assert_ne!(agent[0], "machine_removed");
+    assert_eq!(agent[2], Value::Null);
+    pair.pass_on(A);
+    let row = r.w.n.row_of(&t.lead.id);
+    assert_eq!((row.machine, row.generation, row.state, row.session), (Some(mid(A)), 3, AgentState::Starting, None));
+}
+
+/// A manager's machine was cut off and kept its command to start a team that had failed; the
+/// team was started, finished, and the intent is done before the command comes. It opens nothing.
+#[test]
+fn a_late_restart_opens_no_done_intent() {
+    let r = Rig::new();
+    let t = r.w.team("done meanwhile");
+    let _ = r.w.work().finish_team(&t.tl, &t.intent, "the first round").unwrap();
+    r.w.n.set_life(&t.lead.id, "closed", false);
+    r.w.work().done(&r.w.user, &t.intent, None).unwrap();
+    let state = || (r.rows(&format!("SELECT state, start_try FROM intent WHERE id='{}'", t.intent)), r.rows(&format!("SELECT count(*) FROM message WHERE intent_id='{}'", t.intent)));
+    let before = state();
+    let mut late = r.head(1);
+    late["kept"] = json!(true);
+    late["path"] = json!(format!("/api/intents/{}/start-again", t.intent));
+    let answer = r.send(&late, "{}", 200);
+    assert!(answer["refused"].as_str().unwrap().contains("not delegated"), "{answer}");
+    assert_eq!(state(), before);
+    // One that says so is what somebody asked for.
+    let mut asked = r.head(2);
+    asked["kept"] = json!(true);
+    asked["path"] = late["path"].clone();
+    let answer = r.send(&asked, r#"{"reopen":{}}"#, 200);
+    assert!(answer["refused"].is_null(), "{answer}");
+    assert_eq!(state().0[0][0], Cell::Text("delegated".into()));
+}

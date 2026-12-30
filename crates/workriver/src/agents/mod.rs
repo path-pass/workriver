@@ -668,7 +668,7 @@ pub(crate) fn automatic(m: &Agent, c: &Closes, project: &Project) -> bool {
 /// moves intervened before the next claim. No claim means no owner.
 pub(crate) fn start_machine<B: AgentsStore>(b: &B, view: &B::View<'_>, a: &Agent, generation: u32) -> Result<Option<MachineId>, Fault> {
     if generation == 0 || generation > a.generation { return Ok(None) }
-    if a.scope == RoleScope::Manager && let Some(old) = b.before_move(O, view, &a.id, generation)? {
+    if let Some(old) = b.before_move(O, view, &a.id, generation)? {
         return Ok(Some(old))
     }
     Ok(a.machine.clone())
@@ -1375,11 +1375,11 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     // --- closes and managers ---
 
-    /// W29 and archive: the last start is already dead elsewhere. There
+    /// W29, archive and X2: the last start is already dead elsewhere. There
     /// is no local marker to sweep and no outcome to claim on its behalf.
     fn close_after_move(&self, unit: &mut B::Unit<'_>, a: Agent) -> Result<bool, Error> {
         let g = a.generation;
-        if a.scope != RoleScope::Manager || a.state != AgentState::Stopped
+        if a.state != AgentState::Stopped
             || start_machine(self.b, B::view(unit), &a, g)? == a.machine {
             return Ok(false);
         }
@@ -1402,6 +1402,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let a = self.row(view, id)?;
         if a.state != AgentState::Closed && self.team_stopped(view, &a)? && !closes(self.b, view, &a)?.closed() {
             self.write_local(unit, &a, a.generation, Order::Close, Sender::System)?;
+            self.close_after_move(unit, a)?;
         }
         Ok(())
     }

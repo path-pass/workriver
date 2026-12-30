@@ -2095,6 +2095,152 @@ fn w13_reopen_after_the_machine_was_removed_needs_another() {
     assert_eq!(intent_of(&w, &t.intent).machine.as_ref(), Some(&w.n.me));
 }
 
+/// The teamlead of a reopened intent up again: claimed by X1 on `on`, and running.
+fn up_again(w: &World, t: &node::world::Team, on: &workriver::ids::MachineId) -> node::world::Team {
+    w.pass_on(&Here { me: on.clone() });
+    assert_eq!(w.n.row_of(&t.lead.id).state, workriver::agents::AgentState::Starting);
+    w.n.set_life(&t.lead.id, "running", false);
+    let lead = w.n.stand_agent(&t.lead.id);
+    let tl = w.n.caller_of(&lead);
+    node::world::Team::new(t.intent.clone(), lead, tl)
+}
+
+/// Of two writes at once the first committed decides; the other is refused, or done on what it
+/// finds.
+#[test]
+fn w13_reopen_beside_done_abandon_and_another_reopen_follows_commit_order() {
+    for to in [None, Some(mid(B))] {
+        let ended = || {
+            let w = World::new();
+            let t = finished(&w);
+            w.n.set_life(&t.lead.id, "closed", false);
+            (w, t)
+        };
+        // Beside W17.
+        let (w, t) = ended();
+        w.work().reopen(&w.user, &t.intent, to.as_ref()).unwrap();
+        invalid(w.work().done(&w.mc, &t.intent, None), "has not finished");
+        assert_eq!(intent_of(&w, &t.intent).state, IntentState::Delegated);
+        let (w, t) = ended();
+        w.work().done(&w.mc, &t.intent, None).unwrap();
+        w.work().reopen(&w.user, &t.intent, to.as_ref()).unwrap();
+        assert_eq!(intent_of(&w, &t.intent).state, IntentState::Delegated);
+        // Beside W14.
+        let (w, t) = ended();
+        w.work().reopen(&w.user, &t.intent, to.as_ref()).unwrap();
+        let _ = w.work().abandon(&w.mc, &t.intent, None).unwrap();
+        assert_eq!(intent_of(&w, &t.intent).state, IntentState::Abandoned);
+        let (w, t) = ended();
+        let _ = w.work().abandon(&w.mc, &t.intent, None).unwrap();
+        invalid(w.work().reopen(&w.user, &t.intent, to.as_ref()), "not delegated");
+        // Beside another, to the same machine or not: the first one counts.
+        for other in [None, Some(mid(B))] {
+            let (w, t) = ended();
+            w.work().reopen(&w.user, &t.intent, to.as_ref()).unwrap();
+            invalid(w.work().reopen(&w.mc, &t.intent, other.as_ref()), "has not finished");
+            assert_eq!(intent_of(&w, &t.intent).machine.as_ref(), Some(to.as_ref().unwrap_or(&w.n.me)));
+        }
+    }
+}
+
+/// A whole second round: the numbers go on, the last handoff is replaced, and the note of the
+/// first end stays until another is written.
+#[test]
+fn w13_a_reopened_intent_goes_round_again() {
+    let w = World::new();
+    let t = finished(&w);
+    let first = team_of(&w, &t.intent).unwrap().handoff.unwrap();
+    w.n.set_life(&t.lead.id, "closed", false);
+    w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
+    w.work().reopen(&w.user, &t.intent, None).unwrap();
+    let t = up_again(&w, &t, &w.n.me);
+    let line = w.line(&t, &w.remote);
+    assert_eq!(line_of(&w, &t, &line).no, 2);
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let task = w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
+    assert_eq!(task_of(&w, &t.tl, &task).unwrap().task.no, 2);
+    let _ = w.work().close_line(&t.tl, &line, "the second line's handoff").unwrap();
+    invalid(w.work().finish_team(&t.tl, &t.intent, "the second round"), "not closed");
+    w.n.set_life(&worker.id, "closed", false);
+    let second = w.work().finish_team(&t.tl, &t.intent, "what the second round did").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(team_of(&w, &t.intent).unwrap().handoff, Some(second));
+    w.n.set_life(&t.lead.id, "closed", false);
+    w.work().done(&w.mc, &t.intent, None).unwrap();
+    assert_eq!(intent_of(&w, &t.intent).close_note.as_deref(), Some("shipped"), "none written, the last one stays");
+    w.work().reopen(&w.user, &t.intent, None).unwrap();
+    let t = up_again(&w, &t, &w.n.me);
+    let _ = w.work().finish_team(&t.tl, &t.intent, "nothing more").unwrap();
+    w.n.set_life(&t.lead.id, "closed", false);
+    w.work().done(&w.mc, &t.intent, Some("shipped twice")).unwrap();
+    assert_eq!(intent_of(&w, &t.intent).close_note.as_deref(), Some("shipped twice"));
+}
+
+/// The message of a reopened intent names the last handoff by its id, for it can be far up in
+/// the channel, where a brief shows the last ten.
+#[test]
+fn w13_the_last_handoff_is_read_by_its_id_and_a_split_intent_still_reads_it() {
+    let w = World::new();
+    let t = finished(&w);
+    let handoff = team_of(&w, &t.intent).unwrap().handoff.unwrap();
+    let split = w.work().split(&w.mc, &t.intent, &new_intent("split off")).unwrap();
+    w.work().delegate(&w.mc, &split, &w.n.me, None, None).unwrap();
+    w.n.set_life(&t.lead.id, "closed", false);
+    w.n.b.write(|u| {
+        let scope = workriver::access::chat::scope(&w.mc.principal(<workriver::store::Sqlite as Backend>::view(u)).unwrap()).unwrap();
+        for n in 0..12 {
+            let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.intent.clone()));
+            w.n.chat.post_quiet(u, &scope, place, &format!("more {n}"), workriver_chat::Quiet::Nobody, None, None).unwrap();
+        }
+        Ok::<_, workriver_unit::Fault>(())
+    }).unwrap();
+    w.work().reopen(&w.user, &t.intent, None).unwrap();
+    let tl = up_again(&w, &t, &w.n.me).tl;
+    let brief::Brief::Lead(l) = w.n.b.read(|v| brief::read(w.n.b, v, w.n.chat, &tl, false)).unwrap() else { panic!("not the teamlead's") };
+    assert!(l.messages.recent.iter().all(|(m, ..)| m.id != handoff), "the brief does not show it");
+    let scope = w.n.b.read(|v| workriver::access::chat::scope(&tl.principal(v).unwrap())).unwrap();
+    assert_eq!(w.n.b.read(|v| w.n.chat.full(v, &scope, handoff.clone())).unwrap().text, "what the first round did");
+    // The team it was split off to reads it as before.
+    let other = w.n.b.read(|v| workriver::agents::role(w.n.b, v, &w.project, Some(&split))).unwrap().unwrap().id;
+    w.n.set_life(&other, "running", false);
+    let other = w.n.caller_of(&w.n.stand_agent(&other));
+    let brief::Brief::Handoff(text) = w.n.b.read(|v| brief::read(w.n.b, v, w.n.chat, &other, true)).unwrap() else { panic!("no handoff") };
+    assert_eq!(text, "what the first round did");
+}
+
+/// Its ended lines were the old machine's: that machine may hold a branch of the same name with
+/// other work, so they are copied from none until they are opened again. A line of a repository
+/// that is a path on the old machine cannot be.
+#[test]
+fn w13_reopen_on_another_machine_leaves_the_lines_behind() {
+    let w = World::new();
+    let left = |line: &workriver::ids::LineId| -> bool { w.n.raw().query_row("SELECT left_behind FROM line WHERE id = ?1", [line.as_str()], |r| r.get(0)).unwrap() };
+    let (t, other) = (w.team("one"), w.team("another"));
+    let [remote, local, dropped] = [&w.remote, &w.local_here, &w.remote].map(|r| w.line(&t, r));
+    let theirs = w.line(&other, &w.remote);
+    for (t, line) in [(&t, &remote), (&t, &local), (&other, &theirs)] {
+        let _ = w.work().close_line(&t.tl, line, "the line's handoff").unwrap();
+    }
+    w.work().drop_line(&t.tl, &dropped, "not needed").unwrap();
+    let finish = |t: &node::world::Team| {
+        let _ = w.work().finish_team(&t.tl, &t.intent, "a round").unwrap();
+        w.n.set_life(&t.lead.id, "closed", false);
+    };
+    finish(&t);
+    // On its own machine nothing is left.
+    w.work().reopen(&w.user, &t.intent, None).unwrap();
+    assert!(![&remote, &local, &dropped].iter().any(|l| left(l)));
+    let t = up_again(&w, &t, &w.n.me);
+    finish(&t);
+    w.work().reopen(&w.user, &t.intent, Some(&mid(B))).unwrap();
+    assert!([&remote, &local, &dropped].iter().all(|l| left(l)));
+    assert!(!left(&theirs), "another intent's lines are untouched");
+    let tl = up_again(&w, &t, &mid(B)).tl;
+    invalid(w.work().reopen_line(&tl, &local), "is a local path on machine");
+    w.work().reopen_line(&tl, &remote).unwrap();
+    assert!(!left(&remote) && left(&dropped));
+}
+
 // --- the rest of permissions.md section 5, and the reads ---
 
 #[test]

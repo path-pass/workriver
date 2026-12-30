@@ -252,3 +252,26 @@ fn a_mirror_that_goes_under_a_link_that_stays_is_made_again_and_filled() {
     b.turn_ends();
     for line in &lines { b.arrives(line, &second) }
 }
+
+/// What was copied of a line before its intent went to another machine is still read, with
+/// nothing said of the machine the intent is on now.
+#[test]
+fn a_line_left_behind_keeps_the_code_that_arrived_and_names_no_machine() {
+    let b = Both::new(true);
+    let w = &b.r.w;
+    let line = b.line();
+    let head = commit(&b.place(), "one");
+    b.start();
+    b.arrives(&line, &head);
+    w.work().close_line(&b.t.tl, &line, "the handoff").unwrap();
+    let _ = w.work().finish_team(&b.t.tl, &b.t.intent, "the first round").unwrap();
+    w.n.set_life(&b.t.lead.id, "closed", false);
+    let _there = b.r.opened(&b.r.taking(node::B));
+    let h = crate::agents::Detected { harness: "codex".into(), path: "/bin/echo".into(), version: None, models: None };
+    crate::agents::record_harnesses(w.n.b, &node::mid(node::B), &[h]).unwrap();
+    w.work().reopen(&w.user, &b.t.intent, Some(&node::mid(node::B))).unwrap();
+    let disk = Disk::named(b.copies.clone());
+    let read = crate::views::diff::copied(w.n.b, &w.user, &crate::views::diff::Copies { disk: &disk, missing: &|_| {} }, &line).unwrap();
+    assert!(matches!(&read.holds, Ok(Holds::Pair(held)) if held.pair.head == head));
+    assert!(read.machine.is_none());
+}

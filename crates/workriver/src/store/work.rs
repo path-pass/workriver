@@ -994,6 +994,15 @@ impl Port for Sqlite {
         Ok(())
     }
 
+    fn leave_lines_of(&self, _: Own, unit: &mut Unit<'_>, intent: &IntentId) -> Result<(), Fault> {
+        unit.conn().execute("UPDATE line SET left_behind = 1 WHERE intent_id = ?1", [intent.as_str()]).map_err(fault)?;
+        Ok(())
+    }
+
+    fn left_behind(&self, _: Own, view: &View<'_>, id: &LineId) -> Result<bool, Fault> {
+        view.conn().query_row("SELECT left_behind FROM line WHERE id = ?1", [id.as_str()], |r| r.get(0)).map_err(fault)
+    }
+
     fn copied_lines(&self, _: Own, view: &View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault> {
         // As `NOW` writes a time, so the two compare as text.
         let since = humantime::format_rfc3339_millis(since).to_string();

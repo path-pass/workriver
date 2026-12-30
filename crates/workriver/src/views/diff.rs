@@ -223,7 +223,8 @@ pub struct Copied {
     pub holds: Result<Holds, Reason>,
     /// How the line is defined now: a pair of another definition is the code from before.
     pub of: Definition,
-    /// The machine the line's intent is on.
+    /// The machine the line's intent is on; none for a line left behind, which it may never
+    /// have had.
     pub machine: Option<projects::Machine>,
     /// The name of the machine the copies are on.
     pub here: String,
@@ -235,7 +236,8 @@ pub struct Copied {
 pub fn copied(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId) -> Result<Copied, Error> {
     let (code, machine, user) = b.read(|v| {
         let code = code(b, v, c, id)?;
-        let machine = code.machine.as_ref().map(|m| projects::machine(b, v, m)).transpose()?.flatten();
+        let machine = if work::left_behind(b, v, id)? { &None } else { &code.machine };
+        let machine = machine.as_ref().map(|m| projects::machine(b, v, m)).transpose()?.flatten();
         Ok::<_, Error>((code, machine, matches!(c.principal(v)?.who(), Who::User)))
     })?;
     let holds = code.holds(mirrors);

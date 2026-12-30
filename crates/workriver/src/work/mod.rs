@@ -756,6 +756,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                     let target = projects::registered(self.b, view, to)?;
                     self.others.ready(view, &target, &intent.lead.harness)?;
                     self.others.move_teamlead(unit, row, &intent.project, id, to)?;
+                    self.b.leave_lines_of(O, unit, id)?;
                     intent.machine = Some(to.clone());
                     text += &format!("\n\nYou now run on {}, in a new conversation. Worktrees and work that was not pushed stay on {}.", target.name, stays.name);
                 }
@@ -830,7 +831,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let team = self.b.team(O, view, id, &machine)?;
             finishable(row, id, team.as_ref(), self.others, view)?;
             intent.state = IntentState::Done;
-            intent.close_note = note.map(str::to_string);
+            // Done a second time without one, it keeps what the first said.
+            if let Some(note) = note {
+                intent.close_note = Some(note.to_string());
+            }
             self.b.update_intent(O, unit, &intent)?;
             Ok(())
         })
@@ -932,6 +936,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if r.state != RepositoryState::Active {
             return Err(Error::Invalid(format!("{row}: repository {} is removed", r.name).into()));
         }
+        self.within_reach(row, target, r)
+    }
+
+    /// A repository that is a path on a machine is that machine's alone.
+    fn within_reach(&self, row: &Row, target: &MachineId, r: &projects::Repository) -> Result<(), Error> {
         if let Source::Local { machine, .. } = &r.source
             && machine != target
         {
@@ -1026,12 +1035,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T4 `line reopen`: the line closed (a returned merge).
+    /// T4 `line reopen`: the line closed (a returned merge, or more work in it); its repository
+    /// within reach of the machine the intent is on, which may be another than when it closed.
     pub fn reopen_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
-        self.line_unit(c, id, Action::LineReopen, |unit, _, row, _, mut line| {
+        self.line_unit(c, id, Action::LineReopen, |unit, _, row, intent, mut line| {
             if line.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state).into()));
             }
+            let r = &line.repository;
+            self.within_reach(row, intent.target_machine()?, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?;
             line.state = LineState::Open;
             // The message stays in the channel; it is no longer what this line was closed with.
             line.handoff = None;
@@ -2967,6 +2979,11 @@ pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &Reposi
 /// orders the two, not the clock.** No line in it is open.
 pub fn leave_lines<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, repository: &RepositoryId) -> Result<(), Fault> {
     b.leave_lines(O, unit, repository)
+}
+
+/// Whether line `id` is left behind: nothing more of it is copied from where its row points.
+pub(crate) fn left_behind<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<bool, Fault> {
+    b.left_behind(O, view, id)
 }
 
 /// The lines of `machine` whose code is copied to the data service, those that ended after

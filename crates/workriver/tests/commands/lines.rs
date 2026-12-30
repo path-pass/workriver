@@ -142,7 +142,7 @@ impl Rig {
     /// A link of a machine that takes the list. A machine that is not here has a table of its own.
     fn takes(&self, id: &str) -> Peer { self.opened(&self.taking(id)) }
 
-    fn taking(&self, id: &str) -> Value {
+    pub(super) fn taking(&self, id: &str) -> Value {
         let mut opening = self.opening();
         opening["lines"] = json!(true);
         if id != A {
@@ -1452,4 +1452,49 @@ fn many_repositories_left_out_leave_another_link_its_orders() {
         order(&mut b);
     }
     assert!(held.iter().all(|l| r.said(A, l) == Some(Err(Reason::NotOurs))));
+}
+
+/// An intent opened again on another machine: that one never had the lines that ended, and a
+/// branch of the same name it may have is other work. It is asked for none of them, and nothing
+/// of it is said over them, until the line is opened again.
+#[test]
+fn an_intent_reopened_on_another_machine_leaves_its_ended_lines_behind() {
+    let r = Rig::new();
+    let w = &r.w;
+    let (t, other) = (w.team("moves"), w.team("stays"));
+    let (line, theirs) = (w.line(&t, &w.remote), w.line(&other, &w.remote));
+    r.close(&t, &line);
+    r.close(&other, &theirs);
+    let disk = crate::code::Disk::named(r.data.path().join("copies"));
+    let code = |id: &LineId| {
+        let copies = crate::views::diff::Copies { disk: &disk, missing: &|_| {} };
+        crate::views::diff::copied(w.n.b, &w.user, &copies, id).unwrap().machine.map(|m| m.id)
+    };
+    assert_eq!(code(&line), Some(mid(A)));
+    let _ = w.work().finish_team(&t.tl, &t.intent, "the first round").unwrap();
+    w.n.set_life(&t.lead.id, "closed", false);
+    let h = crate::agents::Detected { harness: "codex".into(), path: "/bin/echo".into(), version: None, models: None };
+    crate::agents::record_harnesses(w.n.b, &mid(B), &[h]).unwrap();
+    let mirrors = Fake::with(&w.remote);
+    let (mut a, mut b) = (r.takes(A), r.takes(B));
+    r.lists(&mirrors, later());
+    assert_eq!(lines(&list(&mut a)), sorted(&[&line, &theirs]));
+    assert_eq!(lines(&list(&mut b)), Vec::<String>::new());
+
+    w.work().reopen(&w.user, &t.intent, Some(&mid(B))).unwrap();
+    let new = {
+        w.pass_on(&projects::Here { me: mid(B) });
+        w.n.set_life(&t.lead.id, "running", false);
+        Team::new(t.intent.clone(), w.n.stand_agent(&t.lead.id), w.n.caller_of(&t.lead))
+    };
+    let next = w.line(&new, &w.remote);
+    r.lists(&mirrors, later());
+    assert_eq!(lines(&list(&mut a)), sorted(&[&theirs]));
+    assert_eq!(lines(&list(&mut b)), sorted(&[&next]));
+    assert_eq!((code(&line), code(&next), code(&theirs)), (None, Some(mid(B)), Some(mid(A))));
+
+    w.work().reopen_line(&new.tl, &line).unwrap();
+    r.lists(&mirrors, later());
+    assert_eq!(lines(&list(&mut b)), sorted(&[&line, &next]));
+    assert_eq!(code(&line), Some(mid(B)));
 }

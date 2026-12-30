@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 385, 11), ("manager-work", 400, 6),
+    ("chat", 250, 4), ("task", 385, 11), ("manager-work", 400, 7),
     ("plan", 540, 13), ("review", 300, 7), ("merge", 350, 5),
 ];
 
@@ -233,6 +233,20 @@ fn shorter_sentences_keep_their_conditions() {
     assert!(start.contains("`workriver guide` lists recipes. Read one before its first use."),"{start}");
     let task = run(&mut cli(&["guide","task"]),0);
     assert!(task.contains("What changes the task, or what you learn later about your finding, is a note on that task or finding, never only a message."),"{task}");
+}
+
+/// Nobody presses a finished teamlead to end, and more work in its intent is asked for by name.
+#[test]
+fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    for says in ["When a team has finished, workriver closes its teamlead by itself. Do not press the teamlead to end, and do not ask the user to close it.",
+        "start it again with --reopen and post the work to its teamlead: it goes on in the same intent and conversation.",
+        "An abandoned intent cannot be opened again.", "\nworkriver intent start-again \"$I\" --reopen\n"] {
+        assert!(manager.contains(says),"{says}: {manager}");
+    }
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.contains("Finishing the team ends your work: workriver then closes you. Do nothing after it."),"{merge}");
+    assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
 }
 
 /// The examples of a guide, each the lines of one fence.
