@@ -190,9 +190,10 @@ addition" in a place kept for it.
 
 **USER**: the input field is back, and pictures in it. **PROPOSED**: how.
 
-**On the page**, the present form, its words and order: "Done" (picked at first) and "Problem", the
-note ("Note (paste screenshots here)"), "Add files" with its hint, the files each with
-✕, "Submit". "Done" may have a note, "Problem" needs one; pictures alone do not say what failed. Files are
+**On the page**, the two results for the gate's kind (page.md 5.1a), the first picked initially,
+then the note ("Note (paste screenshots here)"), "Add files" with its hint, the files each with
+✕, "Submit". For a gate without options the first result allows a note and the second requires one.
+Pictures alone do not say what needs changing or what failed. Files are
 pasted, dropped or picked, with the limits and rows of the conversation's input box. **It is in the gate's panel and nowhere else**; "needs you" links to it (3.3).
 
 **What is written is kept by task**, as now, while the page is open: closing the panel, or picking another task, loses neither the
@@ -1228,7 +1229,8 @@ spec; this file is removed by whichever lands last.**
 - Unit, a finding's row: each state's words, marks and strike; two tasks led to, one dropped; the
   chevron's box and the text's left edge the same folded and unfolded (page test); a review whose
   teamlead has changed since says the role.
-- Unit, the gate's form: "Done" with and without a note, "Problem" without one refused, files
+- Unit, the gate's form: each kind's words (page.md 5.1a), the first result with and without
+  a note and the second refused without one for gates without options, files
   pasted, removed, too many; the panel closed and opened again keeps what was written; a double press: one POST;
   a refused answer keeps note and files.
 - Unit, "needs you": what each row opens (3.3's table); no field and no answer's button in the list; a gate settled says "no longer waits".
