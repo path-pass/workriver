@@ -1597,21 +1597,27 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
 
 #[test]
 fn an_intents_task_list_carries_its_rows_and_none_of_the_details_keys() {
-    // wire.md 4: the list is the ten fields its readers use, as the user and as a blind
-    // worker (its one task); the rest is `tasks/{id}`'s, which gives the same row.
+    // wire.md 4, page.md 14.1: the flow alone names the task under review, and only
+    // for a reader who can see it. The common fields agree with `tasks/{id}`.
     let (fx, s, user) = served();
     let i = fx.team.intent.as_str();
     let row: BTreeSet<String> = ["id", "intent", "no", "line", "kind", "title", "state", "agent", "blind", "after"].map(String::from).into();
-    for (who, token) in [("the user", &user), ("a blind worker", &fx.blind)] {
+    for (who, token, subject) in [("the user", &user, Some(&fx.implement)), ("a blind worker", &fx.blind, None)] {
         let listed = ok(get(s.port, &format!("/api/intents/{i}/tasks"), token));
         let items = listed["items"].as_array().unwrap();
-        assert!(!items.is_empty(), "{who}");
+        assert!(items.iter().any(|item| item["id"] == fx.blind_task.as_str()), "{who}");
         for item in items {
             // A review's or a gate's own kind is in its row; the others have no such key.
             let mut here = row.clone();
             if item["kind"] == "review" || item["kind"] == "gate" { here.insert("subkind".into()); }
-            assert_eq!(keys(item), here, "{who}");
+            let mut expected = here.clone();
+            if let Some(source) = subject.filter(|_| item["id"] == fx.blind_task.as_str()) {
+                expected.insert("review_of".into());
+                assert_eq!(item["review_of"], source.as_str(), "{who}");
+            }
+            assert_eq!(keys(item), expected, "{who}");
             let detail = ok(get(s.port, &format!("/api/tasks/{}", item["id"].as_str().unwrap()), token));
+            assert!(detail["task"].get("review_of").is_none(), "{who}");
             let its_own: BTreeSet<String> = keys(&detail["task"]).difference(&here).cloned().collect();
             assert!(its_own.contains("text") && its_own.contains("findings") && its_own.contains("delivery_note"), "{who}: {its_own:?}");
             assert!(keys(item).is_disjoint(&its_own), "{who}");

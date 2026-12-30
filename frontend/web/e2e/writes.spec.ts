@@ -336,12 +336,12 @@ test.describe('accepted', () => {
     })
     await expect(channel.locator('[data-conversation-list]')).toHaveAttribute('data-count', '0')
     await expect(box).toBeVisible()
-    expect.soft(await gaps()).toEqual({ between: 0, below: 0 })
+    await expect.poll(gaps).toEqual({ between: 0, below: 0 })
 
     await row(page, 'i1').locator('[data-act=done]').click()
     await page.getByRole('dialog').getByRole('button', { name: 'Mark done' }).click()
     await expect(box).toHaveCount(0)
-    expect.soft(await gaps()).toEqual({ between: 0, below: 0 })
+    await expect.poll(gaps).toEqual({ between: 0, below: 0 })
 
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await page.reload()
