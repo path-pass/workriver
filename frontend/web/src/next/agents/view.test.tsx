@@ -149,6 +149,7 @@ describe("the picked agent's line", () => {
     const row = (id: string) => host.querySelector(`li[data-agent="${id}"] [data-whole]`)!.textContent
     expect(row('a1')).toContain(reason)
     expect(row('a1')).toContain('waiting for quota')
+    expect(host.querySelector('li[data-agent="a1"] [data-more]')!.textContent).toBe('1 more')
     expect(row('a2')).not.toContain(reason)
   })
 
@@ -163,7 +164,7 @@ describe("the picked agent's line", () => {
       { ...closed, id: 'both', waits, situation: { row: 'closed_running', running: 2 }, close_outcome: { ...outcome, alive: [process], unverifiable: [{ ...process, pid: 43 }] } },
       { ...closed, id: 'unknown', situation: { row: 'closed_running', running: 1 }, close_outcome: { ...outcome, unverifiable: [process] } },
       { ...closed, id: 'alive', situation: { row: 'closed_running', running: 1 }, close_outcome: { ...outcome, alive: [process] } },
-      { ...closed, id: 'complete', close_outcome: { ...outcome, incomplete: [] } },
+      { ...closed, id: 'complete', blind: 't1', close_outcome: { ...outcome, incomplete: [] } },
     ]
     try {
       await view()
@@ -178,6 +179,8 @@ describe("the picked agent's line", () => {
       expect(row('alive', 'says')).toBe('closed; 1 process is still running')
       expect(row('alive', 'fact')).toBe(row('a1', 'fact'))
       expect(row('complete', 'fact')).toBe('it stays closed')
+      expect(row('complete', 'whole')).not.toContain('blind:')
+      expect(row('complete', 'more')).toBeUndefined()
     } finally {
       named = []
     }

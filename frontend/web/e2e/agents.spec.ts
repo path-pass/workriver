@@ -69,7 +69,7 @@ test('what waits under a line: held at an unconfirmed message, "may be stuck" pa
 })
 
 fixedTest.describe('fixed agents', () => {
-  fixedTest('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
+  fixedTest('the closed agents are folded and read once; a closed blind worker keeps its role but no longer waits for questions', async ({ page, d }) => {
     const p = await project(d, 'harbor')
     const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
     const reviewer = closedOnes.find(a => a.blind !== null)!
@@ -88,8 +88,15 @@ fixedTest.describe('fixed agents', () => {
     await expect(page.locator('[data-closed-fold]')).toHaveText(`closed (${mine.length})`)
     await expect(line(page, reviewer.id).locator('[data-says]')).toHaveText('closed by workriver')
     await expect(line(page, reviewer.id)).toContainText('blind worker')
-    await expect(line(page, reviewer.id).locator('[data-whole]')).toContainText(/blind: (made for i\d+#\d+|delivered; kept for questions until its teamlead closes it)/)
-    await expect(line(page, reviewer.id)).toContainText('it stays closed')
+    const closed = line(page, reviewer.id)
+    await expect(closed.locator('[data-fact]')).toHaveText('it stays closed')
+    await expect(closed.locator('[data-more]')).toHaveCount(0)
+    await closed.locator('[data-pick]').hover()
+    await expect(page.getByRole('tooltip')).toContainText('it stays closed')
+    await expect(page.getByRole('tooltip')).not.toContainText('blind:')
+    await closed.locator('[data-pick]').click()
+    await expect(page.locator('[data-state-block]')).toContainText('it stays closed')
+    await expect(page.locator('[data-state-block]')).not.toContainText('blind:')
   })
 })
 

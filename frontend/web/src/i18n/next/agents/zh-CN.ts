@@ -58,7 +58,7 @@ const zhCN: OneForm<typeof en> = {
   notDone: '未执行',
   notDoneWhy: '未执行：{{why}}',
   turnEnded: '第 {{turn}} 轮已结束',
-  more: '+{{count}}',
+  more: '还有 {{count}} 条',
   stuck: '可能卡住了',
   stuckWhole: '可能卡住了：停止这一轮或关闭它',
   waiting_other: '{{count}} 条在等',

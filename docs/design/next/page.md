@@ -907,13 +907,14 @@ same four rows of one text line each, whatever its state (113 px at the default 
 acts take two lines, they do on every line):
 
 1. Its mark, name, role, start number; "copy id" on hover.
-2. The state's words, in their colour, cut with "…"; "+N" at the right end counts the facts the
-   next row leaves out.
+2. The state's words, in their colour, cut with "…". At the right end, "1 more" ("还有 1 条",
+   "他 1 件") counts the facts the next row leaves out. The count stays whole. Hovering
+   over it shows just those facts in order.
 3. What to know, from the left:
    - **How the user's last act on the line ended**, when it did not do what was asked: "not done"
      (orange: refused, or a stop or close that ended without effect), or "turn 7 ended" (ink: the
      turn to stop had ended by itself, which is no failure). It goes with the next act. Then
-     "may be stuck". Neither is ever cut or counted in "+N".
+     "may be stuck". Neither is ever cut or counted among the omitted facts.
    - One more fact, cut, in this order: why the act was not done; what could not be checked
      at this close; a stop or close not delivered because the agent cannot be reached; held at
      an unconfirmed message; the machine cut off; the harness cannot be used; its file is older;
@@ -1007,8 +1008,9 @@ the message's own place are how it shows.
   words (section 9; read with the agent, section 14.1). No "take back" for them (decision
   111). One that did not get through also brings a notice that @s the user (section
   7.2), except for a stop whose turn had already ended.
-- **A blind worker** is marked "blind" with "made for i14#5"; after its delivery:
-  "delivered; kept for questions until its teamlead closes it".
+- **A blind worker** has the fact "blind" with "made for i14#5" until delivery, then
+  "delivered; kept for questions until its teamlead closes it". Once closed it keeps its
+  role but this fact leaves the line, its count, the hints and the state block.
 
 **The output** (R13), beside the list, for the agent picked:
 

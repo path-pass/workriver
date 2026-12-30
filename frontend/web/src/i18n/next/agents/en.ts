@@ -58,7 +58,7 @@ const en = {
   notDone: 'not done',
   notDoneWhy: 'not done: {{why}}',
   turnEnded: 'turn {{turn}} ended',
-  more: '+{{count}}',
+  more: '{{count}} more',
   stuck: 'may be stuck',
   stuckWhole: 'may be stuck: stop its turn or close it',
   waiting_one: '{{count}} waiting',

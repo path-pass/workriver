@@ -40,7 +40,7 @@ const AFTER: Row[] = [
   { name: 'bb-new', ...working(1) },
   { name: 'c-blocked', state: 'blocked', turn: 7, situation: { row: 'blocked' }, ...waiting(1), orders: [order('stop', 'did_not_take_effect', { turn: 6, reason: 'refused' })] },
   { name: 'd-stopped', state: 'stopped', situation: { row: 'stopped' }, start_error: { kind: 'text', text: long }, stopped_on: 'desk-mini', cut_off_ms: Date.UTC(2026, 0, 1) },
-  { name: 'e-closing', state: 'lost', situation: { row: 'close_harness_runs' }, leftovers: 2 },
+  { name: 'e-closing', state: 'lost', situation: { row: 'close_harness_runs' }, file_refusal: 'older', leftovers: 2 },
   { name: 'f-idle', ...idle, unusable_reason: 'quota', unusable_since_ms: Date.UTC(2026, 0, 1), file_refusal: 'older' },
   { name: 'g-again', role: 'teamlead', state: 'starting', generation: 2, situation: { row: 'starting' } },
 ]
@@ -60,10 +60,18 @@ for (const lang of LANGS)
       await expect.poll(() => moved(s.list, before)).toEqual([])
       await expect.poll(() => height(s.list.locator('li'))).toHaveLength(1)
       // The short words of a line are whole, side by side with the count of what waits.
-      const cut = () => s.list.locator('[data-outcome], [data-stuck], [data-act="waiting"]').evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth || e.parentElement!.scrollWidth > e.parentElement!.clientWidth + 1).map(e => e.textContent))
+      const cut = () => s.list.locator('[data-outcome], [data-stuck], [data-act="waiting"], [data-more]').evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth || e.parentElement!.scrollWidth > e.parentElement!.clientWidth + 1).map(e => e.textContent))
       await expect(s.line('a-lead').locator('[data-outcome="turn_ended"]')).toBeVisible()
       await expect(s.line('a-lead').locator('[data-stuck]')).toBeVisible()
       await expect.poll(cut).toEqual([])
+      const more = s.line('e-closing').locator('[data-more]')
+      await expect(more).toHaveText({ en: '1 more', 'zh-CN': '还有 1 条', ja: '他 1 件' }[lang])
+      await more.hover()
+      await expect(page.getByRole('tooltip')).toHaveText({
+        en: '2 processes of its previous run are still running',
+        'zh-CN': '上次运行的 2 个进程仍在运行',
+        ja: '前回の実行の 2 個のプロセスがまだ動いています',
+      }[lang])
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 
