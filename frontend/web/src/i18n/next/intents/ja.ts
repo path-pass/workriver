@@ -205,7 +205,7 @@ const ja: OneForm<typeof en> = {
     timedOut: '{{s}} 秒以内にグラフをレイアウトできませんでした。',
     retry: '再試行',
     key: '凡例',
-    lines: { main: '主な先行タスク', also: 'その他の先行タスク', flowing: '受け渡し中', waits: 'あなた待ち', flowed: '受け渡し済み' },
+    lines: { main: '主な先行タスク', also: 'その他の先行タスク・レビュー', flowing: '受け渡し中', waits: 'あなた待ち', flowed: '受け渡し済み' },
     aria: {
       node: 'タスク',
       edge: '依存関係',

@@ -4,7 +4,7 @@
 import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
 import type { Agent, TaskRow } from '../api/wire'
 import type { LooseCommit } from './commits'
-import { H, W, asksUser, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
+import { H, W, asksUser, factsKey, lineMark, look, taskName, type NodeFacts, type Positions, type Shape } from './graph'
 import type { Picture } from './laid'
 
 export type TaskNodeData = NodeFacts & { task: string }
@@ -102,7 +102,10 @@ export function looseNodes(loose: readonly LooseCommit[], pos: Positions, a: Aro
 }
 
 /** How an edge is drawn, by the work it leads into: flowed (done), flowing (under way; `waits`: it waits for the user there), or neither. */
-const edgeLook = (from: TaskRow, to: Look) => (to === 'doing' ? (asksUser(from) ? 'waits' : 'flowing') : to === 'done' ? 'flowed' : 'none')
+const edgeLook = (from: TaskRow, to: TaskRow) => {
+  if (to.state === 'doing') return asksUser(from) && to.after.includes(from.id) ? 'waits' : 'flowing'
+  return look(to.state) === 'done' ? 'flowed' : 'none'
+}
 
 export type EdgeCache = Map<string, Edge>
 
@@ -125,7 +128,7 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: P
     const dim = pickedLine !== null && !(ta.line === pickedLine && tb.line === pickedLine)
     // A gate put before a task is not its main one, though it may be its only one.
     const main = tb.after[0] === a && ta.blocks !== b
-    const className = `flow-edge ${edgeLook(ta, look(tb.state))}${main ? '' : ' also'}${dim ? ' dim' : ''}`
+    const className = `flow-edge ${edgeLook(ta, tb)}${main ? '' : ' also'}${dim ? ' dim' : ''}`
     const ariaLabel = words.label(ta, tb, main)
     seen.add(id)
     const had = cache.get(id)

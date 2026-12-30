@@ -296,6 +296,10 @@ pub struct TaskRow {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub linked: Vec<String>,
+    // In the flow only: the task under review or the source of the reviewed version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review_of: Option<TaskId>,
 }
 
 impl TaskRow {
@@ -316,13 +320,14 @@ impl TaskRow {
             blocks: t.blocks.clone(),
             untested: false,
             linked: Vec::new(),
+            review_of: None,
         }
     }
 }
 
 impl From<&work::TaskRow> for TaskRow {
     fn from(r: &work::TaskRow) -> TaskRow {
-        TaskRow { untested: r.untested, linked: r.linked.clone(), ..TaskRow::of(&r.task, &r.after) }
+        TaskRow { review_of: r.review_of.clone(), untested: r.untested, linked: r.linked.clone(), ..TaskRow::of(&r.task, &r.after) }
     }
 }
 

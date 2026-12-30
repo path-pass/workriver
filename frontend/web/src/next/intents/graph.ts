@@ -1,7 +1,7 @@
-// An intent's flow as a graph (page.md 5.1): every task a node, every dependency an edge.
+// An intent's flow (page.md 5.1): a node per task, an edge per dependency or review.
 //
 // What decides the layout is the graph's shape alone: which tasks there are and what each comes
-// after. A task's state, title, agent or line changes how its node is drawn, never where it is,
+// after or reviews. A task's state, title, agent or line changes how its node is drawn, never where it is,
 // so the layout runs again only when the shape's key changes (a new task, a new dependency).
 import type { TaskRow, TaskState } from '../api/wire'
 
@@ -27,7 +27,10 @@ export function shapeOf(tasks: readonly TaskRow[]): Shape {
   const ids = [...new Set(tasks.map(t => t.id))].sort(byText)
   const known = new Set(ids)
   const edges = new Map<string, [string, string]>()
-  for (const t of tasks) for (const a of t.after) if (known.has(a) && a !== t.id) edges.set(`${a}>${t.id}`, [a, t.id])
+  for (const t of tasks) {
+    const sources = t.review_of ? [...t.after, t.review_of] : t.after
+    for (const a of sources) if (known.has(a) && a !== t.id) edges.set(`${a}>${t.id}`, [a, t.id])
+  }
   return { ids, edges: [...edges.keys()].sort(byText).map(k => edges.get(k)!) }
 }
 

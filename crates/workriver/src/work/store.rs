@@ -706,6 +706,8 @@ pub trait Port: Backend {
     fn give(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, used: Use, outputs: &[MessageId]) -> Result<(), Fault>;
     /// The versions each of `tasks` is given: (task, output, what for).
     fn given_to(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault>;
+    /// Each document review and the task that handed in the version it reviews.
+    fn document_reviews(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault>;
 
     /// `hash` is `task`'s by hand, in place of what it was linked to before in this intent.
     fn link_commit(&self, own: Own, unit: &mut Self::Unit<'_>, task: &Task, hash: &str, by: &By) -> Result<(), Fault>;

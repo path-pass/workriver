@@ -486,7 +486,12 @@ everywhere (section 3.4).
   intent read itself (section 14.1).
 - **The graph**: every task of the intent is a node, every dependency an edge, laid out
   top to bottom by `@antv/layout`'s dagre (as today, with the direction turned): a task
-  that depends on nothing is at the top, and a task is below everything it comes after.
+  with no incoming edge is at the top. Each task sits below its prerequisites
+  and a review below the work it reviews.
+  The review's record names the task (`reviews`, with `reviewed_sha` for the commit
+  reviewed on delivery) or the exact version given for `review`. In the latter case
+  the line starts at the task that handed in that version. Draw one line per pair,
+  keeping the dependency when both apply. A review line alone adds no wait.
   Lines play no part in the layout: a dependency across lines is an edge like any other.
   The graph is wider than the column when many tasks run side by side; it scrolls both
   ways, and the minimap of React Flow shows where one is.
@@ -519,7 +524,7 @@ everywhere (section 3.4).
 - **As built (P3)**: the layout is P0's choice, `@dagrejs/dagre` 3.1.4 with the
   longest-path ranker, the edges reversed and the direction bottom to top, in one Web
   Worker for the page; a node is 168 × 64 px. **It runs again only when the graph's shape
-  changes** (which tasks there are, and what each comes after): a task's state, title, agent
+  changes** (which tasks there are, and what each comes after or reviews): a task's state, title, agent
   or line redraws its node alone and moves nothing; a new task or dependency is laid out in
   the worker while the old picture stays, and replaces it when it comes (a new task is not
   drawn until then). **The picture is one value** (the shape it was laid out for and its
@@ -544,7 +549,7 @@ everywhere (section 3.4).
   for an agent among the intent's live agents (the agents read, R12); a task whose agent is
   closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
-- **The lines.** Solid is the main prerequisite, the first of the row's `after`, but never a gate put before the task (the gate's `blocks`); dashed is any other. That is all a dash
+- **The lines.** Solid is the main prerequisite, the first of the row's `after`, but never a gate put before the task (the gate's `blocks`); dashed is any other prerequisite or a review line alone. That is all a dash
   says. The state of the work a line leads into is its colour and weight, as in the present page: under way, amber
   and twice as thick; finished, the water's colour; else neutral. **From a gate that waits for the user to a task under
   way** it is violet, for that work waits for the user; the task's node says so in the same colour ("waiting for you") and
@@ -2200,7 +2205,7 @@ not designs of this file.
 | `GET /api/projects/{id}/put-off` | R21 | The findings put off in every intent of the project, `deferred` or `scheduled`: the findings (`items`), each with its review's name and its intent's id, by level, then the longest put off; each of those intents once (`intents`): number, title, whether it can be given work (`takes`) | Whole | `intent(project_id)`, `task(intent_id)`, `finding(task_id)` |
 | `GET /api/projects/{id}/merges` | R9 | Section 6.1's merges, by intent rank then request id. **As built (P7)**: each with `intent_no`, `intent_title` (R4) and `repository_name` (R2a), each kind read once for the list | Whole | **Requirement**: a named read of `merges` in that one order (21.2) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
-| `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
+| `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title, optional `review_of` (a task id for the drawing only, absent for a blind caller) | Whole | `work` |
 | `GET /api/names?project=&names=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`, comma-separated, at most 100) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
 | `GET /api/tasks/{id}` | R7, R8 | A task's panel and its thread's head: the task's facts and text, its evidence, its additions with who and when, the finding that caused it whole; its findings, each with its name (`P2-1`), its fields, what was added to it (`notes`, in this read only) and **every task it led to** (`leads_to`, in this read only); **the names of the ids in its texts and of the agents who wrote them**, as `chat`'s; a gate's answers, each with when, its words (section 9, a receipt's) and, once accepted, its `files` and what became of the message that tells the teamlead (`said`; both in this read only). A blind worker's own task has no names, no cause and no `leads_to` | — | `work`; names: `views`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
 | `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts, in the texts its cards draw from their records (a gate's text), of the agents who wrote its messages and of the intents whose conversations hold them** (a list over several places, "needs you", has no conversation to name them by): one map, for every reference and every bare full id found in them, every agent author and every intent place, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** and, for the user, whether its thread has unread replies (7.1; chat.md 4) | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |

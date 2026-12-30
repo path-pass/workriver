@@ -2481,6 +2481,8 @@ pub struct TaskDetail {
 pub struct TaskRow {
     pub task: Task,
     pub after: Vec<TaskId>,
+    /// The subject of a review in the flow, independent of its prerequisites.
+    pub review_of: Option<TaskId>,
     /// An implement task delivered with no check run; not said to a blind worker.
     pub untested: bool,
     /// The commits linked to it by hand (T21, W40), by their ids; not said to a blind worker.
@@ -2634,6 +2636,13 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     let ids: Vec<TaskId> = rows.iter().map(|t| t.id.clone()).collect();
     let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
     let mut linked = by_task(if blind { Vec::new() } else { b.commit_links(O, view, intent)? }, |(_, task)| Some(task));
+    let mut documents = HashMap::new();
+    if !blind {
+        let reviews: Vec<_> = rows.iter().filter(|t| t.kind == Kind::Review && t.reviews.is_none()).map(|t| t.id.clone()).collect();
+        if !reviews.is_empty() {
+            documents.extend(b.document_reviews(O, view, &reviews)?);
+        }
+    }
     Ok(rows
         .into_iter()
         .map(|mut task| {
@@ -2648,7 +2657,8 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
             }
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
             let linked = linked.remove(&task.id).unwrap_or_default().into_iter().map(|(hash, _)| hash).collect();
-            TaskRow { untested: unchecked.contains(&task.id), linked, task, after }
+            let review_of = if blind { None } else { task.reviews.clone().or_else(|| documents.remove(&task.id)) };
+            TaskRow { untested: unchecked.contains(&task.id), linked, task, after, review_of }
         })
         .collect())
 }

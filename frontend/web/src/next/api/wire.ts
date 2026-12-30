@@ -1565,7 +1565,7 @@ untested?: boolean,
 /**
  * In an intent's list: the full ids of the commits linked to it by hand.
  */
-linked?: Array<string>, };
+linked?: Array<string>, review_of?: TaskId, };
 
 export type TaskDropIn = { 
 /**
@@ -1674,7 +1674,7 @@ untested?: boolean,
 /**
  * In an intent's list: the full ids of the commits linked to it by hand.
  */
-linked?: Array<string>, };
+linked?: Array<string>, review_of?: TaskId, };
 
 /**
  * A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.

@@ -1610,6 +1610,8 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     // R8: a list returns that one task; another task is refused.
     let seen = w.n.b.read(|v| work::tasks(w.n.b, v, &rc, &t.intent)).unwrap();
     assert_eq!(seen.iter().map(|d| d.task.id.clone()).collect::<Vec<_>>(), vec![blind.clone()]);
+    let row = serde_json::to_value(workriver::http::wire::work::TaskRow::from(&seen[0])).unwrap();
+    assert!(row.get("review_of").is_none());
     not_allowed(task_of(&w, &rc, &implement));
     // What it wrote itself, whole; the teamlead's evidence on it, not.
     let _ = w.work().start_task(&rc, &blind).unwrap();
@@ -3485,6 +3487,12 @@ fn a_review_of_a_document_names_no_commit_and_any_other_does() {
         let mut want: Vec<_> = named.chain((!commit).then(|| (doc.clone(), Use::Review))).collect();
         want.sort();
         let t = d.add(Kind::Review, &[], NewTask { reviews: reviews.clone(), inputs: given, ..d.w.new_task(&d.t, Kind::Review, what) });
+        let listed = w.n.b.read(|v| work::tasks(w.n.b, v, &w.user, &d.t.intent)).unwrap();
+        let row = listed.iter().find(|r| r.task.id == t).unwrap();
+        let wire = serde_json::to_value(workriver::http::wire::work::TaskRow::from(row)).unwrap();
+        let subject = if commit { reviews.as_ref() } else { Some(&design) };
+        assert_eq!(wire["review_of"].as_str(), subject.map(TaskId::as_str), "{what}");
+        assert!(row.after.is_empty(), "{what}");
         let mut has = d.given(&d.t.tl, &t);
         has.sort();
         assert_eq!((has, task_of(&w, &d.t.tl, &t).unwrap().task.reviews), (want, reviews.filter(|_| commit)), "{what}");

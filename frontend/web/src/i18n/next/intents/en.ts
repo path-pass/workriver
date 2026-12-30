@@ -209,7 +209,7 @@ const en = {
     timedOut: 'The graph was not laid out within {{s}} s.',
     retry: 'Try again',
     key: 'Legend',
-    lines: { main: 'Main prerequisite', also: 'Another prerequisite', flowing: 'Flowing now', waits: 'Waiting for you', flowed: 'Flowed' },
+    lines: { main: 'Main prerequisite', also: 'Other prerequisite or review', flowing: 'Flowing now', waits: 'Waiting for you', flowed: 'Flowed' },
     aria: {
       node: 'task',
       edge: 'dependency',

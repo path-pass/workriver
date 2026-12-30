@@ -1236,7 +1236,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(page.locator('.react-flow').getByRole('button', { name: 'Legend' })).toHaveCount(0)
   await expect(lines).toHaveCount(0)
   await legend.click()
-  await expect(lines).toHaveText(['Main prerequisite', 'Another prerequisite', 'Flowing now', 'Waiting for you', 'Flowed'])
+  await expect(lines).toHaveText(['Main prerequisite', 'Other prerequisite or review', 'Flowing now', 'Waiting for you', 'Flowed'])
   await expect.poll(async () => {
     const [box, graph] = [await page.getByRole('dialog', { name: 'Legend' }).boundingBox(), await page.locator('.react-flow').boundingBox()]
     return box!.y + box!.height <= graph!.y

@@ -205,7 +205,7 @@ const zh: OneForm<typeof en> = {
     timedOut: '{{s}} 秒内没能排布出图。',
     retry: '重试',
     key: '图例',
-    lines: { main: '主要的前置', also: '其他前置', flowing: '正在流动', waits: '在等你', flowed: '已经流过' },
+    lines: { main: '主要的前置', also: '其他前置或审查', flowing: '正在流动', waits: '在等你', flowed: '已经流过' },
     aria: {
       node: '任务',
       edge: '依赖',
