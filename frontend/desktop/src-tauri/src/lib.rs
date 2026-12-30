@@ -728,7 +728,7 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
     settle(app)
 }
 
-/// Brings the window forward: what a second start of the client does, and nothing else.
+/// Brings the window forward: all that a second start of the client does here.
 fn raise(app: &AppHandle) {
     tell(json!({"raised": true}));
     if let Some(w) = app.get_window(WINDOW) {
@@ -768,8 +768,9 @@ fn instance_name() -> String {
 }
 
 /// Runs the client until it is quit. Quitting stops nothing but the client and its terminal's
-/// shell. A second start of the client brings the first one's window forward and ends; what it
-/// was started with is not read.
+/// shell. A second start of the client brings the first one's window forward and ends. The plugin
+/// hands its arguments and its directory over to the first, through the account's own socket; the
+/// client ignores them.
 pub fn run() {
     let Some(home) = home() else {
         eprintln!("the account's home is not known");

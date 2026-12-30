@@ -103,14 +103,15 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
 - **Settings chosen while the terminal has the whole window** gives the page's place back first,
   so that they are seen; the shell stays.
 - **A second start of the client** brings the running window forward and does nothing
-  else: its arguments and its directory are not read. **By the framework's single-instance
-  plugin** (the user: «可以»; `tauri-plugin-single-instance`, Apache-2.0 OR MIT). On macOS the
-  plugin meets the running client at a Unix socket whose path in `/tmp` is fixed by the
-  application's identifier alone: another account of the computer could take that path first, and
-  then hear the client's start or keep it from starting. So the client gives it a name inside a
-  directory of the account's own (`/tmp/dev_workriver_desktop_<uid>`, mode 0700), and starts
-  without the plugin when that directory is not this account's alone
-  (`src-tauri/src/instance.rs`, written to one version of the plugin, which `Cargo.toml` fixes).
+  else. The plugin hands its arguments and its directory to the running client, which ignores
+  them. **By the framework's single-instance plugin** (the user: «可以»;
+  `tauri-plugin-single-instance`, Apache-2.0 OR MIT). On macOS the plugin meets the running
+  client at a Unix socket whose path in `/tmp` is fixed by the application's identifier alone:
+  another account of the computer could take that path first, and then hear the client's start or
+  keep it from starting. So the client gives it a name inside a directory of the account's own
+  (`/tmp/dev_workriver_desktop_<uid>`, mode 0700), and starts without the plugin when that
+  directory is not this account's alone (`src-tauri/src/instance.rs`, written to one version of
+  the plugin, which `Cargo.toml` fixes).
   The client registers no address scheme of its own and opens no link given from outside.
 - **A link in the page to another origin** opens in the system's browser **only when the
   user clicked it** in the top document, and only an `http` or `https` one; the `page` view
@@ -181,9 +182,12 @@ allowed call, which arrives once, and its refused calls, which arrive never:
    own; a paste is bracketed when the program asked, with its own marks taken out first, and
    bracketed or not it loses every control character but tab, newline and carriage return: a
    Ctrl-C in it would leave the bracket, and what follows would run without Return.
-8. **The shell ends with the client and with the pane's close**: hang-up to the
-   foreground group, then, after 1.5 s, KILL; what is still there is said. Collapsing keeps
-   the shell. What survives is only what the user detached on purpose.
+8. **The shell ends with the client and with the pane's close**: when the client is quit, its
+   window closed, or the pane closed, hang-up to the foreground group, then, after 1.5 s, KILL;
+   what is still there is said. Collapsing keeps the shell. What survives is only what the user
+   detached on purpose. A client ended from outside (a signal, a crash) ends nothing itself: its
+   terminal closes, the system hangs up, the shell ends, and a program that handles the hang-up
+   may outlive it, as in any terminal application.
 
 **How these are tested**: the client's test build (a feature no release has) evaluates a
 script in a named view and reports each handler entered; the handlers, capabilities and
