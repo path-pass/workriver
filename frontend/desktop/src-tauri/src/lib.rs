@@ -319,7 +319,8 @@ fn start_asking(app: &AppHandle, set: u64) {
                 if let Some(n) = load {
                     load_page(a, n)?;
                 }
-                settle(a)
+                settle(a)?;
+                if answer.is_ok() { ask_page(a) } else { Ok(()) }
             });
             let left = (from + ASK_EVERY).saturating_duration_since(Instant::now());
             drop(c.asked_anew.wait_timeout_while(lock(&c.place), left, |p| p.is_set(set)));
@@ -364,6 +365,29 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         });
     let p = add(app, b, upper_frame(app)?)?;
     if lock(&c.place).shows_settings() { p.hide() } else { focus(&p) }
+}
+
+/// Asks the page's document whether its code ran, while that is not known, and loads the page again
+/// when it never came (client.md 2): nothing of the page is there then to recover. The answer is
+/// the page's, and does nothing else.
+fn ask_page(app: &AppHandle) -> tauri::Result<()> {
+    let Some(document) = lock(&client(app).place).to_ask_page() else { return Ok(()) };
+    let Some(page) = app.get_webview(PAGE) else { return Ok(()) };
+    let app = app.clone();
+    page.with_webview(move |w| {
+        // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+        unsafe {
+            webkit::ask_page(w.inner(), move |runs| {
+                let again = lock(&client(&app).place).page_says(document, runs, Instant::now());
+                if let Some(n) = again {
+                    later(&app, move |a| {
+                        load_page(a, n)?;
+                        settle(a)
+                    });
+                }
+            });
+        }
+    })
 }
 
 /// Whether the page's view may go to `url`: on its URL's origin, yes; else it stays, and

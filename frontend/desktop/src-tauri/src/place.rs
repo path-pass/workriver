@@ -3,8 +3,8 @@
 //! decisions alone, with no window, no clock and no network of their own: lib.rs does what they say.
 //!
 //! The client asks the URL itself, every few seconds, and the page is loaded when it answers and
-//! is not loaded. Once its document is there the page is left alone: it recovers by itself, and a
-//! service that does not answer is only said, in the client's own bar.
+//! is not loaded. Once its document is there and its code ran the page is left alone: it recovers by
+//! itself, and a service that does not answer is only said, in the client's own bar.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,6 +34,10 @@ pub struct Place {
     loading: Option<Instant>,
     /// The page's document is there.
     loaded: bool,
+    /// Counts the documents that came: what one says of itself says nothing of the next.
+    document: u64,
+    /// The page's code ran in the document that is there.
+    runs: bool,
     /// The user opened the settings over the page.
     opened: bool,
     /// The settings are shown because the page is not there, until it is.
@@ -52,7 +56,7 @@ impl Place {
     /// The user sets `url`: loaded once it answers, the same one too. The settings, where it was
     /// set, stay until its page is there. The number under which it is asked.
     pub fn set(&mut self, url: Url) -> u64 {
-        *self = Place { url: Some(url), set: self.set + 1, load: self.load + 1, fallen: true, ..Place::default() };
+        *self = Place { url: Some(url), set: self.set + 1, load: self.load + 1, document: self.document, fallen: true, ..Place::default() };
         self.set
     }
 
@@ -122,7 +126,30 @@ impl Place {
         }
         (self.loaded, self.fallen, self.loading) = (true, false, None);
         (self.trouble, self.answered) = (None, Some(at));
+        (self.document, self.runs) = (self.document + 1, false);
         true
+    }
+
+    /// The document to ask whether the page's code ran in it: the one there, until it did.
+    pub fn to_ask_page(&self) -> Option<u64> {
+        (self.loaded && !self.runs).then_some(self.document)
+    }
+
+    /// Document `document` says whether the page's code ran in it. When it never came, the page is
+    /// not there and cannot recover by itself: the number of the load to begin. A page whose code ran
+    /// is not asked again, whatever becomes of it.
+    pub fn page_says(&mut self, document: u64, runs: bool, now: Instant) -> Option<u64> {
+        if self.to_ask_page() != Some(document) {
+            return None;
+        }
+        self.runs = runs;
+        if runs {
+            return None;
+        }
+        self.loaded = false;
+        self.loading = Some(now);
+        self.load += 1;
+        Some(self.load)
     }
 
     /// The page was there and is gone: the process that ran it ended. The number under which its
@@ -248,6 +275,36 @@ mod tests {
         assert_eq!(p.answer(set, true, c.at(30).0, c.at(30).1), None, "it answers: the page recovers by itself");
         assert_eq!(p.said_in_bar(), None);
         assert!(p.is_load(load));
+    }
+
+    #[test]
+    fn a_page_whose_code_never_came_is_loaded_again_and_one_that_ran_never() {
+        let c = Clock::new();
+        let (mut p, set, first) = loaded(&c);
+        let document = p.to_ask_page().expect("nothing is known of its code yet");
+        let second = p.page_says(document, false, c.at(5).0).expect("loaded again");
+        assert!(second != first && !p.page_is_there());
+        assert_eq!((p.shows_settings(), p.said_in_bar(), p.said_in_settings()), (false, None, None), "nothing to say yet");
+        assert_eq!(p.page_says(document, false, c.at(5).0), None, "said once");
+        // That load has its time, as any.
+        assert_eq!(p.answer(set, true, c.at(10).0, c.at(10).1), None);
+        assert!(!p.committed(first, c.at(11).1) && p.committed(second, c.at(11).1));
+        let next = p.to_ask_page().unwrap();
+        assert_eq!(p.page_says(document, false, c.at(12).0), None, "the document before says nothing of this one");
+        assert_eq!(p.page_says(next, true, c.at(12).0), None);
+        assert_eq!(p.to_ask_page(), None, "it ran: not asked again");
+        assert_eq!(p.page_says(next, false, c.at(17).0), None, "nor believed");
+        assert!(p.page_is_there());
+        // A navigation of the page's own brings another document.
+        assert!(p.committed(second, c.at(20).1));
+        assert!(p.to_ask_page().is_some_and(|d| d != next));
+        // So does another URL.
+        let old = p.to_ask_page().unwrap();
+        let set = p.set(url("https://other.example/"));
+        assert_eq!(p.to_ask_page(), None, "no document yet");
+        let load = p.answer(set, true, c.at(21).0, c.at(21).1).unwrap();
+        assert!(p.committed(load, c.at(22).1));
+        assert_eq!(p.page_says(old, false, c.at(22).0), None);
     }
 
     #[test]

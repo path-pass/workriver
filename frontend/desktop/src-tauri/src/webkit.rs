@@ -1,17 +1,22 @@
-//! The page view's WebKit configuration (client.md 2): what wry would make, with WebKit's Screen
-//! Time off. With it on, WebKit asks the system's extension service for its Screen Time
-//! controller synchronously, on the main thread, when an `http` page appears in a view (the
-//! bundled views, of the client's own scheme, never ask). When the system stops launching that
-//! extension, the call can wait for good, and the whole window with it: no repaint, no event, no
-//! answer to anything. Screen Time's limits for a website mean nothing for the page service's page.
-//! The switch is WebKit's own feature `ScreenTimeEnabled`, not in its public
-//! headers: it is set only when WebKit answers to it; otherwise Screen Time stays as WebKit has
-//! it and the client says so on its standard error.
+//! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, and the
+//! one question the client asks the page ([`ask_page`]).
+//!
+//! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
+//! the system's extension service for its Screen Time controller synchronously, on the main thread,
+//! when an `http` page appears in a view (the bundled views, of the client's own scheme, never ask).
+//! When the system stops launching that extension, the call can wait for good, and the whole window
+//! with it: no repaint, no event, no answer to anything. Screen Time's limits for a website mean
+//! nothing for the page service's page. The switch is WebKit's own feature `ScreenTimeEnabled`, not
+//! in its public headers: it is set only when WebKit answers to it; otherwise Screen Time stays as
+//! WebKit has it and the client says so on its standard error.
 
+use std::ffi::c_void;
+
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
-use objc2_foundation::{NSArray, NSString};
+use objc2_foundation::{NSArray, NSError, NSString};
 use objc2_web_kit::{WKPreferences, WKWebViewConfiguration, WKWebsiteDataStore};
 
 /// The configuration for the page view, on the main thread (`None` elsewhere): its storage kept
@@ -30,6 +35,49 @@ pub fn page_configuration(in_memory: bool) -> Option<Retained<WKWebViewConfigura
             eprintln!("WebKit's Screen Time could not be turned off: the page view keeps it as WebKit has it");
         }
         Some(config)
+    }
+}
+
+/// Whether the page's own code came and ran, as its document says it. An empty `#root` a while
+/// after everything of the document has loaded, or failed to: the code that fills it never came.
+/// (A moment is left to code that ran and has not drawn yet, or that is on its way to the sign-in
+/// page.) A document with no `#root` is no page of workriver's: nothing is known of its code, and
+/// it is taken to run.
+const RUNS: &str = "(() => {
+    const root = document.getElementById('root')
+    if (root?.hasChildNodes()) return 'runs'
+    const loaded = performance.getEntriesByType('navigation')[0]?.loadEventEnd
+    if (!loaded) return 'loading'
+    if (!root) return 'runs'
+    return performance.now() - loaded < 3000 ? 'loading' : 'empty'
+})()";
+
+/// Asks the page in `view` whether its code runs, and gives `answered` what it says, unless it says
+/// nothing or is still loading. The answer is the page's own word.
+///
+/// Not wry's `eval`: WebKit runs a script given that way as a user's act, and for some seconds
+/// takes what the page's scripts do for the user's too (a download, src/action.rs). The method that
+/// lends no gesture is WebKit's own, not in its public headers: where WebKit does not answer to it,
+/// nothing is asked.
+///
+/// # Safety
+///
+/// `view` is a live WKWebView, and this runs on the main thread.
+pub unsafe fn ask_page(view: *mut c_void, answered: impl Fn(bool) + 'static) {
+    // SAFETY: the caller's; the selector is checked before it is sent, and the block takes the two
+    // objects WebKit gives it, each alive during the call or null.
+    unsafe {
+        let view = &*(view as *mut AnyObject);
+        let asks: bool = msg_send![view, respondsToSelector: sel!(_evaluateJavaScriptWithoutUserGesture:completionHandler:)];
+        if !asks {
+            return;
+        }
+        let done = RcBlock::new(move |said: *mut AnyObject, _: *mut NSError| match said.as_ref().and_then(|s| s.downcast_ref::<NSString>()).map(|s| s.to_string()).as_deref() {
+            Some("runs") => answered(true),
+            Some("empty") => answered(false),
+            _ => {}
+        });
+        let _: () = msg_send![view, _evaluateJavaScriptWithoutUserGesture: &*NSString::from_str(RUNS), completionHandler: &*done];
     }
 }
 

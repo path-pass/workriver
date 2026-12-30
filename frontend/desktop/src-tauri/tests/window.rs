@@ -39,6 +39,18 @@ fn set(c: &mut Client, url: &str) {
     c.eval("settings", &format!("document.getElementById('url').value = {}, document.getElementById('open').click(), 1", json!(url)));
 }
 
+/// Waits until the client loads the page again and its document is there. (The page's view is a new
+/// one then, and a script given to the one before is never answered.)
+fn loaded_again(c: &mut Client) {
+    c.wait(|v| v.get("loading").is_some(), ASK_EVERY * 3);
+    c.wait(|v| v["page_load"] == "Started", SHORT);
+}
+
+/// Whether the code of [`APP`] drew its page.
+fn drawn(c: &mut Client) -> bool {
+    c.eval("page", "document.getElementById('here')?.textContent") == "the page"
+}
+
 /// What the client's bar says of the page service.
 fn bar(c: &mut Client) -> String {
     text(&c.eval("terminal", "document.getElementById('reach').textContent"))
@@ -254,9 +266,10 @@ fn an_address_that_does_not_answer_shows_the_settings_and_is_loaded_when_it_does
 #[test]
 fn an_address_lost_under_its_page_is_said_in_the_bar_alone() {
     let _one = one_at_a_time();
-    let mut service = Service::start();
+    let mut service = Service::with_page(APP);
     let home = Home::with(&service.url());
     let mut c = on_page(&home);
+    assert!(until(SHORT, || drawn(&mut c)));
     mark(&mut c);
     // Asked every 5 s, from the start of one ask to the next.
     let asks = service.counts().1;
@@ -282,6 +295,85 @@ fn an_address_lost_under_its_page_is_said_in_the_bar_alone() {
     assert!(until(SHORT, || bar(&mut c).is_empty()));
     c.during(ASK_EVERY + Duration::from_secs(1));
     assert!(marked(&mut c) && service.counts().0 == 1, "not loaded again");
+    // Not even one that shows nothing any more: its code came and ran.
+    c.eval("page", "document.getElementById('root').replaceChildren(), 1");
+    c.during(ASK_EVERY * 2);
+    assert!(marked(&mut c) && service.counts().0 == 1, "a page that ran is left alone");
+    assert!(c.quit().success());
+}
+
+/// Client.md 2: the page's document came and its code did not, so that nothing of the page runs that
+/// could recover: it is loaded again when the address answers. Here the cut is shorter than the
+/// time between two asks, so nothing was ever said; the keys stay in the open terminal.
+#[test]
+fn a_page_whose_code_never_came_is_loaded_again() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(APP);
+    service.answers(Answers::NoCode);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    mark(&mut c);
+    c.send(json!({"pane": 300}));
+    service.answers(Answers::All);
+    let from = c.seen.len();
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still empty: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert!(!marked(&mut c));
+    assert!(c.seen.iter().filter_map(|v| v.get("in_bar")).all(Value::is_null), "nothing was said");
+    assert!(c.seen[from..].iter().all(|v| v["focus"] != "page"), "the keys are not taken from the terminal");
+    // Once: from now on it is a page that runs.
+    mark(&mut c);
+    c.during(ASK_EVERY * 2);
+    assert!(marked(&mut c));
+    assert_eq!(service.counts().0, 2);
+    assert!(c.quit().success());
+}
+
+/// The same with the service gone for longer: the bar says so, and the page comes with the service.
+#[test]
+fn a_page_cut_off_before_its_code_comes_when_the_service_is_back() {
+    let _one = one_at_a_time();
+    let mut service = Service::with_page(APP);
+    service.answers(Answers::NoCode);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    service.stop();
+    c.wait(|v| v["in_bar"]["kind"] == "unreachable", LONG);
+    service.answers(Answers::All);
+    service.again();
+    loaded_again(&mut c);
+    assert!(until(SHORT, || drawn(&mut c)), "still empty: {}", c.eval("page", "document.documentElement.outerHTML"));
+    assert_eq!(bar(&mut c), "");
+    assert!(c.quit().success());
+}
+
+/// A page whose code is still on its way is left its time, however often the address answers.
+#[test]
+fn a_page_still_loading_is_left_alone() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(APP);
+    service.answers(Answers::LateCode);
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[]);
+    c.until_shows("page");
+    mark(&mut c);
+    assert!(until(ASK_EVERY * 3, || drawn(&mut c)));
+    c.during(ASK_EVERY);
+    assert!(marked(&mut c) && service.counts().0 == 1);
+    assert!(c.quit().success());
+}
+
+/// The client's question to the page is no act of the user's: a script that the page runs while it is
+/// asked is a script by itself, and the file it starts is dropped.
+#[test]
+fn the_clients_question_to_the_page_lends_it_no_gesture() {
+    let _one = one_at_a_time();
+    let service = Service::with_page("<!doctype html><div id=root><p>the page</p></div><script>const real = document.getElementById.bind(document); document.getElementById = id => { if (!window.asked) { window.asked = 1; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['x'])); a.download = 'x.txt'; document.body.append(a); a.click() } return real(id) }</script>");
+    let home = Home::with(&service.url());
+    std::fs::create_dir(home.path().join("Downloads")).unwrap();
+    let mut c = home.client(&[]);
+    let v = c.wait(|v| v.get("download_dropped").is_some() || v.get("saved").is_some(), ASK_EVERY * 3);
+    assert!(v.get("download_dropped").is_some(), "{v}");
     assert!(c.quit().success());
 }
 

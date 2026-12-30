@@ -250,7 +250,16 @@ pub enum Answers {
     All,
     /// The client's own ask alone: the page's load is cut off.
     AskAlone,
+    /// The page, and not its code: cut off after the document.
+    NoCode,
+    /// The page's code after seven seconds.
+    LateCode,
 }
+
+/// A page made as the page service's is: an empty `#root`, which its code fills.
+pub const APP: &str = "<!doctype html><title>stand-in</title><div id=root></div><script type=module src=/code.js></script>";
+/// The code of [`APP`], which draws a moment after it runs.
+const CODE: &str = "setTimeout(() => { const p = document.createElement('p'); p.id = 'here'; p.textContent = 'the page'; document.getElementById('root').append(p) }, 500)";
 
 /// A page service of the test's own on a port the system gave, which can be stopped and started
 /// again on the same port, and what it was asked for.
@@ -329,11 +338,16 @@ fn serve(l: TcpListener, state: Arc<ServiceState>) -> std::thread::JoinHandle<()
                 while r.read_line(&mut head).is_ok_and(|n| n > 2) {}
                 let Some(path) = head.split_whitespace().nth(1).map(str::to_string) else { return };
                 let by_page = head.contains("Mozilla/");
-                state.asked.lock().unwrap().push((path, by_page));
-                if by_page && *state.answers.lock().unwrap() == Answers::AskAlone {
-                    return;
+                state.asked.lock().unwrap().push((path.clone(), by_page));
+                let (answers, code) = (*state.answers.lock().unwrap(), path == "/code.js");
+                match answers {
+                    Answers::AskAlone if by_page => return,
+                    Answers::NoCode if code => return,
+                    Answers::LateCode if code => std::thread::sleep(Duration::from_secs(7)),
+                    _ => {}
                 }
-                let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", state.page.len(), state.page);
+                let (kind, body) = if code { ("text/javascript", CODE) } else { ("text/html", state.page.as_str()) };
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             });
         }
     })
