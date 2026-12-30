@@ -9,8 +9,7 @@ import { FailedRead } from './frames'
 type Renderer = { default: typeof Markdown }
 let loaded: Renderer | undefined
 
-// A conversation's chips read their names themselves: parse again only when the text changes.
-export const MarkdownView = memo(function MarkdownView({ loading, ...props }: ComponentProps<typeof Markdown> & { loading?: ReactNode }) {
+export function useMarkdown() {
   const [view, setView] = useState<Renderer | { error: unknown } | undefined>(loaded)
   useEffect(() => {
     if (view) return
@@ -24,13 +23,19 @@ export const MarkdownView = memo(function MarkdownView({ loading, ...props }: Co
     )
     return () => { gone = true }
   }, [view])
+  return [view, () => setView(loaded)] as const
+}
+
+// A conversation's chips read their names themselves: parse again only when the text changes.
+export const MarkdownView = memo(function MarkdownView({ loading, ...props }: ComponentProps<typeof Markdown> & { loading?: ReactNode }) {
+  const [view, retry] = useMarkdown()
 
   if (view && 'default' in view) return <view.default {...props} />
   if (!view && loading) return loading
   return (
     <>
       <p className="whitespace-pre-wrap" lang={contentLang(props.text)}>{visible(props.text)}</p>
-      {view && <FailedRead error={view.error} retry={() => setView(loaded)} />}
+      {view && <FailedRead error={view.error} retry={retry} />}
     </>
   )
 })

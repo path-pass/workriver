@@ -30,8 +30,8 @@ export interface Talk {
   outboxes: Outboxes
   /** False for an ended intent's channel: it is read only. */
   open: boolean
-  /** Whether the names it draws are read, or waited for no longer: the list is drawn from then on. */
-  named: boolean
+  /** Whether the list can draw with its names and formatting, or the wait has ended. */
+  ready: boolean
 }
 
 /** A conversation's list and, when it takes messages, its input box under it. */
@@ -43,7 +43,7 @@ export function Conversation({ of, at, head, talk, intentNo, task, footer }: { o
   const opened = useMemo(() => new Opened(), [of.project, of.intent, of.root])
   return (
     <CardPlace.Provider value={{ intentNo }}>
-      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} named={talk.named} outbox={outbox} opened={opened} />
+      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} ready={talk.ready} outbox={outbox} opened={opened} />
       {footer}
       {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
     </CardPlace.Provider>
@@ -57,12 +57,12 @@ export function Thread({ of, root, at, back, talk }: { of: ChannelOf; root: stri
   const record = first.data?.message.record
   const task = record?.kind === 'task' ? record.task : undefined
   // The list is drawn with its head, so that moves nothing; the box is there at once.
-  const named = talk.named && (of.intent === undefined || first.data !== undefined || first.error !== undefined)
+  const ready = talk.ready && (of.intent === undefined || first.data !== undefined || first.error !== undefined)
   const head = first.error !== undefined ? <FailedRead error={first.error} retry={first.retry} /> : task && <TaskHead intentNo={back.intent} task={task} />
   return (
     <>
       <BackLine back={back} />
-      <Conversation of={{ ...of, root }} at={at} talk={{ ...talk, named }} intentNo={back.intent} task={task?.id} head={head} />
+      <Conversation of={{ ...of, root }} at={at} talk={{ ...talk, ready }} intentNo={back.intent} task={task?.id} head={head} />
     </>
   )
 }

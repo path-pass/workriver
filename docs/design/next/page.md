@@ -1432,13 +1432,12 @@ conversation stays the one that was open.
   (chat.md section 1). The page reads an intent's list once the intent read says it has a
   machine, with the list's placeholder (section 11) until that read answers; a draft's
   conversation says it starts once delegated, and reads nothing.
-- **The list is drawn with its names**: the agents' read goes out with the list's own, and the
-  list's placeholder stays until both have answered, or two seconds: a name that came later would
-  change a row's height under a reader at the newest. A conversation opened again has them and
-  waits for nothing. The title is not waited for: its line has its height from the start, with the
-  project's title once the page has read it anywhere. A refused read is an answer: the list is
-  drawn under "could not read" and "try again". Until the agents are read an agent is its id's
-  first eight characters; "not here" is said only of one the read did not hold.
+- **The list opens with names and Markdown formatting** so rows do not change height under
+  a reader at the newest. Both load alongside the messages and share one two-second wait.
+  Cached answers need no wait. A failure counts as an answer and offers a retry. Until
+  formatting loads, messages use plain text. Until the agents are read, an agent shows its
+  id's first eight characters. Only a completed read can say "not here". The title has its
+  space from the start and never holds up the list.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its

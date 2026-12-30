@@ -1664,6 +1664,36 @@ test('a_conversation_opened_again_waits_for_nothing_it_has_read', async ({ page,
   await expect(title).toHaveText(named)
 })
 
+fixedTest('a_thread_opens_at_the_end_of_a_table_drawn_late_and_follows_the_next_reply', async ({ page, d }) => {
+  // Keep the manager stopped so nothing else follows the table while the thread opens.
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  const root = await say(d, place, 'Made-up root of a long thread')
+  const reply = async (text: string) => (await d.api.post<{ message: { id: string } }>('/api/chat/post', { place, root, text })).body.message.id
+  // The earlier lists shrink when formatted, while the table grows.
+  for (let k = 1; k <= 32; k++) await reply(`**Report ${k}**\n\n- read the files\n- ran the tests\n\nDone.`)
+  const rows = Array.from({ length: 12 }, (_, i) => `| file-${i + 1}.ts | 12 of 13 | 13 of 13 |`)
+  const report = await reply(['## Results', '', '| File | Before | After |', '|---|---|---|', ...rows].join('\n'))
+  await signedIn(page, d)
+  let delayed = false
+  await page.route(u => u.pathname.startsWith('/assets/Markdown'), async r => {
+    delayed = true
+    await new Promise(ok => setTimeout(ok, 300))
+    await r.continue()
+  })
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}?thread=${root}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await expect(list(page)).toHaveAttribute('data-last', report)
+  // The top of the message can still be in view when its table has grown below the bottom.
+  const end = list(page).locator(`[data-message="${report}"] tbody tr:last-child`)
+  await expect(end).toContainText('file-12.ts')
+  expect(delayed).toBe(true)
+  await settled(page)
+  await expect(end).toBeInViewport({ ratio: 1 })
+  const next = await reply('Made-up reply after opening')
+  await expect(list(page).locator(`[data-message="${next}"]`)).toBeInViewport({ ratio: 1 })
+})
+
 test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lands_on_a_jump', async ({ page, d }) => {
   test.setTimeout(120_000)
   const harbor = await project(d, 'harbor')
