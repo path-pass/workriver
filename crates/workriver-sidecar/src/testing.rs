@@ -210,6 +210,7 @@ pub mod fake {
             vec![match v.get("t").and_then(Value::as_str).unwrap_or_default() {
                 "up" => Fact::Up { session: s("session"), model: o("model"), version: o("version"), guide: o("guide") },
                 "fail" => Fact::Failed { reason: s("reason") },
+                "no session" => Fact::NoSession { reason: s("reason") },
                 "started" => Fact::TurnStarted { turn: s("turn") },
                 "ended" => Fact::TurnEnded {
                     turn: s("turn"),

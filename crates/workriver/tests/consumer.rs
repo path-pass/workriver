@@ -3344,11 +3344,12 @@ fn prompts(t: &T, a: &AgentId) -> Vec<String> {
 const OPEN_AGAIN: &str = "This intent is open again: ";
 
 /// The teamlead's new start does all it is given, each turn with an output: `later`, which
-/// waited for it, and the notice that the intent is open again, each once.
+/// waited for it, and the notice that the intent is open again, each once. (Each start that
+/// bound adds its own restart message.)
 fn does_what_waited_once(t: &T, lead: &AgentId, later: &ThingId) {
     // One the first start had begun would not be written again.
     assert_eq!((t.state(later).0, prompts(t, lead).len()), (State::Begun, 1));
-    for h in ["r0", "r1", "r2"] {
+    for h in ["r0", "r1", "r2", "r3"] {
         if t.agent(lead).state != AgentState::Working { break }
         t.cars.borrow_mut().get_mut(lead).unwrap().r.runs(h);
         t.line(lead, json!({"t": "output", "turn": h, "text": "ok"}));
@@ -3421,6 +3422,76 @@ fn a_message_the_old_machine_never_began_is_done_once_by_the_start_on_the_new_on
     t.run();
     does_what_waited_once(&t, &lead, &later);
     t.no_failures();
+}
+
+/// Reopened on its machine, and its Claude finds no conversation to resume: the teamlead goes on
+/// by itself in a new one. The start that failed had been given what waited and began none of it.
+#[test]
+fn a_reopened_teamlead_without_its_session_starts_anew_and_does_what_waited_once() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = awaiting_teamlead_close(&t);
+    let later = t.post(workriver_chat::Who::Human, &lead, "one more thing");
+    t.hold.set(false);
+    t.deliver();
+    assert_eq!(t.agent(&lead).state, AgentState::Closed);
+    w.n.raw().execute("UPDATE agent SET harness = 'claude', session = 'old', short_runs = 3 WHERE id = ?1", [lead.as_str()]).unwrap();
+    w.n.raw().execute("UPDATE intent SET lead_harness = 'claude' WHERE id = ?1", [t.crew.team.intent.as_str()]).unwrap();
+    let team = || -> (String, Option<String>) {
+        w.n.raw().query_row("SELECT state, fail_reason FROM team WHERE intent_id = ?1", [t.crew.team.intent.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+    };
+    let told = kinds_of(&t, &lead);
+    t.defer_up.set(true);
+    w.work().reopen(&w.user, &t.crew.team.intent, None).unwrap();
+    t.run();
+    assert_launch(&t, &lead, 2, Some("old"));
+    // Somebody asked for this start: the count begins again.
+    assert_eq!((t.agent(&lead).state, t.agent(&lead).short_runs), (AgentState::Starting, 0));
+    assert_eq!((t.state(&later).0, prompts(&t, &lead).len()), (State::Waiting, 0));
+    t.defer_up.set(false);
+    t.line(&lead, json!({"t": "no session", "reason": "No conversation found"}));
+    assert_launch(&t, &lead, 3, None);
+    let row = t.agent(&lead);
+    assert_eq!((row.generation, row.session.as_deref(), row.start_error, row.short_runs), (3, Some("s3"), None, 0));
+    does_what_waited_once(&t, &lead, &later);
+    assert_eq!((team(), kinds_of(&t, &lead)), (("working".into(), None), told), "nobody is told of a failure");
+    assert_eq!(t.agent(&lead).generation, 3);
+    t.no_failures();
+}
+
+/// A report of the start left behind on the old machine, come after the intent was reopened on
+/// another: it starts nothing there and takes nothing from the start there, claimed or not.
+#[test]
+fn a_late_missing_session_of_the_old_machine_changes_nothing_of_a_moved_teamlead() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = lead_of(&t);
+    t.sidecar(&lead, 1);
+    t.run();
+    finish(&t);
+    let conn = t.consumer.borrow().bound(&lead).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 99, reason: Some("the harness ended".into()), no_session: false } });
+    assert_eq!(t.agent(&lead).state, AgentState::Stopped);
+    let there = There::new();
+    w.work().reopen(&w.user, &t.crew.team.intent, Some(&there.here.me)).unwrap();
+    let all = || {
+        let messages: i64 = w.n.raw().query_row("SELECT count(*) FROM message", [], |r| r.get(0)).unwrap();
+        let team: (String, Option<String>, i64) = w.n.raw().query_row("SELECT state, fail_reason, tried FROM team WHERE intent_id = ?1", [t.crew.team.intent.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        (t.agent(&lead), team, messages)
+    };
+    let late = |seq| t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq, reason: Some("No conversation found".into()), no_session: true } });
+    let before = all();
+    assert_eq!((before.0.machine.as_ref(), before.0.generation), (Some(&there.here.me), 1));
+    late(100);
+    assert_eq!(all(), before, "not started there yet");
+    t.no_failures();
+
+    there.pass(&t);
+    let started = all();
+    assert_eq!((started.0.generation, started.0.state, started.0.session.as_deref()), (2, AgentState::Starting, None));
+    late(101);
+    assert_eq!(all(), started);
+    assert!(t.consumer.borrow().bound(&lead).is_none(), "the start it left is refused");
 }
 
 // Runtime 12.8: the test chooses when a report is taken, even when its
