@@ -495,6 +495,29 @@ fn the_opening_and_notices_can_name_only_the_agent_in_that_role() {
 }
 
 #[test]
+fn merge_reply_requires_the_manager_and_the_correct_order() {
+    for (condition, swap) in [
+        ("manager author", None),
+        ("delegation before answer", Some([1, 2])),
+        ("answer before request", Some([2, 3])),
+        ("request before reply", Some([3, 4])),
+        ("reply before result", Some([4, 5])),
+        ("result before closure", Some([5, 6])),
+    ] {
+        let result = rehearsal(true, |r| {
+            let messages = r["messages"].as_array_mut().unwrap();
+            if let Some(pair) = swap {
+                let [a, b] = messages.get_disjoint_mut(pair).unwrap();
+                std::mem::swap(&mut a["pos"], &mut b["pos"]);
+            } else {
+                messages[4]["author"]["agent"] = json!("writer");
+            }
+        });
+        assert_eq!(result, Err("manager reply between request and merge".into()), "{condition}");
+    }
+}
+
+#[test]
 fn merge_reply_must_match_the_commands_receipt() {
     assert_eq!(rehearsal(true, |r| {
         r["manager_output"][2]["body"]["output"] = json!("message another to teamlead");
