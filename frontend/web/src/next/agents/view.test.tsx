@@ -149,6 +149,38 @@ describe("the picked agent's line", () => {
     expect(row('a2')).not.toContain(reason)
   })
 
+  it('a close names every missed check beside the state, apart from the processes it found', async () => {
+    const outcome = { ended: [], alive: [], unverifiable: [], incomplete: ['process list', 'marker\u202e'] }
+    const closed: Agent = { ...a1, state: 'closed', closed_generation: 2, situation: { row: 'closed', by: { kind: 'user' } }, close_outcome: outcome }
+    const process = { pid: 42, start: '100', marker: 'worker' }
+    const waits = { held: { message: 'message', since: new Date().toISOString() }, waiting: 0 }
+    svc.live = [{ ...a1, id: 'again', closed_generation: 1, close_outcome: outcome }]
+    named = [
+      closed,
+      { ...closed, id: 'both', waits, situation: { row: 'closed_running', running: 2 }, close_outcome: { ...outcome, alive: [process], unverifiable: [{ ...process, pid: 43 }] } },
+      { ...closed, id: 'unknown', situation: { row: 'closed_running', running: 1 }, close_outcome: { ...outcome, unverifiable: [process] } },
+      { ...closed, id: 'alive', situation: { row: 'closed_running', running: 1 }, close_outcome: { ...outcome, alive: [process] } },
+      { ...closed, id: 'complete', close_outcome: { ...outcome, incomplete: [] } },
+    ]
+    try {
+      await view()
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-closed-fold]')!.click())
+      const row = (id: string, part: string) => host.querySelector(`li[data-agent="${id}"] [data-${part}]`)?.textContent
+      expect(row('a1', 'says')).toBe('closed by you')
+      expect(row('a1', 'fact')).toBe('could not check at close: process list · marker⟨U+202E⟩')
+      expect(row('both', 'says')).toBe('closed · 1 running · 1 unverified')
+      expect(row('both', 'fact')).toBe(row('a1', 'fact'))
+      expect(row('both', 'whole')).toContain('held at an unconfirmed message')
+      expect(row('unknown', 'says')).toBe('closed · 0 running · 1 unverified')
+      expect(row('alive', 'says')).toBe('closed; 1 process is still running')
+      expect(row('alive', 'fact')).toBe(row('a1', 'fact'))
+      expect(row('complete', 'fact')).toBe('it stays closed')
+      expect(row('again', 'fact')).toBe('could not check before start: process list · marker⟨U+202E⟩')
+    } finally {
+      named = []
+    }
+  })
+
   describe('a press on its stop (page.md 10)', () => {
     const working = { ...a1, state: 'working', situation: { row: 'working' } }
     const line = () => host.querySelector('li[data-agent="a1"]')!

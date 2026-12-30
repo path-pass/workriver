@@ -17,6 +17,7 @@ const zhCN: OneForm<typeof en> = {
     closing: '正在关闭…',
     closingWhenStarted: '正在关闭…：一启动完就关闭',
     closedRunning_other: '已关闭；仍有 {{count}} 个进程在运行',
+    closedUnverified: '已关闭 · {{alive}} 个仍在运行 · {{unverified}} 个无法确认',
     closedByYou: '你关闭的',
     closedByLead: '它的 teamlead 关闭的',
     closedBy: '{{who}} 关闭的',
@@ -42,6 +43,8 @@ const zhCN: OneForm<typeof en> = {
     teamleadRemoved: '{{machine}} 已移除。请用新 intent 接替这个 intent，再委派新的。没有推送的工作仍在 {{machine}}。',
   },
   beside: {
+    atClose: '关闭时没查全：{{details}}',
+    beforeStart: '启动前没查全：{{details}}',
     cutOff: '机器从 {{since}} 起断线',
     cutOffNamed: '{{machine}} 从 {{since}} 起断线',
     older: '这个 agent 的文件比已从中保存的记录更旧',

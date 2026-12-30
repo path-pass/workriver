@@ -17,6 +17,7 @@ const ja: OneForm<typeof en> = {
     closing: '終了中…',
     closingWhenStarted: '終了中…：起動し終わりしだい終了します',
     closedRunning_other: '終了済み。{{count}} 個のプロセスがまだ動いています',
+    closedUnverified: '終了済み · {{alive}} 件実行中 · {{unverified}} 件確認できず',
     closedByYou: 'あなたが終了',
     closedByLead: 'チームリードが終了',
     closedBy: '{{who}} が終了',
@@ -42,6 +43,8 @@ const ja: OneForm<typeof en> = {
     teamleadRemoved: '{{machine}} は削除されました。この intent を新しい intent に置き換え、それを委任してください。プッシュしていない作業は {{machine}} に残っています。',
   },
   beside: {
+    atClose: '終了時に確認できず：{{details}}',
+    beforeStart: '起動前に確認できず：{{details}}',
     cutOff: 'マシンが {{since}} から切断中',
     cutOffNamed: '{{machine}} が {{since}} から切断中',
     older: 'このエージェントのファイルは、そこから保存した記録より古くなっています',

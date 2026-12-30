@@ -3197,8 +3197,11 @@ left", so that the force-end the page offers in 2.6's case 2 has it to name.
 
 **What no marker shows comes from the last outcome, not from this read**: the
 `unverifiable` of a close or a sweep and its `incomplete` are kept in `agent.close_outcome` and in the sweep's
-record, and the agent's line shows them from there, with "could not be confirmed as
-this agent's" and the pid.
+record. The process detail calls for "could not be confirmed as this agent's"
+and the pid for an `unverifiable` process. As built, the agent's line gives counts
+for processes. It names what could not be checked (`incomplete`) even when both
+`alive` and `unverifiable` are empty. The name's hint
+and the output's state block give the whole list ([page.md](page.md) 5.3).
 
 ### 6.4 A sweep, as an event flow
 
@@ -3555,7 +3558,8 @@ section 5). Claude's evidence and lack of a read are in 5B.4. What is Codex's of
     are leftovers (6.3), the agent's line says how many, the restart message says that
     not everything could be ended (above), and the user closes them. **Nor does a sweep
     that had its right and could not look by everything** (`incomplete`, 6.0, rule A item 4):
-    it is not asked again, and the agent's line says what could not be looked at. **A sweep that `failed` is the other case and holds the spawn** (6.0, rule A
+    it is not asked again, and the agent's line says what could not be checked
+    before this start, as in [page.md](page.md) 5.3. **A sweep that `failed` is the other case and holds the spawn** (6.0, rule A
     item 4): it could not read the table, the boot or the fence, or write its record, so
     it has shown nothing; it is asked again after the pause, and the launch's deadline
     ends the waiting.

@@ -56,12 +56,22 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
   const orders = (a.orders ?? []).filter(o => o.id !== last?.order.id && !(o.kind === 'close' && l.closing?.id === o.id))
   const unheard = (o: Order) => unreached(a, o)
   const blind = a.blind ? tasks.find(x => x.id === a.blind) : undefined
+  // Until this start's own close is recorded, the outcome belongs to a previous run.
+  const missed = a.close_outcome?.incomplete
+  const atClose = a.closed_generation === a.generation
+  const incomplete = missed?.length ? {
+    id: 'incomplete',
+    text: visible(t(atClose ? 'beside.atClose' : 'beside.beforeStart', { details: missed.join(' · ') })),
+    tone: TONE.hold,
+  } : null
   const facts: Said[] = [
+    atClose && incomplete,
     failed !== null && { id: 'why', text: failed, tone: 'text-ink' },
     ...orders.filter(unheard).map(o => ({ id: o.id, text: order(o), tone: TONE.hold })),
     h && { id: 'held', text: t('held', { time: since(h.since) }), tone: 'text-ink' },
     ...beside,
     a.file_refusal && { id: 'file', text: t(`beside.${a.file_refusal}`), tone: TONE.hold },
+    !atClose && incomplete,
     !!a.leftovers && { id: 'leftovers', text: t('leftovers', { count: a.leftovers }), tone: TONE.hold },
     ...orders.filter(o => !unheard(o)).map(o => ({ id: o.id, text: order(o), tone: QUIET })),
     l.note && { id: 'note', text: say(l.note), tone: QUIET },
