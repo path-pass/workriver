@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """signin_cases.py and signin_fixture.py against a FAKE Claude CLI (__fixtures__/fake_claude) on
 127.0.0.1: no real CLI, no key, no account, no host outside, nothing of the user's. Run by the
-test accept_machine (cargo test -p workriver-sidecar --test accept_machine), or by hand:
+test accept_machine (cargo test -p workriver-sidecar --features rig-tests --test accept_machine), or by hand:
 
     python3 -I crates/workriver-sidecar/tests/accept/machine/signin_test.py
 

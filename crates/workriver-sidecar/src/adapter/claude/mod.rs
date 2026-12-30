@@ -31,6 +31,8 @@ pub struct Claude {
     launch: Launch,
     /// The session: for a start, the id this adapter gives the CLI; for a resume, the launch's.
     session: String,
+    /// Only a resume before the handshake can report a missing session (5B.2).
+    resuming: bool,
     calls: wire::Calls,
     subscription: bool,
     /// The reason already reported, until the model answers (5B.4).
@@ -47,6 +49,7 @@ impl Claude {
         Claude {
             launch: launch.clone(),
             session: launch.resume.clone().unwrap_or_else(|| Uuid::now_v7().to_string()),
+            resuming: launch.resume.is_some(),
             calls: wire::Calls::default(),
             subscription: false,
             marked: None,
@@ -62,7 +65,10 @@ impl Claude {
     fn response(&mut self, frame: &Value, out: &mut Out) -> Vec<Fact> {
         let Some((id, result)) = wire::response(frame) else { return vec![other(frame.clone())] };
         match self.calls.answered(id) {
-            Some(Call::Initialize) => self.initialized(result),
+            Some(Call::Initialize) => {
+                self.resuming = false;
+                self.initialized(result)
+            }
             Some(Call::Interrupt) => Vec::new(),
             Some(Call::Rewind) if self.turns.rewind.is_none() => {
                 let reply = result.unwrap_or(&Value::Null);

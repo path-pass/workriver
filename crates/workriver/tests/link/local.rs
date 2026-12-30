@@ -116,13 +116,6 @@ pub fn machine_service(args: &[String]) -> i32 {
         workriver_sidecar::host::lock::try_once(&data.path().join("agents").join(agent))
             .unwrap_or_else(|e| panic!("machine reopened without a free instance lock for {agent}: {e:?}"));
     }
-    if args[2] == "check" {
-        let dir = root.clone();
-        assert!(machine.checking.set(Arc::new(move |status| match status {
-            None => hold(&dir, "checking"),
-            Some(code) => publish_marker(dir.join("checked"), code.to_string()).unwrap(),
-        })).is_ok());
-    }
     let rt = machine.sidecars;
     let path = root.clone();
     let read = root.clone();

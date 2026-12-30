@@ -620,7 +620,7 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
             unusable: None,
         }),
         Some(ToDaemon::Hello(_)) => ToDaemon::State { seq: 1, state: Live::Idle, turn: 0, session: Some("s1".into()), runs_model: Some("m1".into()), runs_version: Some("v1".into()) },
-        Some(ToDaemon::State { .. }) => ToDaemon::Stopped { seq: 2, reason: Some("the harness exited".into()) },
+        Some(ToDaemon::State { .. }) => ToDaemon::Stopped { seq: 2, reason: Some("the harness exited".into()), no_session: false },
         Some(ToDaemon::Stopped { .. }) => ToDaemon::Unusable { seq: 3, reason: "quota".into(), text: Some("out of quota".into()) },
         Some(ToDaemon::Unusable { .. }) => ToDaemon::Usable { seq: 4 },
         Some(ToDaemon::Usable { .. }) => ToDaemon::TurnEnded { seq: 5, turn: 1, how: TurnHow::Finished, why: None },
