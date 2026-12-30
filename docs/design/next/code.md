@@ -276,11 +276,11 @@ notice says the kind of what changed, and each view that cares about that kind r
 **Until the cutover the new page is `frontend/web/src/next/`**, in the same package as the
 old one, with an entry of its own; what both use (`ui/`, `content/`, `lib/`, `i18n/`,
 `attachments/`, `session/`) is one copy. At the cutover the old folders go and `src/next/*`
-moves up one level ([page.md](page.md) 21.4). At the user's decision, **`frontend/desktop/`**
-is written anew after the cutover ([client.md](client.md)) and stays out of the tree until
-then. It will have its own Cargo workspace and depend on none of the crates of 4.2.
-It is a window given the page
-service's URL in its settings and runs no workriver command (U20; [client.md](client.md)).
+moves up one level ([page.md](page.md) 21.4).
+
+**`frontend/desktop/`** is the client ([client.md](client.md)): a window given the page
+service's URL in its settings, which runs no workriver command (U20). It has its own Cargo
+workspace (`src-tauri/`) and its own pnpm lockfile, and depends on none of the crates of 4.2.
 
 ### 4.5 Storage behind ports **[one-way]**
 
@@ -516,10 +516,10 @@ of what it changes and never the whole suite; nobody runs the suite on a develop
 
 | Job | What it runs |
 |---|---|
-| `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest |
+| `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest, the tests of the client's bundled documents |
 | `product` | The isolated release, the product-path case on it, and its installer (`packaging/test/run.sh`) |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
-| `macos` | On macOS, on one machine: `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
+| `macos` | On macOS, on one machine: `cargo test`, the client's own `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
 | `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out, and `no-machine-again` the same of `macos-again` |
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
 | `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of `macos` and `macos-again`, the one that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped |
@@ -610,6 +610,10 @@ These are separate from the CI jobs above (the user, 2026-12-09 and 14).
 as the product reports failure. Where a step has no deadline of its own, use
 only the outer limit of the whole test. See [sidecar.md](sidecar.md) 14.1.1
 for the limits in the close tests.
+
+**The client's window tests are not in CI** (`frontend/desktop/src-tauri/tests/window.rs` and
+`terminal.rs`): they drive the packaged application's window. Who changes the client runs them on
+a Mac ([client.md](client.md) section 4). Its other tests are steps of `rust` and `macos`.
 
 **The deadlines of a close, in real time.** One test holds a close to its 3 s and 5 s on the
 machine's own clock, with a real harness (`host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines`,

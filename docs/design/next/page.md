@@ -2889,10 +2889,9 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 
 ### 21.6 The client's slices
 
-The user chose the browser alone at cutover. The client in `frontend/desktop/` is
-written anew after the cutover ([client.md](client.md)) and stays out of the tree until
-then. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
-after it: the two are never built beside each other.
+The user chose the browser alone at cutover, and on 2026-12-30 brought the client's window and
+its terminal (C1, C2) forward to before it: running a command must not need another terminal
+program. Both are built, in `frontend/desktop/` ([client.md](client.md)). C3 is not.
 
 | # | Builds | Written from · merges after | Size |
 |---|---|---|---|
