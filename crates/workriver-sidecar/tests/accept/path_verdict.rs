@@ -59,6 +59,12 @@ fn one<'a>(items: &'a [Value], what: &str) -> Result<&'a Value, String> {
     }
 }
 
+fn addressed_to(message: &Value, (role, agent): (&str, &str)) -> bool {
+    message["recipient"].as_str().is_some_and(|to| {
+        to == role || (!agent.is_empty() && to.strip_prefix("agent:") == Some(agent))
+    })
+}
+
 impl Scene<'_> {
     // All four user actions are identified by the receipt the driver got.
     // Match the full set, including refused gate answers and thread replies.
@@ -73,7 +79,7 @@ impl Scene<'_> {
             .iter()
             .filter(|m| m["author"]["kind"] == "user")
             .collect();
-        if !matches!(&messages[..],[m] if m["id"]==self.post && m["recipient"]=="manager" &&
+        if !matches!(&messages[..],[m] if m["id"]==self.post && addressed_to(m, ("manager", self.manager)) &&
             m["place"]==json!({"channel":{"kind":"project","id":self.project},"root":null}))
         {
             return Err(format!("INVALID user messages: {messages:?}"));
@@ -250,25 +256,27 @@ impl Scene<'_> {
     fn merge_reply<'a>(&self, r: &'a Value) -> Result<&'a Value, String> {
         let q = one(rows(r, "merge_requests")?, "merge request")?;
         let messages = rows(r, "messages")?;
-        let pos = |kind: &str, id: &Value, to: Option<&str>| {
+        let lead = ("teamlead", r["team"]["lead"].as_str().ok_or("missing team lead")?);
+        let manager = ("manager", self.manager);
+        let pos = |kind: &str, id: &Value, to: Option<(&str, &str)>| {
             messages
                 .iter()
-                .find(|m| m["record"]["kind"] == kind && m["record"]["id"] == *id && to.is_none_or(|t| m["recipient"] == t))
+                .find(|m| m["record"]["kind"] == kind && m["record"]["id"] == *id && to.is_none_or(|target| addressed_to(m, target)))
                 .and_then(|m| m["pos"].as_i64())
                 .ok_or_else(|| format!("missing {kind} notice"))
         };
         let intent = &r["intent"];
         let gate = rows(r, "tasks")?.iter().find(|t| t["kind"] == "gate").ok_or("missing gate")?;
-        let delegated = pos("intent", &intent["id"], Some("teamlead"))?;
+        let delegated = pos("intent", &intent["id"], Some(lead))?;
         let pass = pos("gate_answered", &gate["id"], None)?;
-        let ask = pos("merge_request", &q["id"], Some("manager"))?;
+        let ask = pos("merge_request", &q["id"], Some(manager))?;
         let done = pos("merge_result", &q["id"], None)?;
-        let closed = pos("intent", &intent["id"], Some("manager"))?;
+        let closed = pos("intent", &intent["id"], Some(manager))?;
         let reply = messages.iter().find(|m| {
             delegated < pass && pass < ask && done < closed
                 && m["place"]["channel"] == json!({"kind":"intent","id":intent["id"]})
                 && m["author"]["agent"] == self.manager
-                && m["recipient"] == "teamlead"
+                && addressed_to(m, lead)
                 && m["pos"].as_i64().is_some_and(|p| ask < p && p < done)
         }).ok_or("manager reply between request and merge")?;
         check(
@@ -285,8 +293,10 @@ impl Scene<'_> {
                 && launch["generation"] == 1 && launch["body"]["session"].is_string(),
             "INVALID manager launch",
         )?;
-        let id = self.merge_reply(r)?["id"].as_str().ok_or("merge reply id")?;
-        let receipt = format!("message {id} to teamlead");
+        let reply = self.merge_reply(r)?;
+        let id = reply["id"].as_str().ok_or("merge reply id")?;
+        let recipient = reply["recipient"].as_str().ok_or("merge reply recipient")?;
+        let receipt = format!("message {id} to {recipient}");
         check(output.iter().enumerate().any(|(i, start)| {
             let b = &start["body"];
             let cmd = b["input"].as_str().or_else(|| b["input"]["command"].as_str());
