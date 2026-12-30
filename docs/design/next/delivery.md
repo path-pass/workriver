@@ -45,7 +45,8 @@ them and add none.
 | **R8** | **A close is carried out by whatever can touch the start: its sidecar, and once that is dead, the machine service**, whose report that it ended what that start left is what the data service records the close `effect` from. The unit that accounts for a start ends every close of it that is not ended `effect`, and a close written of a start that is over is ended `effect` by the unit that writes it: no close waits on a start that is over. Such a close takes no start request up, the user's neither: only a close of the present start does ([runtime.md](runtime.md) 12.4) | N5, F2. It is the one kind whose object outlives the sidecar |
 
 And one rule that is the user's decision, not a consequence: **whoever sent a delivery that
-ended `not_done` or `unknown` is told by one system message** (section 9).
+ended `not_done` or `unknown` is told by one system message**, except for a stop whose
+turn had already ended (section 9).
 
 ## 4. The two lists
 
@@ -261,7 +262,9 @@ Each line is what the rules give. None is a rule.
 
 **Whoever sent a delivery that ended `not_done` or `unknown` is told by one system
 message, written in the unit that records the end** (the user's decisions 114, 117, 125).
-`taken_back` tells nobody: the sender did that.
+A stop that ends `not_done` with `turn_ended` tells nobody. There was nothing left to
+stop. The delivery keeps its state and reason. Every other failed stop follows the
+ordinary rule. `taken_back` tells nobody because the sender did that.
 
 | | |
 |---|---|

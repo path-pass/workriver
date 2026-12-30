@@ -775,7 +775,7 @@ between them.
    | Step | On | In one unit | Then |
    |---|---|---|---|
    | **The write** | The command, the page's request or the reaction that writes the thing | The thing and its delivery row, `waiting` with its two numbers (or `not_done`, `not_visible`, [delivery.md](delivery.md) section 4). A take-back sets the message's `void_at` and decides nothing | Raises `Give` at the commit; the dispatch sends the `give` |
-   | **A statement** | `entry` on a connection bound to that agent | A row of that agent that is not ended takes what is stated; an ended row does not change. With `not_done` or `unknown`, the one message to its sender ([delivery.md](delivery.md) section 9) | — |
+   | **A statement** | `entry` on a connection bound to that agent | A row of that agent that is not ended takes what is stated; an ended row does not change. The notice to its sender, if any ([delivery.md](delivery.md) section 9) | — |
 
    **A death writes nothing of a delivery.** The rows stay as they are, and the agent's
    next start states what its file holds ([delivery.md](delivery.md) R7).

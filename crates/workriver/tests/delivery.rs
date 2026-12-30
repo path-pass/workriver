@@ -378,11 +378,25 @@ fn an_answer_s_notice_is_where_its_request_was_asked() {
 }
 
 #[test]
+fn a_stop_whose_turn_already_ended_keeps_its_result_without_telling_anyone() {
+    let k = Keeper::new();
+    let c = k.crew();
+    for by in [Sender::User, Sender::Agent(c.team.lead.id.clone())] {
+        let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, by));
+        state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::TURN_ENDED), None);
+        let row = k.row(&stop.thing);
+        assert_eq!((row.state, row.reason.as_deref(), row.turn), (State::NotDone, Some(reason::TURN_ENDED), Some(4)));
+    }
+    let notices = failed_notices(&k);
+    assert!(notices.is_empty(), "{notices:?}");
+}
+
+#[test]
 fn a_stop_s_notice_is_in_the_channel_where_its_agent_is() {
     let k = Keeper::new();
     let c = k.crew();
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
-    state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::TURN_ENDED), None);
+    state(&k, &c.x.id, &id_of(&stop), State::Unknown, None, None);
     let n = failed_notices(&k);
     assert_eq!(n.len(), 1, "{n:?}");
     assert_eq!((n[0].intent.as_ref(), n[0].root.as_ref()), (Some(&c.team.intent), None), "the agent's intent's channel, in no thread");
@@ -660,7 +674,7 @@ fn a_notice_of_what_did_not_get_through_says_what_it_was_and_how_it_ended_to_the
     let m = k.post(&c, Who::Human, Recipient::Agent(c.x.id.clone()), "a message");
     state(&k, &c.x.id, &msg_id(&m, &Recipient::Agent(c.x.id.clone())), State::NotDone, Some(reason::REFUSED), None);
     let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
-    state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::TURN_ENDED), None);
+    state(&k, &c.x.id, &id_of(&stop), State::NotDone, Some(reason::CANNOT_READ), None);
     let answer = k.w.n.answer(&c.x.id, 1, 9, "accept");
     state(&k, &c.x.id, &order_id(&answer), State::NotDone, Some(reason::REQUEST_ENDED), None);
     let card = k.w.n.b.read(|v| Ok::<_, Fault>(workriver::inputs::card_of(k.w.n.b, v, &answer)?)).unwrap();
@@ -684,7 +698,7 @@ fn a_notice_of_what_did_not_get_through_says_what_it_was_and_how_it_ended_to_the
         (f.said.kind, f.said.word, f.said.reason, f.said.agent, f.card)
     };
     assert_eq!(of(&thing(&m)), (Kind::Message, Word::DidNotTakeEffect, Some(reason::REFUSED.into()), c.x.id.clone(), None));
-    assert_eq!(of(&stop.thing), (Kind::Stop, Word::NotDeliveredEnded, Some(reason::TURN_ENDED.into()), c.x.id.clone(), None));
+    assert_eq!(of(&stop.thing), (Kind::Stop, Word::NotDeliveredEnded, Some(reason::CANNOT_READ.into()), c.x.id.clone(), None));
     assert_eq!(of(&answer), (Kind::Answer, Word::NotDeliveredEnded, Some(reason::REQUEST_ENDED.into()), c.x.id.clone(), Some(card)));
     // Nobody else reads it: the teamlead reads the channel and none of these parts.
     let theirs = read(&k.w.n.caller_of(&c.team.lead));

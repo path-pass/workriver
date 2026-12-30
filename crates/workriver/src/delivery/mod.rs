@@ -68,9 +68,8 @@ pub trait Things<B: Backend>: Send + Sync {
     fn files(&self, view: &B::View<'_>, message: &MessageId) -> Result<usize, Fault>;
 }
 
-/// Section 9: one system message to whoever sent a delivery that ended `not_done` or
-/// `unknown`, posted in the unit that records the end; chat writes its own delivery row in
-/// the same unit.
+/// Section 9: decide whom to tell of a delivery that ended `not_done` or `unknown`.
+/// Chat posts the notice, if any, in the unit that records the end.
 pub trait Notices<B: Backend>: Send + Sync {
     fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
 }
@@ -453,7 +452,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
 
     /// What `agent`'s sidecar stated of one entry (R6), in the caller's unit: a row of that
     /// agent that is not ended takes it; an ended row, and an id the agent has no row for,
-    /// are left. An end that is `not_done` or `unknown` tells the sender (section 9). Every
+    /// are left. Section 9 decides whom to tell of a `not_done` or `unknown` end. Every
     /// id stated came from a `give` of this service: one that names no thing is broken.
     /// Return only a well-formed id absent from the whole database (machines.md 7.3).
     pub fn stated(&self, unit: &mut B::Unit<'_>, agent: &AgentId, s: &Statement) -> Result<Option<ThingId>, Fault> {

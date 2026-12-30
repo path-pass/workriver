@@ -1005,8 +1005,8 @@ the message's own place are how it shows.
 - **A stop's and a close's state**: they are deliveries (decision 106). The line, or its state block, shows the
   user's own stop or close that has not ended, and the last that ended, each with its
   words (section 9; read with the agent, section 14.1). No "take back" for them (decision
-  111). One that did not get through is also told by a notice that @s the user (section
-  7.2).
+  111). One that did not get through also brings a notice that @s the user (section
+  7.2), except for a stop whose turn had already ended.
 - **A blind worker** is marked "blind" with "made for i14#5"; after its delivery:
   "delivered; kept for questions until its teamlead closes it".
 
@@ -1550,6 +1550,8 @@ conversation stays the one that was open.
   in the channel where its agent is (its intent's; the project's for a manager), in no
   thread. It is drawn as a card (section 8.1) and is an unread message to the user
   until read (7.2). The failed thing keeps its state where it is; nothing is deleted.
+  A stop that found the turn already over (`not_done`, `turn_ended`) leaves its
+  delivery record alone. It sends no message to the user or the teamlead.
 - **Adding to a message by clicking the place** (the user, 2026-12-02: «能不能做成默认没有chip，
   点击对应的地方追加», then «文件引用太复杂了 代码比如说选中之后可以直接贴到对话里这样？»). **The
   input box starts empty, and nothing is added from what is on screen.** The user adds by
@@ -1956,10 +1958,11 @@ answer"; `not_waiting` "it no longer waits".
 
 - **A thing the user sent that did not get through** (an end "did not take effect",
   "cannot be confirmed", or "not delivered" with a reason) also brings one notice that @s
-  the user (7.1). "Taken back" does not: the user did that.
+  the user (7.1), except for a stop with `turn_ended`. "Taken back" does not: the user did that.
 - **A teamlead's own stop or close of a worker** is a delivery too (`origin` `local`). It
   is not the user's: the page shows it on the worker's line as the teamlead's ("closing…:
-  by its teamlead"), not as the user's input, and its failure is told to the teamlead.
+  by its teamlead"), not as the user's input. The teamlead is told of a failure except
+  when a stop found the turn already over (7.1).
 - **While its harness cannot be used** (decided by the user 2026-12-09): the row shows the
   state last stated, `waiting` or `begun`, with "its harness cannot be used: <reason>,
   since <time>" beside it in both states. Nothing rewrites or hides a state for this case:
