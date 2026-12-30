@@ -306,12 +306,12 @@ fn harness_error(e: HarnessError) -> &'static str {
 }
 
 impl Port for Sqlite {
-    fn move_manager(&self, _: Own, unit: &mut Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault> {
+    fn move_role(&self, _: Own, unit: &mut Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault> {
         unit.conn().execute(
             "INSERT INTO manager_move(agent_id,next_generation,old_machine_id) VALUES(?1,?2,?3)
              ON CONFLICT(agent_id,next_generation) DO NOTHING", params![id.as_str(), next, old.as_str()]).map_err(fault)?;
         let n = unit.conn().execute(
-            &format!("UPDATE agent SET machine_id=?2, session=NULL, updated_at={NOW} WHERE id=?1 AND role='manager'"),
+            &format!("UPDATE agent SET machine_id=?2, session=NULL, updated_at={NOW} WHERE id=?1"),
             params![id.as_str(), target.as_str()]).map_err(fault)?;
         one(n, "agent")
     }

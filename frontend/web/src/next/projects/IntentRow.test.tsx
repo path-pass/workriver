@@ -86,3 +86,22 @@ describe("the picked row, its team's machine removed", () => {
     }
   })
 })
+
+it('offers reopen on the done line only when supplied, never on an abandoned or superseded attempt', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const live = new Live({ hidden: () => false }, () => 0)
+  const draw = async (word: 'done' | 'abandoned', acts: IntentLine['acts']) => {
+    const intent = { id: 'i', no: 1, project: 'p', title: 'Export', size: null, machine: 'm', state: word, shown: { word }, acts, needs: 0 } as IntentLine
+    await act(async () => root.render(<LiveContext.Provider value={live}><IntentRow intent={intent} machines={[]} machine={undefined} picked /></LiveContext.Provider>))
+    return host.querySelector('[data-act]')?.textContent
+  }
+  try {
+    expect(await draw('done', [])).toBeUndefined()
+    expect(await draw('done', ['reopen'])).toBe('Reopen…')
+    expect(await draw('abandoned', [])).toBeUndefined()
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+  }
+})

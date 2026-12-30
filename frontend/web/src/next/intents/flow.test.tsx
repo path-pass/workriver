@@ -9,14 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Edge } from '@xyflow/react'
 import '@/i18n'
 import '@/i18n/next'
-import type { Line, MergeRequest, TaskRow } from '../api/wire'
+import type { IntentOne, Line, MergeRequest, TaskRow } from '../api/wire'
 import { look, shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
 import { Refused } from '../api/client'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, LayouterContext, useLaidOut, WorkerLayouter, type Layouter, type LayoutState } from './laid'
-import { flowAria, LayoutLine } from './Flow'
+import { Flow, flowAria, LayoutLine } from './Flow'
 import { useIntentText } from './text'
 import { LineKey } from './LineKey'
 import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
@@ -26,6 +26,7 @@ import { drawingOf, type EdgeCache, type FlowNode, type NodeCache } from './node
 // The key's reads: the project's repositories (one, `r1`), and no message.
 const read = vi.hoisted(() => ({ beginnings: [] as string[][], messages: [] as string[], dropped: [] as string[][], refusal: null as Error | null }))
 vi.mock('../api/calls', () => ({
+  tasks: () => new Promise(() => {}), liveAgents: async () => [],
   project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', project: 'p', name: 'app', source: { kind: 'remote', url: 'x' }, state: 'active' }] }),
   beginnings: async (ids: string[]) => {
     read.beginnings.push(ids)
@@ -632,4 +633,16 @@ describe('the line key (page.md 5.1)', () => {
     await act(async () => {})
     expect(read.beginnings).toHaveLength(1)
   })
+})
+
+it('shows only the finished team’s current handoff, even when the old message survives reopening', async () => {
+  const drawTeam = async (state: string, handoff: string) => {
+    const intent = { id: 'i', no: 1, state: 'delegated', goal: 'Export', brief: null }
+    const parts = { intent, team: { state, handoff } } as IntentOne
+    await act(async () => root.render(withLive(<Flow address={{ kind: 'intent', project: 'p', intent: 'i' }} parts={parts} />)))
+    return host.querySelector('[data-handoff="team"]')?.textContent
+  }
+  expect(await drawTeam('finished', 'first')).toContain('handed over in first')
+  expect(await drawTeam('working', 'first')).toBeUndefined()
+  expect(await drawTeam('finished', 'second')).toContain('handed over in second')
 })

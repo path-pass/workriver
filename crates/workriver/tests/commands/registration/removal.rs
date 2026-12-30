@@ -8,7 +8,7 @@ const REMOVED: &str = r#"{"kind":"machine_removed"}"#;
 impl Rig {
     pub(super) fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
 
-    pub(super) fn ask_with(&self, method: &str, path: &str, body: &'static str) -> (u16, Value) {
+    pub(super) fn ask_with(&self, method: &str, path: &str, body: &str) -> (u16, Value) {
         use axum::body::{Body, to_bytes};
         use hyper::service::Service;
         use hyper_util::service::TowerToHyperService;
@@ -17,7 +17,7 @@ impl Rig {
             let page = http::data_router(self.entry.clone(), self.server.clone());
             let req = axum::http::Request::builder().method(method).uri(path).header("host", "localhost")
                 .header("content-type", "application/json")
-                .header("authorization", format!("Bearer {}", token.expose())).body(Body::from(body)).unwrap();
+                .header("authorization", format!("Bearer {}", token.expose())).body(Body::from(body.to_string())).unwrap();
             let res = TowerToHyperService::new(page).call(req).await.unwrap();
             (res.status().as_u16(), serde_json::from_slice(&to_bytes(res.into_body(), 100_000).await.unwrap()).unwrap())
         })

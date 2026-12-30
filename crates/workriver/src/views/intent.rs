@@ -31,7 +31,9 @@ pub enum Shown {
     UnderWay,
 }
 
-pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32, cut_off: Option<SystemTime>) -> Result<Shown, Fault> {
+/// `removed`: the removal of its machine is what closed the teamlead
+/// ([`agents::closed_by_removal`]).
+pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32, cut_off: Option<SystemTime>, removed: bool) -> Result<Shown, Fault> {
     use Shown::*;
     match intent.state {
         IntentState::Abandoned => return Ok(Abandoned),
@@ -62,7 +64,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
     }
     if team.state == TeamState::Working {
         match a.state {
-            AgentState::Closed if a.machine_removed() => return Ok(MachineRemoved { started: true }),
+            AgentState::Closed if removed => return Ok(MachineRemoved { started: true }),
             AgentState::Closed => return Ok(TeamleadClosed { by: closes.by() }),
             lead @ (AgentState::Lost | AgentState::Stopped) => return Ok(Stuck { lead, reason }),
             _ => {}
@@ -79,7 +81,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub enum IntentAct {
-    Edit, Lead, Delegate, StartAgain, Abandon, Supersede, Split, Done,
+    Edit, Lead, Delegate, StartAgain, Reopen, Abandon, Supersede, Split, Done,
 }
 
 pub struct Line {
@@ -90,8 +92,11 @@ pub struct Line {
 }
 
 impl Line {
+    /// One of the ended list. A done intent's team has finished (W17), so it may be opened
+    /// again; an abandoned one never is.
     pub fn ended(intent: Intent) -> Result<Self, Fault> {
-        Ok(Self { shown: shown(&intent, None, None, 0, None)?, intent, needs: 0, acts: vec![] })
+        let acts = if intent.state == IntentState::Done { vec![IntentAct::Reopen] } else { vec![] };
+        Ok(Self { shown: shown(&intent, None, None, 0, None, false)?, intent, needs: 0, acts })
     }
 }
 
@@ -132,7 +137,11 @@ pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite
         Some(m) => projects::cut_off(b, view, m)?.map(|(_, since)| since),
         None => None,
     };
-    let shown = shown(&i, team, lead, needs, cut_off)?;
+    let removed = match lead {
+        Some((a, _)) => agents::closed_by_removal(b, view, a)?.is_some(),
+        None => false,
+    };
+    let shown = shown(&i, team, lead, needs, cut_off, removed)?;
     let target = Target::intent(&i.project, &i.id);
     let mut acts = vec![];
     if allowed(work::open(authorize(p, Action::IntentEdit, &target)?, &i))? {
@@ -142,6 +151,9 @@ pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite
         }
         if let Some((a, c)) = lead && matches!(restart(b, view, p, &i, team, a, c)?, Again::Yes) {
             acts.push(StartAgain);
+        }
+        if allowed(work::finished(authorize(p, Action::IntentStartTeam, &target)?, &i.id, team).map(|_| ()))? {
+            acts.push(Reopen);
         }
         acts.extend([Abandon, Supersede]);
         let split = Target::project(&i.project).and(Target::intent(&i.project, &i.id));
@@ -186,21 +198,21 @@ mod tests {
     fn abandoned() {
         let (mut i, ..) = working();
         i.state = IntentState::Abandoned;
-        assert_eq!(shown(&i, None, None, 1, None).unwrap(), Shown::Abandoned);
+        assert_eq!(shown(&i, None, None, 1, None, false).unwrap(), Shown::Abandoned);
     }
 
     #[test]
     fn done() {
         let (mut i, ..) = working();
         i.state = IntentState::Done;
-        assert_eq!(shown(&i, None, None, 1, None).unwrap(), Shown::Done);
+        assert_eq!(shown(&i, None, None, 1, None, false).unwrap(), Shown::Done);
     }
 
     #[test]
     fn draft() {
         let (mut i, ..) = working();
         i.state = IntentState::Draft;
-        assert_eq!(shown(&i, None, None, 0, None).unwrap(), Shown::Draft);
+        assert_eq!(shown(&i, None, None, 0, None, false).unwrap(), Shown::Draft);
     }
 
     #[test]
@@ -209,10 +221,10 @@ mod tests {
         c.arrived = Some(By::Human);
         t.state = TeamState::Failed;
         let since = Some(UNIX_EPOCH + Duration::from_millis(7));
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, since).unwrap(), Shown::CutOff { since_ms: 7 });
-        assert_eq!(shown(&i, None, Some((&a, &c)), 0, since).unwrap(), Shown::CutOff { since_ms: 7 });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, since, false).unwrap(), Shown::CutOff { since_ms: 7 });
+        assert_eq!(shown(&i, None, Some((&a, &c)), 0, since, false).unwrap(), Shown::CutOff { since_ms: 7 });
         i.state = IntentState::Done;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, since).unwrap(), Shown::Done);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, since, false).unwrap(), Shown::Done);
     }
 
     #[test]
@@ -221,7 +233,7 @@ mod tests {
         a.state = AgentState::Closed;
         c.arrived = Some(By::Human);
         t.state = TeamState::Failed;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::CloseInProgress);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None, false).unwrap(), Shown::CloseInProgress);
     }
 
     #[test]
@@ -229,22 +241,22 @@ mod tests {
         let (i, mut t, a, c) = working();
         t.state = TeamState::Failed;
         t.fail_reason = Some("bad start".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::StartFailed { reason: Cause::Text { text: "bad start".into() } });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None, false).unwrap(), Shown::StartFailed { reason: Cause::Text { text: "bad start".into() } });
     }
 
     #[test]
     fn waiting_before_and_during_start() {
         let (i, mut t, a, c) = working();
         t.state = TeamState::Starting;
-        assert_eq!(shown(&i, None, Some((&a, &c)), 1, None).unwrap(), Shown::WaitingToStart);
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::WaitingToStart);
+        assert_eq!(shown(&i, None, Some((&a, &c)), 1, None, false).unwrap(), Shown::WaitingToStart);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None, false).unwrap(), Shown::WaitingToStart);
     }
 
     #[test]
     fn needs_before_closed() {
         let (i, t, mut a, c) = working();
         a.state = AgentState::Closed;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None).unwrap(), Shown::NeedsYou);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 1, None, false).unwrap(), Shown::NeedsYou);
     }
 
     #[test]
@@ -253,7 +265,7 @@ mod tests {
         a.state = AgentState::Closed;
         c.arrived = Some(By::Human);
         c.accounted = true;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::TeamleadClosed { by: By::Human });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None, false).unwrap(), Shown::TeamleadClosed { by: By::Human });
     }
 
     #[test]
@@ -261,14 +273,14 @@ mod tests {
         let (i, mut t, mut a, c) = working();
         a.state = AgentState::Stopped;
         t.fail_reason = Some("retry".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some(Cause::Text { text: "retry".into() }) });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None, false).unwrap(), Shown::Stuck { lead: AgentState::Stopped, reason: Some(Cause::Text { text: "retry".into() }) });
     }
 
     #[test]
     fn lost_is_stuck() {
         let (i, t, mut a, c) = working();
         a.state = AgentState::Lost;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Stuck { lead: AgentState::Lost, reason: None });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None, false).unwrap(), Shown::Stuck { lead: AgentState::Lost, reason: None });
     }
 
     #[test]
@@ -277,7 +289,7 @@ mod tests {
         t.state = TeamState::Finished;
         a.unusable_reason = Some("quota".into());
         a.unusable_since = Some(UNIX_EPOCH + Duration::from_millis(1234));
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::WaitingForQuota { since_ms: 1234 });
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None, false).unwrap(), Shown::WaitingForQuota { since_ms: 1234 });
     }
 
     #[test]
@@ -285,13 +297,13 @@ mod tests {
         let (i, mut t, mut a, c) = working();
         t.state = TeamState::Finished;
         a.state = AgentState::Closed;
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::Finished);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None, false).unwrap(), Shown::Finished);
     }
 
     #[test]
     fn working_without_quota() {
         let (i, t, mut a, c) = working();
         a.unusable_reason = Some("sign_in".into());
-        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None).unwrap(), Shown::UnderWay);
+        assert_eq!(shown(&i, Some(&t), Some((&a, &c)), 0, None, false).unwrap(), Shown::UnderWay);
     }
 }

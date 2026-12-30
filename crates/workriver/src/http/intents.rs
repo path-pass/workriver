@@ -302,11 +302,34 @@ async fn delegate(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     .await
 }
 
-/// W13 `intent start-again`.
-async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<IntentNow>> {
+#[derive(Deserialize, Default, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct StartAgainIn {
+    /// More work in an intent whose team has finished; left out, the start of a team that has not.
+    #[serde(default)]
+    reopen: Option<ReopenIn>,
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct ReopenIn {
+    /// The intent's own machine when left out.
+    #[serde(default)]
+    machine: Option<String>,
+}
+
+/// W13 `intent start-again [--reopen [--machine M]]`.
+async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
+    let StartAgainIn { reopen } = maybe(&b)?;
+    let machine = reopen.as_ref().and_then(|r| r.machine.as_deref()).map(|m| super::wire::id(m, MachineId::parse, "machine id")).transpose()?;
     blocking(move || {
-        let tried = e.parts.work.start_team_again(&called.caller, &id)?;
+        let tried = match reopen {
+            Some(_) => e.parts.work.reopen(&called.caller, &id, machine.as_ref())?,
+            None => e.parts.work.start_team_again(&called.caller, &id)?,
+        };
         intent_now(&e, &called, &id, More { start_try: Some(tried), superseded: None })
     })
     .await
@@ -321,14 +344,14 @@ pub(super) struct NoteIn {
 }
 
 /// A body that may be empty: then it is the type's default.
-fn note(b: &Bytes) -> Result<NoteIn, Refusal> {
-    if b.is_empty() { Ok(NoteIn::default()) } else { body(b) }
+fn maybe<T: Default + serde::de::DeserializeOwned>(b: &Bytes) -> Result<T, Refusal> {
+    if b.is_empty() { Ok(T::default()) } else { body(b) }
 }
 
 /// W14 `intent abandon`.
 async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
-    let n = note(&b)?;
+    let n: NoteIn = maybe(&b)?;
     blocking(move || {
         e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?;
         intent_now(&e, &called, &id, More::default())
@@ -364,7 +387,7 @@ async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
 /// W17 `intent done`.
 async fn done(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
-    let n = note(&b)?;
+    let n: NoteIn = maybe(&b)?;
     blocking(move || {
         e.parts.work.done(&called.caller, &id, n.note.as_deref())?;
         intent_now(&e, &called, &id, More::default())

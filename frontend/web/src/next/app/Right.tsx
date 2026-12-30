@@ -2,7 +2,8 @@
 // a second choice on top, with no number on its label. The title line says whose conversation
 // it is; under it, the channel's list (chat/). "Needs you" is over every project
 // (attention/Needs.tsx), so it is reached with nothing picked too.
-import { useContext, useState } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
+import { Button } from '@/ui/primitives/button'
 import { remember } from '@/lib/storage'
 import { Switch } from '@/ui/primitives/switch'
 import { keptText } from './kept'
@@ -14,6 +15,7 @@ import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { isNotHere } from '../api/client'
 import { useLive } from '../api/useLive'
+import type { Intent } from '../api/wire'
 import type { Address, Right as RightChoice } from './address'
 import { FailedRead, Placeholder } from './frames'
 import { CHOICE } from './roles'
@@ -24,6 +26,8 @@ import { RowContext } from '../chat/Message'
 import { useOutboxes } from '../chat/outbox'
 import { useWaited } from '../lib/waited'
 import { SharedProjects } from '../projects/shared'
+import { ReopenDialog } from '../projects/acts'
+import { useProjectsText } from '../projects/text'
 import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 import { Needs } from '../attention/Needs'
 
@@ -86,7 +90,11 @@ function Picked({ address, conversation, message }: { address: Address; conversa
   const live = useLive(
     `title:${key}`,
     ['projects', 'work'],
-    async () => (conversation.intent ? { kind: 'intent' as const, intent: (await calls.intent(conversation.intent)).intent } : { kind: 'project' as const, project: (await calls.project(conversation.project)).project }),
+    async () => {
+      if (!conversation.intent) return { kind: 'project' as const, project: (await calls.project(conversation.project)).project }
+      const { intent, team } = await calls.intent(conversation.intent)
+      return { kind: 'intent' as const, intent, team }
+    },
   )
   const d = live.data
   // A project's title is the page's own once read; its line has its height from the start, so a title
@@ -149,6 +157,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             conversation={conversation}
             intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
             open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
+            footer={d?.kind === 'intent' && d.team?.state === 'finished' && (d.intent.state === 'delegated' || d.intent.state === 'done') && <ReopenHere intent={d.intent} />}
             message={message}
           />
         </ShowBetweenAgents>
@@ -171,7 +180,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
  * The channel's list, or one of its threads in its place, each with its box (none in an ended
  * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
  */
-function Shown({ address, conversation, intentNo, open, message }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string }) {
+function Shown({ address, conversation, intentNo, open, message, footer }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string; footer?: ReactNode }) {
   const agents = useAgents(conversation.project, conversation.intent)
   const outboxes = useOutboxes()
   // Names that came after the list was drawn would change its height under a reader at its end.
@@ -187,7 +196,19 @@ function Shown({ address, conversation, intentNo, open, message }: { address: Ad
   if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} talk={talk} />
   return (
     <RowContext.Provider value={{ openThread: root => go({ ...address, thread: root, message: undefined }) }}>
-      <Talking of={conversation} at={message} talk={talk} intentNo={intentNo} />
+      <Talking of={conversation} at={message} talk={talk} intentNo={intentNo} footer={footer} />
     </RowContext.Provider>
+  )
+}
+
+function ReopenHere({ intent }: { intent: Intent }) {
+  const { t } = useProjectsText()
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="flex flex-none items-center gap-3 border-t border-line px-3 py-2 text-xs text-ink-2">
+      <span className="flex-1">{t(intent.state === 'done' ? 'reopen.done' : 'reopen.finished')}</span>
+      <Button size="xs" variant="outline" onClick={() => setOpen(true)}>{t('acts.reopen')}</Button>
+      {open && <ReopenDialog intent={intent} onClose={() => setOpen(false)} />}
+    </div>
   )
 }

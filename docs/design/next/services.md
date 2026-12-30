@@ -507,10 +507,11 @@ one left on that computer is the user's to end and clear. A manager or an intent
 names a removed machine still names it: **`project start-again` and `intent start-again`
 are refused for it, with that reason and with the way out**: a manager is given another
 machine by `manager machine`, allowed while it is closed or stopped; an intent is
-superseded and its successor delegated, which is the existing `intent supersede`. The
-refusal also says that work not pushed stays on the removed machine.
+superseded and its successor delegated, which is the existing `intent supersede`; one whose
+team has finished is opened again on another machine (`intent start-again --reopen
+--machine`). The refusal also says that work not pushed stays on the removed machine.
 
-**After a manager moves.** An active machine can finish its own history. Check
+**After a manager or a teamlead moves.** An active machine can finish its own history. Check
 the start's owner ([data.md](data.md) section 2) for every command, output
 position, comparison, page, fragment or stop reason, original frame read,
 start, end and targeted sweep. Check the machine registration first. Only the

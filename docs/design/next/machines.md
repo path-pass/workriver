@@ -625,8 +625,8 @@ commit that changes it and when a mirror is made, **to a machine whose M1 says t
 (`lines`)**; another stays connected without one. It is read from the rows each time; the
 machine holds it in memory. A repository whose mirror is there and cannot be read is left out,
 and tried again after five minutes. A repository that was removed is not in the list, nor a line
-that ended before its repository's source was changed (`left_behind`, data.md 6.1); what was copied
-of them stays readable.
+that ended before its repository's source or its intent's machine was changed (`left_behind`,
+data.md 6.1); what was copied of them stays readable.
 
 **A list is sent whole and has at most 8 MiB**, its number and brackets counted, some 20,000 lines, far past a year's use: it
 shares the link with orders and messages. A repository whose lines do not fit is left out of it,
@@ -922,6 +922,10 @@ that holds is the one said (`code/hint.ts`, from the facts of `GET /api/lines/{i
 | The line's branch or base was changed since | "This line’s branch or base was changed. This is the code from before the change." | |
 | The copy cannot be read | "The copy of this line’s code could not be read." | the same, as the read's refusal |
 | Nothing is there yet (the first copy is under way, or the branch is not made yet) | (a copy lost since is brought again by itself, and not said) | "No code has arrived yet."; of an ended line "No code of this line arrived." |
+
+**A line left behind (5.2) names no machine**: nothing more of it comes from the one its intent
+is on now, which may never have had it. Over its code there is no line; where none arrived, "No
+code of this line arrived." Opened again, it is said as any other.
 
 **Where no code has arrived the sentence stands in the code's place**, once, and not on the line
 too. "This may not be the newest code" and not "the code as it last arrived": newer code may have

@@ -4407,7 +4407,8 @@ fn pending_denial(w: &World, a: &AgentId) {
 fn check_act(s: &Serve, user: &str, project: &str, id: &str, act: &str, body: Value, allowed: bool) -> Answer {
     let find = |path: &str| whole(s, &format!("/api/projects/{project}/{path}"), user).into_iter().find(|r| r["id"] == id);
     let line = find("sidebar").or_else(|| find("intents?state=ended")).unwrap();
-    let answer = post(s.port, &format!("/api/intents/{id}/{}", act.replace('_', "-")), user, &body);
+    let route = if act == "reopen" { "start-again".into() } else { act.replace('_', "-") };
+    let answer = post(s.port, &format!("/api/intents/{id}/{route}"), user, &body);
     assert_eq!(answer.status, if allowed { 200 } else { 422 }, "{act}: {}", answer.body);
     assert_eq!(line["acts"].as_array().map(|acts| acts.contains(&json!(act))), Some(allowed), "{act}: {line}");
     answer
@@ -4495,6 +4496,40 @@ fn offer_start_again() {
         check_act(&s, &user, fx.w.project.as_str(), team.intent.as_str(), "start_again", json!({}), allowed);
         assert_eq!(agent["start_again"], json!(allowed));
     }
+}
+
+/// W13 with `reopen`: offered for a finished team's intent, done or not, in the sidebar and in
+/// the ended list; never for an abandoned one, whose team stays `finished` (README 5.2).
+#[test]
+fn offer_reopen() {
+    let (mut done, mut abandoned) = (String::new(), String::new());
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
+        for (title, id) in [("done", &mut done), ("abandoned", &mut abandoned)] {
+            let team = w.team(title);
+            w.work().finish_team(&team.tl, &team.intent, "handoff").unwrap();
+            w.n.set_life(&team.lead.id, "closed", false);
+            *id = team.intent.to_string();
+        }
+        w.work().done(&w.mc, &IntentId::parse(&done).unwrap(), Some("shipped")).unwrap();
+        w.work().abandon(&w.mc, &IntentId::parse(&abandoned).unwrap(), None).unwrap();
+    }));
+    let p = fx.w.project.as_str();
+    let finished = fx.finished.intent.as_str();
+    // Without `reopen` the route is the restart it was: it opens nothing that has ended.
+    let route = |id: &str| format!("/api/intents/{id}/start-again");
+    for (id, code) in [(finished, "work.team_ended"), (&done, "work.intent_not_delegated")] {
+        assert_eq!(post(s.port, &route(id), &user, &json!({})).code(), code);
+    }
+    // The machine is only a reopening's.
+    for body in [json!({"machine": fx.w.n.me.as_str()}), json!({"reopen": {"machine": "here"}}), json!({"reopen": {"other": 1}})] {
+        assert_eq!(post(s.port, &route(finished), &user, &body).status, 422, "{body}");
+    }
+    let reopen = json!({"reopen": {}});
+    for (id, allowed) in [(fx.team.intent.as_str(), false), (&abandoned, false), (finished, true), (&done, true), (&done, false)] {
+        check_act(&s, &user, p, id, "reopen", reopen.clone(), allowed);
+    }
+    let one = ok(get(s.port, &format!("/api/intents/{done}"), &user));
+    assert_eq!((&one["intent"]["state"], &one["intent"]["close_note"], &one["team"]["state"]), (&json!("delegated"), &json!("shipped"), &json!("working")), "{one}");
 }
 
 #[test]

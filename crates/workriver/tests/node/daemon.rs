@@ -17,6 +17,7 @@ use workriver::access::Role;
 use workriver::agents::{self, ActionId, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Local, Runtime, SweepTarget, Swept};
 use workriver::delivery::{self, Deliveries, Delivery, Kind, New, Order, Origin, Sender, State};
 use workriver::ids::{AgentId, MessageId, ThingId};
+use workriver::projects::Here;
 use workriver_chat::{Recipient, Who};
 use workriver_sidecar::core::{Effect, Input};
 use workriver_sidecar::file::EntryWrite;
@@ -204,6 +205,8 @@ pub struct T {
     pub failing: &'static workriver::agents::failing::Failing,
     /// `work` on this world's machine: the pass runs its reactions.
     pub work: &'static workriver::work::Work<'static, Sqlite>,
+    /// The other machine whose daemon this is by now, with its `work` ([`T::goes_on_as`]).
+    there: Cell<Option<(&'static Here, &'static workriver::work::Work<'static, Sqlite>)>>,
     pub consumer: RefCell<Consumer>,
     /// The loop's time each event is handled at: moved by the test alone ([`T::handle`]).
     pub clock: Cell<Instant>,
@@ -283,6 +286,7 @@ impl T {
             looks: Box::leak(Box::default()),
             failing: Box::leak(Box::default()),
             work: Box::leak(Box::new(k.w.work())),
+            there: Cell::new(None),
             consumer: RefCell::new(Consumer::default()),
             clock: Cell::new(Instant::now()),
             queue: RefCell::default(),
@@ -322,7 +326,19 @@ impl T {
     pub fn ag(&self) -> Agents<'static, Sqlite> {
         let k: &'static Keeper = self.k;
         let n = &k.w.n;
-        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks, failing: self.failing, work: self.work }
+        let (here, work) = self.there.get().unwrap_or((&k.w.here, self.work));
+        Agents { b: n.b, here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks, failing: self.failing, work }
+    }
+
+    /// From here on this is the daemon of machine `me` over the same store, as it starts: it
+    /// has none of the first one's sidecars, and its own have files of their own.
+    pub fn goes_on_as(&self, me: workriver::ids::MachineId) {
+        let k: &'static Keeper = self.k;
+        let here: &'static Here = Box::leak(Box::new(Here { me }));
+        let work: &'static workriver::work::Work<'static, Sqlite> = Box::leak(Box::new(workriver::work::Work { here, ..k.w.work() }));
+        self.there.set(Some((here, work)));
+        self.cars.borrow_mut().clear();
+        self.begin();
     }
 
     pub fn x(&self) -> AgentId {
@@ -375,7 +391,8 @@ impl T {
     /// The agent's sidecar of generation `g` comes up: a fresh core over its file, which
     /// connects.
     pub fn sidecar(&self, a: &AgentId, g: u32) {
-        let path = self.dir.path().join(format!("{a}.sqlite"));
+        let on = self.there.get().map_or("", |(here, _)| here.me.as_str());
+        let path = self.dir.path().join(format!("{a}{on}.sqlite"));
         self.m.files.lock().unwrap().insert((a.clone(), g), path.clone());
         let r = Rig::on(&path, g);
         self.cars.borrow_mut().insert(a.clone(), Car { r, g, conn: None, seen: 0, looked: 0, gone: false, reconnects: true, child: None });

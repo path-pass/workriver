@@ -620,7 +620,7 @@ impl End {
             End::NewGeneration(g) => format!("the agent started generation {g}"),
             End::LaunchFailed(_) => "the launch failed".into(),
             End::MachineRestarted(_) => "the machine service started again".into(),
-            End::Moved => "the manager moved to another machine".into(),
+            End::Moved => "the agent moved to another machine".into(),
             End::Closed => "the agent was closed".into(),
         }
     }

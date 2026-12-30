@@ -162,6 +162,9 @@ pub trait Others<B: Backend>: Send + Sync {
     /// `agents`: the row of the teamlead of an intent being made, in the caller's unit
     /// (data.md 6.1). Returns its id.
     fn make_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault>;
+    /// `agents`, W13 on another machine: the next start of an intent's teamlead is on `target`,
+    /// in a new conversation, in the caller's unit. Refused while its present start may still run.
+    fn move_teamlead(&self, unit: &mut B::Unit<'_>, row: &Row, project: &ProjectId, intent: &IntentId, target: &MachineId) -> Result<(), Error>;
     /// `agents`, T6a: claims a worker of `intent` in the caller's unit, the claim `agent start`
     /// (T14) makes, made for the blind task `blind` (written with the row, never changed),
     /// started by `by`; `row` is the one that allowed the caller. Refused as T14 refuses: a
@@ -609,9 +612,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let p = c.principal(view)?;
             let proj = found("project", project, projects::project(self.b, view, project)?)?;
             let row = authorize(&p, Action::IntentMake, &Target::project(project))?;
-            if proj.state != ProjectState::Open {
-                return Err(Error::Invalid(Why::new("work.project_not_open", format!("{row}: project {project} is not open")).with("row", row.id).with("project", &project)));
-            }
+            in_open_project(row, &proj)?;
             let intent = self.make(view, project, new, None)?;
             self.b.insert_intent(O, unit, &intent)?;
             self.others.make_teamlead(unit, project, &intent.id)?;
@@ -727,6 +728,51 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
+    /// W13 `intent start-again --reopen [--machine M]`: more work in an intent whose team has
+    /// finished, done or not (README 5.2). It goes on in the same intent, on its machine, or on
+    /// `machine`, where the teamlead has a new conversation. The team is `working` at once, so
+    /// a teamlead still open goes on as it is, and X1 starts one that has ended. In the same
+    /// unit, the notice that says so. Returns the new `start_try`.
+    pub fn reopen(&self, c: &Caller<'_, B>, id: &IntentId, machine: Option<&MachineId>) -> Result<i64, Error> {
+        self.intent_write(c, id, Action::IntentStartTeam, |unit, by, row, mut intent| {
+            let view = B::view(unit);
+            if intent.state != IntentState::Done {
+                delegated(row, &intent)?;
+            }
+            let old = intent.target_machine()?.clone();
+            let team = self.b.team(O, view, id, &old)?;
+            let mut team = finished(row, id, team.as_ref())?.clone();
+            in_open_project(row, &found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?)?;
+            let handoff = team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
+            let mut text = format!("This intent is open again: there is more work to do in it. This is not a failure, and what the team finished stays done. The new work is in this channel, or comes next. Add its tasks as before, in a new line or in one you reopen. Your workers are closed: start new ones, under new names. When the new work is done, run `workriver team finish` again. If you do not remember this intent, run `workriver brief`, then read the last handoff with `workriver chat show {handoff}`: the brief does not show it.");
+            let stays = found("machine", &old, projects::machine(self.b, view, &old)?)?;
+            match machine.filter(|m| **m != old) {
+                None if stays.state == MachineState::Removed => return Err(projects::removed(&old)),
+                None => {}
+                Some(to) => {
+                    if projects::removed_name(self.b, view, to)?.is_some() {
+                        return Err(projects::removed(to));
+                    }
+                    let target = projects::registered(self.b, view, to)?;
+                    self.others.ready(view, &target, &intent.lead.harness)?;
+                    self.others.move_teamlead(unit, row, &intent.project, id, to)?;
+                    self.b.leave_lines_of(O, unit, id)?;
+                    intent.machine = Some(to.clone());
+                    text += &format!("\n\nYou now run on {}, in a new conversation. Worktrees and work that was not pushed stay on {}.", target.name, stays.name);
+                }
+            }
+            intent.state = IntentState::Delegated;
+            intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
+            intent.start_by = Some(by.by());
+            self.b.update_intent(O, unit, &intent)?;
+            team.state = TeamState::Working;
+            team.fail_reason = None;
+            self.b.update_team(O, unit, &team)?;
+            self.posts.lead_told(unit, &system()?, &channel(&intent), id, &text)?;
+            Ok(intent.start_try)
+        })
+    }
+
     /// W14 `intent abandon`: draft or delegated. A delegated one's teamlead is told in the
     /// intent's channel, in the same unit; its team is stopped by X2 on its machine.
     pub fn abandon(&self, c: &Caller<'_, B>, id: &IntentId, note: Option<&str>) -> Result<(), Error> {
@@ -785,7 +831,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let team = self.b.team(O, view, id, &machine)?;
             finishable(row, id, team.as_ref(), self.others, view)?;
             intent.state = IntentState::Done;
-            intent.close_note = note.map(str::to_string);
+            // Done a second time without one, it keeps what the first said.
+            if let Some(note) = note {
+                intent.close_note = Some(note.to_string());
+            }
             self.b.update_intent(O, unit, &intent)?;
             Ok(())
         })
@@ -887,6 +936,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         if r.state != RepositoryState::Active {
             return Err(Error::Invalid(format!("{row}: repository {} is removed", r.name).into()));
         }
+        self.within_reach(row, target, r)
+    }
+
+    /// A repository that is a path on a machine is that machine's alone.
+    fn within_reach(&self, row: &Row, target: &MachineId, r: &projects::Repository) -> Result<(), Error> {
         if let Source::Local { machine, .. } = &r.source
             && machine != target
         {
@@ -981,12 +1035,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// T4 `line reopen`: the line closed (a returned merge).
+    /// T4 `line reopen`: the line closed (a returned merge, or more work in it); its repository
+    /// within reach of the machine the intent is on, which may be another than when it closed.
     pub fn reopen_line(&self, c: &Caller<'_, B>, id: &LineId) -> Result<(), Error> {
-        self.line_unit(c, id, Action::LineReopen, |unit, _, row, _, mut line| {
+        self.line_unit(c, id, Action::LineReopen, |unit, _, row, intent, mut line| {
             if line.state != LineState::Closed {
                 return Err(Error::Invalid(format!("{row}: line {} is {:?}, not closed", line.no, line.state).into()));
             }
+            let r = &line.repository;
+            self.within_reach(row, intent.target_machine()?, &found("repository", r, projects::repository(self.b, B::view(unit), r)?)?)?;
             line.state = LineState::Open;
             // The message stays in the channel; it is no longer what this line was closed with.
             line.handoff = None;
@@ -2196,11 +2253,15 @@ pub(crate) fn restart(row: &Row, id: &IntentId, team: Option<&Team>, by_agent: b
     Ok(())
 }
 
+/// The team of intent `id`, which has finished.
+pub(crate) fn finished<'t>(row: &Row, id: &IntentId, team: Option<&'t Team>) -> Result<&'t Team, Error> {
+    team.filter(|t| t.state == TeamState::Finished)
+        .ok_or_else(|| Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)))
+}
+
 /// W17. Only a finished team needs the agent and approval reads.
 pub(crate) fn finishable<B: Backend>(row: &Row, id: &IntentId, team: Option<&Team>, others: &dyn Others<B>, view: &B::View<'_>) -> Result<(), Error> {
-    let Some(team) = team.filter(|t| t.state == TeamState::Finished) else {
-        return Err(Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)));
-    };
+    let team = finished(row, id, team)?;
     team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
     let agents = others.agents_of(view, id)?;
     if let Some(a) = agents.iter().find(|a| !a.closed()) {
@@ -2210,6 +2271,14 @@ pub(crate) fn finishable<B: Backend>(row: &Row, id: &IntentId, team: Option<&Tea
         if others.pending_approval(view, &a.agent.id)? {
             return Err(Error::Invalid(Why::new("work.approval_pending", format!("{row}: an approval of the intent's agents is pending")).with("row", row.id)));
         }
+    }
+    Ok(())
+}
+
+fn in_open_project(row: &Row, project: &projects::Project) -> Result<(), Error> {
+    if project.state != ProjectState::Open {
+        let id = &project.id;
+        return Err(Error::Invalid(Why::new("work.project_not_open", format!("{row}: project {id} is not open")).with("row", row.id).with("project", id)));
     }
     Ok(())
 }
@@ -2910,6 +2979,11 @@ pub fn open_line_in<B: WorkStore>(b: &B, view: &B::View<'_>, repository: &Reposi
 /// orders the two, not the clock.** No line in it is open.
 pub fn leave_lines<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, repository: &RepositoryId) -> Result<(), Fault> {
     b.leave_lines(O, unit, repository)
+}
+
+/// Whether line `id` is left behind: nothing more of it is copied from where its row points.
+pub(crate) fn left_behind<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<bool, Fault> {
+    b.left_behind(O, view, id)
 }
 
 /// The lines of `machine` whose code is copied to the data service, those that ended after

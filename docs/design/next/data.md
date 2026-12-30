@@ -31,9 +31,9 @@ names it. **[one-way]**
 
 | Record | The column | Set |
 |---|---|---|
-| `intent` | `machine_id`: where its team runs | At its delegation, and not changed after. An intent whose machine is removed is superseded and its successor delegated (permissions.md W15, W12; [services.md](services.md) 6.5) |
-| `agent` | `machine_id`: where it runs | A manager's: its own field, the always-on machine when its row is made, changed by the user while it is closed or stopped (decision 185; [permissions.md](permissions.md) W2a). A teamlead's and a worker's: its intent's |
-| `manager_move` | `old_machine_id` | The previous assignment, recorded at the first move before a new claim |
+| `intent` | `machine_id`: where its team runs | At its delegation, and again only when its team has finished and it is opened again on another machine (permissions.md W13). An intent whose machine is removed before that is superseded and its successor delegated (permissions.md W15, W12; [services.md](services.md) 6.5) |
+| `agent` | `machine_id`: where it runs | A manager's: its own field, the always-on machine when its row is made, changed by the user while it is closed or stopped (decision 185; [permissions.md](permissions.md) W2a). A teamlead's: its intent's, changed with it. A worker's: its intent's when it was made |
+| `manager_move` | `old_machine_id` | The previous assignment of a manager or a teamlead, recorded at the first move before a new claim |
 | `machine_harness` | `machine_id`, in its key | By what that machine reports |
 | `sweep` | `machine_id`, the machine whose processes it names ([inputs.md](inputs.md) section 2.4). No other input row names a machine: its target's row does (inputs.md 1.1) | When written |
 | `repository` with a local path | `source_machine` | When the repository is made |
@@ -49,6 +49,8 @@ names it. **[one-way]**
   `manager_move(agent_id, next_generation, old_machine_id)`. The key is the first two
   columns. The next generation is one above the last **claim**, including a failed
   launch. A second move before another claim keeps the first row for that key.
+  **A teamlead moves in the same way** when its finished team's intent is opened again on
+  another machine (W13): the same writes, in the unit that changes the intent's machine.
 - **Owner of a start.** For an issued generation g (1 through the last claim),
   `agents::start_machine` takes the old machine of the first move whose next generation
   is strictly greater than g, else the current machine. This also covers a return to
@@ -308,7 +310,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `state` | `draft` / `delegated` / `done` / `abandoned` |
 | `rank` INTEGER | Order within the project. A rank a request sets (W11) is within 2^52 either way, refused beyond (`rank.out_of_range`): the page reads it exactly, and one above the highest, as an append takes, never overflows |
 | `size?` | `S` / `M` / `L`. From the to-do the intent was started from, or set on the intent (decision 130) |
-| `machine_id?` | The machine it is delegated to; not changed after (section 2). An intent `delegated` or `done` has one: the table holds it |
+| `machine_id?` | The machine it is delegated to; changed only as section 2 says. An intent `delegated` or `done` has one: the table holds it |
 | `brief?` | The delegation note |
 | `lead_harness`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
 | `supersedes?`, `split_from?` | |
@@ -372,8 +374,9 @@ Its other columns:
 `ended_at?` (when the data service recorded the close or the drop. Not
 `updated_at`, which an edit after the close moves: a line is still copied for 24 hours after it
 ended, [machines.md](machines.md) 5.2); a reopening empties the three,
-`left_behind` (set on the ended lines of a repository by the unit that changes its source, and
-emptied by a reopening: their last commits are not where the row now points, so they are copied
+`left_behind` (set on the ended lines of a repository by the unit that changes its source, and on
+those of an intent by the unit that changes its machine, and
+emptied by a reopening of the line: their last commits are not where the row now points, so they are copied
 no more. **The unit orders the two, not a clock**).
 A `branch` is checked when it is written (README section 5.3): never its `base`, and
 `feat/`, `fix/`, `chore/` or `spike/` and a name. That prefix is the kind of the work; a
@@ -533,7 +536,7 @@ it that is not ended ([runtime.md](runtime.md) section 12.4). A role's row is wr
 | `name`, `harness?`, `model?`, `dir?` | What its present start was claimed with (with `started_by`, the start: written whole by each claim). A role's row has its `name` from when it is made ("manager"; a teamlead's as the page names an intent's teamlead) and no `harness`, `model` or `dir` before its first start. A role's `dir` is derived by the machine that claims the start; a worker's is its teamlead's word or the project's place, written with its row |
 | `runs_model?`, `runs_version?` | What the harness of the present start reports it really runs; emptied when a new start is claimed |
 | `runs_mode?` | The session mode the harness of the present start reports, where it reports one (an ACP agent); shown on the agent's row, never set or checked by workriver ([sidecar.md](sidecar.md) 10.2); emptied with the two above |
-| `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's is emptied when its machine is changed (section 2), and any agent's when a new start is claimed with a different harness or on a `no_session` notice ([sidecar.md](sidecar.md) 5B.2) |
+| `session?` | The harness's own session id; kept across starts, since a launch resumes it. A manager's or a teamlead's is emptied when its machine is changed (section 2), and any agent's when a new start is claimed with a different harness or on a `no_session` notice ([sidecar.md](sidecar.md) 5B.2) |
 | `generation` INTEGER, `turn` INTEGER | The number of the present start, and its turn. The turn only goes up within a start; a new start begins at 0. A row never started has `generation` 0; its first start is 1. The page shows the number on the agent's line, and 0 is how it shows "never started" (decision 186) |
 | `launch_try?` INTEGER | A manager only: the project's `start_try` last taken up, at a claim of a start and when the user's close of it is written. Only a higher try starts the manager again after a failed launch or the user's close; a close of workriver's own does not move it and holds nothing: once it is accounted for, X12 starts the manager again with no request |
 | `start_error?`, `harness_error?` | Why the last launch failed: one of workriver's reasons as its kind and values (`Cause` in `work/cause.rs`, JSON), or a text, which is shown as it is. A missing registration (`not_added`) and a registered program that cannot run (`cannot_run`) have a code beside the text. A new start clears both |
@@ -561,7 +564,8 @@ of what was taken up: `intent.start_try` and `team.tried` for a teamlead,
 takes the mark up to the request in the unit that writes the close (one of an older start
 takes none up), so what the user closed is started again only by
 a request newer than the close; after that close only the user may make one
-([permissions.md](permissions.md) W6, W13). No close keeps a counter of its own.
+([permissions.md](permissions.md) W6, W13). **Opening a finished team's intent again is not
+bound by it**: there the user's close only came before workriver's own. No close keeps a counter of its own.
 
 **`agent_position`** — key: `agent_id`. How far its sidecar's notices are applied
 ([services.md](services.md) 5.1): the `generation` (the start), the `file` (the identity

@@ -269,8 +269,7 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Look
             _ => None,
         }
     } else { None };
-    let situation = if agent.machine_removed() && agent.scope == agents::RoleScope::Manager
-        && let Some(id) = &agent.machine && projects::active(b, view, id)? {
+    let situation = if agent.machine_removed() && agents::closed_by_removal(b, view, &agent)?.is_none() {
         agent::Situation::Closed { by: closes.arrived }
     } else { situation };
     Ok(AgentParts { agent, start_again, move_automatic, stopped_on, removed_machine, cut_off, situation, file_refusal, close_outcome, leftovers, orders, waits })

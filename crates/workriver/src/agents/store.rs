@@ -189,8 +189,8 @@ impl Agent {
         (self.state == AgentState::Stopped && self.short_runs >= super::MOST_SHORT_RUNS).then_some(self.short_runs)
     }
 
-    /// Closed without a sweep outcome. A manager may already have moved
-    /// away from the start, so check the current machine before showing W7.
+    /// Closed without a sweep outcome. A manager or a teamlead may already have
+    /// moved away from the start: [`super::closed_by_removal`] asks its machine too.
     pub fn machine_removed(&self) -> bool {
         self.accounted() && self.close_outcome.is_none()
     }
@@ -252,7 +252,7 @@ pub struct Reminder {
 
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
 pub trait Port: Backend {
-    fn move_manager(&self, own: Own, unit: &mut Self::Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault>;
+    fn move_role(&self, own: Own, unit: &mut Self::Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault>;
     fn before_move(&self, own: Own, view: &Self::View<'_>, id: &AgentId, generation: u32) -> Result<Option<MachineId>, Fault>;
 
     /// Writes a new agent, its machine as `agent.machine` says.

@@ -108,7 +108,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `intent lead INTENT --harness H [--model M]` | `POST /api/intents/{id}/lead` | W10 |
 | `intent rank INTENT N` | `POST /api/intents/{id}/rank` | W11 |
 | `intent delegate INTENT --machine M [--brief-file F]` | `POST /api/intents/{id}/delegate` | W12 |
-| `intent start-again INTENT` | `POST /api/intents/{id}/start-again` | W13 |
+| `intent start-again INTENT [--reopen [--machine M]]` | `POST /api/intents/{id}/start-again` | W13 |
 | `intent abandon INTENT [TEXT]` | `POST /api/intents/{id}/abandon` | W14 |
 | `intent supersede INTENT --title T TEXT [--note-file F]` (the new goal; the note on the old intent), `intent split INTENT --title T TEXT` | `POST /api/intents/{id}/supersede`, `/split` | W15, W16 |
 | `intent done INTENT [TEXT]` | `POST /api/intents/{id}/done` | W17 |
@@ -464,6 +464,7 @@ approval's message says only that one waits.
 | Notice | Written by | To | Sentence |
 |---|---|---|---|
 | An intent delegated | W12's unit | `teamlead`, the intent channel | `This intent is delegated to you.` It waits and is given at the teamlead's first start (README 9.1 item 18): the turn in which it runs `brief`. Without it a delegated teamlead has a session and no prompt |
+| An intent opened again | W13's unit, with `--reopen` | `teamlead`, the intent channel | `This intent is open again: there is more work to do in it. …`: what was finished stays done, the workers are closed, and how to read the last handoff (`workriver chat show M`), which `brief` does not show. On another machine also `You now run on NEW, in a new conversation. Worktrees and work that was not pushed stay on OLD.` It waits as any message until the teamlead runs |
 | A finished team closed | The unit that accounts the close of a `finished` team's teamlead (S7: its `closed`, or the sweep of a start known dead), whoever asked for the close (X3 or the user): not X3's unit, which only asks | `manager`, the intent channel | `The team is closed: the intent can be done.` `team finish` prompts the manager while the teamlead still runs, and `intent done` is refused until it is closed; this is the prompt at the right moment |
 
 **A closed role is not written the system's "an agent stopped" notices of that time**
@@ -626,10 +627,10 @@ Questions can still go in a thread.
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
 | `chat` | All | New topics in the channel, replies in the original thread; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
 | `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 385 |
-| `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
+| `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 480 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
-| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
+| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a

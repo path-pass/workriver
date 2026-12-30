@@ -68,7 +68,8 @@ pub struct Intent {
     pub rank: i64,
     /// `S`, `M` or `L`: its to-do's, or set on it (decision 130); shown, read by no rule.
     pub size: Option<Size>,
-    /// The machine it is delegated to; not changed after.
+    /// The machine it is delegated to; changed after only by W13, for an intent whose team has
+    /// finished.
     pub machine: Option<MachineId>,
     /// The delegation note.
     pub brief: Option<String>,
@@ -605,6 +606,9 @@ pub trait Port: Backend {
     fn open_line_in(&self, own: Own, view: &Self::View<'_>, repository: &RepositoryId) -> Result<bool, Fault>;
     /// The ended lines in `repository` are left behind, until they are opened again.
     fn leave_lines(&self, own: Own, unit: &mut Self::Unit<'_>, repository: &RepositoryId) -> Result<(), Fault>;
+    /// The same of the lines of `intent`, which have all ended.
+    fn leave_lines_of(&self, own: Own, unit: &mut Self::Unit<'_>, intent: &IntentId) -> Result<(), Fault>;
+    fn left_behind(&self, own: Own, view: &Self::View<'_>, id: &LineId) -> Result<bool, Fault>;
     /// The lines of `machine`'s intents that name a repository and a branch, and are open or
     /// ended after `since` and were not left behind; by repository, then id.
     fn copied_lines(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, since: SystemTime) -> Result<Vec<Copied>, Fault>;
