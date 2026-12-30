@@ -186,7 +186,7 @@ export const editIntent = (id: string, e: IntentEditIn): Promise<IntentReceipt> 
 export const setLead = (id: string, m: ModelIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/lead`, m)
 export const rankIntent = (id: string, r: IntentRankIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/rank`, r)
 export const delegate = (id: string, d: DelegateIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/delegate`, d)
-export const startTeamAgain = (id: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/start-again`)
+export const startTeamAgain = (id: string, body?: Sent.StartAgainIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/start-again`, body)
 /** W41: ends a line, with why; its branch is not merged. */
 export const dropLine = (line: string, reason: string): Promise<Receipt<LineNow>> => http().post(`/api/lines/${enc(line)}/drop`, { reason } satisfies TaskDropIn)
 export const abandon = (id: string, n: IntentNoteIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/abandon`, n)

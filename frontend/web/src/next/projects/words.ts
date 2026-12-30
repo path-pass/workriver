@@ -23,7 +23,7 @@ export function words(s: Shown, lang: string, cause: (c: Cause) => string): Said
     case 'cut_off':
       return { key: s.word, values: { since: shortTime(s.since_ms, lang) }, tone: 'hold' }
     case 'done':
-      return { key: s.word, tone: 'water' }
+      return { key: s.word, tone: 'water', button: 'reopen' }
     case 'close_in_progress':
       return { key: s.word, tone: 'amber' }
     case 'start_failed':
