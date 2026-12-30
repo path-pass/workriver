@@ -17,7 +17,6 @@ const en = {
     closingWhenStarted: 'closing…: it closes as soon as it has started',
     closedRunning_one: 'closed; {{count}} process is still running',
     closedRunning_other: 'closed; {{count}} processes are still running',
-    closedUnverified: 'closed · {{alive}} running · {{unverified}} unverified',
     closedByYou: 'closed by you',
     closedByLead: 'closed by its teamlead',
     closedBy: 'closed by {{who}}',
@@ -44,7 +43,6 @@ const en = {
   },
   beside: {
     atClose: 'could not check at close: {{details}}',
-    beforeStart: 'could not check before start: {{details}}',
     cutOff: 'machine cut off since {{since}}',
     cutOffNamed: '{{machine}} cut off since {{since}}',
     older: "this agent's file is older than what was stored from it",

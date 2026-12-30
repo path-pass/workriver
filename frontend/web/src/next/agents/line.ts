@@ -69,13 +69,8 @@ function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
         acts: [],
         closing: a.orders?.find(o => o.kind === 'close') ?? null,
       }
-    case 'closed_running': {
-      const found = a.close_outcome
-      const says: Words = found?.incomplete.length && found.unverifiable.length
-        ? { key: 'row.closedUnverified', values: { alive: found.alive.length, unverified: found.unverifiable.length } }
-        : { key: 'row.closedRunning', values: { count: s.running } }
-      return { ...base, says, tone: 'hold', acts: [...restart, 'endProcesses'] }
-    }
+    case 'closed_running':
+      return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: [...restart, 'endProcesses'] }
     case 'closed': {
       const note = a.role === 'worker' ? { key: 'note.staysClosed' } : null
       const acts = restart

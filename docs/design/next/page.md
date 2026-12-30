@@ -858,7 +858,7 @@ so its output stays open.
 | 2 | A close accepted that cannot complete: the sidecar is gone and its harness still runs | "closing: it cannot complete: its harness process is still running" | orange | "end processes" (below) |
 | 3 | A close accepted that cannot complete: `starting` past the launch deadline, and its machine cannot end the sidecar ([services.md](services.md) 6.2) | "closing: it cannot complete: it did not come up" | orange | "end processes" (below) |
 | 4 | A close written (the fence) that has not taken effect: its delivery `waiting` or `begun`, also while the row already says `closed` | "closing…", with the close's state (section 9); while `starting`: "closing…: it closes as soon as it has started" | amber | none |
-| 5 | `closed`, and its close's outcome lists processes in `alive` or `unverifiable` | "closed; N processes are still running". With an incomplete check and unverified processes, give the counts separately: "closed · 1 running · 1 unverified". See the fact below for what could not be checked | orange | For a manager or a teamlead, "start again" under the same conditions as in row 6. For all roles, "end processes" (below) |
+| 5 | `closed`, and its close's outcome lists processes still running | "closed; N processes are still running", with the list (the rule for those with no marker, below) | orange | For a manager or a teamlead, "start again" under the same conditions as in row 6. For all roles, "end processes" (below) |
 | 6 | `closed` | "closed by you / by its teamlead / by workriver". **With start number 0** (a role's row never started, [data.md](data.md) 6.1) the line says no state: nobody closed it, and the 0 beside it says that it never started (decision 186: no word and no state of its own for that) | neutral | a manager: "start again" (W6, the project open). A teamlead: "start again" (W13) **only while its team is neither `finished` nor `stopped`** (permissions.md W13; the same condition as row 11). A worker: none, and nobody else can either: "it stays closed" |
 | 7 | `starting` | "starting" | amber | close |
 | 8 | `lost`, no binding for 45 s while its lock is held | "its sidecar does not answer" | orange | close |
@@ -885,13 +885,12 @@ rows 6 and 11 is refused for a project or an intent whose machine is removed: th
 the way out in the button's place (section 10). An agent closed by the removal says "its
 machine was removed" (row 6).
 
-**What could not be checked** ([sidecar.md](sidecar.md) 6.3 and 9). When
-`close_outcome.incomplete` is present and nonempty, the line adds one orange fact
-with all its entries in order. For this start's close (`closed_generation` equals
-`generation`) it says "could not check at close", even when the close listed no
-processes in row 5 and row 6 says who closed it. Until then the record is from
-before this start: "could not check before start". These entries are reasons, not
-processes: they add nothing to the counts and offer no action.
+**What could not be checked at close** ([sidecar.md](sidecar.md) 6.3 and 9).
+Only when `closed_generation` equals `generation` and `close_outcome.incomplete`
+is nonempty, the line adds one orange fact, "could not check at close", followed
+by all entries in order. It appears even when both `alive` and `unverifiable`
+are empty. The state, process count and actions stay the same. A new start
+leaves this fact behind even if the record still holds the previous outcome.
 
 **The list holds still** (the user, 2026-12-25; the rule is section 10's). Every line has the
 same four rows of one text line each, whatever its state (113 px at the default width; where the
@@ -905,10 +904,10 @@ acts take two lines, they do on every line):
      (orange: refused, or a stop or close that ended without effect), or "turn 7 ended" (ink: the
      turn to stop had ended by itself, which is no failure). It goes with the next act. Then
      "may be stuck". Neither is ever cut or counted in "+N".
-   - One more fact, cut, in this order: what could not be checked at this close; why the act
-     was not done; a stop or close not delivered because the agent cannot be reached; held at
+   - One more fact, cut, in this order: why the act was not done; what could not be checked
+     at this close; a stop or close not delivered because the agent cannot be reached; held at
      an unconfirmed message; the machine cut off; the harness cannot be used; its file is older;
-     what could not be checked before this start; leftovers; another stop or close; the note; blind.
+     leftovers; another stop or close; the note; blind.
    - In its own place at the right end, "3 waiting".
 4. The acts, each always in its place: close, stop turn, start again, end processes. One not
    offered is not drawn and takes no focus and no click; its place stays empty.
