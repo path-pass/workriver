@@ -6,9 +6,19 @@ use node::{A, B, mid};
 
 pub(super) type Peer = tungstenite::WebSocket<UnixStream>;
 
+/// One read. A signal that interrupts it shows no silence: it is read again, for the whole time.
+pub(super) fn uninterrupted(peer: &mut Peer) -> tungstenite::Result<Message> {
+    loop {
+        match peer.read() {
+            Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            got => return got,
+        }
+    }
+}
+
 pub(super) fn reply(peer: &mut Peer) -> Message {
     loop {
-        match peer.read().unwrap() {
+        match uninterrupted(peer).unwrap() {
             Message::Ping(_) => peer.flush().unwrap(),
             answer => return answer,
         }

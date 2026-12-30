@@ -5,16 +5,6 @@ use node::world::Team;
 
 const REMOVED: &str = r#"{"kind":"machine_removed"}"#;
 
-/// One read. A signal that interrupts it shows no silence: it is read again, for the whole time.
-fn uninterrupted(peer: &mut Peer) -> tungstenite::Result<Message> {
-    loop {
-        match peer.read() {
-            Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            got => return got,
-        }
-    }
-}
-
 impl Rig {
     pub(super) fn ask_page(&self, method: &str, path: &str) -> (u16, Value) { self.ask_with(method, path, "{}") }
 

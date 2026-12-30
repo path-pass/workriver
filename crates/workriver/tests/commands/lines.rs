@@ -2,7 +2,7 @@
 // the data service's real socket. The mirrors are stood in for: what git does in them is
 // workriver-scan's, and is proven there.
 use super::*;
-use super::registration::{Peer, reply};
+use super::registration::{Peer, reply, uninterrupted};
 use node::{A, B, mid};
 use node::world::{Team, new_line};
 use std::collections::HashMap;
@@ -101,7 +101,7 @@ fn open_at(socket: &std::path::Path, opening: &Value) -> Peer {
 fn list(peer: &mut Peer) -> List {
     let by = std::time::Instant::now() + crate::link::SILENCE;
     let text = loop {
-        match peer.read().unwrap() {
+        match uninterrupted(peer).unwrap() {
             Message::Ping(_) => { assert!(std::time::Instant::now() < by, "no list came"); peer.flush().unwrap() }
             frame => break frame.into_text().unwrap(),
         }
@@ -253,7 +253,7 @@ fn a_machine_that_does_not_take_the_list_stays_connected_without_one() {
     let mirrors = Fake::with(&r.w.remote);
     r.lists(&mirrors, later());
     peer.send(Message::Ping("here".into())).unwrap();
-    assert_eq!(peer.read().unwrap(), Message::Pong("here".into()), "nothing was sent before it");
+    assert_eq!(uninterrupted(&mut peer).unwrap(), Message::Pong("here".into()), "nothing was sent before it");
     assert!(r.server.bound(&mid(A)).is_some());
     assert_eq!(mirrors.0.lock().unwrap().reads, 0);
 }
@@ -1012,7 +1012,7 @@ fn a_repository_whose_lines_do_not_fit_is_left_out_and_the_link_goes_on() {
     assert_eq!(lines(&list(&mut peer)), sorted(&[&small]));
     assert!(matches!(r.said(A, &large), Some(Err(Reason::Other { .. }))));
     peer.send(Message::Ping("here".into())).unwrap();
-    assert_eq!(peer.read().unwrap(), Message::Pong("here".into()));
+    assert_eq!(uninterrupted(&mut peer).unwrap(), Message::Pong("here".into()));
     r.orders(A);
     order(&mut peer);
 }
