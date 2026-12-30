@@ -51,10 +51,21 @@ fn drawn(c: &mut Client) -> bool {
     c.eval("page", "document.getElementById('here')?.textContent") == "the page"
 }
 
+fn press(c: &mut Client, id: &str) {
+    c.eval("terminal", &format!("document.getElementById('{id}').click(), 1"));
+}
+
 /// Whose the window's keys are.
 fn keys(c: &mut Client) -> Value {
     c.send(json!({"keys": true}));
     c.wait(|v| v.get("keys").is_some(), SHORT)["keys"].clone()
+}
+
+/// The terminal opened by its button; the shell's process.
+fn terminal(c: &mut Client) -> u32 {
+    assert!(until(SHORT, || c.eval("terminal", "document.getElementById('toggle').title !== ''") == true), "its script has run");
+    press(c, "toggle");
+    c.wait(|v| v.get("shell").is_some() && v.get("pid").is_some(), LONG)["pid"].as_u64().unwrap() as u32
 }
 
 /// What the client's bar says of the page service.
@@ -447,6 +458,33 @@ fn the_menu_opens_the_settings_over_the_page_and_they_are_left_for_it() {
     assert!(after.iter().filter_map(|v| v["asked"].as_str()).all(|u| u == other.url()), "{after:?}");
     let kept: Value = serde_json::from_slice(&std::fs::read(home.settings()).unwrap()).unwrap();
     assert_eq!(kept, json!({"url": other.url()}));
+    assert!(c.quit().success());
+}
+
+/// The settings chosen while the terminal has the whole window: the terminal gives the page's place
+/// back, with its shell as it was, so that the form is seen.
+#[test]
+fn the_settings_are_seen_when_chosen_over_a_maximized_terminal() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let shell = terminal(&mut c);
+    let from = c.seen.len();
+    // Chosen twice: the second time over settings that stand behind the terminal already.
+    for _ in 0..2 {
+        press(&mut c, "max");
+        assert_eq!(frames(&mut c)["frames"]["page"][4], 0.0, "nothing is seen above the terminal");
+        c.send(json!({"menu": "settings"}));
+        c.wait(|v| v.get("menu").is_some(), SHORT);
+        c.until_shows("settings");
+        let f = frames(&mut c);
+        assert!(f["frames"]["settings"][4].as_f64().unwrap() >= 120.0, "the form is seen: {f}");
+        assert_eq!(c.eval("terminal", "document.body.dataset.pane"), "open");
+    }
+    assert!(c.seen[from..].iter().all(|v| v.get("shell_ended").is_none() && v.get("shell").is_none()));
+    // SAFETY: signal 0 only asks whether the process is there.
+    assert_eq!(unsafe { libc::kill(shell as i32, 0) }, 0, "the shell stays");
     assert!(c.quit().success());
 }
 

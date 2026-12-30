@@ -127,29 +127,44 @@ fn menu_item(app: &AppHandle, id: &str) -> tauri::Result<()> {
     match id {
         MENU_TERMINAL => toggle_pane(app),
         MENU_SETTINGS => {
-            lock(&client(app).place).settings();
+            let c = client(app);
+            // A terminal that has the whole window gives the page's place back, so that they are
+            // seen; standing behind it already, they are not left by this.
+            let behind = *lock(&c.pane) == Pane::Max;
+            if behind {
+                let height = *lock(&c.height);
+                move_pane(app, Pane::Open(height))?;
+            }
+            {
+                let mut p = lock(&c.place);
+                if !(behind && p.shows_settings()) {
+                    p.settings();
+                }
+            }
             settle(app)
         }
         _ => Ok(()),
     }
 }
 
-/// The terminal's menu item and its key: the pane opens at its height, or collapses, without the
-/// document; the document is told what the pane now is.
+/// Puts the pane at `pane` without its document, which is told what the pane now is.
+fn move_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
+    set_pane(app, pane)?;
+    app.get_webview(TERMINAL).map_or(Ok(()), |t| event(&t, "workriver-pane", &pane_state(app)))
+}
+
+/// The terminal's menu item and its key: the pane opens at its height, or collapses.
 fn toggle_pane(app: &AppHandle) -> tauri::Result<()> {
     let c = client(app);
     let next = match *lock(&c.pane) {
         Pane::Collapsed => Pane::Open(*lock(&c.height)),
         _ => Pane::Collapsed,
     };
-    set_pane(app, next)?;
-    if let Some(t) = app.get_webview(TERMINAL) {
-        event(&t, "workriver-pane", &pane_state(app))?;
-        if next != Pane::Collapsed {
-            focus(&t)?;
-        }
+    move_pane(app, next)?;
+    match app.get_webview(TERMINAL) {
+        Some(t) if next != Pane::Collapsed => focus(&t),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn client(app: &AppHandle) -> Arc<Client> {

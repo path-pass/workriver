@@ -100,6 +100,8 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
   the switch. And a view the client makes (a page loaded again) does not bring it in front of
   another application.
+- **Settings chosen while the terminal has the whole window** gives the page's place back first,
+  so that they are seen; the shell stays.
 - **A second start of the client** brings the running window forward and does nothing
   else: its arguments and its directory are not read. **By the framework's single-instance
   plugin** (the user: «可以»; `tauri-plugin-single-instance`, Apache-2.0 OR MIT). On macOS the
