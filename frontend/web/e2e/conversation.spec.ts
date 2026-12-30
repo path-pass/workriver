@@ -715,3 +715,29 @@ test('sending clears the unknown id hint together with the box', async ({ page, 
   expect(await sent.evaluate(s => s.first)).toEqual({ hint: false, bottom: withoutHint })
   await expect(row(page, 'look at i99999')).toBeVisible()
 })
+
+test('the manager input stays at the foot of the column even with no messages', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.route(u => u.pathname === '/api/chat', async route => {
+    const response = await route.fetch()
+    const { records, upto } = await response.json()
+    await route.fulfill({ response, json: { records, upto, messages: [] } })
+  })
+  const path = `/p/${id}`
+  await open(page, d, path)
+  const gap = () => page.locator('[data-composer]').evaluate(el =>
+    Math.round(el.closest('aside')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom))
+  for (const empty of [true, false]) {
+    if (!empty) {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await page.reload()
+      await expect(page.locator('[data-conversation-list] [data-row]').first()).toBeVisible()
+    } else await expect(page.locator('[data-conversation-list]')).toHaveAttribute('data-count', '0')
+    for (const height of [480, 960]) {
+      await page.setViewportSize({ width: 1440, height })
+      expect(await gap()).toBe(0)
+    }
+  }
+})

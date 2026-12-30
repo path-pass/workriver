@@ -1481,7 +1481,8 @@ conversation stays the one that was open.
   a wheel turned down or sideways there, or a key toward the newest, lets go of nothing: the
   next message still comes into view (the user, 2026-12-30). Back at the bottom of a list that
   reaches the newest, it follows again.
-- **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
+- **The input box** stays at the bottom of the column, including while the list loads,
+  when it is empty and when the read fails. Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
   as the box's first thing, opens the picker (the existing popover): the manager, the

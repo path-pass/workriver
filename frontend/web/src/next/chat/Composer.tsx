@@ -307,7 +307,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const shown = text === '' ? NONE : seen
   const unresolved = shown.typed.filter(n => resolved.get(n)?.kind === 'not_here')
   return (
-    <div className="relative flex-none border-t border-line px-3 py-2" data-composer="">
+    <div className="relative mt-auto flex-none border-t border-line px-3 py-2" data-composer="">
       {hash !== null && options.length > 0 && (
         <ul role="listbox" className="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md border border-line bg-canvas py-1 text-xs shadow-md" data-completion="">
           {options.map((o, k) => (
