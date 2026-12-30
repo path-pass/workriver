@@ -1369,7 +1369,7 @@ packages:
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
 
   '@shadcn/react@https://github.com/path-pass/ui/releases/download/shadcn-react-0.3.1-bottom-follow.1/shadcn-react-0.3.1-bottom-follow.1.tgz':
-    resolution: {integrity: sha512-p16SWmBRUXq2wySpqKBeQ+2bj1sNjNgHoGTEJGfjDIIm0hGPhpSacKmk3yDoI1Tb8QnSMKFgh1aMQHmnpHMWRg==, tarball: https://github.com/path-pass/ui/releases/download/shadcn-react-0.3.1-bottom-follow.1/shadcn-react-0.3.1-bottom-follow.1.tgz}
+    resolution: {integrity: sha512-gQvIGu2nTqJVZlr+U/87ycIIyoyu9dLWobVDySHwuZf2/WWPxi/LR9UPQaAyt/Ugtmi4Uf6gEzNmmsUPvJWyDw==, tarball: https://github.com/path-pass/ui/releases/download/shadcn-react-0.3.1-bottom-follow.1/shadcn-react-0.3.1-bottom-follow.1.tgz}
     version: 0.3.1
     peerDependencies:
       '@types/react': '>=19'
