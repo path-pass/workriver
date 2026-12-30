@@ -149,6 +149,10 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   // A fresh list can arrive faster than the lookup delay. Only the ids and names affect a mention.
   const namesKey = useMemo(() => JSON.stringify(named?.map(a => [a.id, a.name])), [named])
 
+  // Loaded with the box, not with its first text: a message written while the service does not
+  // answer waits for no module, whose load the page could not end. A failed load is said below.
+  useEffect(() => void import('@/content/proseSpans').catch(() => {}), [])
+
   // The names in the text's prose, for the line under the box, as the user types: the agents
   // named, and the names typed, looked up (one read for those not looked up yet). A failed
   // lookup says nothing here: the post looks them up again when it is sent.

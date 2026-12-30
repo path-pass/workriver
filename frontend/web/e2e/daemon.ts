@@ -461,12 +461,19 @@ export interface Forward {
   /** Every connection through it ends, and new ones are refused, until `restore`. */
   cut(): void
   restore(): void
+  /**
+   * What the daemon sends on the connections there are is lost from now on, and neither end is
+   * told; new ones work. How many they are.
+   */
+  silence(): number
   close(): Promise<void>
 }
 
 export async function forward(d: Daemon): Promise<Forward> {
   const port = await freePort()
   const open = new Set<Socket>()
+  /** Of each connection not silent yet, what makes it so. */
+  const hush = new Map<Socket, () => void>()
   let down = false
   const server = createServer(client => {
     if (down) return client.destroy()
@@ -477,11 +484,16 @@ export async function forward(d: Daemon): Promise<Forward> {
       up.destroy()
       open.delete(client)
       open.delete(up)
+      hush.delete(client)
     }
     client.on('error', end).on('close', end)
     up.on('error', end).on('close', end)
     client.pipe(up)
     up.pipe(client)
+    hush.set(client, () => {
+      up.unpipe(client)
+      up.off('close', end).resume()
+    })
   })
   try {
     await once(server.listen(port, '127.0.0.1'), 'listening')
@@ -499,6 +511,12 @@ export async function forward(d: Daemon): Promise<Forward> {
     },
     restore: () => {
       down = false
+    },
+    silence: () => {
+      const { size } = hush
+      for (const quiet of hush.values()) quiet()
+      hush.clear()
+      return size
     },
     close: () => {
       for (const s of open) s.destroy()

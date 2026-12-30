@@ -1,7 +1,8 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and the strip at the foot says so.
-import { project } from './daemon'
-import { enter, expect, fixedTest, row, settled, test } from './fixtures'
+import type { Page } from '@playwright/test'
+import { project, signIn } from './daemon'
+import { enter, expect, fixedTest, idleTeamlead, placeOf, positioned, row, settled, test } from './fixtures'
 
 test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page, d, net }) => {
   await enter(page, d, 'harbor', net)
@@ -50,4 +51,127 @@ fixedTest('the stream is one request while nothing changes', async ({ page, d })
   await page.waitForTimeout(5000)
   expect(api.slice(quiet)).toEqual([])
   expect(api.filter(p => p === '/api/changes')).toHaveLength(1)
+})
+
+/** The page's clock goes on by as long as the page waits for a sign of the service (`SILENT_MS`, api/stream.ts), and stands there. */
+const silent = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 40_000))
+
+test('a_connection_that_died_silently_is_said_and_made_again_and_nothing_is_lost_or_done_twice', async ({ page, d, net }) => {
+  const i = await idleTeamlead(d)
+  const say = async (text: string) => {
+    const r = await d.api.post<{ message: { id: string } }>('/api/chat/post', { place: `intent:${i.intent}`, to: 'teamlead', text })
+    expect(r.status).toBe(200)
+    return r.body.message.id
+  }
+  // Enough of an output to go up in.
+  for (let k = 1; k <= 12; k++) await say(`Before the silence, ${k}`)
+  await page.clock.install()
+  await page.setViewportSize({ width: 1440, height: 640 })
+  await signIn(page, d, { port: net.port, path: `/p/${i.project}/i/${i.intent}?view=agents&agent=${i.lead}` })
+  const strip = page.locator('[data-connection]')
+  const chat = page.locator('[data-conversation-list]')
+  const output = page.locator('[data-output-list]')
+  const message = (id: string) => chat.locator(`[data-message="${id}"]`)
+  const prompt = (text: string) => output.locator('[data-seq]').filter({ hasText: text })
+  const box = page.locator('[data-composer] [data-box]')
+  await expect(prompt('Before the silence, 12')).toBeInViewport()
+
+  /** The reader goes up in the list `scope`; gives the check that the row then in its middle has not moved. */
+  const goUp = async (scope: '[data-output-list]' | '[data-conversation-list]', rows: string) => {
+    const scroller = page.locator(scope).locator('[data-virtuoso-scroller], [data-scroller]')
+    await scroller.hover()
+    // Turn by turn: the first can come while the list still puts itself at its end.
+    await expect.poll(async () => {
+      await page.mouse.wheel(0, -200)
+      return scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+    }).toBeGreaterThan(300)
+    await settled(page)
+    const row = await scroller.evaluate((s, rows) => {
+      const v = s.getBoundingClientRect()
+      const e = [...s.querySelectorAll<HTMLElement>(`[${rows}]`)].find(e => e.getBoundingClientRect().bottom > v.top + v.height / 2)!
+      return `[${rows}="${e.getAttribute(rows)}"]`
+    }, rows)
+    await positioned(page, scope, row)
+    const { above } = await placeOf(page, scope, row)
+    return async () => {
+      await positioned(page, scope, row)
+      // once: `positioned` has waited for the list to be at rest.
+      expect(Math.abs((await placeOf(page, scope, row)).above - above), `${scope} ${row}`).toBeLessThanOrEqual(1)
+    }
+  }
+  /** Every connection goes silent: the stream's, and as many idle ones as a browser keeps beside it. */
+  const goSilent = async (last: string) => {
+    await expect(message(await say(last))).toBeInViewport()
+    await settled(page)
+    await page.evaluate(() => Promise.all(Array.from({ length: 5 }, () => fetch('/api/session', { cache: 'no-store', credentials: 'omit' }).then(r => r.text()))))
+    await expect(strip).toHaveAttribute('data-connection', 'connected')
+    expect(net.silence()).toBeGreaterThanOrEqual(6)
+  }
+
+  const outputStays = await goUp('[data-output-list]', 'data-seq')
+  await goSilent('Just before the silence')
+  const sent: { path: string; body: string | null }[] = []
+  page.on('request', r => sent.push({ path: new URL(r.url()).pathname + new URL(r.url()).search, body: r.method() === 'POST' ? r.postData() : null }))
+  // What the user does meanwhile reaches the service: its answers do not come.
+  await box.fill('Sent into the silence')
+  await box.press('Enter')
+  await box.fill('half a sent')
+  await page.getByRole('button', { name: 'New intent' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title').fill('Asked for once')
+  await dialog.getByLabel('Goal').fill('Its answer never came.')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  const intents = async () => (await d.api.get<{ items: { title: string }[] }>(`/api/projects/${i.project}/sidebar`)).items.map(x => x.title)
+  await expect.poll(intents).toContain('Asked for once')
+  const missed = [await say('Missed, 1'), await say('Missed, 2'), await say('Missed, 3')]
+  await expect(strip).toHaveAttribute('data-connection', 'connected')
+
+  await silent(page)
+  await expect(strip).toHaveAttribute('data-connection', 'lost')
+  await expect(strip).toContainText('Not connected')
+  await expect(dialog.getByRole('alert')).toContainText('the service does not answer')
+  await expect(chat.locator('[data-row^="draft:"]')).toContainText('not sent yet')
+
+  const before = sent.length
+  await page.clock.resume()
+  await expect(strip).toHaveAttribute('data-connection', 'connected')
+  // What was open is read again: the lists on from where they were, the missed ones and the one sent below.
+  await expect(page.locator('[data-level="two"]')).toContainText('Asked for once')
+  for (const id of missed) await expect(message(id)).toHaveCount(1)
+  await expect(chat.locator('[data-row^="draft:"]')).toHaveCount(0)
+  await expect(chat.locator('[data-author="user"]').filter({ hasText: 'Sent into the silence' })).toHaveCount(1)
+  await expect(chat.locator('[data-message]').last()).toBeInViewport()
+  await settled(page)
+  await outputStays()
+  const after = sent.slice(before).map(s => s.path)
+  for (const [list, path] of [['the conversation', '/api/chat?'], ['the output', `/api/agents/${i.lead}/output`]] as const) {
+    const reads = after.filter(p => p.startsWith(path))
+    expect(reads.filter(p => /[?&]after=/.test(p)).length, `${list}, read on from its position`).toBeGreaterThan(0)
+    expect(reads.filter(p => !/[?&](after|before)=/.test(p)), `${list}, read anew`).toEqual([])
+  }
+  // The message went twice under one draft id, and is there once; the press went once, and says so still.
+  const posts = sent.filter(s => s.path === '/api/chat/post').map(s => JSON.parse(s.body!).draft)
+  expect(posts).toEqual([posts[0], posts[0]])
+  const { messages } = await d.api.get<{ messages: { text: string }[] }>(`/api/chat?place=intent:${i.intent}&limit=200`)
+  expect(messages.filter(m => m.text === 'Sent into the silence')).toHaveLength(1)
+  await expect(dialog.getByRole('alert')).toContainText('the service does not answer')
+  expect(sent.filter(s => s.path === `/api/projects/${i.project}/intents` && s.body !== null)).toHaveLength(1)
+  expect((await intents()).filter(t => t === 'Asked for once')).toHaveLength(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(box).toHaveValue('half a sent')
+
+  // Once more, the reader up in the conversation and at the end of the output.
+  await output.locator('[data-virtuoso-scroller]').evaluate(e => (e.scrollTop = e.scrollHeight))
+  await expect(prompt('Missed, 3')).toBeInViewport()
+  await goSilent('Just before the second silence')
+  const chatStays = await goUp('[data-conversation-list]', 'data-message')
+  await say('Missed, the last')
+  await silent(page)
+  await expect(strip).toHaveAttribute('data-connection', 'lost')
+  await page.clock.resume()
+  await expect(strip).toHaveAttribute('data-connection', 'connected')
+  await expect(prompt('Missed, the last')).toBeInViewport()
+  await settled(page)
+  await chatStays()
 })
