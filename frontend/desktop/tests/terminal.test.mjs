@@ -335,6 +335,15 @@ test('a paste cannot end its own bracket: the marks inside are taken out', () =>
   }
 })
 
+test('a paste keeps no control character but tab, newline and return, bracketed or not', () => {
+  const h = harness()
+  const all = Array.from({ length: 0xa1 }, (_, i) => String.fromCharCode(i)).join('')
+  const kept = '\t\r\r' + all.slice(0x20, 0x7f) + '\u00a0'
+  assert.equal(h.forPaste(all, false), kept)
+  assert.equal(h.forPaste(all, true), START + kept + END)
+  assert.equal(h.forPaste('echo hi\u0003touch x\n', true), START + 'echo hitouch x\r' + END)
+})
+
 test('a bracketed paste reaches the shell with one end, at its end, the mark split across writes included', async () => {
   const h = harness()
   await h.begin()

@@ -310,13 +310,16 @@ async function flush(g) {
 
 /** What the user pasted, with the client's own marks around it when the program asked
  * for a bracketed paste: every mark inside the text is taken out first (again until none is
- * left), so that nothing pasted can end the paste early; line ends become returns, as typed. */
+ * left), so that nothing pasted can end the paste early; line ends become returns, as typed.
+ * Then every control character but tab and return: a shell takes them for keys inside a
+ * bracketed paste too, and one pasted Ctrl-C leaves it, so that what follows is typed and runs. */
 export function forPaste(text, bracketed) {
   let s = text.replace(/\r?\n/g, '\r')
   for (let before = null; before !== s; ) {
     before = s
     s = s.split(PASTE_START).join('').split(PASTE_END).join('')
   }
+  s = s.replace(/[\x00-\x08\x0a-\x0c\x0e-\x1f\x7f-\x9f]/g, '')
   return bracketed ? PASTE_START + s + PASTE_END : s
 }
 

@@ -160,7 +160,9 @@ allowed call, which arrives once, and its refused calls, which arrive never:
    read by a program (OSC 52), no link (OSC 8, or an address in text), no title, no window
    operation, a bell makes nothing; the terminal answers only the cursor's position and the
    device's attributes, and only to the shell that asked. Copy and paste are the user's
-   own; a paste is bracketed when the program asked, with its own marks taken out first.
+   own; a paste is bracketed when the program asked, with its own marks taken out first, and
+   bracketed or not it loses every control character but tab, newline and carriage return: a
+   Ctrl-C in it would leave the bracket, and what follows would run without Return.
 8. **The shell ends with the client and with the pane's close**: hang-up to the
    foreground group, then, after 1.5 s, KILL; what is still there is said. Collapsing keeps
    the shell. What survives is only what the user detached on purpose.

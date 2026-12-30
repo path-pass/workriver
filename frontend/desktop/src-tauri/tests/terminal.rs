@@ -611,6 +611,35 @@ fn the_users_copy_and_paste_work() {
     assert!(c.quit().success());
 }
 
+/// Check 7, with a real zsh at its prompt: what is pasted runs nothing before Return is pressed,
+/// whatever control characters are in it. Ctrl-C would leave the bracketed paste, and what follows
+/// would be typed; Ctrl-O runs the line of a paste that is not bracketed.
+#[test]
+fn a_paste_with_control_characters_runs_nothing() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = client(&home);
+    settle(&mut c);
+    opened(&mut c);
+    let ran = |n: &str| home.path().join(n);
+    let paste = |c: &mut Client, t: &str| {
+        c.eval("terminal", &format!("(() => {{ const dt = new DataTransfer(); dt.setData('text/plain', {}); document.querySelector('.xterm-helper-textarea').dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }})); return 1 }})()", json!(t)));
+        std::thread::sleep(Duration::from_secs(1));
+    };
+    assert_eq!(c.eval("terminal", "terminal.modes.bracketedPasteMode"), true);
+    paste(&mut c, &format!("echo one\u{3}touch {}\n", ran("bracketed").display()));
+    assert!(!ran("bracketed").exists(), "{}", screen(&mut c));
+    typed(&mut c, "\u{3}");
+    typed(&mut c, "unset zle_bracketed_paste\r");
+    assert!(until(SHORT, || c.eval("terminal", "terminal.modes.bracketedPasteMode") == false));
+    paste(&mut c, &format!("touch {}\u{f}", ran("plain").display()));
+    assert!(!ran("plain").exists(), "{}", screen(&mut c));
+    // It is the user's Return that runs it.
+    typed(&mut c, "\r");
+    assert!(until(SHORT, || ran("plain").exists()), "{}", screen(&mut c));
+    assert!(c.quit().success());
+}
+
 /// Check 4 and decision 139: the account's shell as a login shell, interactive, on a terminal,
 /// in the home.
 #[test]
