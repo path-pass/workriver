@@ -202,7 +202,9 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   kept apart from the last command order error (machines.md 3.3).
   Before a sidecar's local upgrade the machine service posts its token, the
   machine id and the local connection number to `/api/v1/sidecar`. A change
-  of link during the check prevents the upgrade. If the data service accepts
+  of link during the check prevents the upgrade. If the new link's sender
+  is in place when the check returns, the machine service ends that number
+  over the new link. If the data service accepts
   the check on the new link before the machine can report the disconnect,
   the old number may occupy a slot until that link ends. This does not block
   the retry, which uses a fresh number. The token names the agent and start

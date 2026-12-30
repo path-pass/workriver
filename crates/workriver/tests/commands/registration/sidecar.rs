@@ -140,6 +140,7 @@ fn replaced(release: Release) {
     let registered = |conn| r.server.publish(conn, FromDaemon::Recorded { seq: 1 });
     assert!(registered(second));
     let first_live = registered(first);
+    if matches!(release, Release::BeforeCut | Release::AfterSender) { assert!(!first_live); }
 
     // The loop above consumed any LinkLost from the previous cut.
     r.server.gates.cut.send_replace(true);
