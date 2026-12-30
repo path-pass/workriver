@@ -276,6 +276,8 @@ pub enum ToDaemon {
         seq: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_session: bool,
     },
     /// The note is set: the harness cannot be used now (8.2). `reason`: the adapter's list.
     Unusable {

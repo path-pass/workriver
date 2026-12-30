@@ -324,6 +324,78 @@ fn an_error_answer_to_the_handshake_fails_the_launch_in_its_words() {
     assert!(effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
     assert!(x.rows("launch").is_empty());
     assert_eq!(x.notices(), vec![json!({"text": "the words", "level": "error"})]);
+    exited(&mut x);
+    let row = x.r.rows().pop().unwrap();
+    assert_eq!(row.kind, "stopped");
+    assert!(row.body.get("no_session").is_none());
+    assert_eq!(serde_json::to_value(x.r.sent.last().unwrap()).unwrap(),
+        json!({"method":"stopped", "params":{"seq":row.seq, "reason":"the words"}}));
+}
+
+fn exited(x: &mut Lines) {
+    x.r.step(Input::Ended { reason: Some("exit 1".into()), group: Default::default(), unlisted: false,
+        left: std::time::Duration::from_secs(5), leader_gone: true });
+}
+
+/// The pre-handshake result of a missing resume target (5B.2).
+fn missing_session() -> Value {
+    json!({"type":"result", "subtype":"error_during_execution", "is_error":true,
+        "errors":["No conversation found with session ID: old"],
+        "startup_failure_reason":"resume_target_not_found"})
+}
+
+/// A different explicit reason wins over the words, and neither is a launch failure after "up".
+#[test]
+fn only_a_missing_session_before_up_ends_a_resume() {
+    for (resume, up, code, words, ends) in [
+        (Some("old"), false, Some("resume_target_not_found"), "different wording", true),
+        (Some("old"), false, None, "No conversation found with session ID: old", true),
+        (Some("old"), false, Some("other"), "No conversation found", false),
+        (Some("old"), false, None, "another error", false),
+        (None, false, Some("resume_target_not_found"), "No conversation found", false),
+        (Some("old"), true, Some("resume_target_not_found"), "No conversation found", false),
+    ] {
+        let mut x = rig(launch(resume, None, None));
+        if up { x.up() }
+        let mut frame = missing_session();
+        frame["errors"] = json!(["first", words]);
+        match code {
+            Some(c) => frame["startup_failure_reason"] = json!(c),
+            None => { frame.as_object_mut().unwrap().remove("startup_failure_reason"); }
+        }
+        let effects = x.line(frame);
+        assert_eq!(effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })), ends, "{resume:?} {up} {code:?} {words}");
+        if ends {
+            exited(&mut x);
+            assert_eq!(x.r.rows().last().unwrap().body["no_session"], true);
+        }
+    }
+}
+
+/// Dropping the flag in the file or either path from the row to the wire loses the retry.
+#[test]
+fn a_missing_session_is_reported_live_and_after_events_arrives_late() {
+    for late in [false, true] {
+        let mut x = rig(launch(Some("old"), None, None));
+        if late {
+            x.r.step(Input::Disconnected);
+            x.r.step(Input::Connected);
+            x.r.give(vec![]);
+        }
+        x.line(missing_session());
+        exited(&mut x);
+        let row = x.r.rows().pop().unwrap();
+        assert_eq!(row.kind, "stopped");
+        assert_eq!(row.body["no_session"], true);
+        if late {
+            assert!(matches!(x.r.sent.last(), Some(ToDaemon::Hello(_))));
+            x.r.frame(FromDaemon::Events { after: 0 });
+        }
+        let frame = serde_json::to_value(x.r.sent.last().unwrap()).unwrap();
+        assert_eq!(frame, json!({"method":"stopped", "params":{"seq":row.seq, "no_session":true,
+            "reason":"No conversation found with session ID: old"}}));
+        assert_eq!(x.r.exited, Some(0));
+    }
 }
 
 /// What the adapter does not know is an `other` row, whole; a line that is not JSON is one too,

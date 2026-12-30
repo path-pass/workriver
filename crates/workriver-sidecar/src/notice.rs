@@ -32,6 +32,8 @@ struct StateBody {
 #[derive(Deserialize)]
 struct StoppedBody {
     reason: Option<String>,
+    #[serde(default)]
+    no_session: bool,
 }
 
 #[derive(Deserialize)]
@@ -88,7 +90,10 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
             let b: StateBody = body(row)?;
             ToDaemon::State { seq, state: b.state, turn: row.turn, session: b.session, runs_model: b.runs_model, runs_version: b.runs_version }
         }
-        "stopped" => ToDaemon::Stopped { seq, reason: body::<StoppedBody>(row)?.reason },
+        "stopped" => {
+            let b: StoppedBody = body(row)?;
+            ToDaemon::Stopped { seq, reason: b.reason, no_session: b.no_session }
+        }
         "unusable" => {
             let b: UnusableBody = body(row)?;
             ToDaemon::Unusable { seq, reason: b.reason, text: b.text }

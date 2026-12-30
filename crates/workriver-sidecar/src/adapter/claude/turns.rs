@@ -66,6 +66,10 @@ fn usage(frame: &Value) -> Option<Value> {
     (!spent.is_empty()).then_some(Value::Object(spent))
 }
 
+fn errors(frame: &Value) -> String {
+    frame["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+}
+
 impl Claude {
     /// The guide, when the core asks for it, goes before the delivery's text, which follows
     /// unchanged (5.1's third row).
@@ -121,14 +125,25 @@ impl Claude {
     /// `Completed`. The words are the result's alone, from `errors` or `result`. In
     /// every failed turn measured the result holds them: `s6`'s four errors and `p5` in
     /// `result`, the same text as the CLI's error frame before it; `sa` in `errors`. Its usage
-    /// as it came. With no turn open it says nothing.
+    /// as it came. Before the handshake a result can name a missing resume target (5B.2).
     pub(super) fn result(&mut self, frame: &Value, out: &mut Out) -> Vec<Fact> {
+        if self.resuming {
+            let reason = errors(frame);
+            let missing = match frame.get("startup_failure_reason") {
+                Some(code) => code == "resume_target_not_found",
+                None => reason.contains("No conversation found"),
+            };
+            if missing {
+                let reason = if reason.is_empty() { "resume_target_not_found".into() } else { reason };
+                return vec![Fact::NoSession { reason }];
+            }
+        }
         let Some(turn) = self.turns.open.take() else { return Vec::new() };
         let mut facts = Vec::new();
         let how = if turn.interrupted && frame["subtype"] == "error_during_execution" {
             HarnessEnd::Interrupted
         } else if frame["is_error"].as_bool() == Some(true) {
-            let mut words = frame["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
+            let mut words = errors(frame);
             if words.trim().is_empty() {
                 words = frame["result"].as_str().unwrap_or_default().to_owned();
             }

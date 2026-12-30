@@ -394,6 +394,7 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
     | It ends by itself before that, and X10 is to start it again | One more |
     | It ends before that in any other way | Kept |
     | X10 claims its new start, its wait over; also on the machine the user moved a manager to | Kept |
+    | A `no_session` notice leads to a fresh start ([sidecar.md](sidecar.md) 5B.2) | Kept |
     | X1 or X12 claims it: the user's start again, a first start, a start after a close | 0 |
     | A worker's new start (T17, or its machine service's restart) | 0: a worker's is never counted |
 
@@ -880,8 +881,9 @@ between them.
    the close. If X2 still owes that close, the first batch waits for it. Otherwise X11 completes
    on the first report that the harness is up, with its session and any model and version reported. A
    spawn that could not be made, `state stopped` or the present child's exit before that
-   report fails the launch with `start_error` (X11); a close that waits is then carried
-   out under 12.2. When the child exits and that start is not yet known dead (the harness
+   report fails the launch with `start_error` (X11), except that a `stopped` notice
+   with `no_session: true` and no close owed claims a fresh start (12.3, S2).
+   A pending close follows 12.2. When the child exits and that start is not yet known dead (the harness
    lives a moment longer), the consumer keeps the exit and its error and fails the launch
    when an observation shows it dead; it claims no new start for it.
 6. **Under the machine service, the sidecar.** A sidecar holds its instance directory's lock
@@ -982,7 +984,7 @@ sidecar states each entry again. Then, per kind:
 | S1 | `hello` | The binding. On a restart the first binding outside a pause records the starting position and the restart message with its delivery (sidecar.md 9). `session`, `runs_model`, `runs_version`, each only when it states one. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
 | S2 | First `state` reporting the harness up after the first `give`, with session and any model and version reported | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn`, and `runs_model` when reported. A model alone leaves `state_since` as it was | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
-| S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
+| S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch unless the notice carries `no_session: true` and no close is owed. In that case the same unit claims a fresh start ([sidecar.md](sidecar.md) 5B.2) | |
 | S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its `state_since` moved to then if it is `idle`, so its reminders count from then (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
 | S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
@@ -1014,8 +1016,8 @@ order to start name it.
 
 - **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** A start accounted for has no close left that is not ended: the unit that accounts for it ends every close of it `effect` ([delivery.md](delivery.md) R8). Known dead: the row is `stopped`.
   A `starting` launch with no close observed dead on the machine start that made it
-  fails (X11). Only M1 of a different machine start settles a launch of the previous
-  one and can claim it again in that unit. Accounted for:
+  fails (X11), except for S2's `no_session` notice. Only M1 of a different machine
+  start settles a launch of the previous one and can claim it again in that unit. Accounted for:
   `closed_generation` is the present start. One function
   records a death, on every path (an observation from any state; a launch that failed; the
   sidecar's own `stopped`; a claim that never ran; a restart of the machine service, for
@@ -1024,14 +1026,15 @@ order to start name it.
   same unit claims the new start of each worker among those deaths that X10's conditions
   allow**; a manager and a teamlead are started by their rules from the row as it then
   is. No column says why an agent died. Every claim checks the two
-  conditions in the claiming unit: X1, X10, X12 and T17.
+  conditions in the claiming unit: X1, X10, X12, T17 and the claim that clears
+  `session` on a `no_session` notice ([sidecar.md](sidecar.md) 5B.2).
 - **Claiming** writes the start whole (`harness`, `model`, `dir`, `started_by`; [data.md](data.md)
   6.1), on the machine the row names, which is the one that claims it: a role's `dir` is
   derived there from that machine's data directory and the project (section 7), never kept
   from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
   `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
-  tokens for new requests (section 4.1), and keeps `session` for the launch to request, unless
-  the start is of another harness than the one before: that one opens a new session.
+  tokens for new requests (section 4.1), and keeps `session` for the launch to request unless
+  the harness changed or S2 claimed a fresh start on `no_session`.
   The sidecar tries to resume it unless it is fresh ([sidecar.md](sidecar.md) 5.1). The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.
@@ -1222,7 +1225,9 @@ and, separately, in `publish`: each time the loop begins again and the store sti
 Directed tests cover each row of 12.7 and each life and each line of
 [delivery.md](delivery.md) sections 7 and 8. A close in the first `give` starts no
 harness. With no close, `hello` leaves the row `starting`; `spawn` failing, or the child
-exiting or reporting `stopped` before the harness is up, leaves the launch failed. A fault
+exiting or reporting `stopped` before the harness is up, leaves the launch failed
+unless the `stopped` notice carries `no_session: true`. In that case the same
+unit claims a fresh start without the old session (12.3, S2). A fault
 applying an `entry` drops the binding; after reconnect the delivery ends with one write to
 the harness in all. A sidecar that dies with an entry begun: the row stays `begun`, the
 agent is started all the same, and the new start states `unknown`. A message to do when

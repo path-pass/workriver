@@ -88,7 +88,7 @@ fn one_sender_does_not_hold_up_another_childs_send_or_close() {
             scope.spawn(|| {
                 let send = || m.sidecars.sender(&b.1.agent_token, |id,g| (id.clone(),g));
                 assert_eq!(send(),Some((b.1.agent.clone(),1)));
-                m.sidecars.ending(&b.1.sidecar_token,&ToDaemon::Stopped {seq:1,reason:None});
+                m.sidecars.ending(&b.1.sidecar_token,&ToDaemon::Stopped {seq:1,reason:None,no_session:false});
                 // A scan of running states must reach A here if it skipped A before B closed.
                 assert_eq!(send(),None);
             });

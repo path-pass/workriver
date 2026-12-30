@@ -140,6 +140,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     owner::register(args.get(1).is_some_and(|a| a == "--case"));
     let code = match args.get(1).map(String::as_str) {
+        Some("-p") => claude(&args),
         Some("--fake-harness") => {
             // The case can hold the first launch before the harness answers its adapter.
             if let Some(end) = std::env::var_os("FAKE_END") {
@@ -212,6 +213,10 @@ fn host(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--link-host") { link::host(&dir); }
     // SAFETY: one thread runs in this process yet.
     unsafe {
+        // The case's Claude executable is this binary. Use the real adapter.
+        if data.join("fake-claude").exists() {
+            std::env::set_var("FAKE_TABLE", "1");
+        }
         // The script `spawn` (sidecar.md 14.1.2): its shapes in `shapes`, what it started in
         // `spawned-<generation>`; another agent's marker for `both:agent` when the case names one.
         std::env::set_var("FAKE_SPAWN", dir.join("shapes"));
@@ -2566,6 +2571,70 @@ fn k2() {
     let delivery = c.until("the one that waited is given to the next", End::Input, || c.reached(&second, State::Effect));
     let action = delivery.action();
     assert_eq!(c.prompts_of(&x, &action), 1);
+}
+
+/// Claude's missing session (5B.2): one result before answering initialize, then exit 1.
+/// New sessions complete each turn without model output.
+fn claude(args: &[String]) -> i32 {
+    let mut lines = std::io::stdin().lines();
+    let init: serde_json::Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(init["request"]["subtype"], "initialize");
+    if let Some(i) = args.iter().position(|a| a == "--resume") {
+        println!("{}", json!({
+            "type": "result", "subtype": "error_during_execution", "is_error": true,
+            "errors": [format!("No conversation found with session ID: {}", args[i + 1])],
+            "startup_failure_reason": "resume_target_not_found"
+        }));
+        return 1;
+    }
+    assert!(args.iter().any(|a| a == "--session-id"));
+    println!("{}", json!({"type": "control_response", "response": {"subtype": "success", "request_id": init["request_id"]}}));
+    for line in lines {
+        let frame: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        println!("{}", json!({"type": "command_lifecycle", "state": "started", "command_uuid": frame["uuid"]}));
+        println!("{}", json!({"type": "result", "subtype": "success", "is_error": false}));
+    }
+    0
+}
+
+/// The failed resume has said `stopped` but still holds the lock. The automatic
+/// start must wait for it and then start a new conversation without another resume.
+fn claude_no_session() {
+    let c = Case::lead(Opts::default());
+    std::fs::write(c.data.join("fake-claude"), "").unwrap();
+    let new = NewWorker { name: "x".into(), harness: "claude".into(), model: None, dir: None };
+    let x = c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
+    let prompt = |text| {
+        let id = thing(&c.post(&x, text));
+        let done = c.until("the session took input", End::Input, || c.reached(&id, State::NotDone));
+        assert_eq!(done.reason.as_deref(), Some(reason::NO_OUTPUT));
+    };
+    c.up(&x, 1);
+    let session = c.agent(&x).session.unwrap();
+    prompt("first");
+    c.stop_dead(&x, 1);
+
+    let dir = c.dir(&x);
+    let hold = dir.join("hold-exit");
+    std::fs::write(&hold, "").unwrap();
+    let taps = Arc::new(Taps::default());
+    c.sweeps(&Arc::new(Held::default()), &taps, |_, _| {});
+    assert_eq!(c.resume(&x), 2);
+    c.until("the missing session starts another generation", End::BeforeLaunch, || {
+        let row = c.agent(&x);
+        assert!(row.start_error.is_none(), "{:?}", row.start_error);
+        (row.generation == 3).then_some(())
+    });
+    let launch = ActionId::launch(&x, 3);
+    c.starting(&x, 3, |_| taps.at_of("aside", &launch.0) > 0);
+    assert_eq!(c.spy.spawns_of(&x), 2);
+    assert_eq!(launch_of(&dir)["resume"], session);
+    std::fs::remove_file(hold).unwrap();
+    c.up(&x, 3);
+    assert_eq!(c.spy.spawns_of(&x), 3);
+    assert!(launch_of(&dir)["resume"].is_null());
+    assert_ne!(c.agent(&x).session.unwrap(), session);
+    prompt("next");
 }
 
 /// K3: the daemon restarted while a sidecar lives; that sidecar stopped past the silence
@@ -6122,6 +6191,7 @@ macro_rules! link_case {
 }
 
 const CASES: &[(&str, fn())] = &[
+    ("claude_no_session", claude_no_session),
     link_case!("link_start_confirmation_lost", "D-Start", "link_start_redispatched"),
     link_case!("link_end_confirmation_lost", "D-End"),
     link_case!("link_sweep_confirmation_lost", "D-Sweep", "link_sweep_redispatched"),
