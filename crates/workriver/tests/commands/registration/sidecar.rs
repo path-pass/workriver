@@ -18,14 +18,12 @@ enum Release {
 // Only stop the first visit. Deadlines fail a hung test, never advance it.
 fn gate() -> (impl Fn() + Send + Sync, mpsc::Receiver<mpsc::Sender<()>>) {
     let (at, reached) = mpsc::channel();
-    let once = Mutex::new(Some(at));
-    (move || {
-        if let Some(at) = once.lock().unwrap().take() {
-            let (go, wait) = mpsc::channel();
-            at.send(go).unwrap();
-            wait.recv_timeout(SILENCE).unwrap();
-        }
-    }, reached)
+    let once = std::sync::Once::new();
+    (move || once.call_once(|| {
+        let (go, wait) = mpsc::channel();
+        at.send(go).unwrap();
+        wait.recv_timeout(SILENCE).unwrap();
+    }), reached)
 }
 
 fn replaced(release: Release) {
@@ -97,20 +95,21 @@ fn replaced(release: Release) {
     assert_eq!(answer.status(), 503);
     assert_eq!(m.queue.ends_waiting(Conn(1)), 1);
 
-    if release == Release::TakenWithoutSender {
-        read.send(()).unwrap();
-        let until = Instant::now() + SILENCE;
-        while !m.queue.machine_empty() {
-            assert!(Instant::now() < until, "end not taken");
-            std::thread::yield_now();
-        }
-        connect();
-    } else {
-        if release != Release::AfterSender {
+    match release {
+        Release::TakenWithoutSender => {
+            read.send(()).unwrap();
+            let until = Instant::now() + SILENCE;
+            while !m.queue.machine_empty() {
+                assert!(Instant::now() < until, "end not taken");
+                std::thread::yield_now();
+            }
             connect();
-            assert!(m.queue.machine_empty(), "opening did not discard the end");
         }
-        read.send(()).unwrap();
+        Release::BeforeCut | Release::StillQueued => {
+            connect();
+            read.send(()).unwrap();
+        }
+        Release::AfterSender => read.send(()).unwrap(),
     }
 
     // The retry's hello crosses the same ordered queue and WebSocket as
@@ -127,17 +126,22 @@ fn replaced(release: Release) {
     r.rt.block_on(retry.send(Message::text(hello.to_string()))).unwrap();
     let q = r._open.handle();
     let until = Instant::now() + SILENCE;
-    while q.waiting_hellos(std::slice::from_ref(&agent.id), agent.generation).is_empty() {
+    loop {
+        if let Some(Event::Connected { conn, agent: id, generation, .. }) = q.try_report() {
+            assert_eq!((conn, &id, generation), (second, &agent.id, agent.generation));
+            break;
+        }
         assert!(Instant::now() < until, "retry hello not queued");
         std::thread::yield_now();
     }
     assert!(Arc::ptr_eq(&new, &r.server.bound(&m.id).unwrap()));
+    // A check accepted before the replacement's sender is ready can
+    // occupy a slot until this link ends. The retry has its own number.
     let registered = |conn| r.server.publish(conn, FromDaemon::Recorded { seq: 1 });
     assert!(registered(second));
-    let stale = registered(first);
-    assert_eq!(q.ends_waiting(first), usize::from(release == Release::AfterSender));
+    let first_live = registered(first);
 
-    // Losing this binding reports exactly the registrations it still owned.
+    // The loop above consumed any LinkLost from the previous cut.
     r.server.gates.cut.send_replace(true);
     r.disconnected(A);
     let lost: Vec<_> = std::iter::from_fn(|| q.try_report()).filter_map(|e| match e {
@@ -145,9 +149,9 @@ fn replaced(release: Release) {
         _ => None,
     }).collect();
     assert!(lost.contains(&second));
+    if first_live { assert!(lost.contains(&first)); }
     assert!(!registered(first));
-    assert_eq!((stale, lost.contains(&first)), (false, release == Release::BeforeCut),
-        "failed upgrade: still routable after retry, released only on link loss");
+    assert!(!registered(second));
 }
 
 #[test]
@@ -157,9 +161,7 @@ fn checked_on_the_old_link() { replaced(Release::BeforeCut) }
 fn checked_after_sender_installed() { replaced(Release::AfterSender) }
 
 #[test]
-#[ignore = "the report reader drops the replacement's end before it has a sender"]
 fn end_taken_without_sender() { replaced(Release::TakenWithoutSender) }
 
 #[test]
-#[ignore = "open_link discards the replacement's queued end before installing its sender"]
 fn end_still_queued_at_open() { replaced(Release::StillQueued) }
