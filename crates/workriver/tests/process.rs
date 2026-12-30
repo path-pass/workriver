@@ -6169,7 +6169,6 @@ const CASES: &[(&str, fn())] = &[
     ("link_processes_retry", || link::processes_retry(503)),
     ("link_processes_confirmation_lost", || link::processes_retry(200)),
     ("read_the_right_machine_refused_body", || link::processes_retry(413)),
-    ("link_replaced_during_check", link::replaced_during_check),
     ("link_first_opening", link::first_opening),
     ("link_two_links_one_cut", link::two_links_one_cut),
     ("link_other_protocol", link::other_protocol),

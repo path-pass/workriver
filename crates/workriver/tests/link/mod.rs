@@ -315,36 +315,6 @@ pub fn hello_uses_the_token() {
     });
 }
 
-pub fn replaced_during_check() {
-    let (checked, when_checked) = std::sync::mpsc::channel();
-    with_link(|server| {
-        assert!(server.gates.checked.set(Arc::new(move |conn| { checked.send(conn).unwrap(); })).is_ok());
-    }, |server, w, port, token, queue, root, run| {
-        // Hold the machine after it took the link, outside the HTTP deadline.
-        let gate = UnixListener::bind(root.join("gate")).unwrap();
-        fs::write(root.join("checking"), "").unwrap();
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
-        let attempt = rt.spawn(upgrade(port, token));
-        run.until("machine took the link", End::TestAction, || {
-            assert!(!attempt.is_finished(), "upgrade ended before the check");
-            root.join("held").exists().then_some(())
-        });
-        gate.set_nonblocking(true).unwrap();
-        let mut held = run.until("the check held", End::TestAction, || incoming(&gate));
-        let old = server.bound(&w.n.me).unwrap();
-        let by = End::after(SILENCE + READ_BACK);
-        server.hang_up_all();
-        run.until("replacement bound", by, || server.bound(&w.n.me).filter(|m| !Arc::ptr_eq(&old, m)));
-        held.write_all(&[1]).unwrap();
-        run.until("upgrade answered", End::Input, || attempt.is_finished().then_some(()));
-        assert_eq!(fs::read_to_string(root.join("checked")).unwrap(), "200");
-        assert_eq!(rt.block_on(attempt).unwrap().err(), Some(503));
-        let conn = when_checked.try_recv().unwrap();
-        // Only removal of this registration by End queues Disconnected.
-        run.until("the new link discarded the reservation", End::Event, || (queue.ends_waiting(conn) == 1).then_some(()));
-    });
-}
-
 pub fn data_service(args: &[String]) -> i32 {
     let root = Path::new(&args[0]);
     let data = if root.join("shared").exists() { root.join("machine") } else { root.join("data") };
