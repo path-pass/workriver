@@ -279,7 +279,7 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(10, 'delegate it; the team starts', TURN, async () => {
     await left.getByRole('button', { name: 'Actions of i1' }).click()
-    await page.getByRole('button', { name: 'Delegate…' }).last().click()
+    await page.getByRole('button', { name: 'Delegate' }).last().click()
     await choose(dialog('Delegate i1'), 'Machine', 'case-host')
     await dialog('Delegate i1').getByRole('button', { name: 'Delegate' }).click()
     await says('i1 Second line S', 'Waiting to start', 'case-host')

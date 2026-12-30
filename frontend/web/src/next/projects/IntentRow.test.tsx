@@ -43,7 +43,7 @@ describe("the picked row's menu, open while the row's read is refused", () => {
     await act(async () => button('Actions of i13').click())
     await act(async () => picked.refuse(new Error('refused')))
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
-    await act(async () => button('Edit…').click())
+    await act(async () => button('Edit').click())
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('i13')
     // Closed, the menu of a row that could not be read is not offered.
     expect(button('Actions of i13')).toBeUndefined()
@@ -98,7 +98,7 @@ it('offers reopen on the done line only when supplied, never on an abandoned or 
   }
   try {
     expect(await draw('done', [])).toBeUndefined()
-    expect(await draw('done', ['reopen'])).toBe('Reopen…')
+    expect(await draw('done', ['reopen'])).toBe('Reopen')
     expect(await draw('abandoned', [])).toBeUndefined()
   } finally {
     act(() => root.unmount())

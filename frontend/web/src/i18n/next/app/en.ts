@@ -30,7 +30,7 @@ const en = {
   earlier: 'This is an earlier attempt, abandoned.',
   present: 'Go to the present one, {{name}}',
   delegateToStart: 'This intent is a draft: delegate it to a machine to start it.',
-  delegate: 'Delegate…',
+  delegate: 'Delegate',
   machines: 'Machines',
   betweenAgents: {
     shown: 'Messages between agents are shown',

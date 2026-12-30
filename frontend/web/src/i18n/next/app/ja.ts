@@ -31,7 +31,7 @@ const ja: OneForm<typeof en> = {
   earlier: 'これは以前の試みで、放棄されました。',
   present: '現在の {{name}} へ',
   delegateToStart: 'この intent は下書きです。マシンに委任すると始まります。',
-  delegate: '委任…',
+  delegate: '委任',
   machines: 'マシン',
   betweenAgents: {
     shown: 'エージェント間のメッセージを表示中',

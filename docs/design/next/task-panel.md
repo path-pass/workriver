@@ -362,7 +362,7 @@ for its texts and files together, with files or without, in the command line as 
 | Submitting a gate's answer drops its note and files; "Undo" gives an empty form | They are kept until the service has accepted the answer; "Undo" gives all of it back | What was written is not lost by taking it back (2.4) |
 | The form's button takes pictures only | "Add files": any kind, as the conversation's input box takes; the teamlead opens them with `output show` | A log or a trace says what a picture cannot (2.4) |
 | Nothing but the form's going away keeps a second answer of a gate out | One unsent answer of a gate at a time, held by task | The same in effect; here the page's own record of it holds it, whatever panel is open |
-| Adding to what a task asks is a typed command | "Add to what it asks…" at the panel's foot | The user has no command line in the new version (services.md U7), so the act needs a place on the page |
+| Adding to what a task asks is a typed command | "Add to what it asks" at the panel's foot | The user has no command line in the new version (services.md U7), so the act needs a place on the page |
 
 The mock draws all icons as the built page will. "← channel" and "→ teamlead" stay characters:
 the built page has them in its texts.
@@ -410,7 +410,7 @@ delivery's note, its findings and an addition are cleaned as a message is (chat.
 asked of them: one with nothing left is refused, and no file of it stored. The agent of a blind task is not told: it reads of
 its cause the id alone.
 
-**The user adds to what a task or a gate asks. PRESENT**, by the same table: "Add to what it asks…" at the
+**The user adds to what a task or a gate asks. PRESENT**, by the same table: "Add to what it asks" at the
 panel's foot, while the task is not done; text and files. `note.by` is the user or an agent. The
 task's agent is told when it is at work on it, whoever added it, a blind one too, since it is part of its own
 task; else it reads it at `task show`. On the panel: "You added to what it asks · time".
@@ -428,7 +428,7 @@ As the present panel: between the head and the Input, "lead-14 marked it no long
 then the reason. The user's own reads "You marked it no longer needed".
 
 **The user drops a task. PRESENT**, restored: today only the teamlead may (T7), and nothing decided that
-the user loses it. At the foot of the panel of a task not done, "No longer needed…", which opens a
+the user loses it. At the foot of the panel of a task not done, "No longer needed", which opens a
 field for the reason and two buttons.
 
 - A row beside T7: `task.drop` · the task · user · the intent under way, the task not
@@ -617,7 +617,7 @@ page.md 5.1, data.md (`line`), permissions.md (T3, W41) and agents-cli.md:
 | **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. An action of its own, `line.drop`, since a close needs a handoff: the teamlead's in T3, the user's in W41; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
 
 **On the page**: the line's entry in the key says where it stands, in place of "open". With a line
-picked, a strip under the key has the title, the purpose, the branch and its base, who ended it, when and why, a closed line's handoff (3.4), and "End this line…" at its right end.
+picked, a strip under the key has the title, the purpose, the branch and its base, who ended it, when and why, a closed line's handoff (3.4), and "End this line" at its right end.
 
 **Not carried** (the user, 2026-12-29): that a line has been ready for more than 24 hours, told to the teamlead or in "needs you" (the page goes on
 saying "can be merged"); the files that another open line changes too (git says so at the merge).
@@ -1040,7 +1040,7 @@ column". Section 2 of this file becomes **5.1a**.
 | 10, W26 | Where: "its panel" |
 | 13 | Esc's order; below 960 px a node opens its panel in "work" |
 | 5.1, a node | The kind's name after the number; "No tests were run"; a commit of no task has a node |
-| 5.1, the line key | Where a line stands; the strip of a picked line with "End this line…" (2.16) |
+| 5.1, the line key | Where a line stands; the strip of a picked line with "End this line" (2.16) |
 | 7.2 | 3.3 of this file: each row a link; "pass" / "fail…" and "answered here" go; the present version's other rows |
 | 10 | The user's acts of 2.9 to 2.11, 2.14 and 2.16, with three seconds to undo an answer and a decision |
 | The to-dos' section | The group "Put off" (2.11) |

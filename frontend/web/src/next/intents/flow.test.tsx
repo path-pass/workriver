@@ -489,7 +489,7 @@ describe('the line key (page.md 5.1)', () => {
     await draw(ls, null)
     expect(strip()).toBeNull()
     await draw(ls, 'l2')
-    expect(strip()!.textContent).toBe('fontsfeat/pdf-fonts ← mainEnd this line…Text in the PDF is searchable.')
+    expect(strip()!.textContent).toBe('fontsfeat/pdf-fonts ← mainEnd this lineText in the PDF is searchable.')
     expect(host.querySelector('[data-handoff]')).toBeNull()
     expect(read.messages, 'nothing read until its line is picked').toEqual([])
     await draw(ls, 'l1')

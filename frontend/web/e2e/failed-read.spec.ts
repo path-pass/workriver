@@ -125,7 +125,7 @@ test("a failed read keeps an addition to a task with a file, beside its thread's
   await expect(page.locator('[data-back]')).toBeVisible()
   const written = await message(page)
   const foot = page.locator('[data-task-panel] [data-foot]')
-  await foot.getByRole('button', { name: 'Add to what it asks…' }).click()
+  await foot.getByRole('button', { name: 'Add to what it asks' }).click()
   await foot.locator('input[type="file"]').setInputFiles(FILE)
   await stays('try again', foot.getByRole('textbox'), async () => {
     await expect(foot.locator('[data-file]')).toBeVisible()

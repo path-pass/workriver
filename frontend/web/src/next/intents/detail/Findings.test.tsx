@@ -77,7 +77,7 @@ describe('what it says besides the problem', () => {
     const f = finding({ state: 'rejected' })
     show(review(f))
     click(button('Details of P2-1'))
-    click(button('Add to this finding…'))
+    click(button('Add to this finding'))
     const e = row().querySelector('form textarea')!
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(e, 'With an empty list too')

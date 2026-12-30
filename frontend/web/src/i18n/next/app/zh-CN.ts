@@ -31,7 +31,7 @@ const zhCN: OneForm<typeof en> = {
   earlier: '这是一次较早的尝试，已放弃。',
   present: '前往现在的 {{name}}',
   delegateToStart: '这个 intent 还是草稿：委派到一台机器上才会开始。',
-  delegate: '委派…',
+  delegate: '委派',
   machines: '机器',
   betweenAgents: {
     shown: '显示 agent 之间的消息',

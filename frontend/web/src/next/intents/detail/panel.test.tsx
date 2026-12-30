@@ -771,7 +771,7 @@ describe('what the user does with it', () => {
 
   it('it is no longer needed: only with why, not before the seconds to take it back, and once', async () => {
     await draw(whole())
-    await press(button('No longer needed…')!)
+    await press(button('No longer needed')!)
     expect(button('Mark no longer needed')).toHaveProperty('disabled', true)
     await write(' \n ')
     expect(button('Mark no longer needed')).toHaveProperty('disabled', true)
@@ -793,7 +793,7 @@ describe('what the user does with it', () => {
 
   it('refused, it says why and keeps the reason; taken away, the form closes', async () => {
     await draw(whole())
-    await press(button('No longer needed…')!)
+    await press(button('No longer needed')!)
     await write('old')
     got.drop.mockRejectedValue(new Refused(422, { code: 'work.task_over', error: 'task 1 is over' } as never))
     await press(button('Mark no longer needed')!)
@@ -802,12 +802,12 @@ describe('what the user does with it', () => {
     expect(field().value).toBe('old')
     await press(button('Cancel')!)
     expect(foot()!.querySelector('[role="alert"], input:not([type=file])')).toBeNull()
-    expect(button('No longer needed…')).toBeDefined()
+    expect(button('No longer needed')).toBeDefined()
   }, 15_000)
 
   it('an answer that was lost is not said to be no record', async () => {
     await draw(whole())
-    await press(button('No longer needed…')!)
+    await press(button('No longer needed')!)
     await write('old')
     got.drop.mockRejectedValue(new Unreachable('lost'))
     await press(button('Mark no longer needed')!)
@@ -822,7 +822,7 @@ describe('what the user does with it', () => {
     for (const intent of INTENTS) for (const team of TEAMS) {
       act(() => root.render(null))
       await draw(whole({ state, dropped: state === 'dropped' ? dropped('lead') : undefined, ...(state === 'waiting' && { kind: 'gate' as const, subkind: 'test' }) }, NAMES), { intent, team })
-      const wanted = open && intent === 'delegated' ? ['Add to what it asks…', ...(team === 'working' ? ['No longer needed…'] : [])] : null
+      const wanted = open && intent === 'delegated' ? ['Add to what it asks', ...(team === 'working' ? ['No longer needed'] : [])] : null
       expect(foot() && [...foot()!.querySelectorAll('button')].map(b => b.textContent), `${intent} ${team}`).toEqual(wanted)
       if (state === 'waiting') expect(host.querySelector('[data-gate-form]') !== null, `${intent}: an answer`).toBe(intent !== 'abandoned')
       if (state === 'waiting' && intent === 'abandoned') expect(output().textContent).toContain('The intent has ended')
@@ -848,12 +848,12 @@ describe('what the user does with it', () => {
 
   it('an addition: sent as written, drawn at once when it is read; what is empty is not sent', async () => {
     await draw(whole())
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     expect(button('Add')).toHaveProperty('disabled', true)
     await write('Keep the old name')
     await press(button('Add')!)
     expect(got.add.mock.calls).toEqual([[ID(1), 'Keep the old name', []]])
-    expect(button('Add to what it asks…')).toBeDefined()
+    expect(button('Add to what it asks')).toBeDefined()
     await again(whole({ notes: [{ ...note(1, 'Keep the old name', 'user'), id: 'n9' }] }))
     const li = input().querySelector('li')!
     expect(li.textContent).toMatch(/^You added to what it asks · .*Keep the old name/)
@@ -862,7 +862,7 @@ describe('what the user does with it', () => {
 
   it('an addition refused keeps its text, and says so', async () => {
     await draw(whole())
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     await write('Keep the old name')
     got.add.mockRejectedValue(new Refused(422, { code: 'work.task_over', error: 'over' } as never))
     await press(button('Add')!)
@@ -895,7 +895,7 @@ describe('what the user does with it', () => {
 
   it('files alone are an addition; neither files nor words are none', async () => {
     await draw(whole())
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     await attach('shot.png')
     expect(names()).toBe(1)
     await press(button('Add')!)
@@ -904,7 +904,7 @@ describe('what the user does with it', () => {
 
   it('on its way, nothing of it changes and it is not sent twice, also by a panel opened again; then it is gone', async () => {
     await draw(whole())
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     await write('Keep the old name')
     await attach('a.png')
     const answer = slow()
@@ -920,7 +920,7 @@ describe('what the user does with it', () => {
     }
     expect(got.add).toHaveBeenCalledOnce()
     await answer().ok()
-    expect(button('Add to what it asks…')).toBeDefined()
+    expect(button('Add to what it asks')).toBeDefined()
     await reopen()
     expect(foot()!.querySelector('textarea')).toBeNull()
     // Its id reached the panel that was opened on the way: drawn at once when it is read.
@@ -930,7 +930,7 @@ describe('what the user does with it', () => {
 
   it('refused while its panel was closed, it says so when opened again, with the words and the files', async () => {
     await draw(whole())
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     await write('Keep the old name')
     await attach('a.png')
     const answer = slow()
@@ -941,7 +941,7 @@ describe('what the user does with it', () => {
     expect([field().value, field().readOnly, names()]).toEqual(['Keep the old name', false, 1])
     expect(foot()!.querySelector('[role="alert"]')).not.toBeNull()
     await press(button('Cancel')!)
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     expect([field().value, names(), foot()!.querySelector('[role="alert"]')]).toEqual(['', 0, null])
   })
 
@@ -952,7 +952,7 @@ describe('what the user does with it', () => {
     ['its intent abandoned', {}, { intent: 'abandoned' as const }, 'The intent has ended'],
   ])('%s: what the user is writing stays, the same field with its focus, says why, and cannot be sent', async (_, task, around, why) => {
     await draw(whole())
-    await press(button('Add to what it asks…')!)
+    await press(button('Add to what it asks')!)
     await write('Keep the old name')
     await attach('a.png')
     const mine = field()
@@ -980,7 +980,7 @@ describe('what the user does with it', () => {
     ['dropped by the teamlead', { state: 'dropped' as const, dropped: dropped('lead') }, {}],
   ])('%s: the reason being written stays, and one not sent yet is taken back', async (_, task, around) => {
     await draw(whole())
-    await press(button('No longer needed…')!)
+    await press(button('No longer needed')!)
     await write('superseded')
     const mine = field()
     await draw(whole(task, NAMES), around)
@@ -990,7 +990,7 @@ describe('what the user does with it', () => {
     expect(foot()!.textContent).toMatch(/this cannot be sent|lead-14 marked it no longer needed/)
     act(() => root.render(null))
     await draw(whole())
-    await press(button('No longer needed…')!)
+    await press(button('No longer needed')!)
     await write('superseded')
     await press(button('Mark no longer needed')!)
     await draw(whole(task, NAMES), around)

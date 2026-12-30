@@ -341,9 +341,9 @@ the intents are the list under it.
   Check eligibility again on each update, including while the dialog is open.
 - **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the list,
   folded, read whole when opened ([services.md](services.md) 4.3: a bounded list is read
-  whole). When the row offers `reopen` (W13), a picked done intent has "Reopen…"
-  beside its state. For a finished team still with the manager, "Mark done…"
-  stays there and "Reopen…" is in the row menu. An abandoned intent, including
+  whole). When the row offers `reopen` (W13), a picked done intent has "Reopen"
+  beside its state. For a finished team still with the manager, "Mark done"
+  stays there and "Reopen" is in the row menu. An abandoned intent, including
   an attempt that was superseded, offers neither.
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
@@ -672,7 +672,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
   behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
-- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks…" and "No longer needed…".
+- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks" and "No longer needed".
   A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
   foot, which stays, in one line of text: nothing moves. Each is offered while its rule takes it, by the task's state, the
   intent's and its team's (an addition to a finding always; in an abandoned intent no gate is answered). What the user
@@ -680,7 +680,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   changes, a panel closed and opened again shows it as it stands, and a success clears what it sent.
   When the task or its intent ends elsewhere, what is being written stays in its place: the field with its focus and its files,
   read-only, with why it cannot be sent, "Copy the text" and "Discard"; a drop not sent yet is taken back into it.
-  Nothing of its row changes its place: a control that is over leaves its room, also the closed "Add to what it asks…" beside
+  Nothing of its row changes its place: a control that is over leaves its room, also the closed "Add to what it asks" beside
   a reason being written, and a reason has a line under it from the start for what comes to be said of it. A gate's answer
   is kept the same way when its intent is abandoned: its note read-only, no result, file or sending. What is
   still in its three seconds is the page's, not its form's: once any read of the page shows that its task, the intent or
@@ -2042,10 +2042,10 @@ all the same and refused in place.
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate, or pick one of its options | Its panel | problem, Other, an option that asks for it: a note; "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
-| W38 | Drop a task: "No longer needed…" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
+| W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
 | W40 | Link a commit to a task, or let it go | The panel of a commit of no task: the choice of the task; the task's Output: "Unlink" beside a commit linked by hand (5.1b) | — | In place: drawn once the tasks are read again; a refusal under it |
-| W41 | End a line, with why | The strip of a picked line (5.1): "End this line…", a dialog that says its branch is not merged and the teamlead is told why | "End", with a reason | The line's entry says "dropped", the strip who, when and why; a line that ended meanwhile, or a team that stopped, is said in the dialog, the reason kept |
+| W41 | End a line, with why | The strip of a picked line (5.1): "End this line", a dialog that says its branch is not merged and the teamlead is told why | "End", with a reason | The line's entry says "dropped", the strip who, when and why; a line that ended meanwhile, or a team that stopped, is said in the dialog, the reason kept |
 | W37 | Have findings that were put off done together, or drop them | The project's to-dos, their last group (6.1) | to drop: a reason | In place: the rows; "Sent to …'s teamlead as one message", or that they were scheduled already and nothing was sent |
 | W27 | Answer an approval, a question the harness waits on, a denied card | Its card (not its row in needs you, 7.2) | — | **Section 9's words** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Section 9's words** (a delivery) |
@@ -2067,7 +2067,7 @@ afterwards, and warn that unpushed work stays behind and old messages may run
 again on a return. Cancelling sends nothing.
 
 **Reopen (W13).** In the intent channel alone, never in a thread, use the intent
-and team from the same read. When the team is `finished`, offer "Reopen…" with
+and team from the same read. When the team is `finished`, offer "Reopen" with
 a line explaining how to add more tasks. For a `done` intent it replaces the
 input box. For a `delegated` intent it sits above the still usable box. No other
 state offers it.
@@ -2119,6 +2119,7 @@ on the page. The user asks the teamlead in its channel.
 
 ## 12. The page's text
 
+- Button and menu item names have no trailing ellipsis. Keep it for work in progress and cut text.
 - Every string through the dictionaries in `i18n/`: English, Chinese, Japanese, in step.
 - **Words chosen by kind**: an option's text by its workriver id; a `denied` and a
   `question` card's sentences by the request's kind; a reason by its code.

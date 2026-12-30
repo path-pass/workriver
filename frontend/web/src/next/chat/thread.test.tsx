@@ -344,14 +344,14 @@ describe('reopening from the intent channel', () => {
     )
     await draw()
     expect(host.textContent).toContain('Export')
-    expect(host.textContent!.includes('Reopen…')).toBe(reopen)
+    expect(host.textContent!.includes('Reopen')).toBe(reopen)
     expect(!!host.querySelector('[data-box]')).toBe(box)
     if (reopen) {
       expect(host.textContent).toContain(state === 'done' ? 'This intent is done.' : 'The team has finished.')
       got.task = detail()
       await draw('t5')
       expect(host.querySelector('[data-back]')).not.toBeNull()
-      expect(host.textContent).not.toContain('Reopen…')
+      expect(host.textContent).not.toContain('Reopen')
     }
   })
 })
