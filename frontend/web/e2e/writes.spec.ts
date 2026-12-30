@@ -332,7 +332,7 @@ test.describe('accepted', () => {
     await dialog.getByRole('button', { name: 'Mark done' }).click()
     await expect(box).toHaveCount(0)
     await page.getByRole('button', { name: /ended/i }).click()
-    await expect(line.locator('[data-act]')).toHaveText('Reopen…')
+    await expect(page.locator('[data-ended] [data-intent="i1"] [data-act]')).toHaveText('Reopen…')
     await expect(page.locator('[data-handoff=team]')).toBeVisible()
     await reopen.click()
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
@@ -340,7 +340,7 @@ test.describe('accepted', () => {
     const result = await response
     expect(result.request().postDataJSON()).toEqual({ reopen: {} })
     expect(result.status()).toBe(200)
-    await expect(line).toContainText('Under way')
+    await expect(line.filter({ hasText: 'Under way' })).toHaveCount(1)
     await expect(page.locator('[data-handoff=team]')).toHaveCount(0)
     await expect(reopen).toHaveCount(0)
     await expect(box).toBeEditable()
