@@ -462,8 +462,9 @@ export interface Forward {
   cut(): void
   restore(): void
   /**
-   * What the daemon sends on the connections there are is lost from now on, and neither end is
-   * told; new ones work. How many they are.
+   * What the daemon sends is lost from now on, and neither end is told: on the connections there
+   * are, how many it answers, and on each made until `restore` (WebKit on Linux makes a new one
+   * for every POST, whatever stands idle). Those stay so for good; the ones made after work.
    */
   silence(): number
   close(): Promise<void>
@@ -475,6 +476,7 @@ export async function forward(d: Daemon): Promise<Forward> {
   /** Of each connection not silent yet, what makes it so. */
   const hush = new Map<Socket, () => void>()
   let down = false
+  let silent = false
   const server = createServer(client => {
     if (down) return client.destroy()
     const up = connect(d.port, '127.0.0.1')
@@ -490,10 +492,12 @@ export async function forward(d: Daemon): Promise<Forward> {
     up.on('error', end).on('close', end)
     client.pipe(up)
     up.pipe(client)
-    hush.set(client, () => {
+    const quiet = () => {
       up.unpipe(client)
       up.off('close', end).resume()
-    })
+    }
+    if (silent) quiet()
+    else hush.set(client, quiet)
   })
   try {
     await once(server.listen(port, '127.0.0.1'), 'listening')
@@ -510,9 +514,10 @@ export async function forward(d: Daemon): Promise<Forward> {
       open.clear()
     },
     restore: () => {
-      down = false
+      down = silent = false
     },
     silence: () => {
+      silent = true
       const { size } = hush
       for (const quiet of hush.values()) quiet()
       hush.clear()

@@ -135,6 +135,7 @@ test('a_connection_that_died_silently_is_said_and_made_again_and_nothing_is_lost
   await expect(chat.locator('[data-row^="draft:"]')).toContainText('not sent yet')
 
   const before = sent.length
+  net.restore()
   await page.clock.resume()
   await expect(strip).toHaveAttribute('data-connection', 'connected')
   // What was open is read again: the lists on from where they were, the missed ones and the one sent below.
@@ -171,6 +172,7 @@ test('a_connection_that_died_silently_is_said_and_made_again_and_nothing_is_lost
   await say('Missed, the last')
   await silent(page)
   await expect(strip).toHaveAttribute('data-connection', 'lost')
+  net.restore()
   await page.clock.resume()
   await expect(strip).toHaveAttribute('data-connection', 'connected')
   await expect(prompt('Missed, the last')).toBeInViewport()
@@ -181,6 +183,7 @@ test('a_connection_that_died_silently_is_said_and_made_again_and_nothing_is_lost
 /**
  * Signed in through `net`, on the page's clock, at rest; then nothing comes any more on the
  * connections there are, as many idle ones as a browser keeps for pages and modules among them.
+ * Once that is said, a new connection works.
  */
 async function gone(page: Page, d: Daemon, net: Forward, then = async () => {}) {
   await page.clock.install()
@@ -191,6 +194,7 @@ async function gone(page: Page, d: Daemon, net: Forward, then = async () => {}) 
   await then()
   await silent(page)
   await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+  net.restore()
 }
 
 test('what_is_done_while_a_dead_connection_is_replaced_gets_its_own_answer_however_late', async ({ page, d, net }) => {
