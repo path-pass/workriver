@@ -885,6 +885,13 @@ rows 6 and 11 is refused for a project or an intent whose machine is removed: th
 the way out in the button's place (section 10). An agent closed by the removal says "its
 machine was removed" (row 6).
 
+**What could not be checked at close** ([sidecar.md](sidecar.md) 6.3 and 9).
+Only when `closed_generation` equals `generation` and `close_outcome.incomplete`
+is nonempty, the line adds one orange fact, "could not check at close", followed
+by all entries in order. It appears even when both `alive` and `unverifiable`
+are empty. The state, process count and actions stay the same. A new start
+leaves this fact behind even if the record still holds the previous outcome.
+
 **The list holds still** (the user, 2026-12-25; the rule is section 10's). Every line has the
 same four rows of one text line each, whatever its state (113 px at the default width; where the
 acts take two lines, they do on every line):
@@ -897,10 +904,10 @@ acts take two lines, they do on every line):
      (orange: refused, or a stop or close that ended without effect), or "turn 7 ended" (ink: the
      turn to stop had ended by itself, which is no failure). It goes with the next act. Then
      "may be stuck". Neither is ever cut or counted in "+N".
-   - One more fact, cut, in this order: why the act was not done; a stop or close not delivered
-     because the agent cannot be reached; held at an unconfirmed message; the machine cut off;
-     the harness cannot be used; its file is older; leftovers; another stop or close; the note;
-     blind.
+   - One more fact, cut, in this order: why the act was not done; what could not be checked
+     at this close; a stop or close not delivered because the agent cannot be reached; held at
+     an unconfirmed message; the machine cut off; the harness cannot be used; its file is older;
+     leftovers; another stop or close; the note; blind.
    - In its own place at the right end, "3 waiting".
 4. The acts, each always in its place: close, stop turn, start again, end processes. One not
    offered is not drawn and takes no focus and no click; its place stays empty.
