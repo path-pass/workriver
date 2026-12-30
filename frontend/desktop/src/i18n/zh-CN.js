@@ -22,4 +22,6 @@ export default {
   'reach.since': '从 {time} 起连不上页面服务；如果是认证过期了，请重新认证',
   'reach.never': '连不上页面服务；如果是认证过期了，请重新认证',
   'reach.not_loaded': '这个地址有回应，但页面没有载入',
+  'saved.done': '已保存到“下载”文件夹：{name}',
+  'saved.failed': '没有保存：{name}',
 }

@@ -475,6 +475,55 @@ fn only_a_users_click_on_a_link_of_the_top_document_opens_the_browser() {
     assert!(c.quit().success());
 }
 
+/// Client.md 2: a file the page offers is saved in the account's Downloads folder (here the test's
+/// home's) when a user's act in the top document began it: a link clicked, or a button whose script
+/// fetches the bytes and clicks a link it made, as the page's attachments do. Its name's last part
+/// alone is used, numbered when it is taken, and the bar says it. One a script starts by itself, or
+/// a user's click in a frame, is dropped.
+#[test]
+fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let downloads = home.path().join("Downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    std::fs::write(downloads.join("a.txt"), "the user's own").unwrap();
+    let mut c = on_page(&home);
+    let offer = "window.__wr_offer = async (d, name) => { const u = URL.createObjectURL(new Blob([await (await fetch('/')).arrayBuffer()], { type: 'application/octet-stream' })); const l = d.createElement('a'); l.href = u; l.download = name; d.body.append(l); l.click(); setTimeout(() => { URL.revokeObjectURL(u); l.remove() }, 0) }, 1";
+    c.eval("page", offer);
+    let cover = |c: &mut Client, js: &str| {
+        c.eval("page", &format!("(() => {{ document.querySelectorAll('.wr').forEach(a => a.remove()); const e = document.createElement('div'); e.className = 'wr'; e.style = 'position:fixed;inset:0;z-index:9'; {js}; document.body.append(e); return 1 }})()"));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    // The page's way.
+    cover(&mut c, "e.onclick = () => __wr_offer(document, 'a.txt')");
+    click(&mut c);
+    let v = c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10));
+    assert_eq!(v, json!({"saved": "a (1).txt", "ok": true}));
+    assert_eq!(std::fs::read_to_string(downloads.join("a.txt")).unwrap(), "the user's own");
+    assert!(std::fs::read_to_string(downloads.join("a (1).txt")).unwrap().contains("the page"));
+    assert!(until(SHORT, || text(&c.eval("terminal", "document.getElementById('saved').textContent")).contains("a (1).txt")));
+    c.shot("saved.png");
+    // A link of the page's, clicked; a name that would hide the file.
+    cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['linked'])); l.download = '.zshrc'; l.style = 'position:absolute;inset:0'; e.append(l)");
+    click(&mut c);
+    assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "zshrc");
+    // A script by itself.
+    cover(&mut c, "");
+    late(&mut c, "__wr_offer(document, 'script.txt')");
+    c.wait(|v| v.get("download_dropped").is_some(), Duration::from_secs(10));
+    // The user's click in a frame.
+    c.eval("page", "(() => { const f = document.createElement('iframe'); f.className = 'wr'; f.style = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:10'; document.body.append(f); const d = f.contentDocument, l = d.createElement('a'); l.href = f.contentWindow.URL.createObjectURL(new f.contentWindow.Blob(['framed'])); l.download = 'framed.txt'; l.style = 'position:fixed;inset:0;display:block'; d.body.append(l); return 1 })()");
+    std::thread::sleep(Duration::from_millis(500));
+    click(&mut c);
+    c.wait(|v| v.get("download_dropped").is_some(), Duration::from_secs(10));
+    c.during(Duration::from_secs(1));
+    let mut there: Vec<String> = std::fs::read_dir(&downloads).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    there.sort();
+    assert_eq!(there, ["a (1).txt", "a.txt", "zshrc"]);
+    assert!(c.quit().success());
+}
+
 /// Without WebKit's facts (the wrappers left out, as another wry would leave them) the page still
 /// loads and works on its origin, and a user's click on a link to another origin opens nothing.
 #[test]

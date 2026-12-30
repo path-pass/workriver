@@ -4,6 +4,7 @@
 //! and the page does not know it exists.
 
 mod action;
+mod download;
 #[cfg(feature = "test-hooks")]
 mod hooks;
 mod instance;
@@ -14,13 +15,14 @@ mod reach;
 mod settings;
 mod webkit;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 use tauri::ipc::Response;
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, RunEvent, Url, Webview, WebviewBuilder, WebviewUrl, WindowBuilder, WindowEvent};
 
 use pane::{Pane, Rect, frames};
@@ -60,6 +62,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Client {
     /// The settings' file.
     file: PathBuf,
+    /// The account's Downloads folder, and the files being saved in it, by their address.
+    downloads: PathBuf,
+    saving: Mutex<HashMap<String, PathBuf>>,
     place: Mutex<Place>,
     /// The URL asked for changed: who waits to ask the one before ends.
     asked_anew: Condvar,
@@ -337,7 +342,7 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         eprintln!("what WebKit says of a navigation cannot be read: no link of the page opens in the browser");
     }
     tell(json!({"loading": url.as_str()}));
-    let (nav, load) = (app.clone(), app.clone());
+    let (nav, down, load) = (app.clone(), app.clone(), app.clone());
     let mut b = WebviewBuilder::new(PAGE, WebviewUrl::External(url)).incognito(TEST);
     // On the main thread here: the configuration is always made.
     if let Some(config) = webkit::page_configuration(TEST) {
@@ -349,6 +354,7 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
             leave(&u);
             NewWindowResponse::Deny
         })
+        .on_download(move |_, e| download(&down, e))
         // WebKit reports the top document's loads alone; it is there once it is committed.
         .on_page_load(move |_, p| {
             tell(json!({"page_load": format!("{:?}", p.event()), "url": p.url().as_str()}));
@@ -399,6 +405,34 @@ fn leave(url: &Url) {
             eprintln!("the browser was not opened: {e}");
         }
     }
+}
+
+/// A file the page offers (client.md 2): saved in the account's Downloads folder when the user
+/// began it, and dropped when not; the client's bar says which file, or that it could not be.
+fn download(app: &AppHandle, e: DownloadEvent<'_>) -> bool {
+    let c = client(app);
+    match e {
+        DownloadEvent::Requested { url, destination } => {
+            if !action::take_begun(url.as_str()) {
+                tell(json!({"download_dropped": url.as_str()}));
+                return false;
+            }
+            let mut saving = lock(&c.saving);
+            let to = download::save_as(&c.downloads, destination, |p| saving.values().any(|s| s == p));
+            destination.clone_from(&to);
+            saving.insert(url.into(), to);
+        }
+        DownloadEvent::Finished { url, success, .. } => {
+            let Some(to) = lock(&c.saving).remove(url.as_str()) else { return true };
+            let name = to.file_name().unwrap_or_default().to_string_lossy();
+            tell(json!({"saved": name, "ok": success}));
+            if let Some(t) = app.get_webview(TERMINAL) {
+                let _ = event(&t, "workriver-saved", &json!({"name": name, "saved": success}));
+            }
+        }
+        _ => {}
+    }
+    true
 }
 
 /// A bundled view stays on its one document: any other navigation is refused, and it opens no
@@ -728,6 +762,8 @@ pub fn run() {
             let set = place.asking();
             app.manage(Arc::new(Client {
                 file,
+                downloads: home.join("Downloads"),
+                saving: Mutex::default(),
                 place: Mutex::new(place),
                 asked_anew: Condvar::new(),
                 shown: Mutex::new(None),

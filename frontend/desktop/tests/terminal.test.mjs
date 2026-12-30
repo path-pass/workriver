@@ -565,3 +565,14 @@ test('a pane the menu opened before the script ran opens its shell', async () =>
   await turn()
   assert.equal(h.named('pty_open').length, 1)
 })
+
+test('the bar says for a while where a file the page offered was saved, or that it was not', () => {
+  const h = harness()
+  assert.ok(!h.node('saved').textContent)
+  h.tell('workriver-saved', { name: 'a.txt', saved: true })
+  assert.equal(h.node('saved').textContent, 'saved.done a.txt')
+  h.tell('workriver-saved', { name: 'b.txt', saved: false })
+  assert.equal(h.node('saved').textContent, 'saved.failed b.txt')
+  h.timers.at(-1)()
+  assert.equal(h.node('saved').textContent, '')
+})

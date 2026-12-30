@@ -22,7 +22,7 @@ test('the three languages are in step', () => {
 
 test('every key a document names is there, and every key there is named', () => {
   const texts = readdirSync(src).filter(f => f.endsWith('.js')).map(read).join('\n')
-  const named = new Set([...texts.matchAll(/'((?:terminal|settings|reach)\.[a-z_]+)'/g)].map(m => m[1]))
+  const named = new Set([...texts.matchAll(/'((?:terminal|settings|reach|saved)\.[a-z_]+)'/g)].map(m => m[1]))
   assert.deepEqual([...named].sort(), Object.keys(en).sort())
 })
 

@@ -9,12 +9,13 @@
 //! (`webView:decidePolicyForNavigationAction:decisionHandler:`): the wrapper notes what the
 //! action says for the view, on the main thread, then calls wry's own method, which calls the
 //! client's callback synchronously; the callback reads the note ([`now`]). The same for the
-//! user-interface delegate's request for a new window. Nothing else of wry's changes. Both
+//! user-interface delegate's request for a new window. Of a download it keeps the address, since
+//! the place to save it is asked for only later ([`take_begun`]). Nothing else of wry's changes. Both
 //! wrappers are put in place or neither; and whether the user clicked is answered in one place,
 //! [`clicked`]: when the wrappers are not whole, or the action does not say a fact (its source
 //! frame, the user's gesture), nothing the page does opens anything (fail closed).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,8 +57,25 @@ pub fn user_clicked(facts: Option<Facts>) -> bool {
     clicked(installed(), facts)
 }
 
+/// Whether a user's act in the top document started it, for a download: a link the user clicked,
+/// or a script's part of what a click began (the page's button fetches a file, then clicks a link
+/// it made: WebKit carries the gesture across the fetch). One a script starts by itself, or a
+/// frame, is none, and an unknown never is.
+pub fn begun_by_user(whole: bool, facts: Option<Facts>) -> bool {
+    facts.is_some_and(|f| whole && f.from_top == Some(true) && f.user == Some(true))
+}
+
 thread_local! {
     static NOW: Cell<Option<Facts>> = const { Cell::new(None) };
+    /// The addresses of the downloads the user began ([`begun_by_user`]) that WebKit has not asked
+    /// a place for yet: it asks later, with the address alone.
+    static BEGUN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether the download of `url`, which WebKit asks a place for now, is one the user began; asked
+/// once for each.
+pub fn take_begun(url: &str) -> bool {
+    BEGUN.with_borrow_mut(|b| b.iter().position(|u| u == url).map(|at| b.remove(at)).is_some())
 }
 
 /// What the action being decided now said, while a callback of wry runs within the wrapper
@@ -99,6 +117,12 @@ unsafe extern "C-unwind" fn policy(this: *mut AnyObject, cmd: Sel, view: *mut An
     // method this replaced, of this signature.
     unsafe {
         let f = facts(view, &*action);
+        if (*action).shouldPerformDownload()
+            && begun_by_user(installed(), Some(f))
+            && let Some(url) = (*action).request().URL().and_then(|u| u.absoluteString())
+        {
+            BEGUN.with_borrow_mut(|b| b.push(url.to_string()));
+        }
         let before = NOW.with(|n| n.replace(Some(f)));
         let original: PolicyFn = std::mem::transmute::<Imp, PolicyFn>(*POLICY.get().expect("put in place before it is called"));
         original(this, cmd, view, action, handler);
@@ -185,6 +209,22 @@ mod tests {
             ("a frame's document", Facts { main_frame: false, ..CLICK }),
         ] {
             assert!(!clicked(true, Some(f)), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_download_is_begun_by_the_users_act_in_the_top_document_alone() {
+        assert!(begun_by_user(true, Some(CLICK)), "a link clicked");
+        assert!(begun_by_user(true, Some(Facts { button: 0, ..CLICK })), "a script's part of a click");
+        assert!(!begun_by_user(false, Some(CLICK)), "the wrappers not whole");
+        assert!(!begun_by_user(true, None), "no facts");
+        for (what, f) in [
+            ("a script's own", Facts { user: Some(false), button: 0, ..CLICK }),
+            ("the gesture not said", Facts { user: None, ..CLICK }),
+            ("a frame's", Facts { from_top: Some(false), ..CLICK }),
+            ("no source frame", Facts { from_top: None, ..CLICK }),
+        ] {
+            assert!(!begun_by_user(true, Some(f)), "{what}");
         }
     }
 }

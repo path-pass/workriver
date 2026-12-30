@@ -22,4 +22,6 @@ export default {
   'reach.since': 'Cannot reach the page service since {time}; if the authentication expired, authenticate again',
   'reach.never': 'Cannot reach the page service; if the authentication expired, authenticate again',
   'reach.not_loaded': 'The address answers, but its page did not load',
+  'saved.done': 'Saved in Downloads: {name}',
+  'saved.failed': 'Not saved: {name}',
 }

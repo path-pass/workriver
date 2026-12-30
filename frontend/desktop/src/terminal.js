@@ -16,7 +16,7 @@ import { told } from './told.js'
 const dict = pick()
 const I = window.__TAURI_INTERNALS__
 const $ = id => document.getElementById(id)
-const [handle, toggle, max, close, screen, reach] = ['handle', 'toggle', 'max', 'close', 'screen', 'reach'].map($)
+const [handle, toggle, max, close, screen, reach, saved] = ['handle', 'toggle', 'max', 'close', 'screen', 'reach', 'saved'].map($)
 const encoder = new TextEncoder()
 
 $('name').textContent = t(dict, 'terminal.bar')
@@ -403,6 +403,15 @@ told('workriver-pane', apply)
 // (client.md 2): the page is left alone.
 told('workriver-reach', trouble => {
   reach.textContent = reach.title = said(dict, trouble)
+})
+
+// A file the page offered, saved in the account's Downloads folder or not: the page has no word of
+// it, so the bar says it for a while.
+let savedTimer = 0
+told('workriver-saved', file => {
+  clearTimeout(savedTimer)
+  saved.textContent = saved.title = t(dict, file.saved ? 'saved.done' : 'saved.failed', { name: file.name })
+  savedTimer = setTimeout(() => (saved.textContent = saved.title = ''), 10_000)
 })
 
 render()
