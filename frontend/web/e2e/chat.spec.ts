@@ -796,6 +796,59 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   await expect(page.locator(`[data-message="${kept.id}"]`)).toBeInViewport()
 })
 
+/** The project's channel at rest at its newest, with the list's own measures. */
+async function atNewest(page: Page, d: Daemon) {
+  const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const scroller = list(page).locator('[data-scroller]')
+  const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  await expect.poll(gap).toBeLessThanOrEqual(2)
+  return { scroller, gap, say: (text: string) => say(d, `project:${harbor.id}`, text) }
+}
+
+// Input that leaves the view at the newest lets nothing go (page.md 7.1).
+for (const [input, dx, dy] of [
+  ['a_wheel_turned_down', 0, 100],
+  ['a_wheel_turned_sideways', 60, 0],
+  ['the_down_key', 0, 0],
+] as const)
+  test(`${input}_at_the_newest_keeps_the_list_following`, async ({ page, d }) => {
+    const { scroller, gap, say } = await atNewest(page, d)
+    if (dx || dy) {
+      const before = await wheelTurns(page)
+      await scroller.hover()
+      await page.mouse.wheel(dx, dy)
+      await expect.poll(() => wheelTurns(page)).toBeGreaterThan(before)
+    } else {
+      await scroller.focus()
+      await page.keyboard.press('ArrowDown')
+    }
+    const id = await say('Made-up message after the input')
+    await expect(page.locator(`[data-message="${id}"]`)).toBeInViewport({ ratio: 1 })
+    await settled(page)
+    await expect.poll(gap).toBeLessThanOrEqual(2)
+  })
+
+test('a_reader_gone_up_by_the_wheel_is_not_moved_by_a_new_message', async ({ page, d }) => {
+  const { scroller, gap, say } = await atNewest(page, d)
+  await scroller.hover()
+  await page.mouse.wheel(0, -400)
+  await expect.poll(gap).toBeGreaterThan(100)
+  await settled(page)
+  // The row in the middle of the view, and where it is.
+  const top = (id: string) => scroller.evaluate((s, id) => s.querySelector(`[data-message="${id}"]`)!.getBoundingClientRect().top - s.getBoundingClientRect().top, id)
+  const kept = await looked(page)
+  const was = await top(kept)
+  await drawn(page, await say('Made-up message while the reader is up'))
+  await settled(page)
+  // once: at rest, the row is where it was.
+  expect(Math.abs((await top(kept)) - was)).toBeLessThanOrEqual(1)
+})
+
 test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const place = `project:${harbor.id}`
