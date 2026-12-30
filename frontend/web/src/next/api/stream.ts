@@ -10,8 +10,8 @@
 // A connection can die with nothing to tell the browser (page.md 11). So `SILENT_MS` without a
 // byte, the service's keepalive among them, ends it as lost, and a try that gets none too: the
 // one timer of a page that is connected and idle, set anew by each byte. What else waits for an
-// answer is ended with it (`Handlers.silent`), and what is asked from then on waits until the
-// next try has found a connection that works (`fresh`, `Handlers.works`).
+// answer is ended with it (`Handlers.silent`), and what is asked from then on ends unsent, until
+// a try has found a connection that works (`fresh`, `Handlers.works`).
 //
 // The build is compared before anything of an answer is acted on (build.ts): the response's
 // header, before a 401 drops the session, and the first event's. Another build stops the page,

@@ -197,8 +197,27 @@ async function gone(page: Page, d: Daemon, net: Forward, then = async () => {}) 
   net.restore()
 }
 
-test('what_is_done_while_a_dead_connection_is_replaced_gets_its_own_answer_however_late', async ({ page, d, net }) => {
+/** Presses "Add" on a new intent called `title`; gives the dialog. */
+async function addIntent(page: Page, title: string) {
+  await page.getByRole('button', { name: 'New intent' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title').fill(title)
+  await dialog.getByLabel('Goal').fill('Pressed around a silence.')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  return dialog
+}
+
+test('what_is_done_as_soon_as_a_connection_works_again_gets_its_own_answer_however_late', async ({ page, d, net }) => {
   await gone(page, d, net)
+  // A connection works once the page asks for its stream, which is not there until `open`.
+  let open!: () => void
+  const opened = new Promise<void>(ok => (open = ok))
+  let asked = false
+  await page.route('**/api/changes', async r => {
+    asked = true
+    await opened
+    await r.continue()
+  })
   // The service writes; its answer is on its way until `answered`.
   let answered!: () => void
   const late = new Promise<void>(ok => (answered = ok))
@@ -209,12 +228,10 @@ test('what_is_done_while_a_dead_connection_is_replaced_gets_its_own_answer_howev
     await late
     await r.fulfill({ response })
   })
-  await page.getByRole('button', { name: 'New intent' }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByLabel('Title').fill('Made meanwhile')
-  await dialog.getByLabel('Goal').fill('Its answer comes late.')
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
   await page.clock.resume()
+  await expect.poll(() => asked).toBe(true)
+  const dialog = await addIntent(page, 'Made meanwhile')
+  open()
   await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
   // Read again since: the page shows what was written before its answer is there.
   await expect(page.locator('[data-level="two"]')).toContainText('Made meanwhile')
@@ -225,6 +242,88 @@ test('what_is_done_while_a_dead_connection_is_replaced_gets_its_own_answer_howev
   await expect(page).toHaveURL(/\/i\/[^/]+$/)
   expect(posts).toBe(1)
   await expect(page.locator('[data-level="two"] [data-intent]').filter({ hasText: 'Made meanwhile' })).toHaveCount(1)
+})
+
+/**
+ * Signed in and at rest, the page has had no sign of the service for as long as it waits for one,
+ * and asks whether a connection works: it gets no answer before `answer`. What the page writes
+ * from then on is in `writes`. The connections themselves work, for another tab's sake.
+ */
+async function asking(page: Page, d: Daemon) {
+  await page.clock.install()
+  await enter(page, d, 'harbor')
+  await settled(page)
+  let answer!: () => void
+  const answered = new Promise<void>(ok => (answer = ok))
+  await page.route('**/api/session', async r => {
+    await answered
+    await r.continue()
+  })
+  // Longer than `SILENT_MS`. The service still sends: a byte read during the jump begins the wait anew.
+  await expect.poll(async () => {
+    await page.clock.fastForward(45_000)
+    return page.locator('[data-connection]').getAttribute('data-connection')
+  }).toBe('lost')
+  const writes: string[] = []
+  page.on('request', r => r.method() === 'POST' && writes.push(new URL(r.url()).pathname))
+  const { id } = await project(d, 'harbor')
+  const titles = async () => (await d.api.get<{ items: { title: string }[] }>(`/api/projects/${id}/sidebar`)).items.map(i => i.title)
+  return { answer, writes, titles }
+}
+
+const signOut = async (page: Page) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click()
+}
+
+/** Another tab of the same browser ends the session and signs in again. */
+async function signedInAnew(page: Page, d: Daemon) {
+  const tab = await page.context().newPage()
+  await signIn(tab, d)
+  await signOut(tab)
+  await expect(tab).toHaveURL(`${d.origin}/sign-in`)
+  await signIn(tab, d)
+  await expect(tab.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  return tab
+}
+
+test('signing_out_while_not_connected_does_not_end_a_session_begun_since_in_another_tab', async ({ page, d }) => {
+  const { answer, writes } = await asking(page, d)
+  await signOut(page)
+  const tab = await signedInAnew(page, d)
+  answer()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  await settled(page)
+  expect(writes).toEqual([])
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('the service does not answer')
+  await tab.reload()
+  await expect(tab.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+})
+
+test('an_intent_added_while_not_connected_is_not_made_in_a_session_begun_since_in_another_tab', async ({ page, d }) => {
+  const { answer, writes, titles } = await asking(page, d)
+  const dialog = await addIntent(page, 'Asked before the other session')
+  await signedInAnew(page, d)
+  answer()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  await settled(page)
+  expect(await titles()).not.toContain('Asked before the other session')
+  expect(writes).toEqual([])
+  await expect(dialog.getByRole('alert')).toContainText('the service does not answer')
+})
+
+test('an_intent_added_while_not_connected_and_cancelled_is_not_made_when_connected_again', async ({ page, d }) => {
+  const { answer, writes, titles } = await asking(page, d)
+  const at = page.url()
+  const dialog = await addIntent(page, 'Asked and cancelled')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  answer()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  await settled(page)
+  expect(await titles()).not.toContain('Asked and cancelled')
+  expect(writes).toEqual([])
+  await expect(page).toHaveURL(at)
 })
 
 test('another_build_is_said_when_only_the_question_after_a_silence_is_answered', async ({ page, d, net }) => {

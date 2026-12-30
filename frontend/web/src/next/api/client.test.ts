@@ -339,6 +339,8 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
       storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) },
       fetch: (input: RequestInfo | URL, init?: RequestInit) =>
         new Promise<Response>((answer, fail) => {
+          // As in the browser, one whose signal has ended already is not sent.
+          if (init?.signal?.aborted) return fail(init.signal.reason)
           let body: ReadableStreamDefaultController<Uint8Array> | undefined
           const s: Sent = {
             path: String(input),
@@ -478,51 +480,49 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
     expect([p.to('/api/session').length, p.streams().length]).toEqual([12, 3])
   })
 
-  it('what is asked after it is sent once a connection works, and gets its own answer, however late', async () => {
+  it.each(['before a try', 'during one', 'after one refused', 'after one silent too'])('what is asked after it, %s, ends at once as unanswered, and is never sent', async when => {
     const p = await page()
     await wait(SILENT_MS)
-    const write = p.c.post('/api/todos', { title: 'once' })
+    let k = 0
+    if (when !== 'before a try') {
+      const all = await p.asked(k++)
+      if (when === 'after one refused') for (const s of all) s.fail()
+      if (when !== 'during one') await wait(when === 'after one refused' ? 0 : SILENT_MS)
+    }
+    const ends: unknown[] = []
+    for (const asked of [p.c.post('/api/todos', { title: 'none' }), p.c.postForm('/api/tasks/t/notes', new FormData()), p.c.get('/api/projects'), p.c.bytes('/api/attachments/a'), p.c.signOut()])
+      asked.catch((e: unknown) => ends.push(e))
     p.outbox.add({ draft: 'one', message: { id: 'draft:one' } as Message, post: async () => ({ draft: 'one' }) as Post })
-    const all = await p.asked()
-    const read = p.c.get('/api/projects')
-    const out = p.c.signOut()
-    const paths = ['/api/todos', '/api/chat/post', '/api/projects', '/api/sign-out']
-    expect(paths.map(x => p.to(x).length), 'before').toEqual([0, 0, 0, 0])
+    await wait(0)
+    expect(ends.map(e => e instanceof Unreachable)).toEqual([true, true, true, true, true])
+    expect(p.outbox.snapshot().map(i => i.state)).toEqual(['held'])
+    const all = when === 'during one' ? p.to('/api/session') : await p.asked(k)
     all[0]!.answer(json(200, {}))
     await wait(0)
     await p.connected()
     await wait(SILENT_MS - 1)
-    expect(paths.map(x => p.to(x).map(s => s.ended)), 'after').toEqual([[false], [false], [false], [false]])
-    for (const x of paths) p.to(x)[0]!.answer(json(200, { x }))
-    expect(await Promise.all([write, read, out])).toEqual([{ x: '/api/todos' }, { x: '/api/projects' }, undefined])
-    await wait(0)
-    expect(p.outbox.snapshot().map(i => i.state)).toEqual(['sent'])
+    // The message goes once, as any that is held does.
+    expect(['/api/todos', '/api/tasks/t/notes', '/api/projects', '/api/attachments/a', '/api/sign-out', '/api/chat/post'].map(x => p.to(x).length)).toEqual([0, 0, 0, 0, 0, 1])
   })
 
-  it.each(['refused', 'silent too'])('what is asked after it ends without an answer when the next try is %s, and is not sent later', async how => {
+  it('what is asked once a connection works gets its own answer, however late, the stream not there yet', async () => {
     const p = await page()
     await wait(SILENT_MS)
-    const said = p.c.post('/api/todos').catch((e: unknown) => e)
-    p.outbox.add({ draft: 'one', message: { id: 'draft:one' } as Message, post: async () => ({ draft: 'one' }) as Post })
-    const all = await p.asked()
-    if (how === 'refused') for (const s of all) s.fail()
-    await wait(how === 'refused' ? 0 : SILENT_MS)
-    expect(await said).toBeInstanceOf(Unreachable)
-    expect(p.outbox.snapshot().map(i => i.state)).toEqual(['held'])
-    // One asked now waits for the try after.
-    const later = p.c.post('/api/tasks')
-    ;(await p.asked(1))[0]!.answer(json(200, {}))
+    ;(await p.asked())[0]!.answer(json(200, {}))
     await wait(0)
+    const asked = [p.c.post('/api/todos', { title: 'once' }), p.c.get('/api/projects'), p.c.signOut()]
     await p.connected()
-    expect(['/api/todos', '/api/tasks', '/api/chat/post'].map(x => p.to(x).length)).toEqual([0, 1, 1])
-    p.to('/api/tasks')[0]!.answer(json(200, {}))
-    await later
+    await wait(SILENT_MS - 1)
+    const paths = ['/api/todos', '/api/projects', '/api/sign-out']
+    expect(paths.map(x => p.to(x).map(s => s.ended))).toEqual([[false], [false], [false]])
+    for (const x of paths) p.to(x)[0]!.answer(json(200, { x }))
+    expect(await Promise.all(asked)).toEqual([{ x: '/api/todos' }, { x: '/api/projects' }, undefined])
   })
 
   it('a try after it answered by another build stops the page: no stream, and nothing asked is sent', async () => {
     const p = await page('mine')
     await wait(SILENT_MS)
-    void p.c.post('/api/todos')
+    p.c.post('/api/todos').catch(() => {})
     const all = await p.asked()
     // Before anything else of the answer, a refused session among it.
     all[0]!.answer(json(401, {}, { [BUILD_HEADER]: 'theirs' }))
