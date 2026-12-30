@@ -107,11 +107,16 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       // An interrupted edit (including composition) may never send input.
       frame = requestAnimationFrame(release)
     }
+    function onInput(event: Event) {
+      // WebKit deletes marked text in a separate edit before committing it.
+      if (event instanceof InputEvent && event.inputType === 'deleteCompositionText') return
+      release()
+    }
     el.addEventListener('beforeinput', hold)
-    el.addEventListener('input', release)
+    el.addEventListener('input', onInput)
     return () => {
       el.removeEventListener('beforeinput', hold)
-      el.removeEventListener('input', release)
+      el.removeEventListener('input', onInput)
       release()
     }
   }, [])

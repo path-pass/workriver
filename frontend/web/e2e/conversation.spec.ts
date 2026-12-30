@@ -837,3 +837,46 @@ test('replacing a multiline draft keeps the conversation following new messages'
   await expect.poll(height).toBe(empty)
   await expect.poll(bottom).toBeLessThanOrEqual(1)
 })
+
+test('committing a composition on a wrapped line keeps the conversation following', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await managersRestarted(d, id)
+  await open(page, d, `/p/${id}`)
+  const input = box(page)
+  const scroll = page.locator('[data-conversation-list] [data-scroller]')
+  const bottom = () => scroll.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  // Find the first character on the second line with this browser's fonts.
+  const draft = await input.evaluate((el: HTMLTextAreaElement) => {
+    const one = el.clientHeight
+    while (el.clientHeight === one && el.value.length < 200) el.value += '中'
+    if (el.clientHeight === one) throw new Error('the draft did not wrap')
+    const value = el.value
+    el.value = ''
+    return value
+  })
+  await input.fill(draft)
+  await settled(page)
+  await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBeGreaterThan(0)
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  // WebKit commits marked text as two edits in the same turn.
+  const minHeight = await input.evaluate((el: HTMLTextAreaElement) => {
+    const edit = (inputType: string, data: string, from: number) => {
+      const init = { bubbles: true, inputType, data }
+      el.dispatchEvent(new InputEvent('beforeinput', init))
+      el.setRangeText(data, from, el.value.length, 'end')
+      el.dispatchEvent(new InputEvent('input', init))
+    }
+    edit('deleteCompositionText', '', el.value.length - 1)
+    edit('insertFromComposition', '文', el.value.length)
+    return el.style.minHeight
+  })
+  // once: the commit itself must release the height before the next frame.
+  expect(minHeight).toBe('')
+  await expect(input).toHaveValue(draft.slice(0, -1) + '文')
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+  const text = 'Arrived after committing the composition'
+  const response = await d.api.post('/api/chat/post', { place: `project:${id}`, text })
+  expect(response.status).toBe(200)
+  await expect(row(page, text)).toBeInViewport()
+  await expect.poll(bottom).toBeLessThanOrEqual(1)
+})
