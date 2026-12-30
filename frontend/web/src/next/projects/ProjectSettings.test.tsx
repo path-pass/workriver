@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
-import { editIntent, editProject } from '../api/calls'
+import { Refused } from '../api/client'
+import { editIntent, editProject, startTeamAgain } from '../api/calls'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import type { Harness, Machine, Model, Project } from '../api/wire'
@@ -11,7 +12,7 @@ import { ProjectSettings } from './ProjectSettings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn(), editIntent: vi.fn() }))
+vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn(), editIntent: vi.fn(), startTeamAgain: vi.fn() }))
 
 const harness = (name: string): Harness => ({
   harness: name, path: `/bin/${name}`, version: '1.0', models: null,
@@ -258,4 +259,42 @@ it.each<[string, Did[], object | null, object?]>([
   await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
   if (sent) expect(editIntent).toHaveBeenCalledExactlyOnceWith('i', sent)
   else expect(editIntent).not.toHaveBeenCalled()
+})
+
+it.each(['here', 'gone'])('reopen on the original machine (%s) or choose another', async machine => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state: 'done' as const, rank: 1, size: null,
+    machine, brief: null, lead: { harness: 'remote', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  const choices = [machines[0], machines[1], { ...machines[2], connected: false }]
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(
+    <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+      <IntentAct act="reopen" intent={intent} machines={choices} onClose={() => {}} />
+    </LiveContext.Provider>,
+  ))
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog).not.toBeNull()
+  expect(dialog.textContent).toContain('Reopen i1')
+  const trigger = dialog.querySelector('[role="combobox"]')!
+  const submit = dialog.querySelector<HTMLButtonElement>('[type="submit"]')!
+  const original = machine === 'here'
+  expect(trigger.textContent).toBe(original ? 'desk (original machine)' : 'Pick a machine')
+  expect(submit.disabled).toBe(!original)
+  expect(dialog.textContent).not.toContain('Another machine means')
+  if (!original) expect(dialog.textContent).toContain('The original machine, old, was removed.')
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const options = [...document.querySelectorAll('[role="option"]')]
+  expect(options[0].textContent).toBe(original ? 'desk (original machine)' : 'server')
+  expect(options[0].hasAttribute('data-disabled')).toBe(false)
+  const server = options.find(o => o.textContent === 'server')!
+  act(() => { server.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(dialog.textContent).toContain('Another machine means a new conversation')
+  expect(dialog.textContent!.includes('If you move back')).toBe(original)
+  expect(submit.disabled).toBe(false)
+  vi.mocked(startTeamAgain).mockRejectedValueOnce(new Refused(422, { kind: 'invalid', code: 'work.teamlead_still_closing', message: 'refused', params: {} }))
+  await act(async () => submit.click())
+  expect(startTeamAgain).toHaveBeenLastCalledWith('i', { reopen: { machine: 'away' } })
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The teamlead has not closed yet.')
 })

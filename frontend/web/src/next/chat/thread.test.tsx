@@ -12,7 +12,8 @@ import { Live, READ_EVERY_MS } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
 import type { Agent, TaskDetail, TaskRow } from '../api/wire'
 import { LiveContext } from '../api/useLive'
-import { Outboxes, pendingId } from './outbox'
+import { Right } from '../app/Right'
+import { Outboxes, OutboxesContext, pendingId } from './outbox'
 import { Seen } from './seen'
 import { Conversation, TaskThread, Thread, type Talk } from './Thread'
 import { ShowBetweenAgents } from './Channel'
@@ -20,6 +21,7 @@ import { ShowBetweenAgents } from './Channel'
 
 const got = vi.hoisted(() => ({ task: undefined as unknown, roots: [] as string[], root: async (_: string): Promise<unknown> => ({ record: null }), chat: [] as unknown[], page: undefined as undefined | ((way: Way) => ChatPage), rows: [] as Message[] }))
 vi.mock('../api/calls', () => ({
+  intent: vi.fn(), liveAgents: async () => [], closedAgents: async () => [],
   task: async () => {
     if (got.task instanceof Error) throw got.task
     return got.task
@@ -320,5 +322,36 @@ describe("a task's thread", () => {
     await show(<TaskThread key="2" of={{ project: 'p', intent: 'i1' }} task="t6" back={{ intent: 'i14', go: () => {} }} talk={talk()} />)
     await vi.waitFor(() => expect(host.querySelector('[data-not-here]')).not.toBeNull())
     expect(got.chat).toEqual([])
+  })
+})
+
+describe('reopening from the intent channel', () => {
+  it.each([
+    ['done', 'finished', true, false],
+    ['delegated', 'finished', true, true],
+    ['delegated', 'working', false, true],
+    ['abandoned', 'finished', false, false], // Also the state of a superseded attempt.
+    ['done', 'working', false, false],
+  ] as const)('%s intent, %s team', async (state, team, reopen, box) => {
+    const { intent } = await import('../api/calls')
+    const of = { intent: 'i1', project: 'p' }
+    const record = { id: 'i1', project: 'p', no: 1, title: 'Export', state, machine: 'm' }
+    vi.mocked(intent).mockResolvedValue({ intent: record, team: { state: team } } as Awaited<ReturnType<typeof intent>>)
+    const draw = (task?: string) => show(
+      <OutboxesContext.Provider value={new Outboxes()}>
+        <Right address={{ kind: 'intent', ...of, task }} conversation={of} />
+      </OutboxesContext.Provider>,
+    )
+    await draw()
+    expect(host.textContent).toContain('Export')
+    expect(host.textContent!.includes('Reopen…')).toBe(reopen)
+    expect(!!host.querySelector('[data-box]')).toBe(box)
+    if (reopen) {
+      expect(host.textContent).toContain(state === 'done' ? 'This intent is done.' : 'The team has finished.')
+      got.task = detail()
+      await draw('t5')
+      expect(host.querySelector('[data-back]')).not.toBeNull()
+      expect(host.textContent).not.toContain('Reopen…')
+    }
   })
 })

@@ -3,6 +3,7 @@
 // write that adds or makes a thing the user then looks at (a project, an intent, a superseding
 // or split intent) goes to it.
 import { useState } from 'react'
+import { visible } from '@/content/visible'
 import { useMachineOptions } from './machineOptions'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
@@ -93,7 +94,46 @@ export function NewIntent({ open, onOpenChange, project, machines }: { open: boo
   )
 }
 
-/** One of a picked intent's actions (W9, W10, W12, W14 to W17), as its dialog. */
+/** W13 on a finished team. The rail already reads the machines; the channel needs them only here. */
+export function ReopenDialog({ intent, machines, onClose }: { intent: Intent; machines?: Machine[]; onClose: () => void }) {
+  const { t } = useProjectsText()
+  const read = useLive(machines ? null : 'reopen:machines', ['projects', 'agents'], () => calls.machines())
+  const items = machines ?? read.data?.items
+  const original = items?.find(m => m.id === intent.machine)
+  const options = useMachineOptions(items ?? [], intent.lead.harness, intent.machine, true)
+  const [choice, setChoice] = useState<string>()
+  const picked = options.find(o => o.value === (choice ?? intent.machine))
+  const other = picked && picked.value !== intent.machine
+  const machine = visible(original?.name ?? '')
+  return (
+    <ActDialog
+      open
+      onOpenChange={open => !open && onClose()}
+      title={t('reopen.title', { name: `i${intent.no}` })}
+      ask={t('reopen.ask')}
+      submit={t('reopen.submit')}
+      disabled={!picked || picked.disabled}
+      onSubmit={() => calls.startTeamAgain(intent.id, { reopen: other ? { machine: picked.value } : {} })}
+    >
+      {items === undefined ? (
+        read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder rows={2} />
+      ) : (
+        <>
+          {original?.state === 'removed' && <p className="text-sm wrap-anywhere">{t('reopen.removed', { machine })}</p>}
+          <Choice key={picked ? 'picked' : 'empty'} label={t('form.machine')} value={picked?.value ?? ''} onChange={setChoice} options={options} placeholder={t('form.pickMachine')} />
+          {other && (
+            <div className="space-y-1 text-sm wrap-anywhere">
+              <p className="text-hold-ink">{t('reopen.other')}</p>
+              {original?.state === 'active' && <p className="text-ink-2">{t('w2a.stays', { machine })}</p>}
+            </div>
+          )}
+        </>
+      )}
+    </ActDialog>
+  )
+}
+
+/** One of a picked intent's actions (W9, W10, W12 to W17), as its dialog. */
 export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
   const { t } = useProjectsText()
   const open = true
@@ -155,6 +195,8 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
     case 'start_again':
       // W13 asks nothing: the row's own button (IntentRow), in place.
       return null
+    case 'reopen':
+      return <ReopenDialog intent={intent} machines={machines} onClose={onClose} />
     case 'abandon':
       return (
         <ActDialog {...common} title={t('w14.title', { name })} ask={t('w14.ask', { name })} submit={t('w14.submit')} danger onSubmit={() => calls.abandon(intent.id, note.trim() ? { note: note.trim() } : {})}>

@@ -35,7 +35,7 @@ export interface Talk {
 }
 
 /** A conversation's list and, when it takes messages, its input box under it. */
-export function Conversation({ of, at, head, talk, intentNo, task }: { of: ChannelOf; at?: string; head?: ReactNode; talk: Talk; intentNo?: string; task?: string }) {
+export function Conversation({ of, at, head, talk, intentNo, task, footer }: { of: ChannelOf; at?: string; head?: ReactNode; talk: Talk; intentNo?: string; task?: string; footer?: ReactNode }) {
   const outbox = talk.outboxes.of(of)
   // What the user opened in the rows, by message id: kept while this conversation is shown (a
   // jump to another of its messages too), so a row dropped with its page and read again, or
@@ -44,6 +44,7 @@ export function Conversation({ of, at, head, talk, intentNo, task }: { of: Chann
   return (
     <CardPlace.Provider value={{ intentNo }}>
       <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} named={talk.named} outbox={outbox} opened={opened} />
+      {footer}
       {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
     </CardPlace.Provider>
   )

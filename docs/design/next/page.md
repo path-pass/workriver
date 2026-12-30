@@ -341,7 +341,10 @@ the intents are the list under it.
   Check eligibility again on each update, including while the dialog is open.
 - **Ended intents** (done, abandoned) are behind "ended (N)" at the end of the list,
   folded, read whole when opened ([services.md](services.md) 4.3: a bounded list is read
-  whole).
+  whole). When the row offers `reopen` (W13), a picked done intent has "Reopen…"
+  beside its state. For a finished team still with the manager, "Mark done…"
+  stays there and "Reopen…" is in the row menu. An abandoned intent, including
+  an attempt that was superseded, offers neither.
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
@@ -439,6 +442,8 @@ everywhere (section 3.4).
 - **At the top**: the intent's goal and its delegation note, folded to two lines with
   "more" (their one place). Under them, once the team has finished, its handoff, cut, with "Show
   more": its message is to the manager and so folded in the conversation (7.1).
+  Show it only while the team is `finished`. Reopening hides it even though the
+  message remains. The next finish shows the new handoff.
 - **The line key**, under the goal (the user, 2026-12-02, after asking «unit过多颜色不够怎么办»:
   «行»). One entry per line, in the order the lines were made: its branch
   (`feat/offline-ui`), its repository, where it stands
@@ -2013,6 +2018,7 @@ all the same and refused in place.
 | W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
 | W12 | Delegate | The intent's row "⋯", draft only | once | In place |
 | W13 | Start the team again | The intent's row (state line and "⋯"); the teamlead's line | — | In place; refused for a removed machine (below) |
+| W13 | Reopen a finished team's intent | The intent's row (4) and the foot of its channel | once, with a machine picker | Refusal in the dialog. On success the same intent is under way again. |
 | W14 | Abandon | The intent's row "⋯", draft or delegated | once | In place |
 | W15 | Supersede | The intent's row "⋯", draft or delegated | once | In place |
 | W16 | Split | The intent's row "⋯", delegated | — | In place |
@@ -2048,7 +2054,21 @@ Q7, say whether this manager will start automatically or the user starts it
 afterwards, and warn that unpushed work stays behind and old messages may run
 again on a return. Cancelling sends nothing.
 
-**Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
+**Reopen (W13).** In the intent channel alone, never in a thread, use the intent
+and team from the same read. When the team is `finished`, offer "Reopen…" with
+a line explaining how to add more tasks. For a `done` intent it replaces the
+input box. For a `delegated` intent it sits above the still usable box. No other
+state offers it.
+
+All three places open the same dialog. The teamlead continues its conversation
+if available. List machines as for W12, with the original first, labelled and
+selected even when offline. If removed, name it and require a choice before
+enabling Reopen. Only a different choice warns that it starts a new conversation
+without the earlier one. Unless the original was removed, add W2a's warning about
+unpushed work and old messages on a return. Send `reopen: {}` to start-again for
+the original machine and put the new machine's id in `reopen.machine` for a move.
+
+**Start again on a removed machine** (without reopening, [services.md](services.md) 6.5). A project whose
 manager's machine is removed, or an intent delegated to a removed machine, still names it,
 and W6 and W13 are refused for it. The button is not shown. Wherever it would be, on the agent's line, the manager's line where
 it is referred to and the picked intent's row, the line says why and gives the way out:
