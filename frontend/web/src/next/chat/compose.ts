@@ -4,6 +4,7 @@
 // `<@agent:ID>`, a reference only. A name that resolves to nothing stays text. Names are found
 // in prose only, where the renderer draws chips (content/inProse.ts): never in code or a link.
 // And the limits of a post (14.2).
+import { proseSpans } from '@/content/proseSpans'
 import { showsNothing } from '@/content/choice/surface'
 import * as calls from '../api/calls'
 import type { Post } from '../api/conversation'
@@ -83,7 +84,6 @@ export interface Handed extends Post {
  * not sent with its names as typed, and is made again when it is sent again (outbox.ts).
  */
 export async function made(h: Handed): Promise<Post> {
-  const { proseSpans } = await import('@/content/proseSpans')
   const prose = proseSpans(h.text)
   const missing = [...new Set(typedNames(h.text, prose).map(f => f.written))].filter(n => !h.known.has(n))
   const [got, agents] = await Promise.all([

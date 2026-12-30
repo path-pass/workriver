@@ -5,8 +5,13 @@
 //
 // It has no position, so every connection is a new subscription: the page reads every open
 // view again on each first event (live.ts). When it ends or fails it is tried again, after a
-// pause that grows to a few seconds; that timer runs only while there is no connection, so a
-// page that is connected and idle runs none.
+// pause that grows to a few seconds.
+//
+// A connection can die with nothing to tell the browser (page.md 11). So `SILENT_MS` without a
+// byte, the service's keepalive among them, ends it as lost, and a try that gets none too: the
+// one timer of a page that is connected and idle, set anew by each byte. What else waits for an
+// answer is ended with it (`Handlers.silent`), and what is asked from then on ends unsent, until
+// a try has found a connection that works (`fresh`, `Handlers.works`).
 //
 // The build is compared before anything of an answer is acted on (build.ts): the response's
 // header, before a 401 drops the session, and the first event's. Another build stops the page,
@@ -38,6 +43,10 @@ export interface Handlers {
   notice(n: Notice): void
   /** The connection ended or could not be made; it is tried again. */
   lost(): void
+  /** Nothing came for `SILENT_MS`, or no connection works yet since: any there is may be dead. */
+  silent(): void
+  /** A connection works again since `silent`. */
+  works(): void
   /** The session was refused: no retry. */
   signedOut(): void
 }
@@ -56,6 +65,12 @@ export interface StreamDeps {
 /** The pauses before trying again, one after another; the last repeats. */
 export const RETRY_MS = [250, 1000, 2000, 5000] as const
 
+/** How long without a byte until the connection is lost: more than two of the service's keepalives, one every 15 s. */
+export const SILENT_MS = 40_000
+
+/** How many connections a browser keeps to one origin, of each kind: with credentials (pages, modules) and without (the API). */
+const CONNECTIONS = 6
+
 /** A first event as the service sends it, or null for one that reads as none. */
 export function parseOpened(data: string): Opened | null {
   try {
@@ -73,6 +88,8 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
   let timer: unknown = null
   /** The connection being made or held. */
   let abort: AbortController | null = null
+  /** Since a silence: the browser may still hold idle connections that died then, and would use them. */
+  let stale = false
   const end = () => {
     stopped = true
     if (timer !== null) d.clearTimeout(timer)
@@ -91,6 +108,25 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
     }, ms)
   }
 
+  /**
+   * Asks on as many connections as the browser keeps, of both kinds: the sign-in page and a module
+   * are to arrive too. The first answer ends the other requests, and each dead connection with its
+   * own. The build is compared first (wire.md 3).
+   */
+  async function fresh(headers: HeadersInit, signal: AbortSignal) {
+    const all = new AbortController()
+    signal.addEventListener('abort', () => all.abort())
+    const ask = async (credentials: RequestCredentials) => {
+      const r = await d.fetch('/api/session', { headers, credentials, cache: 'no-store', signal: all.signal })
+      d.stop.met(d.build, r.headers.get(BUILD_HEADER))
+    }
+    await Promise.any(Array.from({ length: CONNECTIONS }, () => [ask('omit'), ask('same-origin')]).flat())
+    all.abort()
+    if (d.stop.stopped) return
+    stale = false
+    h.works()
+  }
+
   async function run() {
     if (stopped || d.stop.stopped) return
     const token = d.storage.getItem(TOKEN_KEY)
@@ -100,8 +136,21 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
     }
     const mine = new AbortController()
     abort = mine
+    let silence: unknown = null
+    /** A sign of the service, whatever it is; the first is waited for as long. */
+    const heard = () => {
+      if (silence !== null) d.clearTimeout(silence)
+      silence = d.setTimeout(() => {
+        stale = true
+        mine.abort()
+      }, SILENT_MS)
+    }
+    heard()
+    const authorization = `Bearer ${token}`
     try {
-      const r = await d.fetch('/api/changes', { headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' }, credentials: 'omit', signal: mine.signal })
+      if (stale) await fresh({ authorization }, mine.signal)
+      if (d.stop.stopped) return
+      const r = await d.fetch('/api/changes', { headers: { authorization, accept: 'text/event-stream' }, credentials: 'omit', signal: mine.signal })
       if (d.stop.met(d.build, r.headers.get(BUILD_HEADER))) return
       if (r.status === 401) {
         // Only the session it was sent with ends; a newer one kept meanwhile is connected now.
@@ -137,13 +186,17 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
       for (;;) {
         const { value, done } = await reader.read()
         if (done) break
+        heard()
         parser.feed(value)
       }
     } catch {
       /* lost below */
+    } finally {
+      d.clearTimeout(silence)
     }
     if (stopped) return
     h.lost()
+    if (stale) h.silent()
     again()
   }
 

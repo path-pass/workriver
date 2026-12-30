@@ -9,7 +9,7 @@
 //   desktop client (client.md 3, the sign-in path). It carries nothing. **It acts only on the
 //   session the request was sent with**: when another sign-in kept a newer one meanwhile, that
 //   one stays, a read is asked again under it, and a write is not sent again (`SessionMoved`).
-// - No answer at all (the service down, the connection lost) is `Unreachable`.
+// - No answer at all (the service down, the connection lost, or silent: `silent`) is `Unreachable`.
 // - A write that committed answers the row as read now, or, when that read failed, what was
 //   written (`written`, `not_read`): never a failure after the commit.
 // - An answer of another build than the page's stops the page (build.ts): it is handed to no
@@ -88,6 +88,13 @@ export interface Client {
   postForm<T>(path: string, form: FormData): Promise<Receipt<T>>
   /** Signs out: the session ends at the daemon, then in this origin's storage; then the sign-in path. */
   signOut(): Promise<void>
+  /**
+   * The connections there are may be dead (stream.ts): every request without its answer ends, as
+   * `Unreachable`, and so does each one made before `works`, at once and unsent.
+   */
+  silent(): void
+  /** A connection works: requests are sent again. */
+  works(): void
 }
 
 function refusalOf(status: number, body: unknown): Refusal {
@@ -102,11 +109,13 @@ function refusalOf(status: number, body: unknown): Refusal {
 
 /** A client over `d`. */
 export function client(d: Deps): Client {
+  /** Ends the requests on their way; ended itself (`silent`), it lets none be sent until `works`. */
+  let going = new AbortController()
   async function request<T>(path: string, init: RequestInit, again = true, read: (r: Response) => Promise<unknown> = r => r.json()): Promise<T> {
     if (d.stop.stopped) return never()
     let answer: { r: Response; sent: string | null }
     try {
-      answer = await api(d, path, init)
+      answer = await api(d, path, { ...init, signal: going.signal })
     } catch {
       if (d.stop.stopped) return never()
       throw new Unreachable(path)
@@ -142,13 +151,17 @@ export function client(d: Deps): Client {
     signOut: async () => {
       // A session that already ended is signed out too: the 401 has gone to the sign-in path.
       if (d.stop.stopped) return never()
-      const { r, sent } = await api(d, '/api/sign-out', { method: 'POST' }).catch(() => {
+      const { r, sent } = await api(d, '/api/sign-out', { method: 'POST', signal: going.signal }).catch(() => {
         throw new Unreachable('/api/sign-out')
       })
       if (d.stop.met(d.build, r.headers.get(BUILD_HEADER))) return never()
       if (!r.ok && r.status !== 401) throw new Refused(r.status, refusalOf(r.status, await r.json().catch(() => null)))
       dropSession(d, sent)
       d.navigate(SIGN_IN)
+    },
+    silent: () => going.abort(),
+    works: () => {
+      going = new AbortController()
     },
   }
 }

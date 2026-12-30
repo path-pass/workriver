@@ -8,7 +8,7 @@ import { applyTheme, readTheme } from '@/theme'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import '@/index.css'
 import './app/next.css'
-import { SIGN_IN } from './api/client'
+import { http, SIGN_IN } from './api/client'
 import { Live } from './api/live'
 import { browser, TOKEN_KEY } from './api/session'
 import { browserStream, connect } from './api/stream'
@@ -51,6 +51,8 @@ function run() {
     },
     notice: n => live.notice(n),
     lost: () => live.lost(),
+    silent: () => http().silent(),
+    works: () => http().works(),
     signedOut: () => window.location.assign(SIGN_IN),
   })
   show(

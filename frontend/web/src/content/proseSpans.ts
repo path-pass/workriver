@@ -2,7 +2,8 @@
 // names in the source as typed. The parse is the renderer's (syntax.ts); its text nodes outside
 // links, less the bare links in them (`bareLinks`, as the renderer finds them). A node the parse
 // made with no place in the source (GFM's link literal splitting a text it decoded) has no span:
-// the box cannot say where it is. Imported when used: the parser is the renderer's, loaded with it.
+// the box cannot say where it is. The new page's box imports it as it is, not when used: a message
+// written while the service does not answer waits for no module.
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { bareLinks } from './links'

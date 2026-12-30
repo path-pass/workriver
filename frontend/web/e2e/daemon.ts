@@ -461,13 +461,22 @@ export interface Forward {
   /** Every connection through it ends, and new ones are refused, until `restore`. */
   cut(): void
   restore(): void
+  /**
+   * What the daemon sends is lost from now on, and neither end is told: on the connections there
+   * are, how many it answers, and on each made until `restore` (WebKit on Linux makes a new one
+   * for every POST, whatever stands idle). Those stay so for good; the ones made after work.
+   */
+  silence(): number
   close(): Promise<void>
 }
 
 export async function forward(d: Daemon): Promise<Forward> {
   const port = await freePort()
   const open = new Set<Socket>()
+  /** Of each connection not silent yet, what makes it so. */
+  const hush = new Map<Socket, () => void>()
   let down = false
+  let silent = false
   const server = createServer(client => {
     if (down) return client.destroy()
     const up = connect(d.port, '127.0.0.1')
@@ -477,11 +486,18 @@ export async function forward(d: Daemon): Promise<Forward> {
       up.destroy()
       open.delete(client)
       open.delete(up)
+      hush.delete(client)
     }
     client.on('error', end).on('close', end)
     up.on('error', end).on('close', end)
     client.pipe(up)
     up.pipe(client)
+    const quiet = () => {
+      up.unpipe(client)
+      up.off('close', end).resume()
+    }
+    if (silent) quiet()
+    else hush.set(client, quiet)
   })
   try {
     await once(server.listen(port, '127.0.0.1'), 'listening')
@@ -498,7 +514,14 @@ export async function forward(d: Daemon): Promise<Forward> {
       open.clear()
     },
     restore: () => {
-      down = false
+      down = silent = false
+    },
+    silence: () => {
+      silent = true
+      const { size } = hush
+      for (const quiet of hush.values()) quiet()
+      hush.clear()
+      return size
     },
     close: () => {
       for (const s of open) s.destroy()
