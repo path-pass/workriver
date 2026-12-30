@@ -284,6 +284,14 @@ fn manager_intents_start_again_and_done() {
     let done = ok(get(s.port, &format!("/api/intents/{fin}"), &user))["intent"].clone();
     assert_eq!(done["state"], "done");
     assert_eq!(done["close_note"], "shipped");
+    // More work in it: only when the command says so, and on the machine it names.
+    for (extra, reason) in [(&[][..], "not delegated"), (&["--reopen", "--machine", B][..], "has not connected yet")] {
+        let error = run(&mut agent(port, &fx.manager, &[&["intent", "start-again", fin][..], extra].concat()), 1);
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(ok(get(s.port, &format!("/api/intents/{fin}"), &user))["intent"]["state"], "done");
+    }
+    assert_eq!(act(fin, "start-again", &["--reopen"]), format!("intent {fin} start requested 1\n"));
+    assert_eq!(ok(get(s.port, &format!("/api/intents/{fin}"), &user))["intent"]["state"], "delegated");
 }
 
 #[test]
@@ -294,6 +302,7 @@ fn manager_intents_text_and_options() {
         &["add", i, "--title", "x"][..],
         &["edit", i, "--harness", "claude"],
         &["delegate", i, "--machine", B, "--model", "x"],
+        &["start-again", i, "--machine", B],
         &["split", i, "--title", "part", "--text", "x", "--note-file", "-"],
         &["abandon", i, "--text", "x", "--file", "-"],
     ] {

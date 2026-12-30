@@ -79,7 +79,7 @@ pub fn shown(intent: &Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub enum IntentAct {
-    Edit, Lead, Delegate, StartAgain, Abandon, Supersede, Split, Done,
+    Edit, Lead, Delegate, StartAgain, Reopen, Abandon, Supersede, Split, Done,
 }
 
 pub struct Line {
@@ -90,8 +90,11 @@ pub struct Line {
 }
 
 impl Line {
+    /// One of the ended list. A done intent's team has finished (W17), so it may be opened
+    /// again; an abandoned one never is.
     pub fn ended(intent: Intent) -> Result<Self, Fault> {
-        Ok(Self { shown: shown(&intent, None, None, 0, None)?, intent, needs: 0, acts: vec![] })
+        let acts = if intent.state == IntentState::Done { vec![IntentAct::Reopen] } else { vec![] };
+        Ok(Self { shown: shown(&intent, None, None, 0, None)?, intent, needs: 0, acts })
     }
 }
 
@@ -142,6 +145,9 @@ pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite
         }
         if let Some((a, c)) = lead && matches!(restart(b, view, p, &i, team, a, c)?, Again::Yes) {
             acts.push(StartAgain);
+        }
+        if allowed(work::finished(authorize(p, Action::IntentStartTeam, &target)?, &i.id, team).map(|_| ()))? {
+            acts.push(Reopen);
         }
         acts.extend([Abandon, Supersede]);
         let split = Target::project(&i.project).and(Target::intent(&i.project, &i.id));

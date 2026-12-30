@@ -650,7 +650,7 @@ export type Intent = { id: string, project: string, no: number, title: string, g
  */
 findings: Decider, };
 
-export type IntentAct = "edit" | "lead" | "delegate" | "start_again" | "abandon" | "supersede" | "split" | "done";
+export type IntentAct = "edit" | "lead" | "delegate" | "start_again" | "reopen" | "abandon" | "supersede" | "split" | "done";
 
 export type IntentEditIn = { title?: string | null, goal?: string | null, brief?: string | null, size?: string | null, 
 /**
@@ -1266,6 +1266,12 @@ export type RefusalBody = { refused: Refused, };
  */
 export type Refused = { kind: string, code: string, params: { [key in string]: string }, message: string, };
 
+export type ReopenIn = { 
+/**
+ * The intent's own machine when left out.
+ */
+machine?: string | null, };
+
 export type Repository = { id: RepositoryId, project: string, name: string, source: Source, state: RepositoryState, };
 
 export type RepositoryEditIn = { source: SourceIn, };
@@ -1408,6 +1414,12 @@ export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", p
  * Where an open line stands, worked out as it is read.
  */
 export type Standing = "working" | "waiting" | "ready";
+
+export type StartAgainIn = { 
+/**
+ * More work in an intent whose team has finished; left out, the start of a team that has not.
+ */
+reopen?: ReopenIn | null, };
 
 export type StopIn = { generation: number, turn: number, };
 

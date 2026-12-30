@@ -54,6 +54,7 @@ const ja: OneForm<typeof en> = {
     lead: 'teamlead の harness とモデル…',
     delegate: '委任…',
     start_again: '再起動',
+    reopen: '再開…',
     abandon: '放棄…',
     supersede: '置き換え…',
     split: '分割…',

@@ -105,7 +105,16 @@ pub enum Intent {
         #[arg(long)]
         brief_file: Option<PathBuf>,
     },
-    StartAgain { #[arg(value_parser = IntentId::parse)] intent: IntentId },
+    StartAgain {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        /// Open an intent whose team has finished, or that is done, for more work.
+        #[arg(long)]
+        reopen: bool,
+        /// Run it on another machine, in a new conversation.
+        #[arg(long, value_parser = MachineId::parse, requires = "reopen")]
+        machine: Option<MachineId>,
+    },
     Abandon {
         #[arg(value_parser = IntentId::parse)]
         intent: IntentId,
@@ -258,8 +267,9 @@ impl Intent {
                 let brief = brief_file.as_deref().map(read).transpose()?;
                 (intent, "delegate", json!({"machine":machine.as_str(),"brief":brief}), "delegated".into())
             }
-            Self::StartAgain { intent } => {
-                let r = post(&format!("/api/intents/{intent}/start-again"), json!({}))?;
+            Self::StartAgain { intent, reopen, machine } => {
+                let body = if reopen { json!({"reopen":{"machine":machine.as_ref().map(MachineId::as_str)}}) } else { json!({}) };
+                let r = post(&format!("/api/intents/{intent}/start-again"), body)?;
                 let n = r.as_i64().ok_or_else(client::failed)?;
                 return writeln!(out, "intent {intent} start requested {n}").or_else(output_error);
             }

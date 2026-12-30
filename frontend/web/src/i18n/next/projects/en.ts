@@ -55,6 +55,7 @@ const en = {
     lead: 'Teamlead’s harness and model…',
     delegate: 'Delegate…',
     start_again: 'Start again',
+    reopen: 'Reopen…',
     abandon: 'Abandon…',
     supersede: 'Supersede…',
     split: 'Split…',

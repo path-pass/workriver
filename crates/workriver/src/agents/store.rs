@@ -252,7 +252,7 @@ pub struct Reminder {
 
 /// `agents`' port: its reads and writes, in its own terms. Only `agents` names it.
 pub trait Port: Backend {
-    fn move_manager(&self, own: Own, unit: &mut Self::Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault>;
+    fn move_role(&self, own: Own, unit: &mut Self::Unit<'_>, id: &AgentId, next: u32, old: &MachineId, target: &MachineId) -> Result<(), Fault>;
     fn before_move(&self, own: Own, view: &Self::View<'_>, id: &AgentId, generation: u32) -> Result<Option<MachineId>, Fault>;
 
     /// Writes a new agent, its machine as `agent.machine` says.

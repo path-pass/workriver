@@ -1904,6 +1904,197 @@ fn w17_intent_done_needs_the_finished_team_every_agent_closed_and_no_approval() 
     invalid(w.work().done(&w.user, &draft, None), "not delegated");
 }
 
+// --- W13 with --reopen: more work in an intent whose team has finished ---
+
+/// A team that has finished; its teamlead is still open.
+fn finished(w: &World) -> node::world::Team {
+    let t = settled(w);
+    let _ = w.work().finish_team(&t.tl, &t.intent, "what the first round did").unwrap();
+    t
+}
+
+/// The user's close of the teamlead, written and not accounted for.
+fn closing(w: &World, lead: &AgentId) {
+    let g = w.n.row_of(lead).generation;
+    w.n.b.write(|u| workriver::agents::close_by_user(w.n.b, u, workriver::ids::ThingId::new(), lead, g)).unwrap();
+}
+
+/// What the teamlead was told of its intent in the intent's channel, the last of it.
+fn told(w: &World, t: &node::world::Team) -> String {
+    let all: Vec<_> = w.n.messages().into_iter().filter(|m| m.record.as_deref() == Some(t.intent.as_str()) && m.recipient.as_deref() == Some("teamlead")).collect();
+    let last = all.last().expect("the teamlead was told");
+    assert_eq!((last.author.as_str(), last.root.as_ref()), ("system", None));
+    last.text.clone()
+}
+
+#[test]
+fn w13_the_user_and_the_manager_reopen_a_finished_or_a_done_intent_on_its_machine() {
+    for by_user in [true, false] {
+        for done in [false, true] {
+            let w = World::new();
+            let t = finished(&w);
+            let handoff = team_of(&w, &t.intent).unwrap().handoff.unwrap();
+            w.n.set_life(&t.lead.id, "closed", false);
+            w.n.raw().execute("UPDATE agent SET session = 'the-first' WHERE id = ?1", [t.lead.id.as_str()]).unwrap();
+            if done {
+                w.work().done(&w.mc, &t.intent, Some("shipped")).unwrap();
+            }
+            let by = if by_user { &w.user } else { &w.mc };
+            assert_eq!(w.work().reopen(by, &t.intent, None).unwrap(), 1);
+            let intent = intent_of(&w, &t.intent);
+            assert_eq!((intent.state, intent.machine.as_ref()), (IntentState::Delegated, Some(&w.n.me)));
+            assert_eq!(intent.start_by, Some(if by_user { By::Human } else { By::Agent(w.manager.id.clone()) }));
+            assert_eq!(intent.close_note.as_deref(), done.then_some("shipped"), "the note of the first end stays");
+            let team = team_of(&w, &t.intent).unwrap();
+            assert_eq!((team.state, team.handoff.as_ref()), (TeamState::Working, Some(&handoff)), "the last handoff stays");
+            let text = told(&w, &t);
+            assert!(text.starts_with("This intent is open again: ") && text.contains(&format!("`workriver chat show {handoff}`")), "{text}");
+            assert!(!text.contains("new conversation"), "{text}");
+            // X1 starts the same teamlead again, in the conversation it had.
+            w.pass();
+            assert_eq!(w.n.teamleads(&t.intent), vec![(t.lead.id.clone(), 2, Life::Starting)]);
+            assert_eq!(w.n.row_of(&t.lead.id).session.as_deref(), Some("the-first"));
+        }
+    }
+}
+
+#[test]
+fn w13_reopen_is_refused_for_an_intent_that_is_no_delegated_or_done_one_whatever_its_team() {
+    let w = World::new();
+    let refused = |id: &IntentId, says: &str| {
+        for c in [&w.user, &w.mc] {
+            for machine in [None, Some(mid(B))] {
+                invalid(w.work().reopen(c, id, machine.as_ref()), says);
+            }
+        }
+    };
+    refused(&w.intent("draft"), "not delegated");
+    // Under way: no team yet, starting, failed, working.
+    let id = w.intent("under way");
+    w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
+    refused(&id, "has not finished");
+    w.pass();
+    refused(&id, "has not finished");
+    w.launched(&id, Err("no harness"));
+    refused(&id, "has not finished");
+    refused(&w.team("working").intent, "has not finished");
+    // Abandoned or superseded after its team finished: the team is still `finished`.
+    let t = finished(&w);
+    let _ = w.work().abandon(&w.mc, &t.intent, None).unwrap();
+    refused(&t.intent, "not delegated");
+    let t = finished(&w);
+    let _ = w.work().supersede(&w.mc, &t.intent, &new_intent("next"), None).unwrap();
+    refused(&t.intent, "not delegated");
+}
+
+#[test]
+fn w13_reopen_is_the_users_and_the_managers_only() {
+    let w = World::new();
+    let t = finished(&w);
+    let (_, worker) = w.worker(&t, &model("codex", None));
+    not_allowed(w.work().reopen(&t.tl, &t.intent, None));
+    not_allowed(w.work().reopen(&worker, &t.intent, None));
+}
+
+#[test]
+fn w13_reopen_is_refused_in_an_archived_project() {
+    let w = World::new();
+    let t = finished(&w);
+    w.n.set_life(&t.lead.id, "closed", false);
+    w.work().done(&w.mc, &t.intent, None).unwrap();
+    projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
+    invalid(w.work().reopen(&w.user, &t.intent, None), "is not open");
+    invalid(w.work().reopen(&w.user, &t.intent, Some(&mid(B))), "is not open");
+}
+
+#[test]
+fn w13_reopen_while_the_teamlead_is_open_goes_on_in_the_same_start() {
+    let w = World::new();
+    let t = finished(&w);
+    // Another machine waits until it is closed.
+    invalid(w.work().reopen(&w.user, &t.intent, Some(&mid(B))), "has not closed yet");
+    assert_eq!(team_of(&w, &t.intent).unwrap().state, TeamState::Finished);
+    w.work().reopen(&w.user, &t.intent, None).unwrap();
+    // It adds the new task at once, with the next number, in a line it opens again.
+    let line = w.own_line(&t);
+    w.work().reopen_line(&t.tl, &line).unwrap();
+    let task = w.task(&t, Kind::Implement, Some(&line));
+    assert_eq!(task_of(&w, &t.tl, &task).unwrap().task.no, 2);
+    w.pass();
+    assert_eq!(w.n.teamleads(&t.intent), vec![(t.lead.id.clone(), 1, Life::Running)], "the same start");
+    let team = team_of(&w, &t.intent).unwrap();
+    assert_eq!((team.state, team.tried), (TeamState::Working, 1), "the request is taken up");
+    // Open again already: a second request changes nothing.
+    invalid(w.work().reopen(&w.mc, &t.intent, None), "has not finished");
+    // The restart without --reopen keeps its own rule.
+    invalid(w.work().start_team_again(&w.mc, &t.intent), "neither closed nor stopped");
+}
+
+#[test]
+fn w13_reopen_while_the_teamlead_is_closing_or_lost_starts_it_when_it_has_ended() {
+    let w = World::new();
+    for lost in [false, true] {
+        let t = finished(&w);
+        if lost { w.n.set_life(&t.lead.id, "lost", false) } else { closing(&w, &t.lead.id) }
+        invalid(w.work().reopen(&w.mc, &t.intent, Some(&mid(B))), "has not closed yet");
+        // The user closed it: the manager may reopen all the same.
+        w.work().reopen(&w.mc, &t.intent, None).unwrap();
+        w.pass();
+        assert_eq!(w.n.row_of(&t.lead.id).generation, 1, "nothing starts beside a start not known dead");
+        w.n.set_life(&t.lead.id, if lost { "stopped" } else { "closed" }, false);
+        w.pass();
+        assert_eq!(w.n.teamleads(&t.intent), vec![(t.lead.id.clone(), 2, Life::Starting)], "lost: {lost}");
+    }
+}
+
+#[test]
+fn w13_reopen_on_another_machine_takes_the_teamlead_there_in_a_new_conversation() {
+    for (life, done) in [("closed", false), ("closed", true), ("stopped", false)] {
+        let w = World::new();
+        let t = finished(&w);
+        w.n.set_life(&t.lead.id, life, false);
+        w.n.raw().execute("UPDATE agent SET session = 'the-first' WHERE id = ?1", [t.lead.id.as_str()]).unwrap();
+        if done {
+            w.work().done(&w.mc, &t.intent, None).unwrap();
+        }
+        let handoff = team_of(&w, &t.intent).unwrap().handoff.unwrap();
+        w.work().reopen(&w.mc, &t.intent, Some(&mid(B))).unwrap();
+        assert_eq!(intent_of(&w, &t.intent).machine, Some(mid(B)));
+        let team = team_of(&w, &t.intent).unwrap();
+        assert_eq!((team.state, &team.machine, team.handoff.as_ref()), (TeamState::Working, &mid(B), Some(&handoff)));
+        let row = w.n.row_of(&t.lead.id);
+        assert_eq!((row.machine, row.session, row.generation), (Some(mid(B)), None, 1));
+        let text = told(&w, &t);
+        assert!(text.ends_with("You now run on b, in a new conversation. Worktrees and work that was not pushed stay on here."), "{text}");
+        // The old machine starts nothing; the new one does.
+        w.pass();
+        assert_eq!(w.n.row_of(&t.lead.id).generation, 1);
+        w.pass_on(&Here { me: mid(B) });
+        assert_eq!(w.n.teamleads(&t.intent), vec![(t.lead.id.clone(), 2, Life::Starting)], "{life}");
+    }
+}
+
+#[test]
+fn w13_reopen_after_the_machine_was_removed_needs_another() {
+    let w = World::new();
+    let t = finished(&w);
+    w.n.set_life(&t.lead.id, "closed", false);
+    w.n.raw().execute("UPDATE machine SET state = 'removed' WHERE id = ?1", [w.n.me.as_str()]).unwrap();
+    invalid(w.work().reopen(&w.user, &t.intent, None), "was removed");
+    // Named, it is the same machine.
+    invalid(w.work().reopen(&w.user, &t.intent, Some(&w.n.me)), "was removed");
+    w.work().reopen(&w.user, &t.intent, Some(&mid(B))).unwrap();
+    assert_eq!(intent_of(&w, &t.intent).machine, Some(mid(B)));
+    // Nor to a machine that is not there.
+    let w = World::new();
+    let t = finished(&w);
+    w.n.set_life(&t.lead.id, "closed", false);
+    assert!(w.work().reopen(&w.user, &t.intent, Some(&mid(C))).is_err());
+    w.n.raw().execute("UPDATE machine SET state = 'removed' WHERE id = ?1", [B]).unwrap();
+    invalid(w.work().reopen(&w.user, &t.intent, Some(&mid(B))), "was removed");
+    assert_eq!(intent_of(&w, &t.intent).machine.as_ref(), Some(&w.n.me));
+}
+
 // --- the rest of permissions.md section 5, and the reads ---
 
 #[test]

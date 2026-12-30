@@ -280,12 +280,13 @@ cannot be written (X2 stops only an abandoned intent's team, `B/work/mod.rs:744`
 the broken-row fault, as is a delegated intent with no teamlead row (made with the intent).
 
 **What may be done**: `acts: Vec<IntentAct>` (`edit`, `lead`, `delegate`, `start_again`,
-`abandon`, `supersede`, `split`, `done`), each by **the predicate its write uses**, taken
+`reopen`, `abandon`, `supersede`, `split`, `done`), each by **the predicate its write uses**, taken
 out of the write into a function the write and the read both call: `open` and `draft`
 (there already), `delegated` (W13, W16 and W17), `restart` (W13) and `finishable`
 (W17). W13 needs a team neither finished nor stopped. Either it failed or the teamlead
 is closed or stopped or a close has arrived. Only the user may restart a teamlead the
-user closed. A lost teamlead on a working team with no close has no restart. W17 needs
+user closed. A lost teamlead on a working team with no close has no restart. `reopen` (W13 with `reopen` in its body) needs a finished team, and in the ended list is every
+done intent's: an abandoned one has no act. W17 needs
 a finished team with a handoff, every agent closed and no approval pending. The last two
 checks run only for a finished team. An agent's `start_again` uses W13 for a teamlead
 and W6 for a manager. W6 checks the manager's own state wherever it runs.

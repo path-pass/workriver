@@ -167,7 +167,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         }
         if !self.b.harnesses(O, view, &m.id)?.iter().any(|h| h.registered() && h.harness == harness) {
             return Err(Error::Invalid(access::Why::new("work.lead_missing",
-                format!("Add {harness} on {} before delegating this intent.", m.name))
+                format!("Add {harness} on {} first.", m.name))
                 .with("machine", &m.name).with("harness", &harness)));
         }
         Ok(())
@@ -218,6 +218,16 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
 
     fn make_teamlead(&self, unit: &mut B::Unit<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentId, Fault> {
         make_role(self.b, unit, project, NewRole::Teamlead(intent))
+    }
+
+    fn move_teamlead(&self, unit: &mut B::Unit<'_>, row: &access::Row, project: &ProjectId, intent: &IntentId, target: &MachineId) -> Result<(), Error> {
+        let view = B::view(unit);
+        let a = role_row(self.b, view, project, Some(intent))?;
+        if !may_claim(self.b, view, &a)? {
+            return Err(Error::Invalid(access::Why::new("work.teamlead_still_closing",
+                format!("{row}: the teamlead has not closed yet. Change the machine after it closes.")).with("row", row.id)));
+        }
+        move_role(self.b, unit, &a, target)
     }
 
     fn claim_worker(&self, unit: &mut B::Unit<'_>, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: &TaskId) -> Result<AgentId, Error> {
@@ -662,6 +672,15 @@ pub(crate) fn start_machine<B: AgentsStore>(b: &B, view: &B::View<'_>, a: &Agent
         return Ok(Some(old))
     }
     Ok(a.machine.clone())
+}
+
+/// W2a, and W13 on another machine: a role that may be claimed has its next start on `target`.
+/// The move keeps the machine of the starts before it ([`start_machine`]); their conversation
+/// does not move.
+fn move_role<B: AgentsStore + AccessStore>(b: &B, unit: &mut B::Unit<'_>, a: &Agent, target: &MachineId) -> Result<(), Error> {
+    b.move_role(O, unit, &a.id, after(a.generation, "the agent's generation")?, a.on()?, target)?;
+    access::end(b, unit, &a.id, End::Moved)?;
+    Ok(())
 }
 
 // --- facts for other modules, in their own unit or view ---
@@ -1430,8 +1449,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             if pr.state != ProjectState::Open {
                 return Err(Error::Invalid(Why::new("projects.archived", format!("project {project} is archived")).with("project", project)));
             }
-            let old = m.on()?;
-            if old == target {
+            if m.on()? == target {
                 return Err(Error::Invalid(Why::new("projects.manager_same_machine", "The manager is already on this machine.")));
             }
             if m.state == AgentState::Lost {
@@ -1457,9 +1475,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 return Err(Error::Invalid(Why::new("projects.manager_missing", format!("Add {harness} on {} before moving the manager.", machine.name))
                     .with("machine", &machine.name).with("harness", harness)));
             }
-            b.move_manager(O, unit, &m.id, after(m.generation, "the agent's generation")?, old, target)?;
-            access::end(b, unit, &m.id, End::Moved)?;
-            Ok(())
+            move_role(b, unit, &m, target)
         })
     }
 

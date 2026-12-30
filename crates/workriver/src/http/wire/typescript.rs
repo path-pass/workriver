@@ -89,6 +89,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     intents::EditIn::export_all(cfg)?;
     intents::RankIn::export_all(cfg)?;
     intents::DelegateIn::export_all(cfg)?;
+    intents::StartAgainIn::export_all(cfg)?;
     intents::NoteIn::export_all(cfg)?;
     p::ProjectIn::export_all(cfg)?;
     p::ProjectEditIn::export_all(cfg)?;

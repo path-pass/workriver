@@ -54,6 +54,7 @@ const zhCN: OneForm<typeof en> = {
     lead: 'teamlead 的 harness 和模型…',
     delegate: '委派…',
     start_again: '重新启动',
+    reopen: '重新打开…',
     abandon: '放弃…',
     supersede: '取代…',
     split: '拆分…',
