@@ -1434,10 +1434,12 @@ conversation stays the one that was open.
   conversation says it starts once delegated, and reads nothing.
 - **The list opens with names and Markdown formatting** so rows do not change height under
   a reader at the newest. Both load alongside the messages and share one two-second wait.
-  Cached answers need no wait. A failure counts as an answer and offers a retry. Until
-  formatting loads, messages use plain text. Until the agents are read, an agent shows its
-  id's first eight characters. Only a completed read can say "not here". The title has its
-  space from the start and never holds up the list.
+  The list's placeholder stays during the wait. Cached answers need no wait. A failure
+  counts as an answer and offers a retry. If the agents' read fails, "could not read" and
+  "try again" appear above the list. Until formatting loads, messages use plain text.
+  Until the agents are read, an agent shows its id's first eight characters. Only a
+  completed read can say "not here". The title never holds up the list. Its line has its
+  height from the start, with the project's title once the page has read it anywhere.
 - **A message**: the author's mark and name (an agent: name and role; the user: "you"; the
   system: no mark, a quieter line), its time, its recipient as a chip ("→ teamlead", "→
   you"), its text as Markdown with its references drawn as chips (a task: `i14#5` and its
