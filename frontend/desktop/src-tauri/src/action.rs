@@ -28,8 +28,6 @@ use objc2_web_kit::{WKNavigationAction, WKNavigationType};
 /// What the web view said of the navigation being decided now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
-    /// The web view it is in (its address, for comparison only).
-    pub view: usize,
     /// It targets the view's top document (false: a frame's, or a new window's).
     pub main_frame: bool,
     /// It asks for a new window (it targets no frame of the view).
@@ -89,12 +87,12 @@ static NEW_WINDOW: OnceLock<Imp> = OnceLock::new();
 /// Both wrappers are in place: set once, after the second is.
 static WHOLE: AtomicBool = AtomicBool::new(false);
 
-/// Reads the action's facts in `view`.
+/// Reads the action's facts.
 ///
 /// # Safety
 ///
-/// `view` and `action` are live objects of their classes, on the main thread.
-unsafe fn facts(view: *mut AnyObject, action: &WKNavigationAction) -> Facts {
+/// `action` is a live object of its class, on the main thread.
+unsafe fn facts(action: &WKNavigationAction) -> Facts {
     // SAFETY: the caller's.
     unsafe {
         let target = action.targetFrame();
@@ -105,7 +103,7 @@ unsafe fn facts(view: *mut AnyObject, action: &WKNavigationAction) -> Facts {
         } else {
             None
         };
-        Facts { view: view as usize, main_frame: target.as_ref().is_some_and(|t| t.isMainFrame()), new_window: target.is_none(), from_top: source.map(|s| s.isMainFrame()), link: action.navigationType() == WKNavigationType::LinkActivated, button: action.buttonNumber(), user }
+        Facts { main_frame: target.as_ref().is_some_and(|t| t.isMainFrame()), new_window: target.is_none(), from_top: source.map(|s| s.isMainFrame()), link: action.navigationType() == WKNavigationType::LinkActivated, button: action.buttonNumber(), user }
     }
 }
 
@@ -116,7 +114,7 @@ unsafe extern "C-unwind" fn policy(this: *mut AnyObject, cmd: Sel, view: *mut An
     // SAFETY: WebKit calls this with live objects on the main thread; the original is the
     // method this replaced, of this signature.
     unsafe {
-        let f = facts(view, &*action);
+        let f = facts(&*action);
         if (*action).shouldPerformDownload()
             && begun_by_user(installed(), Some(f))
             && let Some(url) = (*action).request().URL().and_then(|u| u.absoluteString())
@@ -133,7 +131,7 @@ unsafe extern "C-unwind" fn policy(this: *mut AnyObject, cmd: Sel, view: *mut An
 unsafe extern "C-unwind" fn new_window(this: *mut AnyObject, cmd: Sel, view: *mut AnyObject, configuration: *mut AnyObject, action: *mut WKNavigationAction, features: *mut AnyObject) -> *mut AnyObject {
     // SAFETY: as `policy`.
     unsafe {
-        let f = facts(view, &*action);
+        let f = facts(&*action);
         let before = NOW.with(|n| n.replace(Some(f)));
         let original: NewWindowFn = std::mem::transmute::<Imp, NewWindowFn>(*NEW_WINDOW.get().expect("put in place before it is called"));
         let r = original(this, cmd, view, configuration, action, features);
@@ -189,7 +187,7 @@ mod tests {
     use super::*;
 
     /// A user's click on a link of the top document, every fact said.
-    const CLICK: Facts = Facts { view: 1, main_frame: true, new_window: false, from_top: Some(true), link: true, button: 1, user: Some(true) };
+    const CLICK: Facts = Facts { main_frame: true, new_window: false, from_top: Some(true), link: true, button: 1, user: Some(true) };
 
     /// Each fact present, absent or unknown: an unknown is never the top document and never a
     /// click, and wrappers that are not whole open nothing.

@@ -45,7 +45,6 @@ let fit = null
  * `{ bytes, reply }` pieces waiting to be written, and `replies` the bytes of the replies among
  * them. */
 let gen = null
-let generations = 0
 /** The generation whose output xterm.js is parsing now: the terminal's replies are its. */
 let parsing = null
 /** Settles once xterm.js has parsed the last output given to it. */
@@ -183,7 +182,7 @@ function sayLeft(left) {
  * output, or why it did not start, is what reading that number gives. Input and a size given
  * while it starts wait for it in the client (a size is kept, the last one). */
 async function open() {
-  const g = { n: ++generations, id: null, state: 'opening', queue: [], writing: false, replies: 0 }
+  const g = { id: null, state: 'opening', queue: [], writing: false, replies: 0 }
   gen = g
   const size = [term.cols, term.rows]
   let id
