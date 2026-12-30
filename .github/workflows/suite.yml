@@ -2,12 +2,13 @@
 # run here and not on a developer's machine. The perf suite is not here (an hour, a year of
 # seed data).
 #
-#   rust         cargo check and test, the page's typecheck and unit tests
+#   rust         cargo check and test, the page's typecheck and unit tests, and the tests of the
+#                desktop client's bundled documents
 #   product      the release build, checked; the product's whole path on it; and its installer, on
 #                machines with systemd
 #   pages        the page in real browsers, in shards
-#   macos        on macOS, on one machine: cargo test, what `product` does, and then the page in
-#                WebKit, on `next` in Chromium too
+#   macos        on macOS, on one machine: cargo test, the desktop client's too, what `product`
+#                does, and then the page in WebKit, on `next` in Chromium too
 #   macos-again  the same once more, only when GitHub gave `macos` no machine: `no-machine` finds
 #                out, and `no-machine-again` the same of `macos-again`
 #   result       the page tests' reports merged, and one answer for the jobs that were to run: on
@@ -147,6 +148,15 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: frontend/web
         run: pnpm exec vitest run 2>&1 | tee ../../logs/vitest.log
+      # The desktop client (docs/design/next/client.md): its documents here, its Rust side on macOS.
+      - id: client
+        name: The desktop client's documents, pnpm test
+        if: ${{ !cancelled() }}
+        working-directory: frontend/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run vendor
+          pnpm test 2>&1 | tee ../../logs/client.log
       - &summary
         name: Summary
         if: ${{ !cancelled() }}
@@ -170,6 +180,10 @@ jobs:
             if [ -f logs/vitest.log ]; then
               perl -pe 's/\e\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(Test Files|Tests) ' | sed -E 's/^ +/vitest: /'
               perl -pe 's/\e\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(FAIL|×) ' | sed -E 's/^ +/- /' | sort -u
+            fi
+            if [ -f logs/client.log ]; then
+              echo "desktop client:"
+              grep -E '^(ℹ|#) (pass|fail) |^(✖|not ok) |^test result|^test .* FAILED|^error' logs/client.log | sort -u
             fi
             if [ -f logs/product-path.log ]; then
               # Playwright's closing block: the totals, each failed and flaky test by name.
@@ -196,7 +210,7 @@ jobs:
     runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
     # Measured: about 45 to 65 minutes for a pull request, about 90 on `next`. The limit leaves
     # room there for any two steps that hang to their own limits, or for the first run without a
-    # cache; all the steps' limits together are 155 minutes.
+    # cache; all the steps' limits together are 170 minutes.
     timeout-minutes: &macos-limit 135
     outputs: &macos-outputs
       began: ${{ steps.began.outputs.began }}
@@ -211,6 +225,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: macos # and for `macos-again`
+          workspaces: |
+            .
+            frontend/desktop/src-tauri
           cache-on-failure: true
           save-if: ${{ env.SAVE_CACHE }}
       - run: mkdir -p logs
@@ -242,6 +259,18 @@ jobs:
         run: |
           cargo test -p workriver-sidecar --lib -- --ignored --exact host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines 2>&1 | tee logs/deadlines.log
           grep -q '^test result: ok. 1 passed' logs/deadlines.log
+      # A Cargo workspace of its own, for macOS alone. The tests of its window need the packaged
+      # application on a screen and are not here: who changes the client runs them on a Mac.
+      - id: client
+        name: The desktop client, cargo test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        working-directory: frontend/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run vendor
+          cd src-tauri
+          cargo test --locked --no-fail-fast 2>&1 | tee ../../../logs/client.log
       - &page
         id: page
         name: Build the page
