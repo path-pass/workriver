@@ -20,7 +20,7 @@ export function pick(languages = navigator.languages) {
 /** The text of `key` in `dict` with `{name}` filled from `vars`; English when `dict` has none. */
 export function t(dict, key, vars = {}) {
   let s = dict[key] ?? en[key] ?? key
-  for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
+  for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, () => String(v))
   return s
 }
 

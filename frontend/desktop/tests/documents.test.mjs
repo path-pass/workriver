@@ -30,6 +30,10 @@ test('no name of a button ends in dots', () => {
   for (const l of ['en', 'ja', 'zh-CN']) for (const [k, v] of Object.entries(pick([l]))) assert.ok(!/(…|\.\.\.)$/.test(v), `${l} ${k}: ${v}`)
 })
 
+test('a name in a sentence is shown as it is', () => {
+  for (const name of ["$&$'x.txt", '$$.txt', '{name}.txt']) assert.equal(t({ k: 'Saved {name}.' }, 'k', { name }), `Saved ${name}.`)
+})
+
 test('the sentence says since when the page service last answered', () => {
   const now = new Date()
   const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 2)

@@ -70,10 +70,11 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   document started it: a link clicked, or the page's button, whose script fetches the bytes
   first. One that a script starts by itself or a frame starts is dropped, and so is one of
   which WebKit does not say. It is saved in the account's Downloads folder, under the last part
-  of the name the page gives, without a leading dot, numbered when the name is taken, and never
-  over a file. WebKit marks it as downloaded, so that the system asks before it opens a program.
-  The client's own bar says for a while which file was saved, or that it could not
-  be (`src-tauri/src/download.rs`).
+  of the name the page gives, without a leading dot, a control character, or a character that
+  turns the direction of the text or is not seen (one can make a program look like a ".pdf"),
+  numbered when the name is taken, and never over a file. WebKit marks it as downloaded, so that
+  the system asks before it opens a program. The client's own bar says for a while which file was
+  saved, or that it could not be (`src-tauri/src/download.rs`).
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
   bottom edge with the button that opens it; open, it is full width, with a handle on its

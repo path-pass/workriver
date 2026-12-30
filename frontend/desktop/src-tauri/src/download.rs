@@ -1,13 +1,14 @@
 //! Where a file the page offers is saved (client.md 2): the account's Downloads folder, under the
-//! file's own name. The name comes from the page, so it is content: its last part alone is used,
-//! with no leading dot, and never over a file that is there.
+//! file's own name. The name comes from the page, so it is content (an agent names what it
+//! attaches): its last part alone is used, with no leading dot and nothing that would show it as
+//! another name, and never over a file that is there.
 
 use std::path::{Path, PathBuf};
 
 /// The path to save a file the page calls `offered` at in `dir`: numbered when the name is taken,
 /// by a file or by a download under way (`taken`).
 pub fn save_as(dir: &Path, offered: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let name: String = offered.file_name().map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control()).collect()).unwrap_or_default();
+    let name: String = offered.file_name().map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control() && !hides(*c)).collect()).unwrap_or_default();
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     let name = Path::new(if name.is_empty() { "download" } else { name });
     let (stem, ext) = (name.file_stem().unwrap_or_default().to_string_lossy(), name.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
@@ -18,6 +19,13 @@ pub fn save_as(dir: &Path, offered: &Path, taken: impl Fn(&Path) -> bool) -> Pat
         to = dir.join(format!("{stem} ({n}){ext}"));
     }
     to
+}
+
+/// Whether `c` turns the direction of what follows, or is not seen: with one, a program's name can
+/// end in ".pdf" to the eye. The characters workriver takes out of a message
+/// (crates/workriver-chat/src/text.rs); the two joiners stay, which shape letters and emoji.
+fn hides(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{180E}' | '\u{E0000}'..='\u{E007F}')
 }
 
 #[cfg(test)]
@@ -39,6 +47,10 @@ mod tests {
             ("/", "download"),
             ("", "download"),
             (". . ", "download"),
+            ("invoice\u{202e}fdp.command", "invoicefdp.command"),
+            ("\u{200b}.\u{feff}.zshrc", "zshrc"),
+            ("\u{2066}\u{e0041}", "download"),
+            ("家族👨\u{200d}👩.txt", "家族👨\u{200d}👩.txt"),
         ] {
             assert_eq!(save_as(dir.path(), Path::new(offered), |_| false), dir.path().join(saved), "{offered:?}");
         }

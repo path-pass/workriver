@@ -511,6 +511,10 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['linked'])); l.download = '.zshrc'; l.style = 'position:absolute;inset:0'; e.append(l)");
     click(&mut c);
     assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "zshrc");
+    // A name that would show its end as another: "invoiceexe.pdf", for a program.
+    cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['x'])); l.download = 'invoice\\u202efdp\\u200b.command'; l.style = 'position:absolute;inset:0'; e.append(l)");
+    click(&mut c);
+    assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "invoicefdp.command");
     // A script by itself.
     cover(&mut c, "");
     late(&mut c, "__wr_offer(document, 'script.txt')");
@@ -523,7 +527,7 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     c.during(Duration::from_secs(1));
     let mut there: Vec<String> = std::fs::read_dir(&downloads).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     there.sort();
-    assert_eq!(there, ["a (1).txt", "a.txt", "zshrc"]);
+    assert_eq!(there, ["a (1).txt", "a.txt", "invoicefdp.command", "zshrc"]);
     assert!(c.quit().success());
 }
 
