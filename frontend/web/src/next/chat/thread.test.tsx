@@ -58,7 +58,7 @@ const detail = (o: Partial<TaskDetail> = {}): TaskDetail => ({
 })
 
 // The box is the input box's tests' (composer.test.tsx): these threads take no messages.
-const talk = (): Talk => ({ agents: { byId: new Map([[worker.id, worker]]), error: undefined, retry: () => {} }, outboxes: new Outboxes(), open: false, named: true })
+const talk = (): Talk => ({ agents: { byId: new Map([[worker.id, worker]]), error: undefined, retry: () => {} }, outboxes: new Outboxes(), open: false, ready: true })
 
 let host: HTMLDivElement, root: Root, live: Live
 beforeEach(() => {

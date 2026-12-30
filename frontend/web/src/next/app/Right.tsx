@@ -18,6 +18,7 @@ import { useLive } from '../api/useLive'
 import type { Intent } from '../api/wire'
 import type { Address, Right as RightChoice } from './address'
 import { FailedRead, Placeholder } from './frames'
+import { useMarkdown } from './MarkdownView'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
@@ -183,11 +184,13 @@ function Picked({ address, conversation, message }: { address: Address; conversa
 function Shown({ address, conversation, intentNo, open, message, footer }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string; footer?: ReactNode }) {
   const agents = useAgents(conversation.project, conversation.intent)
   const outboxes = useOutboxes()
-  // Names that came after the list was drawn would change its height under a reader at its end.
+  // Late names and formatting can both change row heights under a reader at the end.
+  const [markdown] = useMarkdown()
   const waited = useWaited()
-  const named = waited || agents.byId !== undefined || agents.error !== undefined
+  const named = agents.byId !== undefined || agents.error !== undefined
+  const ready = waited || (named && markdown !== undefined)
   if (address.kind !== 'project' && address.kind !== 'intent') return null
-  const talk: Talk = { agents, outboxes, open, named }
+  const talk: Talk = { agents, outboxes, open, ready }
   const task = address.kind === 'intent' ? address.task : undefined
   // Back from a thread the middle keeps its task: only the right column changes.
   const channel: Address = { ...address, thread: undefined, message: undefined, ...(task !== undefined && { talk: 'channel' }) }
