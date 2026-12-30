@@ -772,6 +772,8 @@ fn instance_name() -> String {
 /// hands its arguments and its directory over to the first, through the account's own socket; the
 /// client ignores them.
 pub fn run() {
+    #[cfg(feature = "test-hooks")]
+    hooks::never_active();
     let Some(home) = home() else {
         eprintln!("the account's home is not known");
         std::process::exit(1);
@@ -796,7 +798,10 @@ pub fn run() {
             Place::default()
         }
     };
-    builder
+    #[cfg_attr(not(feature = "test-hooks"), allow(unused_mut))]
+    let mut app = builder
+        // The user opens the client and it comes to the front; a test's never does.
+        .activate_ignoring_other_apps(!TEST)
         .menu(menu)
         .on_menu_event(|app, e| {
             if let Err(e) = menu_item(app, e.id().as_ref()) {
@@ -806,9 +811,6 @@ pub fn run() {
         .on_web_content_process_terminate(process_ended)
         .invoke_handler(tauri::generate_handler![url_set, pty_open, pty_read, pty_write, pty_resize, pty_close, pane_set])
         .setup(move |app| {
-            // The test build is no application of the Dock and is never made the active one.
-            #[cfg(feature = "test-hooks")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let set = place.asking();
             app.manage(Arc::new(Client {
                 file,
@@ -830,17 +832,20 @@ pub fn run() {
             Ok(())
         })
         .build(context)
-        .expect("the client could not run")
-        .run(|app, e| {
-            // The terminal's shell ends with the client (client.md 2): a hang-up, and it is
-            // reaped. Killed, the client closes its terminal all the same, and the system hangs it up.
-            if let RunEvent::Exit = e {
-                let p = &client(app).ptys;
-                if let Some((n, left)) = p.end_up_to(p.forget()) {
-                    said_left(n, left);
-                }
+        .expect("the client could not run");
+    // Before it starts: the test build is no application of the Dock.
+    #[cfg(feature = "test-hooks")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|app, e| {
+        // The terminal's shell ends with the client (client.md 2): a hang-up, and it is
+        // reaped. Killed, the client closes its terminal all the same, and the system hangs it up.
+        if let RunEvent::Exit = e {
+            let p = &client(app).ptys;
+            if let Some((n, left)) = p.end_up_to(p.forget()) {
+                said_left(n, left);
             }
-        });
+        }
+    });
 }
 
 #[cfg(test)]

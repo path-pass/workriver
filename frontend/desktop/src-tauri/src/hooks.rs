@@ -39,7 +39,6 @@ pub fn tell(v: Value) {
 
 /// Reads the test's lines on a thread of their own until standard input ends.
 pub fn listen(app: AppHandle) {
-    say_activation();
     let mut env: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
     env.sort();
     tell(json!({"ready": std::process::id(), "env": env}));
@@ -250,17 +249,25 @@ fn compose(w: &tauri::webview::PlatformWebview, marked: &[String], text: &str) -
     true
 }
 
-/// Says when the client asks to be the active application (`{"activated": true}`), and does not let
-/// it: no test takes the user's focus.
-fn say_activation() {
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+/// Says when the client asks to be the active application over the one the user is in
+/// (`{"activated": true}`), and does not let it: no test takes the user's focus. Called before the
+/// application starts, which asks for it too.
+pub fn never_active() {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
     use objc2::sel;
-    unsafe extern "C-unwind" fn said(_: *mut AnyObject, _: Sel) {
+    unsafe extern "C-unwind" fn activate(_: *mut AnyObject, _: Sel) {
         tell(json!({"activated": true}));
     }
-    if let Some(m) = AnyClass::get(c"NSApplication").and_then(|c| c.instance_method(sel!(activate))) {
-        // SAFETY: `activate` takes and returns nothing, as `said`.
-        unsafe { m.set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel), Imp>(said)) };
+    unsafe extern "C-unwind" fn over_others(_: *mut AnyObject, _: Sel, over: Bool) {
+        if over.as_bool() {
+            tell(json!({"activated": true}));
+        }
+    }
+    let c = AnyClass::get(c"NSApplication").expect("AppKit");
+    // SAFETY: each replacement takes and returns what the method it replaces does.
+    unsafe {
+        c.instance_method(sel!(activate)).expect("activate").set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel), Imp>(activate));
+        c.instance_method(sel!(activateIgnoringOtherApps:)).expect("activateIgnoringOtherApps:").set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Bool), Imp>(over_others));
     }
 }
 
