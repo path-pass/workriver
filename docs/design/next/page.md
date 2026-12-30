@@ -1495,7 +1495,12 @@ conversation stays the one that was open.
   next message still comes into view (the user, 2026-12-30). Back at the bottom of a list that
   reaches the newest, it follows again.
 - **The input box** stays at the bottom of the column, including while the list loads,
-  when it is empty and when the read fails. Markdown; Enter sends, Shift+Enter a new line;
+  when it is empty and when the read fails. In a channel or a thread it has the same
+  thin border and padding as other fields. It grows and shrinks with the text and
+  column width, from one line to eight including wraps, then scrolls. A conversation
+  at the bottom stays there as the box grows. Without CSS `field-sizing: content`
+  only explicit line breaks grow the box and wrapped lines scroll within it.
+  Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
   as the box's first thing, opens the picker (the existing popover): the manager, the
