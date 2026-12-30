@@ -456,6 +456,44 @@ fn the_first_launch_must_use_the_product_guide() {
     }
 }
 
+fn send_merge_reply(r: &mut Value, to: &str) {
+    r["messages"][4]["recipient"] = json!(to);
+    r["manager_output"][1]["body"]["input"] = json!(format!("workriver chat post --intent i --to {to} --text 'Merge now'"));
+    r["manager_output"][2]["body"]["output"] = json!(format!("message reply to {to}\n"));
+}
+
+#[test]
+fn merge_reply_can_name_this_teams_lead() {
+    rehearsal(true, |r| send_merge_reply(r, "agent:lead")).unwrap();
+}
+
+#[test]
+fn merge_reply_to_another_agent_does_not_count() {
+    let error = rehearsal(true, |r| send_merge_reply(r, "agent:writer")).unwrap_err();
+    assert_eq!(error, "manager reply between request and merge");
+}
+
+#[test]
+fn merge_reply_receipt_names_the_recorded_recipient() {
+    assert_eq!(rehearsal(true, |r| {
+        r["messages"][4]["recipient"] = json!("agent:lead");
+    }).unwrap_err(), "merge reply receipt");
+}
+
+#[test]
+fn the_opening_and_notices_can_name_only_the_agent_in_that_role() {
+    for (index, to, why) in [
+        (0, "agent:mgr", "INVALID user messages"),
+        (1, "agent:lead", "missing intent notice"),
+        (3, "agent:mgr", "missing merge_request notice"),
+        (6, "agent:mgr", "missing intent notice"),
+    ] {
+        rehearsal(true, |r| r["messages"][index]["recipient"] = json!(to)).unwrap();
+        let error = rehearsal(true, |r| r["messages"][index]["recipient"] = json!("agent:writer")).unwrap_err();
+        assert!(error.starts_with(why), "{error}");
+    }
+}
+
 #[test]
 fn merge_reply_must_match_the_commands_receipt() {
     assert_eq!(rehearsal(true, |r| {
@@ -465,6 +503,10 @@ fn merge_reply_must_match_the_commands_receipt() {
 
 #[test]
 fn merge_reply_must_reach_this_lead() {
+    assert_eq!(rehearsal(true, |r| {
+        send_merge_reply(r, "agent:lead");
+        r["messages"][4]["delivery"]["agent"] = json!("writer");
+    }).unwrap_err(), "merge reply delivery");
     assert_eq!(rehearsal(true, |r| {
         r["messages"][4]["delivery"]["word"] = json!("did_not_take_effect");
     }).unwrap_err(), "merge reply delivery");
