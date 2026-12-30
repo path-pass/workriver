@@ -10,6 +10,7 @@
 // are resolved when it is sent (outbox.ts, compose.ts `made`).
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
+import { proseSpans } from '@/content/proseSpans'
 import { visible } from '@/content/visible'
 import { ChipName } from '@/content/Chips'
 import { cn } from '@/lib/utils'
@@ -52,8 +53,6 @@ interface Seen {
   mentioned: { id: string; name: string }[]
   /** The names typed, as written. */
   typed: string[]
-  /** A failed read of the prose replaces the previous text's hints. */
-  error?: unknown
 }
 
 const NONE: Seen = { mentioned: [], typed: [] }
@@ -149,10 +148,6 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   // A fresh list can arrive faster than the lookup delay. Only the ids and names affect a mention.
   const namesKey = useMemo(() => JSON.stringify(named?.map(a => [a.id, a.name])), [named])
 
-  // Loaded with the box, not with its first text: a message written while the service does not
-  // answer waits for no module, whose load the page could not end. A failed load is said below.
-  useEffect(() => void import('@/content/proseSpans').catch(() => {}), [])
-
   // The names in the text's prose, for the line under the box, as the user types: the agents
   // named, and the names typed, looked up (one read for those not looked up yet). A failed
   // lookup says nothing here: the post looks them up again when it is sent.
@@ -162,12 +157,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       return
     }
     let gone = false
-    const timer = setTimeout(async () => {
-      const parser = await import('@/content/proseSpans').catch(error => {
-        if (!gone) setSeen({ mentioned: [], typed: [], error })
-      })
-      if (gone || !parser) return
-      const prose = parser.proseSpans(text)
+    const timer = setTimeout(() => {
+      const prose = proseSpans(text)
       const now: Seen = { mentioned: named === undefined ? [] : namedAgents(text, prose, named), typed: [...new Set(typedNames(text, prose).map(f => f.written))] }
       setSeen(now)
       const missing = now.typed.filter(n => !resolved.has(n))
@@ -392,7 +383,6 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       </div>
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(f => f.filter((_, j) => j !== k))} />}
       <Under who={who} mentioned={shown.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
-      {shown.error !== undefined && <RefusalLine error={shown.error} />}
       {tried && stop !== null && (stop.kind === 'noText' ? <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>{t('compose.noText')}</p> : <TooMuch over={stop} />)}
       {failed !== undefined && <RefusalLine error={failed} />}
     </div>

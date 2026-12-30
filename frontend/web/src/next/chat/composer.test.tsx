@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 // The parse the box loads when it first reads its text, loaded here: the waits below are for the box.
-import '@/content/proseSpans'
 import type { Post } from '../api/conversation'
 import * as api from '../api/conversation'
 import { RowContext } from './Message'
@@ -210,7 +209,7 @@ describe('the input box', () => {
       act(() => { vi.advanceTimersByTime(200) })
       await draw()
       act(() => { vi.advanceTimersByTime(50) })
-      await act(async () => { await vi.dynamicImportSettled() })
+      await act(async () => {})
       expect(host.querySelector('[data-unresolved="i99"]')).not.toBeNull()
       expect(host.querySelector('[data-under]')!.textContent).toContain('worker-3')
     } finally {
@@ -232,7 +231,7 @@ describe('the input box', () => {
       ))
       await type('ask @worker-3 about i99')
       act(() => { vi.advanceTimersByTime(250) })
-      await act(async () => { await vi.dynamicImportSettled() })
+      await act(async () => {})
       expect(hints()).toBe('i99')
       empty.length = 0
       box().select()
@@ -244,66 +243,9 @@ describe('the input box', () => {
       await typeAtCaret('88')
       expect(hints()).toBeNull()
       act(() => { vi.advanceTimersByTime(250) })
-      await act(async () => { await vi.dynamicImportSettled() })
+      await act(async () => {})
       expect(hints()).toBe('i88')
     } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('a prose import rejected after another edit leaves no error on the new text', async () => {
-    let started!: () => void, fail!: () => void
-    const loading = new Promise<void>(ok => { started = ok })
-    vi.doMock('@/content/proseSpans', () => new Promise<never>((_, reject) => {
-      fail = () => reject(new Error('parser unavailable'))
-      started()
-    }))
-    vi.useFakeTimers()
-    try {
-      await draw()
-      await type('first draft')
-      act(() => { vi.runOnlyPendingTimers() })
-      await loading
-      await type('second draft')
-      await act(async () => {
-        fail()
-        await vi.dynamicImportSettled()
-      })
-      expect(host.querySelector('[role=alert]')).toBeNull()
-      expect(box().value).toBe('second draft')
-    } finally {
-      vi.doUnmock('@/content/proseSpans')
-      vi.useRealTimers()
-    }
-  })
-
-  it('a failed prose import clears old hints, keeps the draft and leaves the next edit free to load it', async () => {
-    const readHints = async () => {
-      act(() => { vi.runOnlyPendingTimers() })
-      await act(async () => { await vi.dynamicImportSettled() })
-    }
-    vi.useFakeTimers()
-    try {
-      await draw()
-      await type('ask @worker-3')
-      await readHints()
-      const hints = () => host.querySelector('[data-under]')!.textContent
-      expect(hints()).toContain('worker-3')
-
-      vi.doMock('@/content/proseSpans', () => { throw new Error('parser unavailable') })
-      await type('new draft')
-      await readHints()
-      expect(host.querySelector('[role=alert]')).not.toBeNull()
-      expect(hints()).not.toContain('worker-3')
-      expect(box().value).toBe('new draft')
-
-      vi.doUnmock('@/content/proseSpans')
-      await type('ask @worker-4')
-      await readHints()
-      expect(host.querySelector('[role=alert]')).toBeNull()
-      expect(hints()).toContain('worker-4')
-    } finally {
-      vi.doUnmock('@/content/proseSpans')
       vi.useRealTimers()
     }
   })

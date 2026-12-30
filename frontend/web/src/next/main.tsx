@@ -51,7 +51,8 @@ function run() {
     },
     notice: n => live.notice(n),
     lost: () => live.lost(),
-    silent: () => http().giveUp(),
+    silent: () => http().silent(),
+    works: () => http().works(),
     signedOut: () => window.location.assign(SIGN_IN),
   })
   show(

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Outbox } from '../chat/outbox'
-import { Stop } from './build'
+import { BUILD_HEADER, Stop } from './build'
 import { client, type Deps, Refused, SessionMoved, SignedOut, together, Unreachable } from './client'
 import type { Post } from './conversation'
 import { Live } from './live'
@@ -35,7 +35,7 @@ function rig(first: string | null, build = 'dev') {
   return { c: client(d), store, nav, sent, answer, stop }
 }
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+const json = (status: number, body: unknown, headers?: HeadersInit) => new Response(JSON.stringify(body), { status, headers })
 
 describe('a 401 acts only on the session it was sent with (page.md 21.2 rule 2)', () => {
   it('late_401_preserves_new_login', async () => {
@@ -88,7 +88,7 @@ describe('a 401 acts only on the session it was sent with (page.md 21.2 rule 2)'
       build: 'dev',
       stop: new Stop(),
     }
-    const stop = connect(d, { first: () => {}, notice: () => {}, lost: () => {}, silent: () => {}, signedOut: () => void (signedOut += 1) })
+    const stop = connect(d, { first: () => {}, notice: () => {}, lost: () => {}, silent: () => {}, works: () => {}, signedOut: () => void (signedOut += 1) })
     store.set(TOKEN_KEY, 'new fixture')
     waiting.shift()!(new Response('', { status: 401 }))
     await tick()
@@ -230,7 +230,7 @@ describe('one build (wire.md 3): an answer of another build stops the page; it n
       build,
       stop,
     }
-    const end = connect(d, { first: f => void firsts.push(f), notice: n => void notices.push(n), lost: () => void (lost += 1), silent: () => {}, signedOut: () => void (signedOut += 1) })
+    const end = connect(d, { first: f => void firsts.push(f), notice: n => void notices.push(n), lost: () => void (lost += 1), silent: () => {}, works: () => {}, signedOut: () => void (signedOut += 1) })
     for (let i = 0; i < 8; i += 1) await tick()
     return { firsts, notices, get lost() { return lost }, signedOut, get calls() { return calls }, store, stop, end }
   }
@@ -320,11 +320,12 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
    * A request waits until the test answers it; ended by the page, it and its answer's body fail,
    * as the browser's do.
    */
-  async function page() {
+  async function page(build = 'dev') {
     interface Sent {
       path: string
       method: string
       body: unknown
+      credentials?: RequestCredentials
       ended: boolean
       /** Answers with a body that stays open: how to send on it, and to end it. */
       open(): { say(text: string): Promise<void>; close(): Promise<void> }
@@ -343,6 +344,7 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
             path: String(input),
             method: init?.method ?? 'GET',
             body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+            credentials: init?.credentials,
             ended: false,
             open: () => {
               answer(new Response(new ReadableStream<Uint8Array>({ start: c => void (body = c) })))
@@ -370,7 +372,7 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
           })
         }),
       navigate: () => {},
-      build: 'dev',
+      build,
       stop: new Stop(),
     }
     const c = client(d)
@@ -385,7 +387,8 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
         },
         notice: n => live.notice(n),
         lost: () => live.lost(),
-        silent: () => c.giveUp(),
+        silent: () => c.silent(),
+        works: () => c.works(),
         signedOut: () => {},
       },
     )
@@ -394,7 +397,7 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
     /** The service takes the stream's last request: its first event comes. */
     const connected = async () => {
       const s = streams().at(-1)!.open()
-      await s.say('event: stream\ndata: {"stream":"s","build":"dev"}\n\n')
+      await s.say(`event: stream\ndata: {"stream":"s","build":"${build}"}\n\n`)
       expect(live.connection.connected).toBe(true)
       return s
     }
@@ -403,7 +406,8 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
       const before = to('/api/session').length
       await wait(RETRY_MS[k]!)
       const all = to('/api/session').slice(before)
-      expect(all).toHaveLength(6)
+      // As many of each kind, for a browser keeps them apart.
+      expect(['omit', 'same-origin'].map(k => all.filter(s => s.credentials === k).length)).toEqual([6, 6])
       return all
     }
     /** The service answers one of them, and then the stream. */
@@ -412,7 +416,7 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
       await wait(0)
       return connected()
     }
-    return { c, live, outbox, end, to, streams, connected, asked, back, stream: await connected() }
+    return { c, live, outbox, end, to, streams, connected, asked, back, stop: d.stop, stream: await connected() }
   }
 
   it('one that sends only keepalives stays, however long; each byte counts as a sign', async () => {
@@ -445,7 +449,7 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
     await wait(SILENT_MS)
     const none = await p.asked(0)
     await wait(SILENT_MS)
-    expect(none.map(s => s.ended)).toEqual(Array(6).fill(true))
+    expect(none.every(s => s.ended)).toBe(true)
     const some = await p.asked(1)
     some[0]!.answer(json(200, {}))
     await wait(0)
@@ -457,23 +461,73 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
     await p.connected()
   })
 
-  it('a try after it leaves no connection from before to be used: the first answer ends the other requests, those made meanwhile too, then the stream opens', async () => {
+  it('a try after it leaves no connection from before to be used: the first answer ends the other requests, then the stream opens', async () => {
     const p = await page()
     await wait(SILENT_MS)
-    const meanwhile = p.c.get('/api/projects').catch((e: unknown) => e)
     const all = await p.asked()
     expect(p.streams()).toHaveLength(1)
     // An answer of any kind is one.
     all[3]!.answer(json(503, {}))
     await wait(0)
     expect(all.filter((s, k) => k !== 3 && !s.ended)).toEqual([])
-    expect(await meanwhile).toBeInstanceOf(Unreachable)
     expect(p.streams()).toHaveLength(2)
     const s = await p.connected()
     // Only after a silence: one the service ends itself is made again as it is.
     await s.close()
     await wait(RETRY_MS[0])
-    expect([p.to('/api/session').length, p.streams().length]).toEqual([6, 3])
+    expect([p.to('/api/session').length, p.streams().length]).toEqual([12, 3])
+  })
+
+  it('what is asked after it is sent once a connection works, and gets its own answer, however late', async () => {
+    const p = await page()
+    await wait(SILENT_MS)
+    const write = p.c.post('/api/todos', { title: 'once' })
+    p.outbox.add({ draft: 'one', message: { id: 'draft:one' } as Message, post: async () => ({ draft: 'one' }) as Post })
+    const all = await p.asked()
+    const read = p.c.get('/api/projects')
+    const out = p.c.signOut()
+    const paths = ['/api/todos', '/api/chat/post', '/api/projects', '/api/sign-out']
+    expect(paths.map(x => p.to(x).length), 'before').toEqual([0, 0, 0, 0])
+    all[0]!.answer(json(200, {}))
+    await wait(0)
+    await p.connected()
+    await wait(SILENT_MS - 1)
+    expect(paths.map(x => p.to(x).map(s => s.ended)), 'after').toEqual([[false], [false], [false], [false]])
+    for (const x of paths) p.to(x)[0]!.answer(json(200, { x }))
+    expect(await Promise.all([write, read, out])).toEqual([{ x: '/api/todos' }, { x: '/api/projects' }, undefined])
+    await wait(0)
+    expect(p.outbox.snapshot().map(i => i.state)).toEqual(['sent'])
+  })
+
+  it.each(['refused', 'silent too'])('what is asked after it ends without an answer when the next try is %s, and is not sent later', async how => {
+    const p = await page()
+    await wait(SILENT_MS)
+    const said = p.c.post('/api/todos').catch((e: unknown) => e)
+    p.outbox.add({ draft: 'one', message: { id: 'draft:one' } as Message, post: async () => ({ draft: 'one' }) as Post })
+    const all = await p.asked()
+    if (how === 'refused') for (const s of all) s.fail()
+    await wait(how === 'refused' ? 0 : SILENT_MS)
+    expect(await said).toBeInstanceOf(Unreachable)
+    expect(p.outbox.snapshot().map(i => i.state)).toEqual(['held'])
+    // One asked now waits for the try after.
+    const later = p.c.post('/api/tasks')
+    ;(await p.asked(1))[0]!.answer(json(200, {}))
+    await wait(0)
+    await p.connected()
+    expect(['/api/todos', '/api/tasks', '/api/chat/post'].map(x => p.to(x).length)).toEqual([0, 1, 1])
+    p.to('/api/tasks')[0]!.answer(json(200, {}))
+    await later
+  })
+
+  it('a try after it answered by another build stops the page: no stream, and nothing asked is sent', async () => {
+    const p = await page('mine')
+    await wait(SILENT_MS)
+    void p.c.post('/api/todos')
+    const all = await p.asked()
+    // Before anything else of the answer, a refused session among it.
+    all[0]!.answer(json(401, {}, { [BUILD_HEADER]: 'theirs' }))
+    await wait(SILENT_MS)
+    expect([p.stop.stopped, p.streams().length, p.to('/api/todos').length, vi.getTimerCount()]).toEqual([true, 1, 0, 0])
   })
 
   it('a try after it that is refused leaves the next one as careful', async () => {
@@ -531,9 +585,11 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
   it('one the service ends itself ends no other request: they get their answers', async () => {
     const p = await page()
     const read = p.c.get('/api/projects')
-    const write = p.c.post('/api/todos')
     await p.stream.close()
     expect(p.live.connection.connected).toBe(false)
+    // Nor does one asked meanwhile wait for anything.
+    const write = p.c.post('/api/todos')
+    expect(p.to('/api/todos')).toHaveLength(1)
     await wait(RETRY_MS[0])
     await p.connected()
     for (const path of ['/api/projects', '/api/todos']) p.to(path)[0]!.answer(json(200, { path }))

@@ -9,7 +9,7 @@
 //   desktop client (client.md 3, the sign-in path). It carries nothing. **It acts only on the
 //   session the request was sent with**: when another sign-in kept a newer one meanwhile, that
 //   one stays, a read is asked again under it, and a write is not sent again (`SessionMoved`).
-// - No answer at all (the service down, the connection lost, or silent: `giveUp`) is `Unreachable`.
+// - No answer at all (the service down, the connection lost, or silent: `silent`) is `Unreachable`.
 // - A write that committed answers the row as read now, or, when that read failed, what was
 //   written (`written`, `not_read`): never a failure after the commit.
 // - An answer of another build than the page's stops the page (build.ts): it is handed to no
@@ -88,8 +88,13 @@ export interface Client {
   postForm<T>(path: string, form: FormData): Promise<Receipt<T>>
   /** Signs out: the session ends at the daemon, then in this origin's storage; then the sign-in path. */
   signOut(): Promise<void>
-  /** Ends every request that waits for its answer, as `Unreachable`: none is sent again here. */
-  giveUp(): void
+  /**
+   * The connections there are may be dead (stream.ts): every request without its answer ends, as
+   * `Unreachable`, and one made from now on is not sent before `works`, or ends at the next call.
+   */
+  silent(): void
+  /** A connection works: what waited for one is sent. */
+  works(): void
 }
 
 function refusalOf(status: number, body: unknown): Refusal {
@@ -106,11 +111,18 @@ function refusalOf(status: number, body: unknown): Refusal {
 export function client(d: Deps): Client {
   /** Ends the requests on their way. */
   let going = new AbortController()
+  /** Since `silent`, until `works`: what a request made now waits for. */
+  let waits: { works: Promise<void>; go: () => void; end: () => void } | null = null
+  async function send(path: string, init: RequestInit) {
+    if (waits) await waits.works
+    if (d.stop.stopped) return never<Awaited<ReturnType<typeof api>>>()
+    return api(d, path, { ...init, signal: going.signal })
+  }
   async function request<T>(path: string, init: RequestInit, again = true, read: (r: Response) => Promise<unknown> = r => r.json()): Promise<T> {
     if (d.stop.stopped) return never()
     let answer: { r: Response; sent: string | null }
     try {
-      answer = await api(d, path, { ...init, signal: going.signal })
+      answer = await send(path, init)
     } catch {
       if (d.stop.stopped) return never()
       throw new Unreachable(path)
@@ -146,7 +158,7 @@ export function client(d: Deps): Client {
     signOut: async () => {
       // A session that already ended is signed out too: the 401 has gone to the sign-in path.
       if (d.stop.stopped) return never()
-      const { r, sent } = await api(d, '/api/sign-out', { method: 'POST', signal: going.signal }).catch(() => {
+      const { r, sent } = await send('/api/sign-out', { method: 'POST' }).catch(() => {
         throw new Unreachable('/api/sign-out')
       })
       if (d.stop.met(d.build, r.headers.get(BUILD_HEADER))) return never()
@@ -154,9 +166,20 @@ export function client(d: Deps): Client {
       dropSession(d, sent)
       d.navigate(SIGN_IN)
     },
-    giveUp: () => {
+    silent: () => {
       going.abort()
       going = new AbortController()
+      waits?.end()
+      let go!: () => void
+      let end!: () => void
+      const works = new Promise<void>((ok, no) => ([go, end] = [ok, no]))
+      // Ended with nothing waiting, it is no failure.
+      works.catch(() => {})
+      waits = { works, go, end }
+    },
+    works: () => {
+      waits?.go()
+      waits = null
     },
   }
 }

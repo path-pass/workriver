@@ -1,7 +1,9 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and the strip at the foot says so.
+import { readdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { Page } from '@playwright/test'
-import { project, signIn } from './daemon'
+import { pageClient, project, signIn, type Daemon, type Forward } from './daemon'
 import { enter, expect, fixedTest, idleTeamlead, placeOf, positioned, row, settled, test } from './fixtures'
 
 test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page, d, net }) => {
@@ -174,4 +176,94 @@ test('a_connection_that_died_silently_is_said_and_made_again_and_nothing_is_lost
   await expect(prompt('Missed, the last')).toBeInViewport()
   await settled(page)
   await chatStays()
+})
+
+/**
+ * Signed in through `net`, on the page's clock, at rest; then nothing comes any more on the
+ * connections there are, as many idle ones as a browser keeps for pages and modules among them.
+ */
+async function gone(page: Page, d: Daemon, net: Forward, then = async () => {}) {
+  await page.clock.install()
+  await enter(page, d, 'harbor', net)
+  await settled(page)
+  await page.evaluate(() => Promise.all(Array.from({ length: 6 }, () => fetch('/sign-in', { cache: 'no-store' }).then(r => r.text()))))
+  expect(net.silence()).toBeGreaterThanOrEqual(6)
+  await then()
+  await silent(page)
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+}
+
+test('what_is_done_while_a_dead_connection_is_replaced_gets_its_own_answer_however_late', async ({ page, d, net }) => {
+  await gone(page, d, net)
+  // The service writes; its answer is on its way until `answered`.
+  let answered!: () => void
+  const late = new Promise<void>(ok => (answered = ok))
+  let posts = 0
+  await page.route(/\/api\/projects\/[^/]+\/intents$/, async r => {
+    posts++
+    const response = await r.fetch()
+    await late
+    await r.fulfill({ response })
+  })
+  await page.getByRole('button', { name: 'New intent' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title').fill('Made meanwhile')
+  await dialog.getByLabel('Goal').fill('Its answer comes late.')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.clock.resume()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  // Read again since: the page shows what was written before its answer is there.
+  await expect(page.locator('[data-level="two"]')).toContainText('Made meanwhile')
+  await settled(page)
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  answered()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(/\/i\/[^/]+$/)
+  expect(posts).toBe(1)
+  await expect(page.locator('[data-level="two"] [data-intent]').filter({ hasText: 'Made meanwhile' })).toHaveCount(1)
+})
+
+test('another_build_is_said_when_only_the_question_after_a_silence_is_answered', async ({ page, d, net }) => {
+  await gone(page, d, net)
+  await page.route('**/api/session', r => r.fulfill({ status: 200, headers: { 'x-workriver-build': 'another' }, json: {} }))
+  let streams = 0
+  await page.route('**/api/changes', () => void streams++)
+  await page.clock.resume()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'updated')
+  expect(streams).toBe(0)
+})
+
+test('messages_written_while_a_module_never_arrives_are_sent_once_each_when_connected_again', async ({ page, d, net }) => {
+  // Only what the page names itself is loaded: each module it asks for later never arrives.
+  const shell = await (await fetch(`${d.origin}/`)).text()
+  await page.route('**/assets/*.js', r => (shell.includes(new URL(r.request().url()).pathname) ? r.continue() : undefined))
+  await gone(page, d, net)
+  const box = page.locator('[data-composer] [data-box]')
+  for (const text of ['Written first', 'Written second']) {
+    await box.fill(text)
+    await box.press('Enter')
+  }
+  await page.clock.resume()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  const { id } = await project(d, 'harbor')
+  const written = async () => (await d.api.get<{ messages: { text: string }[] }>(`/api/chat?place=project:${id}&limit=200`)).messages.map(m => m.text).filter(x => x.startsWith('Written '))
+  await expect.poll(written).toEqual(['Written first', 'Written second'])
+})
+
+test('a_session_that_ended_in_the_silence_brings_the_sign_in_form', async ({ page, d, net }) => {
+  // A new password ends every session.
+  await gone(page, d, net, async () => void (await pageClient(d.data, d.origin)))
+  await page.clock.resume()
+  await expect(page.locator('input[autocomplete=username]')).toBeVisible()
+  await expect(page).toHaveURL(`${net.origin}/sign-in`)
+})
+
+test('a_module_first_used_after_the_reconnection_arrives', async ({ page, d, net }) => {
+  await gone(page, d, net)
+  await page.clock.resume()
+  await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')
+  // Any the page has not loaded: a diagram's.
+  const module = readdirSync(resolve(import.meta.dirname, '../dist/assets')).find(f => /^sequenceDiagram-.*\.js$/.test(f))!
+  // Ends when it has arrived.
+  await page.evaluate(async m => void (await import(m)), `/assets/${module}`)
 })
