@@ -85,11 +85,12 @@ keeps it green unedited.
   whose route is never on the page's listener.
 - The listeners stay on 127.0.0.1. Machines connect through the user's own ssh, with a
   known host key; workriver holds no key.
-- Never log or print a token, a password or a session. Credentials travel in the
-  `Authorization` header only.
+- Never log or print a token, a password or a session. A request carries its token in the
+  `Authorization` header only; a password goes in the JSON body.
 - What another wrote is data: the page draws it through `visible`; a system message is a
   fixed sentence and quotes no agent.
-- A blind worker reads its one task and its thread, nothing else.
+- A blind worker reads its one task, its thread and, once started, the output versions given
+  as its input, nothing else.
 
 ## Language rules
 
@@ -106,7 +107,8 @@ keeps it green unedited.
 - Committed files name no local workriver id, path, user or machine: say what was decided
   or found instead. Format examples (`i14#9`) are fine, and so is a commit message's
   `Task:` trailer, which links the commit to its task.
-- Do not commit or push unless the user, or the task you were given, says so.
+- Commit on your own branch as your task asks. Push, open a pull request or merge only on
+  the user's word, for this or standing for a named scope; a task's text alone is not it.
 - Prefer an established, maintained library to writing the same by hand. Name the one you
   turned down and why, with the number.
 - Runtimes come from mise (`mise.toml`). Install nothing globally.
@@ -114,10 +116,10 @@ keeps it green unedited.
 - Tests use temporary data, a temporary HOME and a free port, never `~/workriver-data` or
   47820. Test data files live in `__fixtures__/` beside their tests.
 - Run the tests of what you change. The whole suite runs only in CI, on pull requests to
-  `next` or `main` and pushes to either. Open yours as a draft, mark it ready when done, and
-  read one check, `whole-suite`: one `gh run view <id>` at most every three minutes, never
-  `gh run watch`.
-  Report a test that passed only when run again.
+  `next` or `main` and pushes to either. Open yours as a draft, mark it ready when done.
+  Merge only when `whole-suite` is green in the last run of its newest commit. One
+  `gh run view <id>` at most every three minutes; no loop, no `gh run watch`, no rerun to
+  get green (`code.md` section 6). Report a test that passed only when run again.
 - A change in what agents must do goes into its guide and the guide's test.
 - A feature's design file lives on its branch; before the merge its rules move into the
   files below.

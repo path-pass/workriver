@@ -24,7 +24,7 @@ flowchart TB
 
 | Part | What it does |
 |---|---|
-| **Application** | Shows the page. It is a browser, or the optional desktop client, a window that opens the same address. It holds no data |
+| **Application** | Shows the page. It is a browser, or the optional desktop client, a window that opens the same address. It holds no records. The browser keeps your session, unsent drafts and preferences; signing out removes only the session |
 | **Page service** and **data service** | One process, `workriver serve`, on the always-on machine. The page service signs you in, serves the page and tells it what changed. The data service holds every record and applies every rule |
 | **Machine service** | `workriver machine`, a process of its own on every machine that runs agents, the always-on one too. It starts and ends agents there and passes their commands on. It decides nothing |
 | **Sidecar** | One small process per started agent. It runs Claude Code or Codex, gives it messages, and writes what it does to a file |

@@ -109,7 +109,8 @@ by 221 (measured). What mermaid draws is as untrusted as the text:
 A gate that asks the user which (`--gate decide` with `--option`) offers its options as data
 (`work/options.rs`): 2 to 8, each an id (1 to 32 of `[a-z0-9-]`, unique) and a label (one line
 of 1 to 200 characters), and whether picking it needs a note (`--require-note`). A gate
-without options is answered `done` or `problem` ("OK" or "Needs changes" on the page).
+without options is answered `done` or `problem`. The page says "OK" and "Needs changes" for a
+test or decide gate, "Done" and "Problem" for a deploy gate.
 
 - **Other, on every list.** workriver ends every list with Other, so the user can always
   answer outside the options. It is not in the record: its id is the reserved `other`,

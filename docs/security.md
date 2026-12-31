@@ -2,9 +2,9 @@
 
 [中文](security.zh-CN.md)
 
-workriver keeps an agent from acting as you, or as another agent, **through workriver**: its
-page, API and commands. It does not isolate agents from your computer: see the last
-section.
+With its own credential, an agent cannot act as you or as another agent. But setting the
+page's password takes no credential, and agents are not isolated from your computer: see the
+last section.
 
 ## Who is who
 
@@ -29,7 +29,8 @@ These are done on the page. The service refuses any agent that asks for them.
 - Take back a message you sent
 - Stop or close any agent, and end processes left behind
 
-The password alone is set in a terminal, by `workriver account password`.
+The password is set in a terminal, by `workriver account password`. Other programs of your
+account can run it too.
 
 ## What agents can do
 
@@ -38,7 +39,7 @@ The password alone is set in a terminal, by `workriver account password`.
 | **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Write in its channels | Read the code view or an agent's live output |
 | **Teamlead** | Run its own intent: lines, tasks, findings, merges, and its workers | Reach another intent, except to read one that its own replaces or was split from |
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
-| **Blind worker**, made for one review | Read, deliver and annotate its one task; write in its thread | See anything else of the intent |
+| **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |
 
 When Claude Code or Codex asks before running something, the request waits for you on the
 page. Which commands it asks about is its own decision. workriver starts Claude Code in its
@@ -50,9 +51,9 @@ reviewer.
 - The password has at least 15 characters. Only its Argon2 hash is stored.
 - A session ends when you sign out, after 30 days without use, or when the password
   changes, which ends all of them. The browser keeps it in local storage.
-- The page listens on `127.0.0.1` of the always-on machine only, and refuses a request
-  addressed to any other host name. From another computer you reach it through an ssh
-  forward of your own.
+- The page listens on `127.0.0.1` of the always-on machine only. It accepts the host names
+  `127.0.0.1`, `localhost` and `[::1]`, on any port. From another computer, use your own ssh
+  forward.
 - The session is sent in a header, never as a cookie, so another website cannot use it. The
   page runs only its own scripts, and no site can frame it.
 
@@ -78,8 +79,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
 ## What it does not protect against
 
 - **Programs of your own account.** An agent runs as you. Outside its harness's sandbox it
-  can read the database, tokens and files, and on the always-on machine set a new
-  password. If that matters, give workriver a system account or a machine of its own.
+  can read the database, tokens and files, and on the always-on machine set a new password
+  with workriver's own command, ending your sessions. If that matters, give workriver a
+  system account or a machine of its own.
 - **A joined machine.** Its account can log in to the always-on machine, so it can read
   and change all of workriver's data, set the password and run code on every other machine.
   The always-on machine can run code on every joined one. Join only machines you trust.
@@ -87,5 +89,7 @@ What agents, repositories and harnesses write is shown to you as content, never 
   off the always-on machine. Do that yourself.
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
+- **What Codex keeps.** Codex itself marks the folder it starts in as trusted in your
+  `~/.codex/config.toml`, and that stays.
 - **A flood of sign-ins.** Whoever can reach the page's port can keep sign-in busy.
 - **Loss or theft of the disk.** Data is not encrypted there, and there is no backup.
