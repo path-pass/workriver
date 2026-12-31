@@ -8,6 +8,7 @@ mod download;
 #[cfg(feature = "test-hooks")]
 mod hooks;
 mod instance;
+mod notify;
 mod pane;
 mod place;
 pub mod pty;
@@ -53,6 +54,15 @@ const ASK_WITHIN: Duration = Duration::from_secs(5);
 /// whatever `HOME` says, and a test must leave nothing there. A release keeps it, so that a
 /// window's session outlives the client.
 const TEST: bool = cfg!(feature = "test-hooks");
+
+/// Whether the page view's storage is in memory: in the test build, but where a test asks for it in
+/// its own home (WebKit has no notifications for a storage in memory).
+fn in_memory() -> bool {
+    #[cfg(feature = "test-hooks")]
+    return !hooks::notifies();
+    #[cfg(not(feature = "test-hooks"))]
+    false
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -128,23 +138,42 @@ fn menu_item(app: &AppHandle, id: &str) -> tauri::Result<()> {
         MENU_TERMINAL => toggle_pane(app),
         MENU_SETTINGS => {
             let c = client(app);
-            // A terminal that has the whole window gives the page's place back, so that they are
-            // seen; standing behind it already, they are not left by this.
-            let behind = *lock(&c.pane) == Pane::Max;
-            if behind {
-                let height = *lock(&c.height);
-                move_pane(app, Pane::Open(height))?;
-            }
+            // Standing behind the terminal already, they are not left by this.
+            let behind = uncover(app)?;
             {
                 let mut p = lock(&c.place);
                 if !(behind && p.shows_settings()) {
                     p.settings();
                 }
             }
-            settle(app)
+            settle(app)?;
+            // The user's act: they do not stay in a terminal that folded by itself.
+            let a = app.clone();
+            folded(app, move |has_keys| if has_keys { leave_terminal(&a) } else { Ok(()) })
         }
         _ => Ok(()),
     }
+}
+
+/// A terminal that has the whole window gives the page's place back, so that what is there is seen;
+/// whether it had it.
+fn uncover(app: &AppHandle) -> tauri::Result<bool> {
+    let c = client(app);
+    let covered = *lock(&c.pane) == Pane::Max;
+    if covered {
+        let height = *lock(&c.height);
+        move_pane(app, Pane::Open(height))?;
+    }
+    Ok(covered)
+}
+
+/// Brings the window forward with the page in it, for what a click on a notification of the page
+/// opens there: the settings opened over the page are left.
+fn show_page(app: &AppHandle) -> tauri::Result<()> {
+    raise(app);
+    uncover(app)?;
+    lock(&client(app).place).leave();
+    settle(app)
 }
 
 /// Puts the pane at `pane` without its document, which is told what the pane now is.
@@ -161,10 +190,10 @@ fn toggle_pane(app: &AppHandle) -> tauri::Result<()> {
         _ => Pane::Collapsed,
     };
     move_pane(app, next)?;
-    match app.get_webview(TERMINAL) {
-        Some(t) if next != Pane::Collapsed => focus(&t),
-        _ => Ok(()),
+    if next == Pane::Collapsed {
+        return leave_terminal(app);
     }
+    app.get_webview(TERMINAL).map_or(Ok(()), |t| focus(&t))
 }
 
 fn client(app: &AppHandle) -> Arc<Client> {
@@ -184,10 +213,22 @@ fn focus(v: &Webview) -> tauri::Result<()> {
     v.set_focus()
 }
 
-/// Gives the keys to `v`, the page's view or the settings', while the terminal is folded: they are
-/// never taken from an open one, where the user may be typing a password.
+/// Gives the keys to `v`, the page's view or the settings', as it comes by itself: never from an open
+/// terminal, where the user may be typing a password, nor from one that folded by itself meanwhile
+/// and has them still.
 fn focus_above(v: &Webview) -> tauri::Result<()> {
-    if *lock(&client(v.app_handle()).pane) == Pane::Collapsed { focus(v) } else { Ok(()) }
+    let to = v.clone();
+    folded(v.app_handle(), move |has_keys| if has_keys { Ok(()) } else { focus(&to) })
+}
+
+/// Runs `f` where the terminal is folded, with whether its view has the keys still. On the main thread.
+fn folded(app: &AppHandle, f: impl FnOnce(bool) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
+    if *lock(&client(app).pane) != Pane::Collapsed {
+        return Ok(());
+    }
+    let Some(terminal) = app.get_webview(TERMINAL) else { return f(false) };
+    // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+    terminal.with_webview(move |t| drop(f(unsafe { webkit::has_keys(t.inner()) })))
 }
 
 /// Tells a bundled document something, which no other document hears: as an event of its window,
@@ -232,10 +273,18 @@ fn arrange(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Puts the pane at `pane` and the views where it says.
+/// Puts the pane at `pane` and the views where it says. The keys stay where they are.
 fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
     *lock(&client(app).pane) = pane;
     arrange(app)
+}
+
+/// The user's own act leaves the terminal, folded now: its menu item or its own button folded it, or
+/// the settings' item was chosen. The keys go to the view above it. Not when it folds by itself (its
+/// document loaded again), as the user may be typing a password.
+fn leave_terminal(app: &AppHandle) -> tauri::Result<()> {
+    let above = if lock(&client(app).place).shows_settings() { SETTINGS } else { PAGE };
+    app.get_webview(above).map_or(Ok(()), |v| focus(&v))
 }
 
 /// Opens the pane at `h` asked (the handle dragged, or a height given): at the height it has
@@ -371,7 +420,8 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
     let (nav, down, load) = (app.clone(), app.clone(), app.clone());
     let mut b = WebviewBuilder::new(PAGE, WebviewUrl::External(url)).incognito(TEST);
     // On the main thread here: the configuration is always made.
-    if let Some(config) = webkit::page_configuration(TEST) {
+    if let Some(config) = webkit::page_configuration(in_memory()) {
+        notify::provide(&config);
         b = b.with_webview_configuration(config);
     }
     let b = b
@@ -384,11 +434,16 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         // WebKit reports the top document's loads alone; it is there once it is committed.
         .on_page_load(move |_, p| {
             tell(json!({"page_load": format!("{:?}", p.event()), "url": p.url().as_str()}));
+            if p.event() == PageLoadEvent::Started {
+                notify::page_came();
+            }
             if p.event() == PageLoadEvent::Started && lock(&client(&load).place).committed(n, SystemTime::now()) {
                 later(&load, settle);
             }
         });
     let p = add(app, b, upper_frame(app)?)?;
+    // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+    p.with_webview(|w| unsafe { webkit::take_no_messages(w.controller()) })?;
     if lock(&c.place).shows_settings() { p.hide() } else { focus_above(&p) }
 }
 
@@ -649,7 +704,10 @@ fn pane_set(webview: Webview, pane: String, height: Option<f64>) -> Result<Value
     let app = webview.app_handle();
     let c = client(app);
     match (pane.as_str(), height) {
-        ("collapsed", _) => set_pane(app, Pane::Collapsed),
+        ("collapsed", _) => {
+            let folds = *lock(&c.pane) != Pane::Collapsed;
+            set_pane(app, Pane::Collapsed).and_then(|()| if folds { leave_terminal(app) } else { Ok(()) })
+        }
         ("max", _) => set_pane(app, Pane::Max),
         ("open", Some(h)) if h.is_finite() => open_at(app, h),
         ("open", None) => set_pane(app, Pane::Open(*lock(&c.height))),
@@ -676,7 +734,8 @@ fn pane_state(app: &AppHandle) -> Value {
 
 /// The window: the terminal's pane, and above it what [`Place`] says.
 fn compose(app: &AppHandle) -> tauri::Result<()> {
-    let window = WindowBuilder::new(app, WINDOW).title("workriver").inner_size(1200.0, 800.0).min_inner_size(480.0, 320.0).focused(!TEST).build()?;
+    // A test's stands below every window of the user's, whose click would else be the test's.
+    let window = WindowBuilder::new(app, WINDOW).title("workriver").inner_size(1200.0, 800.0).min_inner_size(480.0, 320.0).focused(!TEST).always_on_bottom(TEST).build()?;
     // A document loaded anew in the terminal view (a reload) ends the shell the one before had,
     // and starts collapsed, as the document does: nothing reaches a shell but the document that
     // opened it.
@@ -712,18 +771,26 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(not(feature = "test-hooks"))]
     let wrap = true;
     if wrap {
-        terminal.with_webview(|w| {
+        let a = app.clone();
+        terminal.with_webview(move |w| {
             // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
             if let Err(e) = unsafe { action::install(w.inner()) } {
                 eprintln!("what WebKit says of a navigation cannot be read ({e}): no link of the page opens in the browser");
             }
+            // SAFETY: as above.
+            if let Err(e) = unsafe { notify::install(&a, w.inner()) } {
+                eprintln!("the page's notifications cannot be shown ({e}): the page is refused them");
+            }
         })?;
     }
     let handle = app.clone();
-    window.on_window_event(move |e| {
-        if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = e {
+    window.on_window_event(move |e| match e {
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             let _ = arrange(&handle);
         }
+        // The user may come from the system's settings.
+        WindowEvent::Focused(true) => notify::read(),
+        _ => {}
     });
     settle(app)
 }

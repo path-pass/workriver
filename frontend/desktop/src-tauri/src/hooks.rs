@@ -20,6 +20,15 @@
 //! - `{"screen_time": "<view>"}`: whether WebKit installed its Screen Time controller in the
 //!   view (`{"screen_time": "<view>", "installed": true | false | null}`, null when WebKit does
 //!   not say).
+//! - `{"notify_answer": true | false}`: the user's answer to macOS's question whether the client may
+//!   notify, once the client asked it (`{"notify": "ask"}`).
+//! - `{"notify_macos": "allowed" | "denied" | "not asked"}`: what macOS says from now on when the
+//!   client reads whether it may notify, as when the user changed it in the system's settings.
+//! - `{"notify_click": "<id>"}`: the user's click on the notification macOS was given under that
+//!   identifier (`{"notify": "show", "id": …, "title": …, "body": …}`, and `{"notify": "take_away",
+//!   "id": …}`).
+//! - `{"front": true | false}`: the window is the one the user is in, or not, as AppKit says it to
+//!   the views (the client is never made the active application by a test).
 //! - `{"close": true}`: the window is closed, as by its close button.
 //! - `{"quit": true}`: the client quits as its menu's Quit does.
 
@@ -105,7 +114,8 @@ pub fn listen(app: AppHandle) {
             } else if asked["keys"] == true {
                 for (l, v) in app.webviews() {
                     let _ = v.with_webview(move |w| {
-                        if has_keys(&w) {
+                        // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+                        if unsafe { crate::webkit::has_keys(w.inner()) } {
                             tell(json!({"keys": l}));
                         }
                     });
@@ -137,6 +147,16 @@ pub fn listen(app: AppHandle) {
                     }
                     None => tell(json!({"screen_time": label, "error": "no such view"})),
                 }
+            } else if let Some(allowed) = asked["notify_answer"].as_bool() {
+                let _ = app.run_on_main_thread(move || crate::notify::answered(allowed));
+            } else if let Some(says) = asked["notify_macos"].as_str() {
+                *system::SAYS.lock().unwrap() = Some(says.to_string());
+            } else if let Some(id) = asked["notify_click"].as_str() {
+                let (a, id) = (app.clone(), id.to_string());
+                let _ = app.run_on_main_thread(move || crate::notify::clicked(&a, &id));
+            } else if let Some(on) = asked["front"].as_bool() {
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || tell(json!({"front": on, "ok": front(&a, on)})));
             } else if asked["close"] == true {
                 if let Some(w) = app.get_window(crate::WINDOW) {
                     let _ = w.close();
@@ -146,6 +166,55 @@ pub fn listen(app: AppHandle) {
             }
         }
     });
+}
+
+/// Whether the test is of the page's notifications: `WR_TEST_NOTIFY` says what macOS lets the client
+/// do as it starts (`allowed`, `denied` or `not asked`). The page's storage is then WebKit's usual one, in
+/// the home `CFFIXED_USER_HOME` names, the test's own.
+pub fn notifies() -> bool {
+    let set = std::env::var_os("WR_TEST_NOTIFY").is_some();
+    assert!(!set || std::env::var_os("CFFIXED_USER_HOME").is_some(), "a test keeps its storage in its own home");
+    set
+}
+
+/// macOS's part in the page's notifications (src/notify.rs), said and never done.
+pub mod system {
+    use super::{AppHandle, json, tell};
+    use std::sync::Mutex;
+
+    /// What macOS says, once a test changed it.
+    pub static SAYS: Mutex<Option<String>> = Mutex::new(None);
+
+    pub fn start(app: &AppHandle) {
+        read(app);
+    }
+
+    /// Answered from another thread and a little later, as macOS does.
+    pub fn read(app: &AppHandle) {
+        let says = SAYS.lock().unwrap().clone().or_else(|| std::env::var("WR_TEST_NOTIFY").ok());
+        let allowed = match says.as_deref() {
+            Some("allowed") => Some(true),
+            Some("denied") => Some(false),
+            _ => None,
+        };
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let _ = app.run_on_main_thread(move || crate::notify::known(allowed));
+        });
+    }
+
+    pub fn ask(_: &AppHandle) {
+        tell(json!({"notify": "ask"}));
+    }
+
+    pub fn show(id: &str, title: &str, body: &str) {
+        tell(json!({"notify": "show", "id": id, "title": title, "body": body}));
+    }
+
+    pub fn take_away(id: &str) {
+        tell(json!({"notify": "take_away", "id": id}));
+    }
 }
 
 use objc2::rc::Retained;
@@ -271,14 +340,28 @@ pub fn never_active() {
     }
 }
 
-/// Whether the window's keys go to `w`: its first responder is the view, or one within it.
-fn has_keys(w: &tauri::webview::PlatformWebview) -> bool {
-    // SAFETY: the live WKWebView and its window, on the main thread, where `with_webview` runs this.
-    unsafe {
-        let view: &NSView = &*w.inner().cast::<NSView>();
-        let first = view.window().and_then(|w| w.firstResponder());
-        first.and_then(|r| r.downcast::<NSView>().ok()).is_some_and(|r| r.isDescendantOf(view))
+/// Has the window say that it is the key window, or not, and AppKit's notice of it sent: what WebKit
+/// goes by, with the first responder, to give a document the focus. Whether there is a window.
+fn front(app: &AppHandle, on: bool) -> bool {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{ffi, sel};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FRONT: AtomicBool = AtomicBool::new(false);
+    unsafe extern "C-unwind" fn is_key(_: *mut AnyObject, _: Sel) -> Bool {
+        Bool::new(FRONT.load(Ordering::Relaxed))
     }
+    let Some(window) = app.get_window(crate::WINDOW).and_then(|w| w.ns_window().ok()) else { return false };
+    FRONT.store(on, Ordering::Relaxed);
+    // SAFETY: the live window, on the main thread; the replacement takes and returns what the method
+    // does, for the class of this window alone.
+    unsafe {
+        let window: &AnyObject = &*window.cast();
+        let class: *const AnyClass = window.class();
+        ffi::class_replaceMethod(class.cast_mut(), sel!(isKeyWindow), std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool, Imp>(is_key), c"B@:".as_ptr());
+        let name = if on { objc2_app_kit::NSWindowDidBecomeKeyNotification } else { objc2_app_kit::NSWindowDidResignKeyNotification };
+        objc2_foundation::NSNotificationCenter::defaultCenter().postNotificationName_object(name, Some(window));
+    }
+    true
 }
 
 /// Whether WebKit installed its Screen Time controller in `w` (`_screenTimeWebpageController`,

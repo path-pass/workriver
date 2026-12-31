@@ -1605,7 +1605,11 @@ user in that place has been on screen** (the page knows them from the unread lis
 section 14.1: one page, the oldest; marking them read is a chat notice, which reads the
 next); an unseen one keeps the position behind it. A message has been on screen
 when its whole row was inside the list's visible box, no pixel out (a row taller than the
-box: its top edge, observed on its own) while the page was visible. "Mark read" on a row of "needs
+box: its top edge, observed on its own) while the page's window was **in front** (the user,
+2026-12-31): shown, and with the keyboard (`document.hasFocus()`; `lib/front.ts`). A page seen beside
+the window the user works in marks nothing read; when its window gets the focus, the rows are observed
+again and what is on screen then counts at once, with nothing to scroll or click (what was observed
+before may have moved since). "Mark read" on a row of "needs
 you" marks that place up to that message and says so: "marks this and every earlier
 message to you in this place as read".
 
@@ -1681,8 +1685,10 @@ alone, not here.
   when the page loaded are not new; a row is new by its key (a gate, a request, a message,
   a machine and harness), once per coming (a gate that waits again, a sign-in that expires
   or a quota used up again, comes again); one that only changes is not; rows seen while a switch is off are
-  not new when it is turned on. The sound is shared by the open tabs (one plays); a
-  notification is one per row, and its click opens the row where it is (a request's card;
+  not new when it is turned on. The sound is shared by the open tabs (one plays). **A
+  notification is for a user who is elsewhere** (the user, 2026-12-31): a row that comes while the
+  page's window is in front (7.1) sounds and has none, then or once the user has left. Of two tabs
+  open, the one behind notifies: its window is not in front. A notification is one per row, and its click opens the row where it is (a request's card;
   "needs you" when the card cannot be read), and unfolds the conversation for what is in it. A notification does not stay until clicked
   (an agent sets how many come: one a denied command) and is closed when its row leaves
   (the manager, 2026-12-10, from the review of P6). Its title and its body are each cut to
@@ -2387,7 +2393,15 @@ The first draft asked these; both are two-way and recommend today's behaviour, s
 it and the user can say otherwise:
 
 - **Sound and desktop notification**: off by default; a switch in settings; on, a new row
-  in "needs you" sounds and shows a notification while the page is open.
+  in "needs you" sounds while the page is open, and shows a notification when the page's window is
+  not in front (7.2). Where the browser or
+  the system does not allow notifications, the switch is off and the settings say so. That can
+  change elsewhere at any time: it is read as the settings open, and with them open as the window
+  gets the focus and once more half a second later (the desktop client has the system's answer
+  only then). The switch is on when the user wants notifications and they are allowed; what the user
+  wanted is kept through a refusal, so allowing them again brings it back. Never asked yet, it is
+  off, with nothing said. So it is in the desktop client started again while the system refuses, as
+  WebKit does not tell a page that has not asked: turned on, it is refused, and the settings say so.
 - **The look**: the dark left column, the river colours, the system font, presentation.md.
 
 ## 19. Reading questions and requirements, for the manager

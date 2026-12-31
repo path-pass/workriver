@@ -614,6 +614,108 @@ fn a_script_of_the_page_never_takes_the_keys_from_the_terminal() {
     assert!(c.quit().success());
 }
 
+/// What the page takes for the user being there (`document.hasFocus`) is so only with the window in
+/// front and the keys in the page: not beside another application's window, nor while the user types
+/// in the terminal. The page hears of it as its window's focus event, when it is so already.
+#[test]
+fn the_page_has_the_focus_only_in_front_and_with_the_keys() {
+    let _one = one_at_a_time();
+    let service = Service::with_page("<!doctype html><title>stand-in</title><input id=i style='position:fixed;inset:0'>");
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.eval("page", "window.__f = [], ['focus', 'blur'].forEach(e => window.addEventListener(e, () => __f.push([e, document.hasFocus()]))), 1");
+    let has = |c: &mut Client, focus: bool| {
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == focus), "the page's focus is not {focus}: {}", c.eval("page", "__f"));
+        assert_eq!(c.eval("page", "document.visibilityState"), "visible");
+    };
+    let front = |c: &mut Client, on: bool| {
+        c.send(json!({"front": on}));
+        assert_eq!(c.wait(|v| v.get("front").is_some(), SHORT)["ok"], true);
+    };
+    has(&mut c, false);
+    front(&mut c, true);
+    has(&mut c, true);
+    front(&mut c, false);
+    has(&mut c, false);
+    front(&mut c, true);
+    has(&mut c, true);
+    assert_eq!(c.eval("page", "__f"), json!([["focus", true], ["blur", false], ["focus", true]]));
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    has(&mut c, false);
+    c.send(json!({"ime": "page", "marked": [], "text": "typed"}));
+    assert_eq!(c.wait(|v| v["ime"] == "page", SHORT)["ok"], true);
+    has(&mut c, true);
+    assert!(c.quit().success());
+}
+
+/// The terminal folded away leaves the keys to the view above it, by its menu item and by its own
+/// button: the page, which then has the focus, or the settings that cover it.
+#[test]
+fn folding_the_terminal_gives_the_keys_to_the_view_above() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.send(json!({"front": true}));
+    let open = |c: &mut Client| {
+        c.send(json!({"menu": "terminal"}));
+        assert!(until(SHORT, || keys(c) == "terminal"));
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == false));
+        // Its document is told a moment later: until then its button would open it.
+        assert!(until(SHORT, || c.eval("terminal", "document.getElementById('toggle').ariaExpanded") == "true"));
+    };
+    open(&mut c);
+    c.send(json!({"menu": "terminal"}));
+    assert!(until(SHORT, || keys(&mut c) == "page"), "by the menu");
+    assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == true));
+    open(&mut c);
+    press(&mut c, "toggle");
+    assert!(until(SHORT, || keys(&mut c) == "page"), "by the button");
+    open(&mut c);
+    c.send(json!({"menu": "settings"}));
+    c.wait(|v| v["shown"] == "settings", SHORT);
+    assert_eq!(keys(&mut c), "terminal");
+    c.send(json!({"menu": "terminal"}));
+    assert!(until(SHORT, || keys(&mut c) == "settings"), "under the settings");
+    assert!(c.quit().success());
+}
+
+/// The terminal folded by no act of the user's leaves the keys where they are: its process ended
+/// and its document is loaded again, collapsed, while the user may be typing a password. So they
+/// stay as the page is loaded again after that; the user's own opening of the settings takes them.
+#[test]
+fn a_terminal_that_folds_by_itself_gives_the_keys_to_nobody() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.send(json!({"front": true}));
+    c.send(json!({"menu": "terminal"}));
+    assert!(until(SHORT, || keys(&mut c) == "terminal"));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    let from = c.seen.len();
+    c.send(json!({"end_process": "terminal"}));
+    c.wait(|v| v["process_ended"] == "terminal", LONG);
+    c.wait(|v| v["by"] == "reload", LONG);
+    c.during(Duration::from_millis(500));
+    assert!(!c.seen[from..].iter().any(|v| v.get("focus").is_some()), "{:?}", &c.seen[from..]);
+    assert_eq!(keys(&mut c), "terminal");
+    assert_eq!(c.eval("page", "document.hasFocus()"), false);
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    c.during(Duration::from_millis(500));
+    assert!(!c.seen[from..].iter().any(|v| v.get("focus").is_some()), "{:?}", &c.seen[from..]);
+    assert_eq!(keys(&mut c), "terminal");
+    assert_eq!(c.eval("page", "document.hasFocus()"), false);
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    assert!(until(SHORT, || keys(&mut c) == "settings"), "the user's own act");
+    c.send(json!({"menu": "settings"}));
+    assert!(c.quit().success());
+}
+
 /// The process that runs the page ended (the system ended it for memory, or it crashed): the view
 /// is empty, so the page is loaded again. The terminal's shell is not touched.
 #[test]
@@ -777,6 +879,10 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['x'])); l.download = 'invoice\\u202efdp\\u200b.command'; l.style = 'position:absolute;inset:0'; e.append(l)");
     click(&mut c);
     assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "invoicefdp.command");
+    // One with half a character: it is replaced, and the rest is kept.
+    cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['x'])); l.download = 'half\\ud800way.txt'; l.style = 'position:absolute;inset:0'; e.append(l)");
+    click(&mut c);
+    assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "half\u{fffd}way.txt");
     // A script by itself.
     cover(&mut c, "");
     late(&mut c, "__wr_offer(document, 'script.txt')");
@@ -789,7 +895,279 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     c.during(Duration::from_secs(1));
     let mut there: Vec<String> = std::fs::read_dir(&downloads).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     there.sort();
-    assert_eq!(there, ["a (1).txt", "a.txt", "invoicefdp.command", "zshrc"]);
+    assert_eq!(there, ["a (1).txt", "a.txt", "half\u{fffd}way.txt", "invoicefdp.command", "zshrc"]);
+    assert!(c.quit().success());
+}
+
+/// A page whose first script says whether it finds wry's message handler, and one of a frame of
+/// another origin in it; each sends half a character by it when told, and says how that went.
+const SENDS: &str = r#"<!doctype html><script>
+const S = `const found = !!window.webkit?.messageHandlers?.ipc;
+const half = () => [() => webkit.messageHandlers.ipc.postMessage('\\ud800'), () => ipc.postMessage('\\ud800')].map(f => { try { f(); return 'sent' } catch { return 'nothing there' } });`
+window.__said = {}
+onmessage = e => Object.assign(__said, e.data)
+eval(S + "__said.page = found; window.__half = half")
+const f = document.createElement('iframe')
+f.sandbox = 'allow-scripts'
+f.src = URL.createObjectURL(new Blob(['<script>' + S + "parent.postMessage({ frame: found }, '*'); onmessage = () => parent.postMessage({ frame_sent: half() }, '*')</" + 'script>'], { type: 'text/html' }))
+document.documentElement.append(f)
+</script><title>stand-in</title><p id=here>the page</p>"#;
+
+/// Client.md 4, check 1: the page has no message handler of the client's, from its first script on,
+/// nor has a frame in it; so half a character, at which wry's ends the client and the terminal's
+/// shell with it, reaches nothing. It holds for each view made for the page.
+#[test]
+fn the_page_has_no_message_handler_to_end_the_client_by() {
+    let _one = one_at_a_time();
+    let (service, other) = (Service::with_page(SENDS), Service::with_page(SENDS));
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let shell = terminal(&mut c);
+    let none = |c: &mut Client, when: &str| {
+        assert!(until(SHORT, || c.eval("page", "window.__said?.frame ?? null") != Value::Null), "the frame's script ran, {when}");
+        // Not by `eval`, which waits for an answer that a client that ended does not give.
+        c.send(json!({"eval": "page", "js": "__said.sent = __half(), document.querySelector('iframe').contentWindow.postMessage('send', '*'), 1"}));
+        c.during(Duration::from_secs(1));
+        assert!(c.child.try_wait().unwrap().is_none(), "the page ended the client, {when}");
+        assert_eq!(unsafe { libc::kill(shell as i32, 0) }, 0, "the shell stays, {when}");
+        let nothing = ["nothing there", "nothing there"];
+        assert_eq!(c.eval("page", "__said"), json!({"page": false, "frame": false, "sent": nothing, "frame_sent": nothing}), "{when}");
+    };
+    none(&mut c, "as it was loaded first");
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    none(&mut c, "loaded again after its process ended");
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    set(&mut c, &other.url());
+    c.wait(|v| v["shown"] == "page", LONG);
+    none(&mut c, "at another address");
+    assert!(c.quit().success());
+}
+
+// ---- the page's notifications
+
+/// A page that asks for the permission at a click, as the page's switch does, and keeps the answer.
+const ASKS: &str = "<!doctype html><title>stand-in</title><p id=here>the page</p><script>onclick = () => Notification.requestPermission().then(p => window.__answered = p); window.__n = {}; window.__clicked = []; const show = (name, title, o) => { const n = new Notification(title, o); n.onclick = () => __clicked.push(name); __n[name] = n; return 1 }</script>";
+
+/// A client whose macOS allows its notifications (`allowed`) or was never asked, on the page.
+fn notifying(home: &Home, macos: &str) -> Client {
+    let mut c = home.client(&[("WR_TEST_NOTIFY", macos)]);
+    c.until_shows("page");
+    assert!(until(SHORT, || c.eval("page", "document.readyState") == "complete"));
+    c
+}
+
+/// The next thing the client asks of macOS for a notification.
+fn asked_of_macos(c: &mut Client) -> Value {
+    c.wait(|v| v.get("notify").is_some(), SHORT)
+}
+
+/// What the client asks of macOS for `js` of the page, which may come before the script's value does.
+fn asked_of_macos_by(c: &mut Client, js: &str) -> Value {
+    let from = c.seen.len();
+    c.eval("page", js);
+    let told = c.seen[from..].iter().find(|v| v.get("notify").is_some()).cloned();
+    told.unwrap_or_else(|| asked_of_macos(c))
+}
+
+/// Nothing more of a notification reached macOS, from line `from` on.
+fn nothing_of_macos(c: &mut Client, from: usize) {
+    c.during(Duration::from_secs(1));
+    assert!(c.seen[from..].iter().all(|v| v.get("notify").is_none()), "{:?}", &c.seen[from..]);
+}
+
+/// Client.md 2: the page asks at the user's click, macOS is asked once and the page has its answer; a
+/// notification is macOS's, plain text; one of the same tag replaces the one before, which can no
+/// longer take it away; a click reaches the page's own handler; `close()` takes it away.
+#[test]
+fn a_notification_of_the_page_is_macos_own_and_its_click_reaches_the_page() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "not asked");
+    // A script by itself asks nobody.
+    let from = c.seen.len();
+    late(&mut c, "Notification.requestPermission().then(p => window.__alone = p)");
+    assert!(until(SHORT, || c.eval("page", "window.__alone") == "denied"));
+    nothing_of_macos(&mut c, from);
+    assert_eq!(c.eval("page", "Notification.permission"), "default");
+    click(&mut c);
+    assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+    assert_eq!(c.eval("page", "[Notification.permission, window.__answered ?? null]"), json!(["default", null]), "until the user answers");
+    c.send(json!({"notify_answer": true}));
+    assert!(until(SHORT, || c.eval("page", "window.__answered") == "granted"));
+    assert_eq!(c.eval("page", "Notification.permission"), "granted");
+
+    let first = asked_of_macos_by(&mut c, "show('first', 'i3#8 <b>50% %@</b>', { body: 'needs \u{201c}you\u{201d}\\nnow', tag: 'workriver:a' })");
+    assert_eq!((&first["notify"], &first["title"], &first["body"]), (&json!("show"), &json!("i3#8 <b>50% %@</b>"), &json!("needs \u{201c}you\u{201d}\nnow")));
+    let second = asked_of_macos_by(&mut c, "show('second', 'again', { tag: 'workriver:a' })");
+    assert_eq!((&second["notify"], &second["title"], &second["body"], &second["id"]), (&json!("show"), &json!("again"), &json!(""), &first["id"]));
+    let other = asked_of_macos_by(&mut c, "show('other', 'no tag', {})");
+    assert!(asked_of_macos_by(&mut c, "show('more', 'no tag', {})")["id"] != other["id"] && other["id"] != first["id"]);
+
+    // The one that was replaced is gone: closing it leaves the one in its place.
+    let from = c.seen.len();
+    c.eval("page", "__n.first.close(), 1");
+    nothing_of_macos(&mut c, from);
+    c.send(json!({"notify_click": second["id"]}));
+    c.wait(|v| v["raised"] == true, SHORT);
+    assert!(until(SHORT, || c.eval("page", "window.__clicked") == json!(["second"])));
+    assert_eq!(asked_of_macos_by(&mut c, "__n.second.close(), 1"), json!({"notify": "take_away", "id": second["id"]}));
+    // One of an earlier run of the client, still in Notification Center: the window alone.
+    c.send(json!({"notify_click": "tag:of another run"}));
+    c.wait(|v| v["raised"] == true, SHORT);
+    c.during(Duration::from_millis(500));
+    assert_eq!(c.eval("page", "window.__clicked"), json!(["second"]));
+    assert!(c.quit().success());
+}
+
+/// Refused by the user or the system: the page has that answer, and nothing it shows reaches macOS.
+/// Asked again by the user's click, macOS is asked again (it answers by itself then).
+#[test]
+fn a_notification_macos_refuses_is_refused_to_the_page() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "not asked");
+    for allowed in [false, true] {
+        c.eval("page", "window.__answered = null");
+        click(&mut c);
+        assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+        c.send(json!({"notify_answer": allowed}));
+        let answer = if allowed { "granted" } else { "denied" };
+        assert!(until(SHORT, || c.eval("page", "window.__answered") == answer));
+        let from = c.seen.len();
+        if allowed {
+            assert_eq!(asked_of_macos_by(&mut c, "show('one', 'one', {})")["title"], "one");
+        } else {
+            c.eval("page", "show('one', 'one', {})");
+            nothing_of_macos(&mut c, from);
+        }
+    }
+    assert!(c.quit().success());
+}
+
+/// What the user changes in the system's settings holds when the client comes to the front again:
+/// the permission taken away is gone from the page and nothing it shows reaches macOS; given again,
+/// it is there with nobody asked. WebKit tells a page that never asked `default` of a refusal, and
+/// one that did `denied`.
+#[test]
+fn a_permission_changed_in_the_system_is_the_pages_as_the_client_comes_to_the_front() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "allowed");
+    let has = |c: &mut Client, p: &str| assert!(until(SHORT, || c.eval("page", "Notification.permission") == p), "not {p}: {}", c.eval("page", "Notification.permission"));
+    let changed = |c: &mut Client, macos: &str| {
+        c.send(json!({"front": false}));
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == false));
+        c.send(json!({"notify_macos": macos}));
+        c.send(json!({"front": true}));
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == true));
+    };
+    has(&mut c, "granted");
+    changed(&mut c, "denied");
+    has(&mut c, "default");
+    let from = c.seen.len();
+    c.eval("page", "show('one', 'one', {})");
+    nothing_of_macos(&mut c, from);
+    changed(&mut c, "allowed");
+    has(&mut c, "granted");
+    changed(&mut c, "denied");
+    has(&mut c, "default");
+    click(&mut c);
+    assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+    c.send(json!({"notify_answer": false}));
+    has(&mut c, "denied");
+    changed(&mut c, "allowed");
+    has(&mut c, "granted");
+    assert!(c.quit().success());
+    // A client started while macOS refuses: the page may ask, and has macOS's answer.
+    let mut c = notifying(&home, "denied");
+    c.during(Duration::from_millis(500));
+    assert_eq!(c.eval("page", "Notification.permission"), "default");
+    click(&mut c);
+    assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+    c.send(json!({"notify_answer": false}));
+    has(&mut c, "denied");
+    assert!(c.quit().success());
+}
+
+/// The permission is macOS's: a client started again has it with nobody asked, in a page loaded again
+/// too, for the address of the settings alone.
+#[test]
+fn the_permission_is_there_after_a_restart_for_the_pages_origin_alone() {
+    let _one = one_at_a_time();
+    let (service, other) = (Service::with_page(ASKS), Service::with_page(ASKS));
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "allowed");
+    let granted = |c: &mut Client| until(SHORT, || c.eval("page", "Notification.permission") == "granted");
+    assert!(granted(&mut c));
+    assert_eq!(asked_of_macos_by(&mut c, "show('one', 'one', { tag: 'a' })")["notify"], "show");
+    // A document of the page's process that is not of its origin has none.
+    c.eval("page", "(() => { onmessage = e => window.__frame = e.data; const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.src = URL.createObjectURL(new Blob([`<script>const n = Notification.permission; let e = 'made'; try { new Notification('of a frame') } catch { e = 'thrown' } parent.postMessage(n, '*')</` + `script>`], { type: 'text/html' })); document.body.append(f); return 1 })()");
+    let from = c.seen.len();
+    assert!(until(SHORT, || c.eval("page", "window.__frame ?? null") != Value::Null), "the frame's script ran");
+    assert_ne!(c.eval("page", "window.__frame"), "granted");
+    nothing_of_macos(&mut c, from);
+    // The page's process ended: the next one knows it too.
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    assert!(granted(&mut c));
+    // Another address set by the user: its page has it, in a process that knows no other.
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    set(&mut c, &other.url());
+    c.wait(|v| v["shown"] == "page", LONG);
+    assert!(granted(&mut c));
+    assert!(c.seen.iter().all(|v| v["notify"] != "ask"), "nobody was asked");
+    assert!(c.quit().success());
+}
+
+/// What the click opens in the page is seen: the settings opened over it are left, and a terminal
+/// that has the whole window gives the page's place back, with its shell and the keys as they were.
+#[test]
+fn a_clicked_notification_shows_the_page() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "allowed");
+    assert!(until(SHORT, || c.eval("page", "Notification.permission") == "granted"));
+    let id = asked_of_macos_by(&mut c, "show('one', 'one', { tag: 'a' })")["id"].clone();
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("pid").is_some(), LONG);
+    press(&mut c, "max");
+    assert_eq!(frames(&mut c)["frames"]["page"][4], 0.0, "nothing is seen above the terminal");
+    let from = c.seen.len();
+    c.send(json!({"notify_click": id}));
+    c.wait(|v| v["shown"] == "page", SHORT);
+    assert!(until(SHORT, || c.eval("page", "window.__clicked") == json!(["one"])));
+    let f = frames(&mut c);
+    assert!(!hidden(&f, "page") && f["frames"]["page"][4].as_f64().unwrap() >= 120.0, "the page is seen: {f}");
+    assert_eq!(keys(&mut c), "terminal");
+    assert!(c.seen[from..].iter().all(|v| v.get("shell_ended").is_none()));
+    assert!(c.quit().success());
+}
+
+/// Where the client cannot take part (another wry, another WebKit) the page is refused, as WebKit
+/// does by itself, and nothing is asked of macOS.
+#[test]
+fn without_the_clients_part_the_page_is_refused() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[("WR_TEST_NOTIFY", "allowed"), ("WR_TEST_WRAPPERS", "off")]);
+    c.until_shows("page");
+    assert!(until(SHORT, || c.eval("page", "document.readyState") == "complete"));
+    click(&mut c);
+    assert!(until(SHORT, || c.eval("page", "window.__answered ?? null") == "denied"));
+    c.eval("page", "show('one', 'one', {})");
+    nothing_of_macos(&mut c, 0);
     assert!(c.quit().success());
 }
 

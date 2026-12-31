@@ -68,7 +68,7 @@ const ja: OneForm<typeof en> = {
     language: '言語',
     sound: '新しくあなたを待つものが来たら音で知らせる',
     notify: '新しくあなたを待つものが来たらデスクトップ通知で知らせる',
-    notifyDenied: 'このページの通知はブラウザで許可されていません。',
+    notifyDenied: 'このページの通知は、ブラウザまたはシステムで許可されていません。',
     session: 'セッション',
     signOut: 'サインアウト',
     signOutLead: 'このブラウザのセッションを workriver で終えます。他の人も使うコンピュータで転送を切る前にサインアウトしてください。',

@@ -1,6 +1,7 @@
 //! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, the keys
-//! that a document may not take ([`take_no_keys`]), and the one question the client asks the page
-//! ([`ask_page`]).
+//! that a document may not take ([`take_no_keys`]) and which view has them ([`has_keys`]), the
+//! page's want of a message handler ([`take_no_messages`]), the one question the client asks the page
+//! ([`ask_page`]), and a text the page chose ([`text`]).
 //!
 //! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
 //! the system's extension service for its Screen Time controller synchronously, on the main thread,
@@ -12,12 +13,13 @@
 //! WebKit has it and the client says so on its standard error.
 
 use std::ffi::c_void;
+use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
-use objc2_foundation::{NSArray, NSError, NSString};
+use objc2_foundation::{NSArray, NSError, NSRange, NSString};
 use objc2_web_kit::{WKPreferences, WKWebViewConfiguration, WKWebsiteDataStore};
 
 /// The configuration for the page view, on the main thread (`None` elsewhere): its storage kept
@@ -106,6 +108,54 @@ pub unsafe fn ask_page(view: *mut c_void, answered: impl Fn(bool) + 'static) {
     }
 }
 
+/// Takes every message handler off the page view's content controller, which is wry's one, `ipc`:
+/// Tauri's bridge falls back to it where its own scheme is refused, and the page has no command to
+/// call. It reads a text of the page's as if it were always whole characters: half of one ends the
+/// client (wry 0.58, `did_receive`). Called as the view is made, before the main thread is left:
+/// WebKit asks there whether the page may load, so no script of it has run.
+///
+/// # Safety
+///
+/// `controller` is the live WKUserContentController of a view, and this runs on the main thread.
+pub unsafe fn take_no_messages(controller: *mut c_void) {
+    // SAFETY: the caller's; the method is WebKit's public one, of macOS 11.
+    unsafe {
+        let controller = &*(controller as *mut AnyObject);
+        let _: () = msg_send![controller, removeAllScriptMessageHandlers];
+    }
+}
+
+/// Whether the window's keys go to `view`: its first responder is the view, or one within it.
+///
+/// # Safety
+///
+/// `view` is a live WKWebView, and this runs on the main thread.
+pub unsafe fn has_keys(view: *mut c_void) -> bool {
+    // SAFETY: the caller's; a responder that is no view does not answer to the last selector, which
+    // is checked before it is sent.
+    unsafe {
+        let view = &*(view as *mut AnyObject);
+        let window: Option<Retained<AnyObject>> = msg_send![view, window];
+        let first: Option<Retained<AnyObject>> = window.and_then(|w| msg_send![&*w, firstResponder]);
+        first.is_some_and(|r| {
+            let is_view: bool = msg_send![&*r, respondsToSelector: sel!(isDescendantOf:)];
+            is_view && msg_send![&*r, isDescendantOf: view]
+        })
+    }
+}
+
+/// `s` in whole characters. A string of the page's is UTF-16 units, and one that is half a character
+/// stands in it as any other: it becomes U+FFFD, and the rest is kept. (`NSString::to_string` takes
+/// for granted that there is none, and is undefined where there is.)
+pub fn text(s: &NSString) -> String {
+    let mut units = vec![0u16; s.length()];
+    if let Some(to) = NonNull::new(units.as_mut_ptr()) {
+        // SAFETY: `units` has room for the whole of the string.
+        unsafe { s.getCharacters_range(to, NSRange::new(0, units.len())) };
+    }
+    String::from_utf16_lossy(&units)
+}
+
 /// Turns WebKit's feature `ScreenTimeEnabled` off in `prefs`; whether it is off.
 ///
 /// SAFETY: on the main thread, before a view has `prefs`.
@@ -129,5 +179,26 @@ unsafe fn screen_time_off(prefs: &WKPreferences) -> bool {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the page gives need not be whole characters: a unit that stands for none is replaced, and
+    /// the rest is kept.
+    #[test]
+    fn a_text_with_half_a_character_keeps_the_rest() {
+        let units = |u: &[u16]| {
+            // SAFETY: `u` is that many units, which the string copies.
+            unsafe { NSString::stringWithCharacters_length(NonNull::from(u).cast(), u.len()) }
+        };
+        let mut broken: Vec<u16> = "Approve ".encode_utf16().collect();
+        broken.push(0xd800);
+        broken.extend("「確認」😀".encode_utf16());
+        assert_eq!(text(&units(&broken)), "Approve \u{fffd}「確認」😀");
+        assert_eq!(text(&units(&[0xdc00])), "\u{fffd}");
+        assert_eq!(text(&NSString::from_str("")), "");
     }
 }

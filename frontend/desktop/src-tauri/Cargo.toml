@@ -37,12 +37,14 @@ libc = "0.2"
 # whether a user's click started it; and the page view's configuration (src/webkit.rs). MIT,
 # already in the lock file through Tauri and wry.
 objc2 = "0.6"
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo", "WKPreferences", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo", "WKPreferences", "WKSecurityOrigin", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 # The system's languages, for the menu items' texts (the bundled documents pick theirs from the
 # web view's); the system's own loader, which asks the page service's address (src/reach.rs); and,
 # for the test build, a point in a window. MIT, already in the lock file through Tauri.
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSError", "NSGeometry", "NSLocale", "NSObject", "NSRange", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession"] }
 block2 = "0.6"
+# The page's notifications, shown by macOS (src/notify.rs). MIT, already in the lock file through wry.
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 # The test build alone: a click sent to the client's own window through AppKit, the way a
 # user's click comes (one a script makes is no user's: src/action.rs).
 # MIT, already in the lock file through Tauri.

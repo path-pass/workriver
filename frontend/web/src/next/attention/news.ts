@@ -1,5 +1,7 @@
 // A new row of "needs you" sounds and shows a desktop notification while the page is open,
-// each only while the user turned it on in settings (page.md 7.2, 18). The first answer is
+// each only while the user turned it on in settings (page.md 7.2, 18); the notification only when
+// the user is elsewhere: none for a row that comes while the page's window is in front, then or
+// later. The first answer is
 // what was there when the page loaded: not news. A row is new by its key; one that only
 // changes keeps it. A gate that waits again, a sign-in that expires again, a quota used up again or a machine cut off again is a new coming
 // of its row (its `since`). The sound is shared by the open tabs (attention/sound.ts: one
@@ -12,6 +14,7 @@ import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '
 import { visible } from '@/content/visible'
 import type { LiveRead } from '../api/useLive'
 import { go, goToMessage } from '../app/route'
+import { inFront } from '../lib/front'
 import { inbox, LOG } from './select'
 import { goToNeed, openRequest, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
@@ -79,7 +82,7 @@ export function useNeedsNews(read: LiveRead<AllNeeds>, showConversation: () => v
     if (read.data === undefined) return
     const rows = newsOf(read.data, t, () => show.current())
     void play.current(rows, soundWanted())
-    const fresh = new Set(shown.current(rows, notifyWanted()))
+    const fresh = new Set(shown.current(rows, notifyWanted() && !inFront()))
     const here = new Set(rows.map(r => r.key))
     for (const [key, n] of open.current)
       if (!here.has(key)) {
