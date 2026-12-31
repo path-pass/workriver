@@ -111,7 +111,10 @@ fn state_of(t: &str) -> Option<AgentState> {
 }
 
 const ESCALATED: &str = "SELECT r.subject_id FROM json_each(?1) j CROSS JOIN reminder r
-     WHERE r.subject_id = j.value ->> 0 AND r.kind = 'task' AND r.stage = 2 AND r.idle_since >= j.value ->> 1";
+     WHERE r.subject_id = j.value AND r.kind = 'task' AND r.stage = 2";
+
+/// No row is deleted (data.md 1): one that is over has its stage negative.
+const END_REMINDERS: &str = "UPDATE reminder SET stage = -stage WHERE subject_id IN (SELECT value FROM json_each(?1)) AND stage > 0";
 
 fn on_machines_sql() -> String {
     format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id IN (SELECT value FROM json_each(?1)) AND state IN (SELECT value FROM json_each(?2)) ORDER BY created_at, id")
@@ -525,12 +528,12 @@ impl Port for Sqlite {
         rows.into_iter().map(harness).collect()
     }
 
-    fn reminded(&self, _: Own, view: &View<'_>, r: &Reminder, new: SystemTime) -> Result<bool, Fault> {
+    fn reminded(&self, _: Own, view: &View<'_>, subject: &str, kind: ReminderKind) -> Result<bool, Fault> {
         let found = view
             .conn()
             .query_row(
-                "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since >= ?4 LIMIT 1",
-                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(new)],
+                "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 LIMIT 1",
+                params![subject, kind_text(kind), stage_no(kind)],
                 |_| Ok(()),
             )
             .optional()
@@ -538,10 +541,9 @@ impl Port for Sqlite {
         Ok(found.is_some())
     }
 
-    fn escalated(&self, _: Own, view: &View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault> {
-        let list = serde_json::Value::from(tasks.iter().map(|(t, since)| serde_json::json!([t.as_str(), time(*since)])).collect::<Vec<_>>()).to_string();
+    fn escalated(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<TaskId>, Fault> {
         let mut st = view.conn().prepare_cached(ESCALATED).map_err(fault)?;
-        let ids = st.query_map([list], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        let ids = st.query_map([super::json(tasks)], |r| r.get::<_, String>(0)).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         ids.iter().map(|t| id("reminder", t, TaskId::parse)).collect()
     }
 
@@ -549,7 +551,23 @@ impl Port for Sqlite {
         agents(view, &on_machines_sql(), [super::json(machines), super::json(&states.iter().map(|s| state_text(*s)).collect::<Vec<_>>())])
     }
 
+    fn end_reminders(&self, _: Own, unit: &mut Unit<'_>, subjects: &[String]) -> Result<(), Fault> {
+        unit.conn().execute(END_REMINDERS, [super::json(subjects)]).map(drop).map_err(fault)
+    }
+
     fn put_reminder(&self, _: Own, unit: &mut Unit<'_>, r: &Reminder) -> Result<(), Fault> {
+        // One that is over and of the same idle period stands again: were there two, ending the
+        // second would meet the first's key and fail the write of somebody's message.
+        let again = unit
+            .conn()
+            .execute(
+                "UPDATE reminder SET stage = -stage WHERE subject_id = ?1 AND kind = ?2 AND stage = -?3 AND idle_since = ?4",
+                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(r.idle_since)],
+            )
+            .map_err(fault)?;
+        if again > 0 {
+            return Ok(());
+        }
         unit.conn()
             .execute(
                 &format!("INSERT INTO reminder(subject_id, kind, stage, idle_since, created_at) VALUES (?1, ?2, ?3, ?4, {NOW})"),

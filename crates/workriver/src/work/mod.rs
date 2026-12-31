@@ -147,6 +147,9 @@ pub trait Others<B: Backend>: Send + Sync {
     fn teamlead(&self, view: &B::View<'_>, project: &ProjectId, intent: &IntentId) -> Result<AgentFacts, Fault>;
     /// `agents`: every agent of an intent whose row is here, of any role.
     fn agents_of(&self, view: &B::View<'_>, intent: &IntentId) -> Result<Vec<AgentFacts>, Fault>;
+    /// `agents`: something new came to an agent, so that what was said of its waiting may be said
+    /// again (runtime.md 6). A message to it says so by itself.
+    fn news(&self, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
     /// `inputs`: a request has yet to settle.
     fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
     /// `inputs`: a request still needs the user's answer.
@@ -1384,6 +1387,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             self.b.drop_task(O, unit, id, &by.by(), why)?;
             let at = self.b.task(O, B::view(unit), id)?.and_then(|t| t.dropped).ok_or_else(|| broken(format!("task {id} was dropped and does not say when")))?.at;
+            if task.kind == Kind::Gate {
+                self.gate_over(unit, &intent, id)?;
+            }
             if let Some(held) = self.held(B::view(unit), &task)? {
                 self.tell_of_release(unit, &by, &intent, &task, &held, &at, why)?;
                 return Ok(Vec::new());
@@ -1989,7 +1995,21 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         };
         let message = self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, to.as_ref(), &text)?;
         self.b.insert_output(O, unit, &message, &task, &task.title, None)?;
+        self.gate_over(unit, &intent, id)?;
         Ok(Ok(message))
+    }
+
+    /// The end of a gate is something new to those it held back, told of it or not (runtime.md 6):
+    /// the intent's teamlead and whoever holds a task that comes after it.
+    fn gate_over(&self, unit: &mut B::Unit<'_>, intent: &Intent, gate: &TaskId) -> Result<(), Error> {
+        let view = B::view(unit);
+        let held = self.b.held_in(O, view, std::slice::from_ref(&intent.id))?;
+        let after: HashSet<TaskId> = self.b.deps_of(O, view, &held.iter().map(|t| t.id.clone()).collect::<Vec<_>>())?.into_iter().filter(|(_, after, _)| after == gate).map(|(task, ..)| task).collect();
+        let lead = self.others.teamlead(view, &intent.project, &intent.id)?.agent.id;
+        for agent in std::iter::once(lead).chain(held.into_iter().filter(|t| after.contains(&t.id)).filter_map(|t| t.agent)) {
+            self.others.news(unit, &agent)?;
+        }
+        Ok(())
     }
 
 }
@@ -3087,11 +3107,6 @@ fn go_on(held: &TaskId) -> String {
 /// When the last gate before a task `agent` holds ended: until then it waited on the user.
 pub(crate) fn gate_ended<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
     b.gate_ended(O, view, agent)
-}
-
-/// When `agent` last handed a task in.
-pub(crate) fn handed_in<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
-    b.handed_in(O, view, agent)
 }
 
 /// Whether a gate of the intent waits for the user, and when the last of them ended.

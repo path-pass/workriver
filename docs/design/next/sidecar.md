@@ -3449,15 +3449,14 @@ Only `harness.json` names the harness left behind, with no independent check of 
 The table and its conditions are runtime.md section 6. N2 builds the timer:
 
 - When a notice makes a row `idle`, the consumer sets that agent's deadline to the first
-  threshold that is still to come in the wait it is in; when the first reminder is written, to
-  the second. An idle agent whose `unusable_reason` its own `usable` clears counts from the
-  clearing instead (runtime.md section 6).
+  threshold from `state_since`; when the first reminder is written, to the second. An idle
+  agent whose `unusable_reason` its own `usable` clears counts from the clearing instead
+  (runtime.md section 6).
 - At the deadline the consumer runs X14 for that agent: one unit that reads the row, its
   tasks and its team again and writes the `reminder` row and its message, or nothing.
-- After a restart of the data service every row is `lost` until its `hello`, so `state_since`
-  begins again then, and the thresholds count from it. A reminder can come up to one threshold
-  late after a restart; the wait goes on, so one that was sent does not come again (runtime.md
-  section 6 names the two exceptions).
+- After a restart of the data service every row is `lost` until its `hello`, so `state_since` and the
+  idle period begin again then. A reminder can come up to one threshold late after a
+  restart, and what was said is not said again.
 
 ### 8.2 When the harness cannot be used now
 

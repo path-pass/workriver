@@ -223,14 +223,6 @@ pub fn waiting<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> 
     b.not_ended(O, view, agent)
 }
 
-/// The last written message that went into this turn of `agent`; none when no message did, or when
-/// the one that began it had waited while later ones went before it. A message that joins a running
-/// turn answers what the agent asked and is written after the one that began it, so a reminder
-/// found here was alone in its turn.
-pub fn last_in_turn<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32, turn: u32) -> Result<Option<Timed>, Fault> {
-    Ok(b.last_up_to_turn(O, view, agent, generation, turn)?.filter(|t| (t.row.generation, t.row.turn) == (Some(generation), Some(turn))))
-}
-
 /// Which of `agents` have a message not ended, in one read: what waits for a harness that
 /// cannot be used now (page.md 7.2). One begun is being tried (section 5 of delivery.md).
 pub fn message_waits<B: DeliveryStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> Result<BTreeSet<AgentId>, Fault> {
@@ -350,9 +342,13 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
 
     /// A message to an agent or a role, in the unit of its post: its row `waiting` for the
     /// agent (a role's: the agent of that role, one for its life), or `not_done
-    /// not_visible` when that agent may not read the message's place, its sender told. A
+    /// not_visible` when that agent may not read the message's place, its sender told. One it is
+    /// given is something new to it, unless it is a reminder (runtime.md 6). A
     /// take-back only raises the row: it is given again, now void (delivery.md 7).
-    pub fn of_message(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Fault> {
+    pub fn of_message(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Fault>
+    where
+        B: crate::work::WorkStore,
+    {
         let thing = ThingId::parse(a.message.as_str()).map_err(|_| broken(format!("message {} is no thing id", a.message)))?;
         if a.void {
             // The row names its agent; a message whose delivery was never written has none to
@@ -397,8 +393,16 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         })?;
         if !visible {
             self.notices.failed(unit, &d)?;
+        } else if !self.is_reminder(B::view(unit), &a.message)? {
+            agents::news(self.b, unit, &d.agent)?;
         }
         Ok(())
+    }
+
+    /// Whether `message` is an idle reminder, which is nothing new to who gets it (runtime.md 6).
+    fn is_reminder(&self, view: &B::View<'_>, message: &MessageId) -> Result<bool, Fault> {
+        let m = self.chat.given(view, message).map_err(chat_fault)?;
+        Ok(m.and_then(|m| m.record).and_then(|r| r.said).as_deref() == Some(agents::REMINDER_SAID))
     }
 
     /// What a `give` carries of `d`.

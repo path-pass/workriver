@@ -760,9 +760,6 @@ fn delegated_in_sql() -> String {
 const GATE_ENDED: &str = "SELECT max(g.updated_at) FROM task t JOIN task_dep d ON d.task_id = t.id JOIN task g ON g.id = d.after_id
      WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND t.state IN ('todo', 'doing') AND g.kind = 'gate' AND g.state IN ('answered', 'dropped')";
 
-/// When the agent last handed a task in.
-const HANDED_IN: &str = "SELECT max(delivered_at) FROM task WHERE agent_id = ?1";
-
 /// Whether a gate of an intent waits, and when the last of them ended.
 const GATES_IN: &str = "SELECT ifnull(max(state = 'waiting'), 0), max(CASE WHEN state IN ('answered', 'dropped') THEN updated_at END)
      FROM task WHERE intent_id = ?1 AND kind = 'gate'";
@@ -1151,11 +1148,6 @@ impl Port for Sqlite {
         at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()
     }
 
-    fn handed_in(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
-        let at: Option<String> = view.conn().query_row(HANDED_IN, [agent.as_str()], |r| r.get(0)).map_err(fault)?;
-        at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()
-    }
-
     fn gates_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Gates, Fault> {
         let (waits, ended): (bool, Option<String>) = view.conn().query_row(GATES_IN, [intent.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(fault)?;
         Ok(Gates { waits, ended: ended.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()? })
@@ -1523,8 +1515,6 @@ mod tests {
             ("finding_sources", FINDING_SOURCES, vec![&one], false),
             ("commit_links", COMMIT_LINKS, vec![&"i"], true),
             ("asked_about", ASKED_ABOUT, vec![&"a"], false),
-            ("gate_ended", GATE_ENDED, vec![&"a"], false),
-            ("handed_in", HANDED_IN, vec![&"a"], false),
             ("gates_in", GATES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),

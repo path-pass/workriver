@@ -46,7 +46,7 @@ pub struct Delivery {
 
 /// A row as it is read: the row, and the table's two times, for display only (data.md 6.1:
 /// "how long it has waited" from `created_at`, "in progress for how long" from `begun_at`;
-/// they order nothing). An agent's wait counts from a `begun_at` too (runtime.md 6).
+/// they order nothing).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timed {
     pub row: Delivery,
@@ -87,8 +87,6 @@ pub trait Port: Backend {
     fn not_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Timed>, Fault>;
     /// Which of these agents have a message that is not ended, waiting or begun.
     fn message_waits(&self, own: Own, view: &Self::View<'_>, agents: &[AgentId]) -> Result<BTreeSet<AgentId>, Fault>;
-    /// The last written message among those that went into a turn of `agent` up to this one.
-    fn last_up_to_turn(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32, turn: u32) -> Result<Option<Timed>, Fault>;
     /// The closes of a start, ended or not, the user's first, then by written number.
     fn closes_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault>;
     /// The closes of these starts, in the same order per start as closes_of.

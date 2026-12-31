@@ -254,7 +254,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sq
     }
     let now = crate::ids::machine_now();
     let approvals = approvals(b, view, &open)?;
-    let halted = halted::halted(b, view, chat, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
+    let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
     let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, chat, c, unread.messages)?;
@@ -356,7 +356,7 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     for (_, a) in &asking {
         counts.add(&a.project, a.intent(), 1);
     }
-    let halted = halted::halted(b, view, chat, open, &asking.into_iter().map(|(_, a)| a.id).collect(), crate::ids::machine_now())?;
+    let halted = halted::halted(b, view, open, &asking.into_iter().map(|(_, a)| a.id).collect(), crate::ids::machine_now())?;
     for s in &halted.stopped {
         counts.add(&s.project, Some(&s.task.intent), 1);
     }

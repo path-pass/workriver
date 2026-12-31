@@ -87,7 +87,7 @@ mod tests {
             assert_eq!(notice.to_string(), text);
             assert_eq!(AgentNotice::of(&notice.stored()), Some(notice));
         }
-        for unknown in ["", "Agent a1 stopped.", r#"{"agent":"a1","event":{"kind":"a_later_one"}}"#, r#"{"kind":"reminder","waited":null}"#] {
+        for unknown in ["", "Agent a1 stopped.", r#"{"agent":"a1","event":{"kind":"a_later_one"}}"#, super::super::REMINDER_SAID] {
             assert_eq!(AgentNotice::of(unknown), None);
         }
     }

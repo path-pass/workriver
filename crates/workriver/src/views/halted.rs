@@ -6,7 +6,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
-use workriver_chat::Chat;
 use workriver_unit::Fault;
 
 use super::intent::{Shown, shown};
@@ -68,7 +67,7 @@ fn here(b: &Sqlite, view: &View<'_>) -> Result<Vec<MachineId>, Fault> {
 
 /// The rows of the open projects (`open`) at `now`, the oldest first. `asking`: the agents a
 /// request of which waits for the user, who are not stopped but wait.
-pub fn halted(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
+pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
     let machines = here(b, view)?;
     let intents: BTreeMap<IntentId, Intent> = work::delegated_in(b, view, open)?.into_iter().map(|i| (i.id.clone(), i)).collect();
     // From the work not done, never from the agents: those at rest are as many as the history.
@@ -92,8 +91,14 @@ pub fn halted(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, open: &BTreeSet<
         .into_iter()
         .filter_map(|t| t.agent.as_ref().and_then(|a| agents.get(a)).map(|a| (t, a)))
         .collect();
-    let idle: Vec<(TaskId, &agents::Agent)> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, a)| (t.id.clone(), *a)).collect();
-    let told: BTreeSet<TaskId> = agents::escalated(b, chat, view, &idle)?.into_iter().collect();
+    let idle: Vec<TaskId> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, _)| t.id.clone()).collect();
+    let mut told: BTreeSet<TaskId> = BTreeSet::new();
+    for id in agents::escalated(b, view, &idle)? {
+        // What the reminders ask too: a teamlead waits on any gate of its intent.
+        if let Some((_, a)) = held.iter().find(|(t, _)| t.id == id) && !agents::waits_on_user(b, view, a)? {
+            told.insert(id);
+        }
+    }
     let mut stopped: Vec<Stopped> = held
         .into_iter()
         .filter(|(t, a)| a.state != AgentState::Idle || told.contains(&t.id))

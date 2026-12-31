@@ -676,8 +676,7 @@ pub trait Port: Backend {
     /// When the last gate that a task `agent` holds (`todo` or `doing`) comes after ended, answered or
     /// dropped: nothing writes a gate's row after that.
     fn gate_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault>;
-    /// When `agent` last handed a task in.
-    fn handed_in(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault>;
+
     /// The gates of an intent.
     fn gates_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Gates, Fault>;
 
