@@ -1,6 +1,5 @@
-# The whole suite, on a pull request to `next` before it is merged and on `next` after. It is
-# run here and not on a developer's machine. The perf suite is not here (an hour, a year of
-# seed data).
+# The whole suite runs only in CI, on pull requests to `next` or `main` and on pushes to
+# either branch. It excludes the perf suite (an hour, a year of seed data).
 #
 #   rust         cargo check and test, the page's typecheck and unit tests, and the tests of the
 #                desktop client's bundled documents
@@ -8,7 +7,7 @@
 #                machines with systemd
 #   pages        the page in real browsers, in shards
 #   macos        on macOS, on one machine: cargo test, the desktop client's too, what `product`
-#                does, and then the page in WebKit, on `next` in Chromium too
+#                does, and then the page in WebKit, plus Chromium on pushes and manual runs
 #   macos-again  the same once more, only when GitHub gave `macos` no machine: `no-machine` finds
 #                out, and `no-machine-again` the same of `macos-again`
 #   result       the page tests' reports merged, and one answer for the jobs that were to run: on
@@ -31,17 +30,17 @@
 # A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
 # takes it reads it and pushes it to a branch here. No job needs a secret.
 #
-# A pull request whose base becomes `next` gets a run (`edited`). An edit of its title or text is
-# the same event: it runs nothing, ends no run, and leaves `whole-suite` as it was.
+# A pull request retargeted to `next` or `main` gets a run (`edited`). Editing the title or
+# text sends the same event but starts and ends no run and leaves `whole-suite` as it was.
 #
 # Read a run: docs/design/next/code.md section 6.
 name: suite
 
 on:
   push:
-    branches: [next]
+    branches: [next, main]
   pull_request:
-    branches: [next]
+    branches: [next, main]
     types: [opened, synchronize, reopened, ready_for_review, edited]
   workflow_dispatch:
 
@@ -59,9 +58,8 @@ defaults:
     shell: bash
 
 env:
-  # A pull request reads the caches of `next` and writes none: one it wrote, no other could read,
-  # and the repository's 10 GB would push out those of `next`.
-  SAVE_CACHE: ${{ github.event_name != 'pull_request' }}
+  # Only pushes to main save caches. Two sets of builds would compete for the same 10 GB.
+  SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
   # For jq, on the `needs` of a job: the macOS half passed, in the one of its two jobs that ran.
   MACOS_PASSED: >-
     def macos_passed:
@@ -208,7 +206,7 @@ jobs:
   macos:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
     runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
-    # Measured: about 45 to 65 minutes for a pull request, about 90 on `next`. The limit leaves
+    # Measured: about 45 to 65 minutes for a pull request, about 90 for a push. The limit leaves
     # room there for any two steps that hang to their own limits, or for the first run without a
     # cache; all the steps' limits together are 170 minutes.
     timeout-minutes: &macos-limit 135
@@ -311,9 +309,9 @@ jobs:
       # Run also when a Rust test failed: one red does not hide the other.
       # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
       # 45 to 55 minutes, half of it Chromium, the engine Linux runs: a pull request has WebKit alone
-      # here (and both on the product's path, above), `next` both.
+      # here (and both on the product's path, above). Pushes and manual runs use both here too.
       - id: pages
-        name: playwright test (webkit; on next chromium too)
+        name: playwright test (WebKit, plus Chromium on pushes and manual runs)
         if: ${{ !cancelled() && steps.daemon.outcome == 'success' && steps.browsers.outcome == 'success' }}
         working-directory: frontend/web
         timeout-minutes: 60

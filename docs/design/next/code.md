@@ -510,16 +510,19 @@ Every implementation task's review goes through this. It looks at ownership and 
 
 ## 6. Verification in CI
 
-The whole suite runs on GitHub Actions (`.github/workflows/suite.yml`), on Linux and macOS: on a
-pull request to `next`, before it is merged, and on `next` after. An implementer runs the tests
-of what it changes and never the whole suite; nobody runs the suite on a developer's machine.
+The whole suite runs on GitHub Actions (`.github/workflows/suite.yml`), on Linux and macOS,
+on pull requests to `next` or `main` and on pushes to either branch. An implementer runs only
+the tests of what it changes. Nobody runs the whole suite on a developer's machine.
+
+Only pushes to `main` save the mise and Rust caches. Two sets of builds would compete for
+the repository's 10 GB. Other runs can still restore existing caches.
 
 | Job | What it runs |
 |---|---|
 | `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest, the tests of the client's bundled documents |
 | `product` | The isolated release, the product-path case on it, and its installer (`packaging/test/run.sh`) |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
-| `macos` | On macOS, on one machine: `cargo test`, the client's own `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit; on `next` on Chromium too. The specs run also when a Rust test failed |
+| `macos` | On macOS, on one machine: `cargo test`, the client's own `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit, plus Chromium on pushes and manual runs. The specs run also when a Rust test failed |
 | `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out, and `no-machine-again` the same of `macos-again` |
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
 | `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of `macos` and `macos-again`, the one that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped |
@@ -528,7 +531,7 @@ On both systems, the [acceptance machine](accept-ec2.md)'s own offline tests
 (`accept_machine`, feature `rig-tests`) run only when its `tests/accept/machine/` directory,
 `tests/accept_machine.rs`, the sidecar's `Cargo.toml`, `mise.toml` or `suite.yml` changes.
 CI compares the tested merge to the PR base, or the pushed tree to the previous tip of
-`next`. It includes these tests on manual runs and whenever the comparison fails.
+the same branch. It includes these tests on manual runs and whenever the comparison fails.
 
 The macOS half is there because the product is used on a Mac: a caller's process, the process
 tests and WebKit are the system's own. It is one job because GitHub does not always have a
@@ -536,7 +539,7 @@ machine to give: a job that gets none in 15 minutes is ended. An account has 5 m
 in all its repositories; a draft pull request takes none. **Open a pull request as a draft, and
 mark it ready when the work is done**: a push to a ready one takes a macOS job each time.
 A pull request from a fork runs nothing: whoever takes it reads it first and pushes it to a branch
-here. A pull request whose base is changed to `next` gets a run; an edit of its title or text
+here. A pull request retargeted to `next` or `main` gets a run. An edit of its title or text
 gets none (it leaves skipped jobs and a check `text-edited`, and `whole-suite` as it was). The
 perf suite (`perf/perf.config.ts`) is not in CI.
 
@@ -573,12 +576,12 @@ passed: read `whole-suite`.
 
 **Merge only when green.** Nothing on GitHub enforces it yet: before a merge the manager reads
 `whole-suite` of the last run of the pull request's last commit. For GitHub to hold it, the
-repository's owner sets a rule for `next`; it is the user's to set:
+repository's owner would set the following rule for both `next` and `main`:
 
 - a pull request is required, and no direct push;
 - the check `whole-suite` is required, with GitHub Actions as its source. Not `result` and no
   other job: GitHub takes a skipped check for a passed one, and a draft's `result` is green;
-- the branch must be up to date with `next` before the merge;
+- the branch must be up to date with the pull request's base before the merge;
 - nobody bypasses the rule, administrators included;
 - a change under `.github/` needs a review: whoever changes the workflow changes what the check
   means.
@@ -586,7 +589,7 @@ repository's owner sets a rule for `next`; it is the user's to set:
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
 exact name, in `macos`'s step; on Linux they run, and the manager runs them on a Mac with SIP
-on before each push of `next`:
+on before each push to `next` or `main`:
 
 ```sh
 cargo test -p workriver-sidecar -p workriver --lib --test process --no-fail-fast -- --exact \
