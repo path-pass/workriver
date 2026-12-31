@@ -763,10 +763,13 @@ fn compose(app: &AppHandle) -> tauri::Result<()> {
         })?;
     }
     let handle = app.clone();
-    window.on_window_event(move |e| {
-        if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = e {
+    window.on_window_event(move |e| match e {
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             let _ = arrange(&handle);
         }
+        // The user may come from the system's settings.
+        WindowEvent::Focused(true) => notify::read(),
+        _ => {}
     });
     settle(app)
 }

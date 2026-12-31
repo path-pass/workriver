@@ -103,6 +103,7 @@ describe('the watch', () => {
     expect(marks).toEqual([2])
     visibility = 'visible'
     document.dispatchEvent(new Event('visibilitychange'))
+    ;[a, b, c].forEach(r => show(r!, true))
     await settle()
     expect(marks).toEqual([2, 3])
     s.close()
@@ -123,9 +124,36 @@ describe('the watch', () => {
     expect(marks).toEqual([])
     focus = true
     window.dispatchEvent(new Event('focus'))
+    // Observed again, which the browser answers with where the row is now, whether it moved or not.
+    expect(observers).toHaveLength(2)
+    expect(observers[1]!.rows.has(a)).toBe(true)
+    show(a, true)
     await settle()
     expect(marks).toEqual([1])
     s.close()
+  })
+
+  it('as the window comes to the front, where a row was last observed decides nothing: one gone since has not been seen', async () => {
+    for (const event of [() => window.dispatchEvent(new Event('focus')), () => document.dispatchEvent(new Event('visibilitychange'))]) {
+      const marks: number[] = []
+      const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async (_, upto) => void marks.push(upto))
+      s.open()
+      const a = watched(s, 'a')
+      s.setUnread([m('a', 1)])
+      focus = false
+      show(a, true)
+      const before = observers.at(-1)!
+      focus = true
+      event()
+      // What the observer before had still to say is of before, too.
+      before.cb([{ rootBounds: list, target: a, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box(10, 50) } as unknown as IntersectionObserverEntry], {} as IntersectionObserver)
+      await settle()
+      expect(marks).toEqual([])
+      tell({ target: a, isIntersecting: false, intersectionRatio: 0, boundingClientRect: box(-70, 50) })
+      await settle()
+      expect(marks).toEqual([])
+      s.close()
+    }
   })
 
   it('a row that left the screen while another window was in front has not been seen', async () => {

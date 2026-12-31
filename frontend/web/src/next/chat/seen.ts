@@ -3,7 +3,10 @@
 // up to the last message to the user below which every one of the user's unread messages in
 // that place has been on screen. A message has been on screen when its whole row was inside the
 // list's visible box (a row taller than the box: its top edge) while the page's window was in
-// front (lib/front.ts); as it comes to the front, what is on screen counts at once. Each is observed as the rule names it: the row, whole (rows are whole pixels: no tolerance), and
+// front (lib/front.ts); as it comes to the front, the rows are observed again, and what is on screen
+// then counts at once: what was last observed may be of before (a covered window's page is not
+// drawn, and an observer tells late). Each is observed as the rule names it: the row, whole (rows
+// are whole pixels: no tolerance), and
 // its top edge, a mark of no height at the row's top, which crosses the box's edges as the top
 // does (a ratio of a row more than four times the box's height crosses no threshold then).
 import { markRead } from '../api/conversation'
@@ -54,8 +57,8 @@ export class Seen {
 
   /** Watches while the conversation is drawn: its rows, and the page's window coming to the front. */
   open() {
-    document.addEventListener('visibilitychange', this.shown)
-    window.addEventListener('focus', this.shown)
+    document.addEventListener('visibilitychange', this.anew)
+    window.addEventListener('focus', this.anew)
     for (const row of this.ids.keys()) this.observe(row)
   }
 
@@ -82,7 +85,9 @@ export class Seen {
     if (this.io === null || root !== this.root) {
       this.io?.disconnect()
       this.root = root
-      this.io = new IntersectionObserver(this.saw, { root, threshold: [0, 1] })
+      // One that was replaced may still have something to say: of before.
+      const io: IntersectionObserver = new IntersectionObserver(entries => this.io === io && this.saw(entries), { root, threshold: [0, 1] })
+      this.io = io
       for (const e of this.ids.keys()) if (e.closest('[data-conversation-list]') === root) this.io.observe(e)
     } else {
       const w = this.ids.get(row)!
@@ -105,8 +110,8 @@ export class Seen {
   close() {
     this.io?.disconnect()
     this.io = null
-    document.removeEventListener('visibilitychange', this.shown)
-    window.removeEventListener('focus', this.shown)
+    document.removeEventListener('visibilitychange', this.anew)
+    window.removeEventListener('focus', this.anew)
   }
 
   private readonly saw = (entries: IntersectionObserverEntry[]) => {
@@ -120,13 +125,20 @@ export class Seen {
       if (row !== undefined && onScreen(row, this.tops.has(w.id))) this.now.add(w.id)
       else this.now.delete(w.id)
     }
-    this.shown()
-  }
-
-  private readonly shown = () => {
     if (!inFront()) return
     for (const id of this.now) this.seen.add(id)
     this.move()
+  }
+
+  /** The window came to the front: where each row is now is asked again, and answered to `saw`. */
+  private readonly anew = () => {
+    if (!inFront()) return
+    this.io?.disconnect()
+    this.io = null
+    this.rows.clear()
+    this.tops.clear()
+    this.now.clear()
+    for (const row of this.ids.keys()) this.observe(row)
   }
 
   private move() {

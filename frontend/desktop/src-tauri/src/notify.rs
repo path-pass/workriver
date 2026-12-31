@@ -88,10 +88,20 @@ mod system {
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         // The center does not keep it, and it is needed until the client ends.
         std::mem::forget(delegate);
+        read(app);
+    }
+
+    /// Reads whether macOS lets the client notify. It asks the user nothing.
+    pub fn read(app: &AppHandle) {
+        let Some(center) = center() else { return };
         let app = app.clone();
         center.getNotificationSettingsWithCompletionHandler(&RcBlock::new(move |s: NonNull<UNNotificationSettings>| {
             // SAFETY: macOS's live settings, during the call.
-            let allowed = unsafe { s.as_ref() }.authorizationStatus() == UNAuthorizationStatus::Authorized;
+            let allowed = match unsafe { s.as_ref() }.authorizationStatus() {
+                UNAuthorizationStatus::Authorized => Some(true),
+                UNAuthorizationStatus::Denied => Some(false),
+                _ => None,
+            };
             on_main(&app, move || super::known(allowed));
         }));
     }
@@ -221,8 +231,8 @@ struct Host {
     webkit: WebKit,
     /// The pool of the page's view: WebKit keeps one notification manager in each.
     pool: Option<Retained<AnyObject>>,
-    /// macOS lets the client notify, as last heard.
-    allowed: bool,
+    /// Whether macOS lets the client notify, as last heard; none while the user was never asked.
+    allowed: Option<bool>,
     /// The page's requests that wait for the user's answer.
     asked: Vec<RcBlock<dyn Fn(Bool)>>,
     /// WebKit's number of the notification shown last under each of macOS's identifiers.
@@ -258,7 +268,7 @@ pub unsafe fn install(app: &AppHandle, view: *mut c_void) -> Result<(), String> 
             return Err("the view's delegate answers for notifications itself".into());
         }
     }
-    HOST.with(|h| h.replace(Some(Host { app: app.clone(), webkit, pool: None, allowed: false, asked: Vec::new(), shown: HashMap::new() })));
+    HOST.with(|h| h.replace(Some(Host { app: app.clone(), webkit, pool: None, allowed: None, asked: Vec::new(), shown: HashMap::new() })));
     system::start(app);
     Ok(())
 }
@@ -284,16 +294,16 @@ impl Host {
         unsafe { (self.webkit.context_get_notification_manager)(Retained::as_ptr(pool).cast()) }
     }
 
-    /// Tells the page's processes that the page's origin has the permission, once macOS gave it. That
-    /// it did not is no answer of the user's: the page may ask.
+    /// Tells the page's processes whether the page's origin has the permission: macOS's answer, and
+    /// nothing while there is none, so that the page may ask.
     fn tell_page(&self) {
-        let (true, Some(pool), Some(url)) = (self.allowed, &self.pool, page_url(&self.app)) else { return };
+        let (Some(allowed), Some(pool), Some(url)) = (self.allowed, &self.pool, page_url(&self.app)) else { return };
         let w = &self.webkit;
         // SAFETY: a live manager; the string and the origin made here are released here.
         unsafe {
             let text = (w.string_create)(&*NSString::from_str(&url.origin().ascii_serialization()));
             let origin = (w.origin_create)(text);
-            (w.manager_did_update_policy)(self.manager(pool), origin, true);
+            (w.manager_did_update_policy)(self.manager(pool), origin, allowed);
             (w.release)(origin);
             (w.release)(text);
         }
@@ -310,8 +320,15 @@ pub fn page_came() {
     host(|h| h.tell_page());
 }
 
-/// macOS says whether it lets the client notify.
-pub fn known(allowed: bool) {
+/// Reads anew whether macOS lets the client notify, which the user may change at any time.
+pub fn read() {
+    if let Some(app) = host(|h| h.app.clone()) {
+        system::read(&app);
+    }
+}
+
+/// macOS says whether it lets the client notify; none: the user was never asked.
+pub fn known(allowed: Option<bool>) {
     host(|h| {
         h.allowed = allowed;
         h.tell_page();
@@ -320,7 +337,7 @@ pub fn known(allowed: bool) {
 
 /// The user answered macOS's question, or macOS answered by itself.
 pub fn answered(allowed: bool) {
-    known(allowed);
+    known(Some(allowed));
     for a in host(|h| std::mem::take(&mut h.asked)).unwrap_or_default() {
         a.call((Bool::new(allowed),));
     }

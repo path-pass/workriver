@@ -961,6 +961,52 @@ fn a_notification_macos_refuses_is_refused_to_the_page() {
     assert!(c.quit().success());
 }
 
+/// What the user changes in the system's settings holds when the client comes to the front again:
+/// the permission taken away is gone from the page and nothing it shows reaches macOS; given again,
+/// it is there with nobody asked. WebKit tells a page that never asked `default` of a refusal, and
+/// one that did `denied`.
+#[test]
+fn a_permission_changed_in_the_system_is_the_pages_as_the_client_comes_to_the_front() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "allowed");
+    let has = |c: &mut Client, p: &str| assert!(until(SHORT, || c.eval("page", "Notification.permission") == p), "not {p}: {}", c.eval("page", "Notification.permission"));
+    let changed = |c: &mut Client, macos: &str| {
+        c.send(json!({"front": false}));
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == false));
+        c.send(json!({"notify_macos": macos}));
+        c.send(json!({"front": true}));
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == true));
+    };
+    has(&mut c, "granted");
+    changed(&mut c, "denied");
+    has(&mut c, "default");
+    let from = c.seen.len();
+    c.eval("page", "show('one', 'one', {})");
+    nothing_of_macos(&mut c, from);
+    changed(&mut c, "allowed");
+    has(&mut c, "granted");
+    changed(&mut c, "denied");
+    has(&mut c, "default");
+    click(&mut c);
+    assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+    c.send(json!({"notify_answer": false}));
+    has(&mut c, "denied");
+    changed(&mut c, "allowed");
+    has(&mut c, "granted");
+    assert!(c.quit().success());
+    // A client started while macOS refuses: the page may ask, and has macOS's answer.
+    let mut c = notifying(&home, "denied");
+    c.during(Duration::from_millis(500));
+    assert_eq!(c.eval("page", "Notification.permission"), "default");
+    click(&mut c);
+    assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+    c.send(json!({"notify_answer": false}));
+    has(&mut c, "denied");
+    assert!(c.quit().success());
+}
+
 /// The permission is macOS's: a client started again has it with nobody asked, in a page loaded again
 /// too, for the address of the settings alone.
 #[test]

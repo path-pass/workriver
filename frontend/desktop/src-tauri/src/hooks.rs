@@ -22,6 +22,8 @@
 //!   not say).
 //! - `{"notify_answer": true | false}`: the user's answer to macOS's question whether the client may
 //!   notify, once the client asked it (`{"notify": "ask"}`).
+//! - `{"notify_macos": "allowed" | "denied" | "not asked"}`: what macOS says from now on when the
+//!   client reads whether it may notify, as when the user changed it in the system's settings.
 //! - `{"notify_click": "<id>"}`: the user's click on the notification macOS was given under that
 //!   identifier (`{"notify": "show", "id": …, "title": …, "body": …}`, and `{"notify": "take_away",
 //!   "id": …}`).
@@ -146,6 +148,8 @@ pub fn listen(app: AppHandle) {
                 }
             } else if let Some(allowed) = asked["notify_answer"].as_bool() {
                 let _ = app.run_on_main_thread(move || crate::notify::answered(allowed));
+            } else if let Some(says) = asked["notify_macos"].as_str() {
+                *system::SAYS.lock().unwrap() = Some(says.to_string());
             } else if let Some(id) = asked["notify_click"].as_str() {
                 let (a, id) = (app.clone(), id.to_string());
                 let _ = app.run_on_main_thread(move || crate::notify::clicked(&a, &id));
@@ -164,7 +168,7 @@ pub fn listen(app: AppHandle) {
 }
 
 /// Whether the test is of the page's notifications: `WR_TEST_NOTIFY` says what macOS lets the client
-/// do as it starts (`allowed`, or anything else). The page's storage is then WebKit's usual one, in
+/// do as it starts (`allowed`, `denied` or `not asked`). The page's storage is then WebKit's usual one, in
 /// the home `CFFIXED_USER_HOME` names, the test's own.
 pub fn notifies() -> bool {
     let set = std::env::var_os("WR_TEST_NOTIFY").is_some();
@@ -175,10 +179,28 @@ pub fn notifies() -> bool {
 /// macOS's part in the page's notifications (src/notify.rs), said and never done.
 pub mod system {
     use super::{AppHandle, json, tell};
+    use std::sync::Mutex;
+
+    /// What macOS says, once a test changed it.
+    pub static SAYS: Mutex<Option<String>> = Mutex::new(None);
 
     pub fn start(app: &AppHandle) {
-        let allowed = std::env::var("WR_TEST_NOTIFY").is_ok_and(|v| v == "allowed");
-        let _ = app.run_on_main_thread(move || crate::notify::known(allowed));
+        read(app);
+    }
+
+    /// Answered from another thread and a little later, as macOS does.
+    pub fn read(app: &AppHandle) {
+        let says = SAYS.lock().unwrap().clone().or_else(|| std::env::var("WR_TEST_NOTIFY").ok());
+        let allowed = match says.as_deref() {
+            Some("allowed") => Some(true),
+            Some("denied") => Some(false),
+            _ => None,
+        };
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let _ = app.run_on_main_thread(move || crate::notify::known(allowed));
+        });
     }
 
     pub fn ask(_: &AppHandle) {

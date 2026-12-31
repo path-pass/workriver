@@ -92,7 +92,10 @@ signed with no certificate (section 5).
   - **The permission is macOS's, for the client as a whole.** When the page asks for it, by the
     user's act on its switch, macOS asks the user, once, in the client's name, and the page has the
     answer. After that macOS answers by itself; the user changes it in the system's settings. The
-    client asks macOS at each start whether it has the permission, and asks the user nothing then.
+    client reads what macOS says at each start and whenever its window comes to the front, and asks
+    the user nothing then: allowed and refused are told to WebKit, and while the user was never
+    asked it is told nothing, so that the page may ask. The page has the answer a moment after it
+    has the focus. To a document that has not asked, WebKit says `default` of a refusal too.
   - **Only the origin of the URL of the settings has it**, whichever URL that is. A script that
     asks by itself, a frame of another origin and a worker are refused by WebKit.
   - **What passes is plain text**: the title, the body and the tag. No action, no attachment, no
