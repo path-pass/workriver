@@ -2309,7 +2309,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workriver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "workriver-chat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "workriver-unit",
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "workriver-scan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "workriver-sidecar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "fastrand",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "workriver-unit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "uuid",
