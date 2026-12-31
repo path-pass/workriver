@@ -260,8 +260,15 @@ fn arrange(app: &AppHandle) -> tauri::Result<()> {
 
 /// Puts the pane at `pane` and the views where it says.
 fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
-    *lock(&client(app).pane) = pane;
-    arrange(app)
+    let c = client(app);
+    let had = std::mem::replace(&mut *lock(&c.pane), pane);
+    arrange(app)?;
+    if pane != Pane::Collapsed || had == Pane::Collapsed {
+        return Ok(());
+    }
+    // Folded away, the terminal leaves the keys to the view above it.
+    let above = if lock(&c.place).shows_settings() { SETTINGS } else { PAGE };
+    app.get_webview(above).map_or(Ok(()), |v| focus(&v))
 }
 
 /// Opens the pane at `h` asked (the handle dragged, or a height given): at the height it has

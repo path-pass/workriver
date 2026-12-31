@@ -34,8 +34,8 @@ decide (page.md 21.9).
 
 `frontend/desktop/` (CLAUDE.md's layout): a Tauri 2 application. There, on a Mac, with the
 repository's own node, pnpm and rust (`mise.toml`), `pnpm install --frozen-lockfile`, `pnpm run
-vendor` and `pnpm run app` build an unsigned `workriver.app`, in
-`src-tauri/target/release/bundle/macos/`.
+vendor` and `pnpm run app` build `workriver.app`, in `src-tauri/target/release/bundle/macos/`,
+signed with no certificate (section 5).
 
 | Part | Is |
 |---|---|
@@ -84,6 +84,32 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   numbered when the name is taken, and never over a file. WebKit marks it as downloaded, so that
   the system asks before it opens a program. The client's own bar says for a while which file was
   saved, or that it could not be (`src-tauri/src/download.rs`).
+- **A notification of the page is shown by macOS** (`src-tauri/src/notify.rs`), as a browser's is.
+  The page uses the web's `Notification` and does not know the client: WebKit asks its host
+  application for the permission and hands it what to show, and the client takes the host's part
+  by WebKit's own way for one. No script is put into the page, and the page gets no command and no
+  message handler by it (section 4).
+  - **The permission is macOS's, for the client as a whole.** When the page asks for it, by the
+    user's act on its switch, macOS asks the user, once, in the client's name, and the page has the
+    answer. After that macOS answers by itself; the user changes it in the system's settings. The
+    client asks macOS at each start whether it has the permission, and asks the user nothing then.
+  - **Only the origin of the URL of the settings has it**, whichever URL that is. A script that
+    asks by itself, a frame of another origin and a worker are refused by WebKit.
+  - **What passes is plain text**: the title, the body and the tag. No action, no attachment, no
+    address, no sound (the page plays its own). A second one of the same tag takes the place of the
+    first; the page's `close()` takes away the one that is there, not one that took its place.
+  - **None comes over the client itself**: macOS shows no notification of the application in front
+    unless that asks for it, and the client does not. The page makes none while it is in front; with
+    the keys in the terminal it is not (`document.hasFocus()` is false), and may.
+  - **A click** brings the window forward with the page in it (the settings opened over the page are
+    left; a terminal that has the whole window gives the page's place back, with its shell) and
+    reaches the page's own `onclick`, which opens the row. It does not take the keys from an open
+    terminal: what it opened is then unread until the page has them (page.md 7.1). One that an
+    earlier run of the client showed, or a document that is gone, only brings the window forward.
+  - The functions are WebKit's own, not in its public headers. Each is looked up before any is used:
+    where one is missing the page is refused, as WebKit does when no host takes part, and the client
+    says so on its standard error. It says there too what macOS refuses. WebKit has no notifications
+    for a storage kept in memory.
 - **One window, the terminal docked at its bottom** (decision 146: as the AWS console's
   CloudShell). The page is above it. Collapsed, the pane is a thin bar along the window's
   bottom edge with the button that opens it; open, it is full width, with a handle on its
@@ -96,8 +122,9 @@ vendor` and `pnpm run app` build an unsigned `workriver.app`, in
   the whole window and back; one terminal with one shell in the first version, no tabs.
 - **Neither the client nor a page takes the keyboard from the user.** The client gives the keys to
   the page or the settings only while the terminal is folded: from an open one, where a password
-  may be half typed, they go only by the user's own click or key. WebKit would give them to a page
-  whose script, or whose load, puts the focus in a field; the client switches that off
+  may be half typed, they go only by the user's own click or key. Folding it is such an act: the
+  keys go to what is above it. WebKit would give them to a page whose script, or whose load, puts
+  the focus in a field; the client switches that off
   (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
   the switch. And a view the client makes (a page loaded again) does not bring it in front of
   another application.
@@ -192,12 +219,18 @@ allowed call, which arrives once, and its refused calls, which arrive never:
 
 **How these are tested**: the client's test build (a feature no release has) evaluates a
 script in a named view and reports each handler entered; the handlers, capabilities and
-checks are the release's own. Window tests (`src-tauri/tests/window.rs` and `terminal.rs`) run
-the packaged application (`WR_DESKTOP_EXE`), against a page service of their own; they need a
+checks are the release's own. What would be asked of macOS for a notification, shown and taken
+away is reported and not done. Its window stands below every other, so that no click of the
+user's lands in it, and its package (`pnpm run app:test`) is a background application's
+(`LSUIElement`, which the release has not), so that the system does not bring it to the front as it
+starts. Window tests (`src-tauri/tests/window.rs` and `terminal.rs`) run
+that package (`WR_DESKTOP_EXE`), against a page service of their own; they need a
 session with a screen and are not in CI, so who changes the client runs them on a Mac.
 `src-tauri/tests/pty.rs`, `tests/commands.rs`, the unit tests and `frontend/desktop/tests/` run
-without a window, in CI ([code.md](code.md) section 6). A person checks the system's Copy and Paste keys with the real pasteboard, an input method's
-candidate window, and a drag of the handle with the mouse.
+without a window, in CI ([code.md](code.md) section 6). A person checks the system's Copy and Paste
+keys with the real pasteboard, an input method's candidate window, a drag of the handle with the
+mouse, and macOS's part in a notification: its question, the banner, the click, and the permission
+after a restart.
 
 - **Libraries**: `@xterm/xterm` 6 with its fit and WebGL add-ons (MIT), `portable-pty` 0.9
   (MIT). Turned down: ghostty-web (80 MiB and 16.5 % of a core idle, against 35 MiB and
@@ -218,8 +251,12 @@ by systemd ([services.md](services.md) 10).
 
 **The first client is not signed** with an Apple Developer ID (decision 152): it comes
 from workriver's own brew tap, and the system's quarantine is handled when it is
-installed. C3 leaves the place where signing and notarization go, and does neither. **No
-agent asks the user for credentials**, for this or anything.
+installed. The build signs the whole application ad hoc (`signingIdentity` `-` in
+`tauri.conf.json`), which needs no certificate and says nothing of who made it: with the linker's
+signature alone the program's name in it is not the application's, and macOS refuses such a program
+its notifications. The hardened runtime, which only notarization needs, is off: it would take
+permissions from what the user runs in the terminal. C3 leaves the place where signing and
+notarization go, and does neither. **No agent asks the user for credentials**, for this or anything.
 
 **PROPOSED, not confirmed** (the manager's reading; page.md 21.9, OPEN 11): the core a
 brew formula, the client a cask that depends on it; names chosen at packaging.

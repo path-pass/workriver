@@ -26,6 +26,9 @@ use tauri::{AppHandle, Url};
 
 #[cfg(feature = "test-hooks")]
 use crate::hooks::system;
+// Of the release's part alone.
+#[cfg(feature = "test-hooks")]
+use objc2_user_notifications as _;
 
 /// macOS's part: what the test build replaces by a line on standard output (src/hooks.rs), since
 /// asking for the permission puts a question on the user's screen.
@@ -37,13 +40,14 @@ mod system {
     use objc2::{AnyThread, DefinedClass, define_class, msg_send};
     use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
     use std::ptr::NonNull;
     use tauri::AppHandle;
 
     define_class!(
-        /// Hears of the clicks, and has a notification shown while the client is in front too.
+        /// Hears of the clicks. macOS would ask it whether to show a notification while the client is
+        /// in front, and shows none where it does not answer: the user is there.
         // SAFETY: NSObject asks nothing of a subclass, and this has no Drop.
         #[unsafe(super(NSObject))]
         #[ivars = AppHandle]
@@ -52,11 +56,6 @@ mod system {
         unsafe impl NSObjectProtocol for Delegate {}
 
         unsafe impl UNUserNotificationCenterDelegate for Delegate {
-            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
-            fn will_present(&self, _: &UNUserNotificationCenter, _: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
-                done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
-            }
-
             // They have no action of their own: any answer is a click.
             #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
             fn did_receive(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {

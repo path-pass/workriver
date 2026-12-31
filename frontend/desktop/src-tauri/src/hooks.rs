@@ -25,6 +25,8 @@
 //! - `{"notify_click": "<id>"}`: the user's click on the notification macOS was given under that
 //!   identifier (`{"notify": "show", "id": …, "title": …, "body": …}`, and `{"notify": "take_away",
 //!   "id": …}`).
+//! - `{"front": true | false}`: the window is the one the user is in, or not, as AppKit says it to
+//!   the views (the client is never made the active application by a test).
 //! - `{"close": true}`: the window is closed, as by its close button.
 //! - `{"quit": true}`: the client quits as its menu's Quit does.
 
@@ -147,6 +149,9 @@ pub fn listen(app: AppHandle) {
             } else if let Some(id) = asked["notify_click"].as_str() {
                 let (a, id) = (app.clone(), id.to_string());
                 let _ = app.run_on_main_thread(move || crate::notify::clicked(&a, &id));
+            } else if let Some(on) = asked["front"].as_bool() {
+                let a = app.clone();
+                let _ = app.run_on_main_thread(move || tell(json!({"front": on, "ok": front(&a, on)})));
             } else if asked["close"] == true {
                 if let Some(w) = app.get_window(crate::WINDOW) {
                     let _ = w.close();
@@ -310,6 +315,30 @@ pub fn never_active() {
         c.instance_method(sel!(activate)).expect("activate").set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel), Imp>(activate));
         c.instance_method(sel!(activateIgnoringOtherApps:)).expect("activateIgnoringOtherApps:").set_implementation(std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, Bool), Imp>(over_others));
     }
+}
+
+/// Has the window say that it is the key window, or not, and AppKit's notice of it sent: what WebKit
+/// goes by, with the first responder, to give a document the focus. Whether there is a window.
+fn front(app: &AppHandle, on: bool) -> bool {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{ffi, sel};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FRONT: AtomicBool = AtomicBool::new(false);
+    unsafe extern "C-unwind" fn is_key(_: *mut AnyObject, _: Sel) -> Bool {
+        Bool::new(FRONT.load(Ordering::Relaxed))
+    }
+    let Some(window) = app.get_window(crate::WINDOW).and_then(|w| w.ns_window().ok()) else { return false };
+    FRONT.store(on, Ordering::Relaxed);
+    // SAFETY: the live window, on the main thread; the replacement takes and returns what the method
+    // does, for the class of this window alone.
+    unsafe {
+        let window: &AnyObject = &*window.cast();
+        let class: *const AnyClass = window.class();
+        ffi::class_replaceMethod(class.cast_mut(), sel!(isKeyWindow), std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool, Imp>(is_key), c"B@:".as_ptr());
+        let name = if on { objc2_app_kit::NSWindowDidBecomeKeyNotification } else { objc2_app_kit::NSWindowDidResignKeyNotification };
+        objc2_foundation::NSNotificationCenter::defaultCenter().postNotificationName_object(name, Some(window));
+    }
+    true
 }
 
 /// Whether the window's keys go to `w`: its first responder is the view, or one within it.

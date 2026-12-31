@@ -614,6 +614,71 @@ fn a_script_of_the_page_never_takes_the_keys_from_the_terminal() {
     assert!(c.quit().success());
 }
 
+/// What the page takes for the user being there (`document.hasFocus`) is so only with the window in
+/// front and the keys in the page: not beside another application's window, nor while the user types
+/// in the terminal. The page hears of it as its window's focus event, when it is so already.
+#[test]
+fn the_page_has_the_focus_only_in_front_and_with_the_keys() {
+    let _one = one_at_a_time();
+    let service = Service::with_page("<!doctype html><title>stand-in</title><input id=i style='position:fixed;inset:0'>");
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.eval("page", "window.__f = [], ['focus', 'blur'].forEach(e => window.addEventListener(e, () => __f.push([e, document.hasFocus()]))), 1");
+    let has = |c: &mut Client, focus: bool| {
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == focus), "the page's focus is not {focus}: {}", c.eval("page", "__f"));
+        assert_eq!(c.eval("page", "document.visibilityState"), "visible");
+    };
+    let front = |c: &mut Client, on: bool| {
+        c.send(json!({"front": on}));
+        assert_eq!(c.wait(|v| v.get("front").is_some(), SHORT)["ok"], true);
+    };
+    has(&mut c, false);
+    front(&mut c, true);
+    has(&mut c, true);
+    front(&mut c, false);
+    has(&mut c, false);
+    front(&mut c, true);
+    has(&mut c, true);
+    assert_eq!(c.eval("page", "__f"), json!([["focus", true], ["blur", false], ["focus", true]]));
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    has(&mut c, false);
+    c.send(json!({"ime": "page", "marked": [], "text": "typed"}));
+    assert_eq!(c.wait(|v| v["ime"] == "page", SHORT)["ok"], true);
+    has(&mut c, true);
+    assert!(c.quit().success());
+}
+
+/// The terminal folded away leaves the keys to the view above it, by its menu item and by its own
+/// button: the page, which then has the focus, or the settings that cover it.
+#[test]
+fn folding_the_terminal_gives_the_keys_to_the_view_above() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.send(json!({"front": true}));
+    let open = |c: &mut Client| {
+        c.send(json!({"menu": "terminal"}));
+        assert!(until(SHORT, || keys(c) == "terminal"));
+        assert_eq!(c.eval("page", "document.hasFocus()"), false);
+    };
+    open(&mut c);
+    c.send(json!({"menu": "terminal"}));
+    assert!(until(SHORT, || keys(&mut c) == "page"), "by the menu");
+    assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == true));
+    open(&mut c);
+    press(&mut c, "toggle");
+    assert!(until(SHORT, || keys(&mut c) == "page"), "by the button");
+    open(&mut c);
+    c.send(json!({"menu": "settings"}));
+    c.wait(|v| v["shown"] == "settings", SHORT);
+    assert_eq!(keys(&mut c), "terminal");
+    c.send(json!({"menu": "terminal"}));
+    assert!(until(SHORT, || keys(&mut c) == "settings"), "under the settings");
+    assert!(c.quit().success());
+}
+
 /// The process that runs the page ended (the system ended it for memory, or it crashed): the view
 /// is empty, so the page is loaded again. The terminal's shell is not touched.
 #[test]
