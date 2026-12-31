@@ -1676,8 +1676,8 @@ alone, not here.
   or a quota used up again, comes again); one that only changes is not; rows seen while a switch is off are
   not new when it is turned on. The sound is shared by the open tabs (one plays). **A
   notification is for a user who is elsewhere** (the user, 2026-12-31): a row that comes while the
-  page's window is in front (7.1) sounds and has none, then or once the user has left. A
-  notification is one per row, and its click opens the row where it is (a request's card;
+  page's window is in front (7.1) sounds and has none, then or once the user has left. Of two tabs
+  open, the one behind notifies: its window is not in front. A notification is one per row, and its click opens the row where it is (a request's card;
   "needs you" when the card cannot be read), and unfolds the conversation for what is in it. A notification does not stay until clicked
   (an agent sets how many come: one a denied command) and is closed when its row leaves
   (the manager, 2026-12-10, from the review of P6). Its title and its body are each cut to
