@@ -584,6 +584,8 @@ const ASKED_ABOUT: &str = "SELECT EXISTS (SELECT 1 FROM task t JOIN task_output 
 const GIVEN_TO: &str = "SELECT task_id, output_id, use FROM task_input WHERE task_id IN (SELECT value FROM json_each(?1)) AND ended_at IS NULL";
 const DOCUMENT_REVIEWS: &str = "SELECT i.task_id, o.task_id FROM task_input i JOIN task_output o ON o.message_id = i.output_id
     WHERE i.task_id IN (SELECT value FROM json_each(?1)) AND i.use = 'review' AND i.ended_at IS NULL";
+const FINDING_SOURCES: &str = "SELECT c.task_id, f.task_id FROM task_cause c JOIN finding f ON f.id = c.finding_id
+    WHERE c.task_id IN (SELECT value FROM json_each(?1)) GROUP BY c.task_id, f.task_id ORDER BY c.task_id, min(c.no)";
 /// An intent's commits linked by hand, by their ids.
 const COMMIT_LINKS: &str = "SELECT hash, task_id FROM commit_link WHERE intent_id = ?1 AND ended_at IS NULL ORDER BY hash";
 
@@ -1260,6 +1262,11 @@ impl Port for Sqlite {
         all(view, DOCUMENT_REVIEWS, [json(tasks)], row, |(review, source)| Ok((id("task_input", &review, TaskId::parse)?, id("task_output", &source, TaskId::parse)?)))
     }
 
+    fn finding_sources(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault> {
+        let row = |r: &Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+        all(view, FINDING_SOURCES, [json(tasks)], row, |(task, source)| Ok((id("task_cause", &task, TaskId::parse)?, id("finding", &source, TaskId::parse)?)))
+    }
+
     fn link_commit(&self, _: Own, unit: &mut Unit<'_>, task: &Task, hash: &str, by: &By) -> Result<(), Fault> {
         let sql = format!("INSERT INTO commit_link(intent_id, hash, created_at, task_id, \"by\") VALUES (?1, ?2, {NOW}, ?3, ?4)
                            ON CONFLICT(intent_id, hash) DO UPDATE SET created_at = excluded.created_at, task_id = excluded.task_id, \"by\" = excluded.\"by\", ended_at = NULL");
@@ -1488,6 +1495,7 @@ mod tests {
             ("versions_of", VERSIONS_OF, vec![&one], false),
             ("given_to", GIVEN_TO, vec![&one], false),
             ("document_reviews", DOCUMENT_REVIEWS, vec![&one], false),
+            ("finding_sources", FINDING_SOURCES, vec![&one], false),
             ("commit_links", COMMIT_LINKS, vec![&"i"], true),
             ("asked_about", ASKED_ABOUT, vec![&"a"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),

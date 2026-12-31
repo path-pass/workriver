@@ -2483,6 +2483,8 @@ pub struct TaskRow {
     pub after: Vec<TaskId>,
     /// The subject of a review in the flow, independent of its prerequisites.
     pub review_of: Option<TaskId>,
+    /// The tasks that reported the findings this task answers, for the flow alone.
+    pub finding_sources: Vec<TaskId>,
     /// An implement task delivered with no check run; not said to a blind worker.
     pub untested: bool,
     /// The commits linked to it by hand (T21, W40), by their ids; not said to a blind worker.
@@ -2637,10 +2639,17 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
     let mut linked = by_task(if blind { Vec::new() } else { b.commit_links(O, view, intent)? }, |(_, task)| Some(task));
     let mut documents = HashMap::new();
+    let mut sources = HashMap::<TaskId, Vec<TaskId>>::new();
     if !blind {
         let reviews: Vec<_> = rows.iter().filter(|t| t.kind == Kind::Review && t.reviews.is_none()).map(|t| t.id.clone()).collect();
         if !reviews.is_empty() {
             documents.extend(b.document_reviews(O, view, &reviews)?);
+        }
+        let fixes: Vec<_> = rows.iter().filter(|t| !t.causes.is_empty()).map(|t| t.id.clone()).collect();
+        if !fixes.is_empty() {
+            for (task, source) in b.finding_sources(O, view, &fixes)? {
+                sources.entry(task).or_default().push(source);
+            }
         }
     }
     Ok(rows
@@ -2658,7 +2667,8 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
             let linked = linked.remove(&task.id).unwrap_or_default().into_iter().map(|(hash, _)| hash).collect();
             let review_of = if blind { None } else { task.reviews.clone().or_else(|| documents.remove(&task.id)) };
-            TaskRow { untested: unchecked.contains(&task.id), linked, task, after, review_of }
+            let finding_sources = sources.remove(&task.id).unwrap_or_default();
+            TaskRow { untested: unchecked.contains(&task.id), linked, task, after, review_of, finding_sources }
         })
         .collect())
 }

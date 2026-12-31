@@ -331,6 +331,8 @@ fn guide_responsibilities() {
     let worker = run(&mut cli(&["guide","worker"]),0);
     let merge = run(&mut cli(&["guide","merge"]),0);
     assert!(plan.contains("git worktree add from its base; line add only records them"));
+    assert!(plan.contains("When adding a task, use --after to name each task whose result it builds on"));
+    assert!(plan.contains("even if already delivered, because you cannot set the order later"));
     assert!(plan.lines().any(|l| l.starts_with("workriver line add ") && l.contains(r#"--purpose "$PURPOSE""#)), "the page shows what a line is for");
     assert!(plan.contains("run a command only in a gate with the command in a code block with full paths"));
     assert!(worker.contains("Do only what your task asks; your teamlead merges and pushes"));

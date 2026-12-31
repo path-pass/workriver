@@ -216,9 +216,11 @@ page has its own `Conversation`, a place), and `Names` is a transparent map.
 `GET /api/intents/{id}/tasks` answers `Items<TaskRow>`. The fields shared with a task's
 detail are `id`, `intent`, `no`, `line`, `kind`, `subkind?`, `title`, `state`, `agent`,
 `blind`, `choice?`, `after` and `blocks?`. Only the list adds `untested?` for an
-implement task delivered with no check run, `linked?` for commits linked by hand and
+implement task delivered with no check run, `linked?` for commits linked by hand,
 `review_of?` for the task under review or the task that handed in the reviewed
-version (page.md 5.1). A blind worker receives none of these three fields.
+version and `finding_sources?` for the distinct task ids that reported the findings
+this task answers, in order of first cause (page.md 5.1). A blind worker receives
+none of these four fields.
 
 `GET /api/tasks/{id}` returns `TaskOne`. Its `task` is a `TaskDetail`, the shared
 fields flattened with the rest (text, thread root, delivery note, evidence,
@@ -232,7 +234,8 @@ answer at most.
 
 `work::tasks` reads the task rows and their `after` (`deps_of`). For a blind worker
 it stops there (R8, its one task). For other readers it also reads `unchecked_in`,
-`commit_links` and, for reviews without a named task, `document_reviews`.
+`commit_links`, `document_reviews` for reviews without a named task and
+`finding_sources` in one read for all tasks with causes.
 Findings, evidence, notes and delivery note text stay in the detail read.
 
 **Size on the year set's large intent** (1,500 tasks, 4,000 findings; perf.md 1), estimated

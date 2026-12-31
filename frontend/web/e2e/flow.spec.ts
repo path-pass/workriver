@@ -1200,6 +1200,48 @@ test('the flow probe timestamps the delivered node in the page', async ({ page }
   expect(await mark.jsonValue()).toBeGreaterThanOrEqual(changed)
 })
 
+test('a design revision follows the review whose findings it answers without an after', async ({ page, d }) => {
+  const { project, intent, line } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const path = `/api/intents/${intent}/tasks`
+  const call = async (url: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${url} ${JSON.stringify(body)}` })).status).toBe(200)
+  const find = async (title: string) => (await d.api.get<{ items: (Task & { title: string })[] }>(path)).items.find(t => t.title === title)
+  const add = async (title: string, fields: object) => {
+    await call(path, { title, line, text: title, ...fields })
+    await expect.poll(async () => (await find(title))?.state).toBe('todo')
+    return (await find(title))!
+  }
+  const deliver = async (task: Task & { title: string }, fields: object) => {
+    await call(`/api/tasks/${task.id}/start`, {})
+    await call(`/api/tasks/${task.id}/deliver`, { note: task.title, ...fields })
+    await expect.poll(async () => (await find(task.title))?.state).toBe('delivered')
+    return (await d.api.get<{ task: { output: { id: string }; findings: { id: string }[] } }>(`/api/tasks/${task.id}`)).task
+  }
+  const design = await add('Design v1', { kind: 'design' })
+  const first = await deliver(design, {})
+  const review = (version: string) => ({ kind: 'review', subkind: 'architecture-review', reviews: version })
+  const read = await add('Review v1', review(first.output.id))
+  const { findings } = await deliver(read, { findings: ['No timeout', 'No retry', 'No fallback'].map(text => ({ level: 'p2', text, impact: 'A wait', places: ['design.md'] })) })
+  const causes = findings.map(f => f.id)
+  expect(causes).toHaveLength(3)
+  for (const id of causes) await call(`/api/findings/${id}/decide`, { decision: 'accepted', note: 'Agreed' })
+  const revision = await add('Design v2', { kind: 'design', revises: [first.output.id], causes })
+  expect(revision.after).toEqual([])
+  const second = await deliver(revision, { of: first.output.id })
+  const again = await add('Review v2', review(second.output.id))
+  // Keep the seed's other tasks from pushing these four outside React Flow's viewport.
+  const chain = new Set([design.id, read.id, revision.id, again.id])
+  await page.route(`**${path}`, r => rewrite(r, b => { b.items = b.items.filter((t: Task) => chain.has(t.id)) }))
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await openFlow(page, d, project, intent)
+  await expect(page.locator('.fnode')).toHaveCount(4)
+  for (const [from, to] of [[design, read], [revision, again], [read, revision]] as const) {
+    const edge = page.locator(`.react-flow__edge[data-id="${from.id}>${to.id}"]`)
+    await expect(edge.locator('path.react-flow__edge-path')).toHaveCSS('stroke-dasharray', /^5(px)?, 4(px)?$/)
+    await expect.poll(async () => (await node(page, to.id).boundingBox())!.y - (await node(page, from.id).boundingBox())!.y).toBeGreaterThan(0)
+  }
+})
+
 test('a line is solid from the main prerequisite and dashed from any other, whatever flows; what flows is thicker; the legend opens on a press and never lies over the graph', async ({ page, d }) => {
   const { project, intent, line } = await idleTeamlead(d)
   await workersStopped(d, { project, id: intent })
@@ -1236,7 +1278,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(page.locator('.react-flow').getByRole('button', { name: 'Legend' })).toHaveCount(0)
   await expect(lines).toHaveCount(0)
   await legend.click()
-  await expect(lines).toHaveText(['Main prerequisite', 'Other prerequisite or review', 'Flowing now', 'Waiting for you', 'Flowed'])
+  await expect(lines).toHaveText(['Main prerequisite', 'Other prerequisite, review or finding', 'Flowing now', 'Waiting for you', 'Flowed'])
   await expect.poll(async () => {
     const [box, graph] = [await page.getByRole('dialog', { name: 'Legend' }).boundingBox(), await page.locator('.react-flow').boundingBox()]
     return box!.y + box!.height <= graph!.y

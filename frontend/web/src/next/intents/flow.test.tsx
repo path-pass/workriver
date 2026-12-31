@@ -126,6 +126,29 @@ it('draws the review subject once without making it a prerequisite', async () =>
   expect(shapeOf([review]).edges).toEqual([])
 })
 
+it('draws each visible finding source once, including shared review and prerequisite edges', () => {
+  const fix = task(4, { after: ['t1'], review_of: 't2', finding_sources: ['t3', 't1', 't3', 't2', 'hidden', 't4'] })
+  expect(shapeOf([task(1), task(2), task(3), fix]).edges).toEqual([['t1', 't4'], ['t2', 't4'], ['t3', 't4']])
+  expect(shapeOf([fix]).edges).toEqual([])
+})
+
+it('lays out a fix below its finding source while only a prerequisite can make it wait', async () => {
+  const fake = new Fake()
+  const gate = task(1, { kind: 'gate', state: 'waiting' })
+  const fix = task(2, { state: 'doing', finding_sources: ['t1'] })
+  draw(fake, [gate, fix])
+  await fake.answer()
+  expect(lines.map(e => [e.id, e.className])).toEqual([['t1>t2', 'flow-edge flowing also']])
+  expect(drawn[1]!.position.y).toBeGreaterThan(drawn[0]!.position.y)
+  expect(drawn[1]!.data.waits).toBe(false)
+  draw(fake, [gate, { ...fix, state: 'dropped' }])
+  expect(lines.map(e => e.className)).toEqual(['flow-edge none also'])
+  draw(fake, [gate, { ...fix, after: ['t1'] }])
+  expect(lines.map(e => e.className)).toEqual(['flow-edge waits'])
+  expect(drawn[1]!.data.waits).toBe(true)
+  expect(fake.asked).toHaveLength(1)
+})
+
 describe('a node says its kind (page.md 5.1)', () => {
   it('by the word of its own kind, and whether finished work has no check', async () => {
     const fake = new Fake()

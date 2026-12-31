@@ -4121,6 +4121,40 @@ fn with_a_fix() -> (Fx, Fix) {
     (fx, fix)
 }
 
+#[test]
+fn the_flow_names_each_task_that_found_a_cause_once() {
+    let (fx, n) = with_a_fix();
+    let (fx, s, user) = serve_fx(fx);
+    let path = format!("/api/intents/{}/tasks", fx.team.intent);
+    let tl = &fx.teamlead;
+    let review = fx.blind_task.as_str();
+    ok(post(s.port, &format!("/api/tasks/{review}/start"), &fx.blind, &json!({})));
+    let finding = |text: &str| json!({"level": "p2", "text": text, "impact": "i", "places": ["a.rs"]});
+    let delivered = ok(post(s.port, &format!("/api/tasks/{review}/deliver"), &fx.blind, &json!({
+        "note": "seen", "findings": [finding("one problem"), finding("another problem")], "reviewed_sha": sha("a1")
+    })));
+    let made = delivered["findings_made"].as_array().unwrap();
+    for f in made {
+        ok(post(s.port, &format!("/api/findings/{}/decide", f.as_str().unwrap()), tl, &json!({"decision": "accepted", "note": "right"})));
+    }
+    let fix = |causes: Value| ok(post(s.port, &path, tl, &json!({"kind": "design", "title": "fix", "text": "t", "line": fx.line, "causes": causes})))["task"]["id"].as_str().unwrap().to_owned();
+    let one = fix(json!(made));
+    let both = fix(json!([made[0], n.finding, made[1]]));
+    let rows = whole(&s, &path, &user);
+    let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
+    assert!(row(review).get("finding_sources").is_none());
+    assert_eq!(row(&one)["finding_sources"], json!([review]));
+    assert_eq!(row(&both)["finding_sources"], json!([review, n.review]));
+    assert_eq!(row(&both)["after"], json!([]));
+    assert!(task_row(&s, &user, &both).get("finding_sources").is_none());
+    assert_eq!(row(n.blind.as_str())["finding_sources"], json!([n.review]));
+    let agent = AgentId::parse(row(n.blind.as_str())["agent"].as_str().unwrap()).unwrap();
+    let blind = settled(&s, &user, &agent, fx.w.n.row_of(&agent).generation);
+    let mine = whole(&s, &path, &blind);
+    assert_eq!(ids(&mine), [n.blind.as_str()]);
+    assert!(mine[0].get("finding_sources").is_none());
+}
+
 /// `tasks/{id}` gives what the task's panel draws besides the row: when each note was added,
 /// the finding that caused it whole, and the names of the ids in its texts and of who wrote
 /// them, each by the reader's own rows.
