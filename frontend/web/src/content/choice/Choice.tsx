@@ -5,7 +5,7 @@
 // Nothing else is drawn, whatever the record holds. Every carrier (a decide gate, a manager's
 // message) draws its options with this one component. A2UI's own renderer would replace this
 // file's insides, and each carrier would then put its note after the surface and hold the
-// action until a required note is there (docs/design/ui/activity.md, Choices).
+// action until a required note is there (docs/design/ui/content.md, Options).
 import { useId, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { RadioGroup, RadioGroupItem } from '@/ui/primitives/radio-group'

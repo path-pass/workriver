@@ -1,8 +1,7 @@
-// A question's options as the service stores them: a fixed subset of A2UI v1.0 (a
-// `createSurface` message holding a Column, a single-choice ChoicePicker and a Button with its
-// Text), and the values whose answer needs a note. Core builds and checks it
-// (`workriver-core/src/choices/`); the page only reads the options out of it, and ends them with
-// workriver's Other. Anything that is
+// A question's options in the form the component reads (docs/design/ui/content.md, Options): a
+// fixed subset of A2UI v1.0 (a `createSurface` message holding a Column, a single-choice
+// ChoicePicker and a Button with its Text), and the values whose answer needs a note. The page
+// reads the options out of it, and ends them with workriver's Other. Anything that is
 // not the subset's shape reads as no options at all: nothing of it is drawn.
 
 /** The stored form: the A2UI surface, and the values that need the user's note. */

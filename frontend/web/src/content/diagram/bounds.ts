@@ -2,7 +2,7 @@
 // it is. Mermaid draws in a frame that shares the page's thread, and nothing can stop it once
 // it started: a block of another kind or over these bounds is not drawn at all (its code
 // shows, under a note). Kinds and bounds are chosen by measurement
-// (docs/design/ui/attachments.md): at the bounds, the worst shapes found of each kind drawn
+// (docs/design/ui/content.md): at the bounds, the worst shapes found of each kind drawn
 // held the page for about 0.4 s at most, under half the budget of 1 s written there.
 // Its own file: shared by the page and the frame, without mermaid.
 

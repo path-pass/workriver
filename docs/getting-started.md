@@ -12,7 +12,7 @@ manager. You'll open the page on your Mac and give an agent there its first job.
 - Install Git on both and check with `git --version`. The code view needs Git 2.45 or
   later. SSH commands on Linux must also be able to find `git-receive-pack`.
 - On both machines, install and sign in to Claude Code or Codex as the user who will
-  run workriver. Have a Git repository ready on the Mac.
+  run workriver. Have a Git repository ready, at a remote address or in a folder on the Mac.
 
 Replace `always-on` throughout with your Linux `user@host` or SSH alias. Log in once
 from the Mac and verify the host key. Back on the Mac, this check should succeed
@@ -73,8 +73,16 @@ and click **Sign in**. You'll see **Add your first project**.
    on Linux. For **Teamlead** choose the one on the Mac. Click **Add**. The project opens
    and its manager starts on Linux.
 3. **Add a repository before assigning work.** Click **…** beside the project name on the
-   left, then **Add** under **Repositories**. Enter a name such as `notes`, choose
-   **A folder on a machine**, select the Mac and enter the repository's absolute path.
+   left, then **Add** under **Repositories**. Enter a name such as `notes` and choose the source.
+
+   - **A remote address** if the repository has a remote, for example on GitHub. Enter that
+     address. Agents work in their own clone inside workriver's data directory and leave your
+     folder alone. Any joined machine that can reach the address can do the work. Git on the
+     machine that runs the agents, here the Mac, must be able to fetch from it and push to it.
+   - **A folder on a machine** only if there is no remote. Select the Mac and enter the
+     repository's absolute path. Only that machine can do the work, and agents create their
+     branches directly in your repository.
+
    Click **Add**, check that the repository is listed and close settings.
 4. Under **To-dos**, click **＋ to-do** and enter a title such as “Add a usage example to
    the README”. Click **Add**, then **Start** on that row. This opens a draft.
