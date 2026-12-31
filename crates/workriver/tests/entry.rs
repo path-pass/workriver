@@ -4615,6 +4615,36 @@ fn offer_reopen() {
     assert_eq!((&one["intent"]["state"], &one["intent"]["close_note"], &one["team"]["state"]), (&json!("delegated"), &json!("shipped"), &json!("working")), "{one}");
 }
 
+/// W10, but for a draft and a team under way (`offer_lead`): offered where its write takes it, in
+/// the sidebar and in the ended list: a team whose teamlead has ended, to start again or to
+/// reopen; not for an abandoned intent. (Every state, those the service does not leave as they
+/// are too: tests/work.rs.)
+#[test]
+fn offer_lead_once_the_teamlead_has_ended() {
+    let mut made = std::collections::BTreeMap::new();
+    let (fx, s, user) = serve_fx(Fx::with(|w, team, _| {
+        w.n.set_life(&team.lead.id, "closed", true);
+        for title in ["closed", "done", "abandoned"] {
+            let team = w.team(title);
+            w.work().finish_team(&team.tl, &team.intent, "handoff").unwrap();
+            w.n.set_life(&team.lead.id, "closed", false);
+            match title {
+                "done" => w.work().done(&w.mc, &team.intent, None).unwrap(),
+                "abandoned" => { let _ = w.work().abandon(&w.mc, &team.intent, None).unwrap(); }
+                _ => {}
+            }
+            made.insert(title, team.intent.to_string());
+        }
+    }));
+    let of = |title: &str| if title == "closed by the user" { fx.team.intent.to_string() } else { made[title].clone() };
+    for (title, allowed) in [("abandoned", false), ("closed by the user", true), ("closed", true), ("done", true)] {
+        println!("{title}");
+        check_act(&s, &user, fx.w.project.as_str(), &of(title), "lead", json!({"harness": "claude", "model": "opus"}), allowed);
+        let lead = ok(get(s.port, &format!("/api/intents/{}", of(title)), &user))["intent"]["lead"].clone();
+        assert_eq!(lead == json!({"harness": "claude", "model": "opus"}), allowed, "{title}: {lead}");
+    }
+}
+
 #[test]
 fn offer_manager_start_again() {
     let (fx, s, user) = served();

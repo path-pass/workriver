@@ -1518,7 +1518,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     /// X10: recovers each manager or teamlead of this machine (its row's `machine_id`) whose
     /// process died (`stopped`, never `lost`) and that [`Agents::recovers`] names: a new
-    /// generation, to be spawned by X25, working where this machine's data puts it. One that
+    /// generation, to be spawned by X25, working where this machine's data puts it, a teamlead with
+    /// its intent's lead as it is now. One that
     /// ended by itself waits first ([`wait_before_start`]); one the user asked to start is left
     /// to that request ([`Agents::asked`]). For each, whether it was recovered; and when the
     /// first of those that wait is due.
@@ -1540,10 +1541,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     return Ok(Some(due));
                 }
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
-                let start = match a.scope {
+                let start = match &a.scope {
                     RoleScope::Manager if self.b.before_move(O, view, id, a.generation)?.is_some() => self.manager_start(view, &a, &project)?,
                     RoleScope::Manager => Start { dir: self.manager_start(view, &a, &project)?.dir, ..start },
-                    _ => start,
+                    // The lead may have been changed since it stopped (W10).
+                    RoleScope::Teamlead(i) => {
+                        let lead = work::intent(self.b, view, i)?.ok_or_else(|| broken(format!("the intent of teamlead {id} is not here")))?.lead;
+                        Start { harness: lead.harness, model: lead.model, ..start }
+                    }
+                    RoleScope::Worker(_) => start,
                 };
                 let mut claimed = new_generation(self.b, unit, Agent { start: Some(start), ..a })?;
                 claimed.short_runs = short_runs;

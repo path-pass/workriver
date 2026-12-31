@@ -141,6 +141,7 @@ fn main() {
     owner::register(args.get(1).is_some_and(|a| a == "--case"));
     let code = match args.get(1).map(String::as_str) {
         Some("-p") => claude(&args),
+        Some("app-server") => codex(),
         Some("--fake-harness") => {
             // The case can hold the first launch before the harness answers its adapter.
             if let Some(end) = std::env::var_os("FAKE_END") {
@@ -213,8 +214,8 @@ fn host(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--link-host") { link::host(&dir); }
     // SAFETY: one thread runs in this process yet.
     unsafe {
-        // The case's Claude executable is this binary. Use the real adapter.
-        if data.join("fake-claude").exists() {
+        // The case's harness executable is this binary (`claude`, `codex`). Use the real adapter.
+        if data.join("real-adapters").exists() {
             std::env::set_var("FAKE_TABLE", "1");
         }
         // The script `spawn` (sidecar.md 14.1.2): its shapes in `shapes`, what it started in
@@ -1962,6 +1963,70 @@ fn x1_delegated() {
     assert!(closed["acts"].as_array().unwrap().contains(&json!("start_again")));
 }
 
+/// W10 through the product: a teamlead that runs keeps its lead; closed, it is given another by
+/// the user and started again. Another model of its harness goes on with its session; another
+/// harness begins a new one, told as any start again to read where the work stands, and its
+/// task is still its own.
+fn w10_another_lead() {
+    let c = Case::draft();
+    let (lead, id, user) = (c.names.lead.clone(), c.names.intent.clone(), c.user_token());
+    c.delegate(&user);
+    c.up(&lead, 1);
+    c.until("W12's notice was its first turn", End::Input, || c.given_delegated().then_some(()));
+    let tl = c.agent_token(&lead);
+    let line = json!({"title": "it", "repository": c.users.as_ref().unwrap().repository, "branch": "feat/it", "base": "main"});
+    let line = c.ok("POST", &format!("/api/intents/{id}/lines"), &tl, Some(line))["line"]["id"].clone();
+    let made = c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "research", "title": "look", "text": "look", "line": line})));
+    let task = made["task"]["id"].as_str().unwrap().to_string();
+    c.ok("POST", &format!("/api/tasks/{task}/start"), &tl, None);
+    let route = format!("/api/intents/{id}/lead");
+    let offered = || c.intent_line(&user, false)["acts"].as_array().unwrap().contains(&json!("lead"));
+    let first = launch_of(&c.dir(&lead));
+    assert_eq!((&first["harness"], &first["model"], &first["resume"]), (&json!("codex"), &json!("gpt-lead"), &json!(null)));
+    let mut session = c.agent(&lead).session.unwrap();
+    for (g, harness, model) in [(1, "codex", json!("another")), (2, "claude", json!("opus")), (3, "codex", json!(null))] {
+        let new = json!({"harness": harness, "model": model});
+        let (status, why) = c.http("POST", &route, &user, Some(new.clone()));
+        assert_eq!((status, &why["refused"]["code"], offered()), (422, &json!("work.lead_not_closed"), false), "{why}");
+        let by = close_deadline();
+        c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": g})));
+        c.closed(&lead, g, End::By(by));
+        assert!(offered(), "closed, it is offered");
+        let goes_on = launch_of(&c.dir(&lead))["harness"] == json!(harness);
+        c.ok("POST", &route, &user, Some(new));
+        c.settle();
+        assert_eq!(c.agent(&lead).generation, g, "it starts nothing");
+        c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
+        c.up(&lead, g + 1);
+        let launch = launch_of(&c.dir(&lead));
+        let resume = if goes_on { json!(session) } else { json!(null) };
+        assert_eq!((&launch["harness"], &launch["model"], &launch["resume"]), (&json!(harness), &model, &resume));
+        let now = c.agent(&lead).session.unwrap();
+        assert_eq!(now == session, goes_on, "{session}, then {now}");
+        session = now;
+        c.until("it is told to read where the work stands", End::Input, || {
+            let raw = c.n.raw();
+            let mut told = raw.prepare("SELECT id FROM message WHERE text LIKE 'You were restarted: run `workriver brief`.%'").unwrap();
+            let told: Vec<String> = told.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+            let given = |m: &String| c.prompts_of(&lead, &workriver::delivery::prompt_id(&ThingId::parse(m).unwrap(), &Recipient::Agent(lead.clone()).code())) == 1;
+            (told.len() == g as usize && told.iter().all(given)).then_some(())
+        });
+        let task = c.ok("GET", &format!("/api/tasks/{task}"), &user, None);
+        assert_eq!((&task["task"]["state"], &task["task"]["agent"]), (&json!("doing"), &json!(lead.as_str())), "{task}");
+    }
+    // One that is not on the machine is taken, as a manager's is; its start fails and says so,
+    // and another can be given at once.
+    let by = close_deadline();
+    c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": 4})));
+    c.closed(&lead, 4, End::By(by));
+    c.ok("POST", &route, &user, Some(json!({"harness": "elsewhere"})));
+    c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
+    let failed = c.until("the start failed", End::BeforeLaunch, || c.in_state(&lead, AgentState::Stopped));
+    let line = c.intent_line(&user, false);
+    assert_eq!((failed.generation, &line["shown"]["word"], &line["shown"]["reason"]), (5, &json!("stuck"), &json!({"kind": "harness_not_added", "agent": "teamlead", "machine": "here", "harness": "elsewhere"})));
+    assert!(offered());
+}
+
 fn x1_lost() {
     let c = Case::draft();
     let (lead, id, user) = (c.names.lead.clone(), c.names.intent.clone(), c.user_token());
@@ -2597,11 +2662,63 @@ fn claude(args: &[String]) -> i32 {
     0
 }
 
+/// Codex's app-server for one thread, which it finds again at a resume: it answers with the
+/// model it was asked for and ends each turn at once. Its log is the thread calls it got.
+fn codex() -> i32 {
+    let mut turns = 0;
+    let say = |v: serde_json::Value| println!("{v}");
+    for line in std::io::stdin().lines() {
+        let call: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let method = call["method"].as_str().unwrap_or_default();
+        let reply = |result: serde_json::Value| say(json!({"id": call["id"], "result": result}));
+        match method {
+            "initialize" => reply(json!({"userAgent": "workriver/0.1 (scripted)"})),
+            "thread/start" | "thread/resume" => {
+                let mut log = std::fs::OpenOptions::new().create(true).append(true).open(std::env::var_os("FAKE_LOG").unwrap()).unwrap();
+                writeln!(log, "{}", json!([method, call["params"]["threadId"], call["params"]["model"]])).unwrap();
+                reply(json!({"thread": {"id": "thread-1"}, "model": call["params"]["model"]}));
+            }
+            "turn/start" => {
+                turns += 1;
+                let turn = |status: &str| json!({"threadId": "thread-1", "turn": {"id": format!("turn-{turns}"), "items": [], "status": status}});
+                reply(turn("inProgress"));
+                say(json!({"method": "turn/started", "params": turn("inProgress")}));
+                say(json!({"method": "turn/completed", "params": turn("completed")}));
+            }
+            _ => {}
+        }
+    }
+    0
+}
+
+/// A manager on Codex, closed and started again with another model: Codex itself is asked to
+/// resume its thread with that model. (A teamlead's start goes the same way: `w10_...`.)
+fn w6_another_model_reaches_codex() {
+    let c = Case::draft();
+    std::fs::write(c.data.join("real-adapters"), "").unwrap();
+    let (user, users) = (c.user_token(), c.users.as_ref().unwrap());
+    let (project, m) = (&users.project, &users.manager);
+    let start = |model: &str, g: u32| {
+        c.ok("POST", &format!("/api/projects/{project}/edit"), &user, Some(json!({"manager": {"harness": "codex", "model": model}})));
+        c.ok("POST", &format!("/api/projects/{project}/start-again"), &user, Some(json!({})));
+        c.up(m, g);
+    };
+    start("first", 2);
+    let by = close_deadline();
+    c.ok("POST", &format!("/api/agents/{m}/close"), &user, Some(json!({"generation": 2})));
+    c.closed(m, 2, End::By(by));
+    start("second", 3);
+    let calls: Vec<serde_json::Value> = std::fs::read_to_string(c.dir(m).join("harness.log")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(calls, [json!(["thread/start", null, "first"]), json!(["thread/resume", "thread-1", "second"])]);
+    let row = c.agent(m);
+    assert_eq!((row.session.as_deref(), row.runs_model.as_deref()), (Some("thread-1"), Some("second")));
+}
+
 /// The failed resume has said `stopped` but still holds the lock. The automatic
 /// start must wait for it and then start a new conversation without another resume.
 fn claude_no_session() {
     let c = Case::lead(Opts::default());
-    std::fs::write(c.data.join("fake-claude"), "").unwrap();
+    std::fs::write(c.data.join("real-adapters"), "").unwrap();
     let new = NewWorker { name: "x".into(), harness: "claude".into(), model: None, dir: None };
     let x = c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
     let prompt = |text| {
@@ -6192,6 +6309,7 @@ macro_rules! link_case {
 
 const CASES: &[(&str, fn())] = &[
     ("claude_no_session", claude_no_session),
+    ("w6_another_model_reaches_codex", w6_another_model_reaches_codex),
     link_case!("link_start_confirmation_lost", "D-Start", "link_start_redispatched"),
     link_case!("link_end_confirmation_lost", "D-End"),
     link_case!("link_sweep_confirmation_lost", "D-Sweep", "link_sweep_redispatched"),
@@ -6262,6 +6380,7 @@ const CASES: &[(&str, fn())] = &[
     ("old_scope", old::scope),
     ("old_held", old::held),
     ("old_surviving", old::surviving),
+    ("w10_another_lead", w10_another_lead),
     ("x1_lost", x1_lost),
     ("x1_failed_start", x1_failed_start),
     ("x1_quota", x1_quota),

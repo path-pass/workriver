@@ -655,10 +655,21 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W10 `intent lead --harness H [--model M]`: draft.
+    /// W10 `intent lead --harness H [--model M]`: a draft, or an intent W13 could start again or
+    /// reopen, its teamlead ended ([`lead_open`]). It starts nothing: the next start takes it.
     pub fn set_lead(&self, c: &Caller<'_, B>, id: &IntentId, lead: &Model) -> Result<(), Error> {
-        self.intent_write(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
-            draft(row, &intent)?;
+        self.intent_write(c, id, Action::IntentLeadModel, |unit, by, row, mut intent| {
+            let view = B::view(unit);
+            let team = match &intent.machine {
+                Some(machine) => self.b.team(O, view, id, machine)?,
+                None => None,
+            };
+            lead_open(row, &intent, team.as_ref(), by.agent.is_some(), || self.others.teamlead(view, &intent.project, id))?;
+            match &team {
+                Some(t) if t.state == TeamState::Finished => self.in_open_project(view, row, &intent)?,
+                Some(t) => self.still_there(view, &t.machine)?,
+                None => {}
+            }
             model(lead)?;
             intent.lead = lead.clone();
             self.b.update_intent(O, unit, &intent)?;
@@ -705,6 +716,19 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
+    /// An intent whose team has not finished goes on where it is: not on a removed machine.
+    fn still_there(&self, view: &B::View<'_>, machine: &MachineId) -> Result<(), Error> {
+        match projects::removed_name(self.b, view, machine)? {
+            None => Ok(()),
+            Some(name) => Err(Error::Invalid(Why::new("work.machine_removed",
+                format!("{name} was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on {name}.")).with("machine", &name))),
+        }
+    }
+
+    fn in_open_project(&self, view: &B::View<'_>, row: &Row, intent: &Intent) -> Result<(), Error> {
+        in_open_project(row, &found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?)
+    }
+
     /// W13 `intent start-again`: delegated; the team written by the intent's machine is
     /// neither `finished` nor `stopped` (nothing starts such a team); it is
     /// `failed`, or its teamlead is closed or stopped. A teamlead the user closed is the
@@ -717,10 +741,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let machine = intent.machine.clone().ok_or_else(|| broken(format!("intent {id} is delegated to no machine")))?;
             let team = self.b.team(O, view, id, &machine)?;
             restart(row, id, team.as_ref(), by.agent.is_some(), || self.others.teamlead(view, &intent.project, id))?;
-            if let Some(name) = projects::removed_name(self.b, view, &machine)? {
-                return Err(Error::Invalid(Why::new("work.machine_removed",
-                    format!("{name} was removed. Supersede this intent and delegate its successor. Work that hasn’t been pushed stays on {name}.")).with("machine", &name)));
-            }
+            self.still_there(view, &machine)?;
             intent.start_try = next(Some(intent.start_try), "the intent's start_try")?;
             intent.start_by = Some(by.by());
             self.b.update_intent(O, unit, &intent)?;
@@ -742,7 +763,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let old = intent.target_machine()?.clone();
             let team = self.b.team(O, view, id, &old)?;
             let mut team = finished(row, id, team.as_ref())?.clone();
-            in_open_project(row, &found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?)?;
+            self.in_open_project(view, row, &intent)?;
             let handoff = team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
             let mut text = format!("This intent is open again: there is more work to do in it. This is not a failure, and what the team finished stays done. The new work is in this channel, or comes next. Add its tasks as before, in a new line or in one you reopen. Your workers are closed: start new ones, under new names. When the new work is done, run `workriver team finish` again. If you do not remember this intent, run `workriver brief`, then read the last handoff with `workriver chat show {handoff}`: the brief does not show it.");
             let stays = found("machine", &old, projects::machine(self.b, view, &old)?)?;
@@ -2184,10 +2205,12 @@ pub(crate) fn machine_removed<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, machi
 /// no team, or one that has not taken the latest request.
 pub(crate) fn start_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &MachineId, id: &IntentId) -> Result<bool, Fault> {
     let Some(intent) = b.intent(O, view, id)? else { return Ok(false) };
-    Ok(match b.team(O, view, id, machine)? {
-        None => true,
-        Some(t) => intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed),
-    })
+    Ok(due(&intent, b.team(O, view, id, machine)?.as_ref()))
+}
+
+/// [`start_due`], of a delegated intent and its team as read.
+fn due(intent: &Intent, team: Option<&Team>) -> bool {
+    team.is_none_or(|t| intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed))
 }
 
 /// The intents whose start `machine` has yet to take.
@@ -2251,6 +2274,33 @@ pub(crate) fn restart(row: &Row, id: &IntentId, team: Option<&Team>, by_agent: b
         return Err(Error::Invalid(Why::new("work.teamlead_not_ended", format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)).with("row", row.id)));
     }
     Ok(())
+}
+
+/// W10: a draft; or an intent W13 could start again ([`restart`]) or reopen ([`finished`]), done
+/// or not, once its teamlead has ended: no close of it owed, and no start of it asked for that
+/// would take the lead as it was. The write reads the teamlead only after checking the intent.
+pub(crate) fn lead_open(row: &Row, intent: &Intent, team: Option<&Team>, by_agent: bool, lead: impl FnOnce() -> Result<AgentFacts, Fault>) -> Result<(), Error> {
+    let id = &intent.id;
+    match intent.state {
+        IntentState::Draft => return Ok(()),
+        IntentState::Delegated | IntentState::Done => {}
+        IntentState::Abandoned => return open(row, intent),
+    }
+    let no = |code, text: &str| Err(Error::Invalid(Why::new(code, format!("{row}: {text}")).with("row", row.id).with("intent", id)));
+    let lead = lead()?;
+    if lead.close_owed() {
+        return no("work.lead_closing", "the teamlead has not closed yet. Set its harness and model after it closes.");
+    }
+    if !matches!(lead.life, Life::Closed | Life::Stopped) {
+        return no("work.lead_not_closed", "the teamlead has not ended. To change its harness and model, close the teamlead first, then set them, then start it again.");
+    }
+    if due(intent, team) {
+        return no("work.lead_start_asked", "a start of the teamlead is asked for. To change its harness and model, wait until it has started, then close the teamlead.");
+    }
+    if finished(row, id, team).is_ok() {
+        return Ok(());
+    }
+    restart(row, id, team, by_agent, || Ok(lead))
 }
 
 /// The team of intent `id`, which has finished.
