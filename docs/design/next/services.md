@@ -797,7 +797,9 @@ output of every agent of every machine.
     machine's agents start again; without a `y` nothing is changed.
   - takes the data directory from `--data`, an absolute path; else from the installed unit; else
     it is `~/workriver-data`. **Stated limit**: macOS has no unit, so who has the data elsewhere
-    there gives `--data` at every run. When the directory of the installed services has no
+    there gives `--data` at every run. A run without it stops when the link `bin` is there and
+    `~/workriver-data` has no `workriver.json`, with `--join` too; it does not look for the
+    directory (the user, 2027-01-01). When the directory of the installed services has no
     `workriver.json`, its disk may be away: it stops, and never starts empty data there.
   - stops when units are installed and `systemctl --user` does not answer (an account reached by
     `su`): the user logs in as that account. Stops at `--join` when this machine has a data service

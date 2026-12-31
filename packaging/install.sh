@@ -5,7 +5,8 @@
 #   ~/.config/systemd/user/workriver-*.service      the services (Linux)
 # Run it again to go on with an install that stopped, or from a newer version to upgrade.
 #   --data DIR               the directory of the data; else that of the installed services,
-#                            else ~/workriver-data
+#                            else ~/workriver-data. Without services (a Mac) data elsewhere
+#                            needs it at every run
 #   --ssh NAME --join JSON   a machine that joins another's workriver: its page gives the command
 set -eu
 umask 077
@@ -33,14 +34,14 @@ END
 
 main() {
     here=$(cd "$(dirname "$0")" && pwd -P)
-    top=$(dirname "$here") units=$HOME/.config/systemd/user ssh='' join=''
+    top=$(dirname "$here") units=$HOME/.config/systemd/user ssh='' join='' given=''
     bin=$top/bin installed=$units/workriver-machine.service
     data=$(sed -n 's/^ExecStart=.* --data \([^"]*\)"$/\1/p' "$installed" 2>/dev/null) || :
     was=${data:=$HOME/workriver-data}
     while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || die "$1 needs a value"
         case $1 in
-            --data) data=$2 ;;
+            --data) data=$2 given=yes ;;
             --ssh) ssh=$2 ;;
             --join) join=$2 ;;
             *) die "unknown option $1" ;;
@@ -72,6 +73,10 @@ main() {
             die "The services of $(id -un) cannot be reached from here. Log in as $(id -un) directly, not by su, then paste the command again. Nothing is changed."
     fi
     systemctl --user show-environment >/dev/null 2>&1 || units=''
+    # No unit says where the data of the install before is, and beginning other data looks like a loss.
+    if [ -z "$units$given" ] && [ -L "$bin" ] && [ ! -e "$data/workriver.json" ]; then
+        die "workriver is installed here already, and its data is not in $data. Paste the command again with --data and the directory you start it with at its end. Nothing is changed."
+    fi
     # As the service will: it cannot ask. A unit has not the ssh-agent of a login, and a service
     # started from a terminal has. SSH_ASKPASS: nor may a host on the way ask at this terminal. What
     # a login prints, an empty line too, would be read as git's.
