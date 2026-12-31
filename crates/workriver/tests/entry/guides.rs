@@ -240,7 +240,7 @@ fn shorter_sentences_keep_their_conditions() {
 fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     let manager = run(&mut cli(&["guide","manager-work"]),0);
     for says in ["When a team has finished, workriver closes its teamlead by itself. Do not press the teamlead to end, and do not ask the user to close it.",
-        "start it again with --reopen and post the work to its teamlead: it goes on in the same intent and conversation.",
+        "start it again with --reopen and post the work to its teamlead: it goes on in the same intent and, unless its harness changed, the same conversation.",
         "An abandoned intent cannot be opened again.", "\nworkriver intent start-again \"$I\" --reopen\n"] {
         assert!(manager.contains(says),"{says}: {manager}");
     }

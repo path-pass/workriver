@@ -134,24 +134,26 @@ fn offered(w: &World, id: &IntentId) -> Vec<workriver::views::intent::IntentAct>
 
 /// W10: a draft, and wherever W13 could start the team again or reopen it, once the teamlead
 /// has ended with no close owed and no start asked for; to the user and to the manager alike,
-/// but for a teamlead the user closed, which only the user starts again. A refusal says what to
-/// do and writes nothing; what is taken changes the lead alone and starts nothing.
+/// but for a teamlead the user closed, which only the user starts again. A refusal says what
+/// leads to it, never to wait for what will be refused again, and writes nothing; what is taken
+/// changes the lead alone and starts nothing.
 #[test]
 fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
     type Says = Result<(), &'static str>;
     const RUNS: Says = Err("Only the user can close it");
     const CLOSES: Says = Err("has not closed yet");
     const ASKED: Says = Err("a start of the teamlead is asked for");
-    const USERS: Says = Err("only the user starts it again");
-    let cases: [(&str, Says, Says); 25] = [
+    const USERS: Says = Err("only the user starts it again or sets its harness and model, in the intent's menu");
+    let cases: [(&str, Says, Says); 27] = [
         ("draft", Ok(()), Ok(())),
         ("delegated, not started yet", ASKED, ASKED),
+        ("delegated, its machine removed", Err("was removed"), Err("was removed")),
         ("starting", RUNS, RUNS),
         ("idle", RUNS, RUNS),
         ("working", RUNS, RUNS),
         ("lost", RUNS, RUNS),
-        ("closing", CLOSES, CLOSES),
-        ("stopped, its close owed", CLOSES, CLOSES),
+        ("closing", CLOSES, USERS),
+        ("stopped, its close owed", CLOSES, USERS),
         ("stopped", Ok(()), Ok(())),
         ("closed by the user", Ok(()), USERS),
         ("closed by workriver", Ok(()), Ok(())),
@@ -159,8 +161,9 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
         ("its start failed", Ok(()), Ok(())),
         ("its start failed, closed by the user", Ok(()), USERS),
         ("its machine removed", Err("was removed"), Err("was removed")),
-        ("finished, idle", RUNS, RUNS),
+        ("finished, idle", CLOSES, CLOSES),
         ("finished, closing", CLOSES, CLOSES),
+        ("finished, closing, its project archived", Err("is not open"), Err("is not open")),
         ("finished, closed", Ok(()), Ok(())),
         ("finished, closed by the user", Ok(()), Ok(())),
         ("finished, its machine removed", Ok(()), Ok(())),
@@ -177,7 +180,7 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
             let set = |sql: &str| w.n.raw().execute(sql, []).unwrap();
             let id = match state {
                 "draft" => w.intent("one"),
-                "delegated, not started yet" | "starting" => {
+                "delegated, not started yet" | "delegated, its machine removed" | "starting" => {
                     let id = w.intent("one");
                     w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
                     if state == "starting" { w.pass() }
@@ -190,7 +193,7 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
             match state {
                 "working" => { set("UPDATE agent SET state = 'working' WHERE role = 'teamlead'"); }
                 "lost" | "stopped" => w.n.set_life(&lead, state, false),
-                "closing" | "finished, closing" => closing(&w, &lead),
+                "closing" | "finished, closing" | "finished, closing, its project archived" => closing(&w, &lead),
                 "stopped, its close owed" => {
                     w.n.set_life(&lead, "stopped", false);
                     closing(&w, &lead);

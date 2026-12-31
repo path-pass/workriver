@@ -664,12 +664,13 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 Some(machine) => self.b.team(O, view, id, machine)?,
                 None => None,
             };
-            lead_open(row, &intent, team.as_ref(), by.agent.is_some(), || self.others.teamlead(view, &intent.project, id))?;
-            match &team {
-                Some(t) if t.state == TeamState::Finished => self.in_open_project(view, row, &intent)?,
-                Some(t) => self.still_there(view, &t.machine)?,
-                None => {}
+            // Said before what the teamlead does: to wait for that would lead nowhere.
+            match &intent.machine {
+                Some(_) if team.as_ref().is_some_and(|t| t.state == TeamState::Finished) => self.in_open_project(view, row, &intent)?,
+                Some(machine) if intent.state == IntentState::Delegated => self.still_there(view, machine)?,
+                _ => {}
             }
+            lead_open(row, &intent, team.as_ref(), by.agent.is_some(), || self.others.teamlead(view, &intent.project, id))?;
             model(lead)?;
             intent.lead = lead.clone();
             self.b.update_intent(O, unit, &intent)?;
@@ -2266,7 +2267,7 @@ pub(crate) fn restart(row: &Row, id: &IntentId, team: Option<&Team>, by_agent: b
     }
     let lead = lead()?;
     if by_agent && lead.closed_by_human() {
-        return Err(Error::Invalid(Why::new("work.teamlead_closed_by_user", format!("{row}: the user closed the teamlead; only the user starts it again")).with("row", row.id)));
+        return Err(closed_by_user(row));
     }
     // A close that arrived decides it, whatever the state says meanwhile (runtime.md 12.4).
     let lead_ended = matches!(lead.life, Life::Closed | Life::Stopped) || lead.close.is_some();
@@ -2274,6 +2275,11 @@ pub(crate) fn restart(row: &Row, id: &IntentId, team: Option<&Team>, by_agent: b
         return Err(Error::Invalid(Why::new("work.teamlead_not_ended", format!("{row}: the team is {:?} and its teamlead is neither closed nor stopped", team.state)).with("row", row.id)));
     }
     Ok(())
+}
+
+fn closed_by_user(row: &Row) -> Error {
+    Error::Invalid(Why::new("work.teamlead_closed_by_user",
+        format!("{row}: the user closed the teamlead; only the user starts it again or sets its harness and model, in the intent's menu")).with("row", row.id))
 }
 
 /// W10: a draft; or an intent W13 could start again ([`restart`]) or reopen ([`finished`]), done
@@ -2288,16 +2294,22 @@ pub(crate) fn lead_open(row: &Row, intent: &Intent, team: Option<&Team>, by_agen
     }
     let no = |code, text: &str| Err(Error::Invalid(Why::new(code, format!("{row}: {text}")).with("row", row.id).with("intent", id)));
     let lead = lead()?;
-    if lead.close_owed() {
+    let over = finished(row, id, team).is_ok();
+    if by_agent && !over && lead.closed_by_human() {
+        return Err(closed_by_user(row));
+    }
+    let ended = matches!(lead.life, Life::Closed | Life::Stopped);
+    // workriver closes the teamlead of a finished team by itself.
+    if lead.close_owed() || over && !ended {
         return no("work.lead_closing", "the teamlead has not closed yet. Set its harness and model after it closes.");
     }
-    if !matches!(lead.life, Life::Closed | Life::Stopped) {
+    if !ended {
         return no("work.lead_not_closed", "the teamlead has not ended. Only the user can close it: ask the user to close it, set its harness and model in the intent's menu and start it again there.");
     }
     if due(intent, team) {
         return no("work.lead_start_asked", "a start of the teamlead is asked for. Once it has started, only the user can close it, set its harness and model in the intent's menu and start it again there.");
     }
-    if finished(row, id, team).is_ok() {
+    if over {
         return Ok(());
     }
     restart(row, id, team, by_agent, || Ok(lead))

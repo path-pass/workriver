@@ -479,7 +479,8 @@ not, in an open project, and refuses every other.
 - The intent is `delegated`, `start_try` is raised, and the team is `working` at once, not
   `starting`: a teamlead still open goes on in its present start, and X1 starts one that has
   ended, once its close is accounted for, as it starts any `working` team's teamlead. It
-  resumes its conversation. That the user closed it holds nothing here: the team had finished.
+  resumes its conversation, or begins a new one where W10 gave it another harness. That the
+  user closed it holds nothing here: the team had finished.
 - The teamlead is told in the intent's channel, in the same unit, with the id of the last
   handoff, which stays in `team.handoff_message_id` until the next finish.
 - Its workers stay closed. Closed lines and merged branches stay as they are.
