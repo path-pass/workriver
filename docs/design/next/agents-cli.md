@@ -364,7 +364,7 @@ workriver started you. It records a project's work and carries messages between 
 ```
 You are the manager of one project. You face the user, manage to-dos, decide which
 intents run where and set the merge order. Never read or change code or merge. Follow
-the user's word. The team knows project rules only from your brief. Include any user
+the user's word. The team knows only your brief's and repositories' rules. Include any user
 check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 ```
 
@@ -372,10 +372,23 @@ check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 
 ```
 You are the teamlead of one intent. Split it into lines (a branch each) and tasks.
-Give implement tasks to workers you start. Decide findings. Merge your lines when
-the manager or user says so. Follow the user's word and the manager's priorities
-and merge order. `workriver guide plan`, `review`, `merge`.
+First read and follow each repository's agent instructions. Give implement tasks to
+workers you start. Decide findings. Merge your lines when the manager or user says so.
+Follow the user's word, the manager's priorities and merge order. `workriver guide plan`,
+`review`, `merge`.
 ```
+
+**A teamlead reads each repository's own rules itself** (the user, 2026-12-31). It starts in
+`<data>/repos/<project id>/`, above every repository ([runtime.md](runtime.md) section 7), and
+stays there, so no harness gives it a repository's instructions at its start, as a worker's
+does in its worktree. The sentence is in the opening and not in `merge` because those rules
+also say how work is split and tested. `merge` says that they come before its own way to
+merge (a PR first, CI). With this sentence the teamlead's part is at the 240 words.
+**Which file they are in, the brief says**, under the repositories: AGENTS.md, or without one
+the file that the teamlead's harness, or another, reads by itself. A guide names no harness
+(section 7), so not such a file either; and one named alone would make a repository that has
+only the other look like one without rules. A teamlead's own harness is not enough: it may
+be one that does not read the file this repository has.
 
 **The worker's part**
 
@@ -459,12 +472,13 @@ the head and the body.
 2026-12-13; unit R4): its record is named by the head's `about`, never quoted. An
 approval's message says only that one waits.
 
-**Two notices are added, so that no step waits on a rule for the model** (rule 6):
+**These notices are added, so that no step waits on a rule for the model** (rule 6):
 
 | Notice | Written by | To | Sentence |
 |---|---|---|---|
 | An intent delegated | W12's unit | `teamlead`, the intent channel | `This intent is delegated to you.` It waits and is given at the teamlead's first start (README 9.1 item 18): the turn in which it runs `brief`. Without it a delegated teamlead has a session and no prompt |
 | An intent opened again | W13's unit, with `--reopen` | `teamlead`, the intent channel | `This intent is open again: there is more work to do in it. …`: what was finished stays done, the workers are closed, and how to read the last handoff (`workriver chat show M`), which `brief` does not show. On another machine also `You now run on NEW, in a new conversation. Worktrees and work that was not pushed stay on OLD.` It waits as any message until the teamlead runs |
+| An intent under way edited, when its title, goal or brief changed (the user, 2026-12-31) | W9's unit | `teamlead`, the intent channel | ``The user changed this intent's title, goal or brief. Run `workriver brief` to read them as they are now, and adjust the work.``, or `The manager changed …`. One message an edit, whatever it changed of the three; when the user changes who decides the findings in the same edit, that sentence comes first in it. None for a value that is as it was, for the size, or in a draft. As the sentence on the findings, it is written whatever became of the teamlead, and waits until it runs |
 | A finished team closed | The unit that accounts the close of a `finished` team's teamlead (S7: its `closed`, or the sweep of a start known dead), whoever asked for the close (X3 or the user): not X3's unit, which only asks | `manager`, the intent channel | `The team is closed: the intent can be done.` `team finish` prompts the manager while the teamlead still runs, and `intent done` is refused until it is closed; this is the prompt at the right moment |
 
 **A closed role is not written the system's "an agent stopped" notices of that time**
@@ -579,7 +593,9 @@ Supersedes intent ID; its handoff:
 Model settings: "codex" "model"
 Repositories: ID "web"  base "/…/repos/ID/web"  worktrees "/…/repos/ID/web.worktrees"
               ID "tools"  not usable here (a local path on another machine)
+  A repository's agent instructions are in AGENTS.md at its root. Without one, …
 Local files: "/…/repos/ID/.local"
+  Big files and local settings not in git belong here, one copy for all branches on this machine …
 Harnesses here: harness "codex" on machine ID
 Team: working  teamlead idle
 Lines:   line ID open repository ID "Title" "feat/sign-in"
@@ -617,6 +633,16 @@ an intent only for work that is on no to-do; `todo start` and `intent add` say s
 their help.
 In `manager-work` each of the two is an example of its own, with the delegation of the intent
 it made: an agent follows an example line by line.
+The teamlead removes its lines' worktrees when it finishes, **once it is told that its workers are
+closed**, not when it has asked: git removes a folder somebody still works in. The notice "Agent ID
+was closed." comes when the close is accounted for. It never forces git. What must be looked at
+and saved before is in the brief, under the path of `.local/` ([data.md](data.md) 6.1), where it costs the
+guides no word. A folder that git refuses to remove, or that the teamlead keeps, holds nothing up:
+`team finish` does not ask for it to be gone, and the handoff names it. The branch stays, and the
+page reads nothing from the worktree: the code view and a task's commits come from the copy
+([machines.md](machines.md) 5). A line opened again uses its folder if it is still there, for git
+makes none where one is, and has it made from its branch if not: a worker started in a folder that
+is not there does not start.
 If the user wants to check a candidate before merge, the manager puts that in the
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
@@ -630,7 +656,7 @@ Questions can still go in a thread.
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
-| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
+| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a
@@ -640,7 +666,8 @@ Each recipe gives a short explanation and examples as typed.
 **What must not be in a guide:**
 
 1. How the work is run: how many reviews, who reviews, when the user is asked, when to
-   merge. That is the project's, written by the manager into the intent's brief.
+   merge. That is the project's, written by the manager into the intent's brief, or a
+   repository's, in its agent instructions; a guide only says to read them.
 2. Any word of the old model (workspace, unit, seat, pane, backlog, chore, Herdr),
    except the branch prefix `chore/`, and
    `merge queue`, `merge turn`, `merge return`, `resend` (README 9.1 items 12, 27).

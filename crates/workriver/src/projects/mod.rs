@@ -364,7 +364,8 @@ pub fn project_dir(data: &Path, project: &ProjectId) -> PathBuf {
 }
 
 /// `<data>/repos/<project id>/.local/`: where a project's machine-local files not in git
-/// are expected, by convention; nothing reads it.
+/// are expected, by convention: the teamlead's brief says what it is for, and the service reads
+/// nothing in it.
 pub fn local_dir(data: &Path, project: &ProjectId) -> PathBuf {
     project_dir(data, project).join(".local")
 }

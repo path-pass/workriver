@@ -299,7 +299,30 @@ project with one repository is a list of one, with no special case. **[one-way]*
   id>/.local/`, at the project's level beside its repositories, is where such machine-local
   files of a project live, kept across worktrees: a repository's own in a subdirectory named
   after it (`.local/<repository name>/`), what several repositories share directly in it.
-  The brief mentions it. There is no mechanism behind it, and nothing reads it.
+  **The teamlead's brief says what it is for, under its path** (the user, 2026-12-31): big
+  files and local settings have one copy here for all branches on this machine; the teamlead
+  links what a line needs into its worktree, and looks here before it downloads, and
+  downloads here. A worker's brief does not name the path: the teamlead links the files for
+  it, or names the path in the task. There is no mechanism behind it: workriver makes no
+  link and reads nothing here.
+- **A link into it is one git ignores, or it is not left there.** A rule that ends in a slash
+  (`models/`) does not cover a link of that name, and a commit would carry this machine's path
+  into the branch. So once it has linked, the teamlead asks git of the link itself, `git
+  check-ignore` with the link's path; one that is not printed it takes away, and names the shared
+  path in the task instead. Not `git status`: it shows a link in a new folder as the folder alone,
+  and with `status.showUntrackedFiles=no` no link at all. It takes a link away with `unlink`:
+  `rm -rf models/`, with the slash, deleted the shared files themselves (macOS).
+- **A worktree that is removed takes with it what git ignores in it**, with no word said. Of a link
+  that is the link alone, and the files behind it stay. But a program that saves a file by
+  writing a new one and renaming it puts a file in the link's place, and that one is the only copy
+  of the change. So the teamlead first reads `git status --ignored -unormal`, and saves in
+  `.local/`, under a new name and never over the shared copy, what is no build output and is
+  nowhere else. `-unormal` makes the list the same whatever `status.showUntrackedFiles` is: with
+  `no`, `git status` lists none of it, and git removes even a worktree with new files that were
+  never added. An ignored folder is one line there (`-uall` would name every file of a build):
+  whether it holds a file of its own is the teamlead's to judge by the folder's name. Where it
+  is in doubt, or git refuses (work not committed, a submodule), the folder stays and the
+  handoff names it.
 
 **`intent`** `+u` — the project's half of an intent.
 

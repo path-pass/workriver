@@ -257,6 +257,22 @@ fn preview(mut row:String,label:&str,m:Option<Preview>) -> String {
     row
 }
 
+/// Which file the start guide's "agent instructions" are. The teamlead's harness may read another
+/// file than the repository has, so what any harness reads counts.
+const INSTRUCTIONS: &str = "A repository's agent instructions are in AGENTS.md at its root. Without one, they are in the file there that your harness, or another, reads by itself.";
+
+/// What the project's shared folder is for: only a teamlead is told its path, and makes and removes the
+/// worktrees. A link left in one is always one git ignores, so removing the worktree takes the link alone.
+/// Neither command depends on `status.showUntrackedFiles`, with which `git status` shows less, or nothing.
+const LOCAL_FILES: [&str; 3] = [
+    "Big files and local settings not in git belong here, one copy for all branches on this machine (one repository's own under its name). \
+        Look here for a missing file before downloading it, and download here, not into a worktree.",
+    "Link what a line needs into its worktree, and run git check-ignore there with the link's path. If it prints nothing, a commit would carry the link: \
+        unlink it (never rm -r) and name the shared path in the task; workers are not told it.",
+    "Before git worktree remove, read git status --ignored -unormal: all it lists is deleted (of a link, only the link, but one may have become a file). \
+        Save here, under a new name, what is no build output and is nowhere else. In doubt, or if git refuses, the folder stays: name it in the handoff and go on.",
+];
+
 fn lead(b: Lead,text: &mut String) {
     let a = b.agent;
     *text = format!("You are agent {} {}, the teamlead of intent {} {} in project {} {}.\ngeneration {} turn {}. Your start guide: workriver guide teamlead\n",
@@ -271,14 +287,16 @@ fn lead(b: Lead,text: &mut String) {
         section(&format!("{from}; its handoff"),vec![source.write(String::new(),Some("workriver brief --handoff"))]);
     }
     section("Model settings",vec![model(b.model)]);
-    section("Repositories",b.repositories.lines(|r| {
+    let mut repositories: Vec<_> = b.repositories.lines(|r| {
         let places = match (r.base,r.worktrees) {
             (Some(base),Some(w)) => format!("base {}  worktrees {}",short(base),short(w)),
             _ => "not usable here (a local path on another machine)".to_owned(),
         };
         format!("{} {}  {places}",r.id,short(r.name))
-    }).collect());
-    section("Local files",vec![short(b.local)]);
+    }).collect();
+    if !repositories.is_empty() { repositories.push(INSTRUCTIONS.into()); }
+    section("Repositories",repositories);
+    section("Local files",std::iter::once(short(b.local)).chain(LOCAL_FILES.map(String::from)).collect());
     section("Harnesses here",b.harnesses.lines(harness).collect());
     section("Team",vec![format!("{}  teamlead {}",b.team,b.state)]);
     let (all_tasks,intent_show) = (format!("workriver task list {}",b.intent),format!("workriver intent show {}",b.intent));

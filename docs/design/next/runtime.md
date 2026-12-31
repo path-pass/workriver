@@ -444,7 +444,8 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   workriver runs no git; the brief says each repository's base and its worktrees place, and
   mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
   `.local/<repository name>/` for one repository's own files), the convention for
-  machine-local files that are not in git.
+  machine-local files that are not in git, with what it is for and how a worktree gets
+  them ([data.md](data.md) 6.1).
 - At the data service's start the consumer takes up claimed launches under X25; an order
   to start is acted on once, so a spawn made before a crash is not made again
   ([services.md](services.md) 6.2). X2 marks a live team `stopped` if its intent is
@@ -462,7 +463,7 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
   | Role | Holds |
   |---|---|
-  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the request's thread: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; unfinished message deliveries to it and the latest ten messages of its channel, and its latest five task notes |
+  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/` and what it is for, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the request's thread: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; unfinished message deliveries to it and the latest ten messages of its channel, and its latest five task notes |
   | Manager | Each intent under way with its state, machine and whether that machine is cut off. Every request of the intents under way with its intent, repository, candidate commit and result, subject to the list limit. The manager tells each teamlead in the request's thread to wait or to merge now and never merges. Also the project's model settings, each repository's source and machine, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, unfinished message deliveries to the manager and the project channel's latest ten messages |
   | Worker | Its assigned todo and doing tasks, their predecessors’ deliveries, the latest ten messages across their threads, and its unfinished message deliveries |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after. The same before its delivery and after |

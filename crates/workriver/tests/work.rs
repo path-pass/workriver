@@ -1732,6 +1732,96 @@ fn t5_a_task_answers_several_findings_of_several_reviews() {
     assert!(w.n.posted("finding_decided")[0].text.contains(&format!("{fix} (todo)")));
 }
 
+/// What the teamlead was told of edits of its intent, each message whole.
+fn told_of_edits(w: &World, id: &IntentId) -> Vec<String> {
+    let edits = |m: &node::stand::Msg| m.record.as_deref() == Some(id.as_str()) && m.text.contains(" changed this intent's ");
+    w.n.messages().into_iter().filter(edits).map(|m| {
+        assert_eq!((m.author.as_str(), m.recipient.as_deref(), m.root), ("system", Some("teamlead"), None));
+        m.text
+    }).collect()
+}
+
+const USER_CHANGED: &str = "The user changed this intent's title, goal or brief. Run `workriver brief` to read them as they are now, and adjust the work.";
+const MANAGER_CHANGED: &str = "The manager changed this intent's title, goal or brief. Run `workriver brief` to read them as they are now, and adjust the work.";
+
+/// W9: a team works from its intent's title, goal and brief, so its teamlead hears of an edit
+/// that changed one of them, whoever made it.
+#[test]
+fn w9_the_teamlead_is_told_of_each_change_and_by_whom() {
+    let w = World::new();
+    let id = w.team("one").intent;
+    let all = IntentEdit { title: Some("a title".into()), goal: Some("a goal".into()), brief: Some("a brief".into()), ..IntentEdit::default() };
+    let mut said = Vec::new();
+    for (c, says) in [(&w.user, USER_CHANGED), (&w.mc, MANAGER_CHANGED)] {
+        let new = |what: &str| Some(format!("{what}, by {says}"));
+        for edit in [
+            IntentEdit { title: new("title"), ..IntentEdit::default() },
+            IntentEdit { goal: new("goal"), ..IntentEdit::default() },
+            IntentEdit { brief: new("brief"), ..IntentEdit::default() },
+            // Three changes of one edit are told once.
+            all.clone(),
+        ] {
+            w.work().edit_intent(c, &id, &edit).unwrap();
+            said.push(says.to_string());
+            assert_eq!(told_of_edits(&w, &id), said, "{edit:?}");
+        }
+    }
+    let i = intent_of(&w, &id);
+    assert_eq!((i.title.as_str(), i.goal.as_str(), i.brief.as_deref()), ("a title", "a goal", Some("a brief")));
+}
+
+#[test]
+fn w9_an_edit_that_changes_nothing_the_team_works_from_is_not_told() {
+    let w = World::new();
+    let id = w.team("one").intent;
+    let was = intent_of(&w, &id);
+    assert_eq!(was.brief, None);
+    let same = IntentEdit { title: Some(was.title), goal: Some(was.goal), ..IntentEdit::default() };
+    for edit in [
+        IntentEdit::default(),
+        same.clone(),
+        IntentEdit { size: Some(Some(projects::Size::S)), ..same },
+        // No brief, and an empty one.
+        IntentEdit { brief: Some(String::new()), ..IntentEdit::default() },
+    ] {
+        for c in [&w.user, &w.mc] {
+            w.work().edit_intent(c, &id, &edit).unwrap();
+            assert_eq!(told_of_edits(&w, &id), [""; 0], "{edit:?}");
+        }
+    }
+    // A draft has no team: it reads its intent when it starts.
+    let draft = w.intent("two");
+    w.work().edit_intent(&w.user, &draft, &IntentEdit { goal: Some("another".into()), ..IntentEdit::default() }).unwrap();
+    w.work().delegate(&w.mc, &draft, &w.n.me, None, Some("rules")).unwrap();
+    assert_eq!(told_of_edits(&w, &draft), [""; 0]);
+}
+
+/// One edit is one message, with who decides the findings too; and as that notice, it is written
+/// whatever became of the teamlead, and waits for it.
+#[test]
+fn w9_an_edit_is_told_as_who_decides_the_findings_is() {
+    let states: [(&str, fn(&World, &AgentId)); 4] = [
+        ("running", |_, _| ()),
+        ("stopped", |w, lead| w.n.set_life(lead, "stopped", false)),
+        ("closed", |w, lead| w.n.set_life(lead, "closed", false)),
+        ("closed by the user", |w, lead| w.n.set_life(lead, "closed", true)),
+    ];
+    for team in [|w: &World| w.team("one"), finished] {
+        for (state, set) in &states {
+            let w = World::new();
+            let t = team(&w);
+            set(&w, &t.lead.id);
+            let edit = IntentEdit { goal: Some("another".into()), findings: Some(work::Decider::User), ..IntentEdit::default() };
+            w.work().edit_intent(&w.user, &t.intent, &edit).unwrap();
+            let told = told_of_edits(&w, &t.intent);
+            assert_eq!(told.len(), 1, "{state}");
+            assert!(told[0].starts_with("The user now decides the findings of this intent") && told[0].ends_with(&format!("\n\n{USER_CHANGED}")), "{state}: {}", told[0]);
+            let waits: i64 = w.n.raw().query_row("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.text = ?1 AND d.state = 'waiting'", [&told[0]], |r| r.get(0)).unwrap();
+            assert_eq!(waits, 1, "{state}");
+        }
+    }
+}
+
 /// Whose an intent's findings are to decide is the user's alone to say, and it holds.
 #[test]
 fn the_user_alone_says_who_decides_an_intents_findings() {

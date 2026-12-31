@@ -249,6 +249,32 @@ fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
 }
 
+/// The lines' folders go when the team finishes: once the workers are closed, for git removes a folder
+/// somebody still works in; never by force, and with what the brief says to save looked at first. One
+/// that stays holds nothing up, so a line opened again may have its folder still.
+#[test]
+fn the_lines_worktrees_go_once_the_workers_are_closed_and_one_that_stays_is_named() {
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    for says in ["close workers and, once told they are closed, remove the lines' worktrees (git worktree remove, never forced; `workriver brief` says what to save first), resolve or withdraw merge requests",
+        "and provide a handoff naming any worktree left.",
+        "Reuse a reopened line's worktree, or remake it from its branch."] {
+        assert!(merge.contains(says),"{says}: {merge}");
+    }
+}
+
+/// The teamlead starts above every repository, where no harness gives it their rules: it is told to
+/// read them before it plans, and that they come before the recipe's own way to merge. A guide names
+/// no harness, so not the file either: the brief says which it is, beside the repositories.
+#[test]
+fn a_teamlead_follows_each_repositorys_own_rules() {
+    let lead = run(&mut cli(&["guide","teamlead"]),0);
+    assert!(lead.contains("Split it into lines (a branch each) and tasks. First read and follow each repository's agent instructions."),"{lead}");
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.contains("On “merge now”, do as the repository's agent instructions say (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
+    let manager = run(&mut cli(&["guide","manager"]),0);
+    assert!(manager.contains("The team knows only your brief's and repositories' rules."),"{manager}");
+}
+
 /// A manager closes no teamlead: what the user does, and where the manager may do it itself.
 #[test]
 fn a_running_teamleads_harness_and_model_are_the_users_to_change() {

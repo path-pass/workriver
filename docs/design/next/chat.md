@@ -473,6 +473,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A task dropped (`task_dropped`), with when, as the task has it, and why: by the teamlead or the user | The task's thread | Its agent, if it has one that is not closed; the teamlead too when the user dropped it: one that does the task itself, once, to stop and to plan again. Never the one who did. What the teamlead is told of the agent is what was sent: told to stop, closed and not told, or nothing when there is none |
 | The user's decision on a finding (`finding_decided`), while the intent is under way: the decision, the one it changes with the tasks made for it and their states, what is next, the user's note | The review's thread; a blind review's: the intent's channel, for its reviewer reads the thread | The teamlead |
 | Findings put off that the user picked to do together: each by its name, id and review, what is next; and who decides the intent's findings, when the user changes it | The intent's channel | The teamlead |
+| The title, the goal or the brief of an intent under way, changed (W9): that one of them did, by the user or by the manager, and that `workriver brief` shows them; never what they say. One message an edit, with who decides the findings when the same edit changes that; none when nothing changed, or in a draft | The intent's channel | The teamlead |
 | A line's handoff | The intent channel | The manager |
 | **An intent's handoff** | **The intent channel** | The manager |
 | A merge request | The intent channel | The manager |
