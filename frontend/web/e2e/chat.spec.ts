@@ -1227,7 +1227,7 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   })
   await page.locator('[data-box]').fill('Made-up message sent from the box')
   const posted = page.waitForResponse('**/api/chat/post')
-  await page.locator('[data-box]').press('Enter')
+  await page.locator('[data-box]').press('ControlOrMeta+Enter')
   const drawn = await list(page).locator('[data-row^="draft:"]').elementHandle()
   expect(drawn, 'the row drawn from the draft').not.toBeNull()
   // A new draft keeps the channel open when the first post is confirmed.
@@ -1298,7 +1298,7 @@ test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_dr
   await expect(page.locator(`[data-message="${first}"]`)).toHaveAttribute('data-at', '')
   await expect(list(page)).not.toHaveAttribute('data-end', '')
   await page.locator('[data-box]').fill('Made-up message sent from a list away from the newest')
-  await page.locator('[data-box]').press('Enter')
+  await page.locator('[data-box]').press('ControlOrMeta+Enter')
   await expect(page.locator('[data-back]')).toBeVisible()
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
@@ -1321,7 +1321,7 @@ test('a_list_with_a_message_pending_still_reads_its_older_pages', async ({ page,
     await r.continue()
   })
   await page.locator('[data-box]').fill('Made-up message pending while the reader goes up')
-  await page.locator('[data-box]').press('Enter')
+  await page.locator('[data-box]').press('ControlOrMeta+Enter')
   await expect(list(page).locator('[data-row^="draft:"]')).toHaveCount(1)
   // Up to the oldest: each page above is read, the draft's row notwithstanding.
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)

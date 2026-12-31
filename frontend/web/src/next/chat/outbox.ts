@@ -1,9 +1,9 @@
-// What the user sent and the list has not shown written yet (page.md 7.1, 15 item 6). Enter
+// What the user sent and the list has not shown written yet (page.md 7.1, 15 item 6). Sending
 // hands the box's text over at once: the item is drawn at the bottom from its draft, "not
 // delivered", and replaced by the written row by its draft id; what it posts is made here when
 // it is sent (the names in it resolved then, compose.ts). The box never waits for an earlier
 // message; the posts of the whole page, of every conversation and recipient, go to the service
-// one at a time, in the order of Enter (`Turns`), each once the one before is settled: answered,
+// one at a time, in the order sent (`Turns`), each once the one before is settled: answered,
 // or shown written by the list, whichever is first. So they are written in the order sent (7.1).
 // One held or refused keeps its state and the ones after it go on. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
 // and sent again under the same draft id when the stream is back, so a lost answer never posts
@@ -24,7 +24,7 @@ interface Shown {
   message: Message
 }
 
-/** What Enter hands over: what its row shows, and how its post is made when sent. */
+/** What sending hands over: what its row shows, and how its post is made when sent. */
 export interface Outgoing extends Shown {
   /** The post, made when it is sent (its names resolved then). */
   post: () => Promise<Post>

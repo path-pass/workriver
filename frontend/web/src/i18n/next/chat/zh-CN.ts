@@ -24,7 +24,7 @@ const zhCN: OneForm<typeof en> = {
   remove: '移除',
   compose: {
     box: '消息',
-    placeholder: '写消息（Markdown）；Enter 发送，Shift+Enter 换行；# 引用任务',
+    placeholder: '写消息（Markdown）；{{keys}} 发送，Enter 换行；# 引用任务',
     attach: '附加文件',
     unattach: '移除 {{name}}',
     toOwner: '发给 {{role}}',

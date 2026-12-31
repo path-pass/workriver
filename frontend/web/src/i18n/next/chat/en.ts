@@ -25,7 +25,7 @@ const en = {
   remove: 'remove',
   compose: {
     box: 'Message',
-    placeholder: 'Write a message (Markdown); Enter sends, Shift+Enter a new line; # names a task',
+    placeholder: 'Write a message (Markdown); {{keys}} sends, Enter a new line; # names a task',
     attach: 'Attach files',
     unattach: 'Remove {{name}}',
     toOwner: 'to the {{role}}',

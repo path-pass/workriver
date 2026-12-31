@@ -1512,7 +1512,11 @@ conversation stays the one that was open.
   column width, from one line to eight including wraps, then scrolls. A conversation
   at the bottom stays there as the box grows. Without CSS `field-sizing: content`
   only explicit line breaks grow the box and wrapped lines scroll within it.
-  Markdown; Enter sends, Shift+Enter a new line;
+  Markdown; **Cmd+Enter sends**, or Ctrl+Enter, the key where there is no Cmd (either works
+  on any keyboard); Enter and Shift+Enter are a new line (the user, 2026-12-31, of the
+  Chinese input method: «在选择的时候按回车会直接发送。 现在发送按钮不是cmd+回车？», then «可以»). The empty box names the
+  key as the keyboard does: "⌘↵" with a Cmd key, "Ctrl+Enter" without. A key of an input method
+  does nothing here (section 13);
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
   as the box's first thing, opens the picker (the existing popover): the manager, the
@@ -1526,14 +1530,14 @@ conversation stays the one that was open.
   prompts nobody and does not change the recipient; the line under the box says who gets
   the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
   «ok».) The draft is kept per
-  place across a reload. **Enter hands the text over and the box is empty at once**.
+  place across a reload. **Sending hands the text over and the box is empty at once**.
   The hint for a name the page could not find goes with the text, so the list gets
   that space back in the same step (the user, 2026-12-21). Whenever the box is empty
   its name hints are gone, even if typing starts again at once (the manager, 2026-12-22).
   The message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
   before it is posted (the agents too, when the box has not read them: a list not read is
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
-  but held, and made again when sent again; a text with no "@" waits on no list); a second Enter finds only what was typed since, and nothing clears
+  but held, and made again when sent again; a text with no "@" waits on no list); a second press finds only what was typed since, and nothing clears
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
   leaving a place loses none of it, and it is sent again when the stream is back. Once one is
   posted, what made it (its text, its files) is let go: its row keeps only what it shows
@@ -1554,7 +1558,7 @@ conversation stays the one that was open.
   message shows at once at the bottom with its own state line. They are handled **one per
   turn, in the order written**, like a chat: all the user's messages are level 1 (order
   number 1000) and are written in the order sent, so the agent's sidecar keeps that order ([delivery.md](delivery.md) R4). The page posts
-  all its messages, of every conversation and recipient, one at a time in the order of Enter, each once the one
+  all its messages, of every conversation and recipient, one at a time in the order sent, each once the one
   before is settled: answered, or shown written, whichever is first (not waiting on the agent's turn); one held or refused keeps its state, and the ones after it
   go on (the manager's decision, 2026-12-13; its cost: a post to another recipient waits behind an earlier slow
   one). While they wait
@@ -1591,7 +1595,7 @@ conversation stays the one that was open.
   It is one mechanism, the message's text: there is no "context" field on a message and
   no reference form for a file or for lines. **A task is named by typing**, not by a
   button: "#" opens the completion (the tasks of the open intent, then the project's
-  intents; a bare Enter or Tab picks, Shift+Enter is a new line), or the user types `i14#9`; either is drawn as the task's chip and sent as its
+  intents; a bare Enter or Tab picks, Shift+Enter is a new line, the send key sends), or the user types `i14#9`; either is drawn as the task's chip and sent as its
   full id (section 3.4). A node and a thread's head have no "add to message" (5.1). A
   finding gets no reference form either: it is a row in its review's panel, and to talk
   about it the user writes in that review's thread, or names the task.
@@ -2190,8 +2194,16 @@ on the page. The user asks the teamlead in its channel.
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
 | Esc on the left column | Back to the projects (level one) |
 | Esc | Close a popover or a dialog; else, one thing a press: back from a thread, then the task's panel (the channel is back on the right, whatever was there), then the picked line (5.1). Held down it is one press. Not in a field |
-| Enter / Shift+Enter | Send / new line |
+| ⌘↵ / Ctrl+Enter in the input box | Send (7.1) |
+| Enter / Shift+Enter in the input box | New line; with the "#" list open, Enter picks |
 | J / K in a list | Next / previous message or node; R opens its thread: **after the cutover** (the user, 2026-12-13, «a»). The next / previous file of the code shown alone (5.2) |
+
+**A key that belongs to an input method does nothing in the page** (the user, 2026-12-31): the
+Enter that confirms a word, the arrows that choose one, the Esc that gives it up (a dialog's form
+stays open), Ctrl+K that makes it katakana. WebKit ends the composition before the key that
+confirms it, so a handler that a field's keys reach asks both `isComposing` and `keyCode` 229
+(`ofInputMethod`, `lib/keys.ts`; the shared dialog asks for its Esc). A form's own submit
+by Enter needs no question: it goes by `keypress`, which such a key does not bring.
 
 For this release (the user, 2026-12-26, reaffirmed 2026-12-28), preserve keyboard
 operation and the basics below. Keep existing accessibility support. No additional

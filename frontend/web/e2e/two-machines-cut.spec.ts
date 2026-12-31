@@ -26,7 +26,7 @@ const needs = (d: Daemon) => d.api.get<Needs>('/api/needs')
 const message = (page: Page, text: string): Locator => page.locator('[data-conversation-list] [data-author="user"]').filter({ hasText: text })
 const say = async (page: Page, text: string) => {
   await page.locator('[data-box]').fill(text)
-  await page.locator('[data-box]').press('Enter')
+  await page.locator('[data-box]').press('ControlOrMeta+Enter')
   await expect(message(page, text)).toBeVisible()
 }
 /** Idle there, and the data service has every row of its file, each once. */

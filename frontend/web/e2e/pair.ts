@@ -117,7 +117,7 @@ export async function operate(d: Daemon, second: Second, lead: Lead, view: { wri
   }
   if (hold === 'stored') { rmSync(join(at, 'measure', 'held'), { force: true }); execFileSync('mkfifo', [fifo]) }
   if (hold === 'drawn') await view.output.route(reads, async r => { await released; await r.continue() })
-  await box.press('Enter')
+  await box.press('ControlOrMeta+Enter')
   message = (await (await answer).json()).message.id
   await written()
   if (hold === 'said') { held = pause(); await held; second.child!.kill('SIGCONT') }

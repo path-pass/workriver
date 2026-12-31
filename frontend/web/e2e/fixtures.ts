@@ -251,7 +251,7 @@ export async function rewrite(r: Route, change: (body: any) => void) {
  * conversation's list of real rows has its rows at their real sizes then, and its scroller puts
  * itself at its place before they are painted. `measured` resolves then. In
  * the page in the same moment, so that no trip to the test comes between:
- * - `enter` presses Enter on that element (a synthetic key);
+ * - `send` presses the send key in that box, Ctrl+Enter (a synthetic key);
  * - `answer`: the page's first read whose address contains it is answered by the body the test
  *   gives (`give`, on the page as it is then) instead of the service, held until that moment.
  *   One handler does both, so the answer comes only once the read has come and the row is
@@ -261,13 +261,13 @@ export async function rewrite(r: Route, change: (body: any) => void) {
 export async function atFirstMeasured(
   page: Page,
   scope: string,
-  act: { enter: string } | { answer: string },
+  act: { send: string } | { answer: string },
 ): Promise<{ measured: Promise<{ held: boolean }>; give(body: unknown): Promise<void> }> {
   let told!: (held: boolean) => void
   const measured = new Promise<{ held: boolean }>(ok => (told = held => ok({ held })))
   await page.exposeBinding('__firstMeasured', (_, held: boolean) => told(held))
   await page.addInitScript(
-    ([scope, enter, answer]) => {
+    ([scope, send, answer]) => {
       const w = window as unknown as { __firstMeasured(held: boolean): void; __give(body: unknown): void }
       let open!: () => void
       const gate = new Promise<void>(ok => (open = ok))
@@ -289,17 +289,25 @@ export async function atFirstMeasured(
         const virtual = rows !== null && rows.style.visibility === 'hidden' && rows.querySelector('[data-known-size]:not([data-known-size="0"])') !== null
         if (!virtual && document.querySelector(`${scope} [data-rows] [data-row]`) === null) return
         seen.disconnect()
-        if (enter !== null) document.querySelector(enter)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        if (send !== null) document.querySelector(send)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
         const waiting = held
         open()
         w.__firstMeasured(waiting)
       })
       seen.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-known-size'] })
     },
-    [scope, 'enter' in act ? act.enter : null, 'answer' in act ? act.answer : null] as const,
+    [scope, 'send' in act ? act.send : null, 'answer' in act ? act.answer : null] as const,
   )
   return { measured, give: body => page.evaluate(b => (window as unknown as { __give(body: unknown): void }).__give(b), body) }
 }
+
+/**
+ * A key that belongs to an input method, pressed in `field`, as WebKit gives the one that confirms a
+ * word: the composition is over before it (`isComposing` false), and only `keyCode` 229 tells.
+ * Dispatched: Playwright cannot drive an input method.
+ */
+export const inputMethodKey = (field: Locator, key: string, held: { metaKey?: true; ctrlKey?: true } = {}) =>
+  field.evaluate((e, init) => void e.dispatchEvent(new KeyboardEvent('keydown', { ...init, keyCode: 229, bubbles: true, cancelable: true })), { key, ...held })
 
 /** The scroller of the list inside `scope`: the virtual list's (the output's), or the conversation's. */
 const SCROLLER = (scope: string) => `${scope} [data-virtuoso-scroller], ${scope} [data-scroller]`

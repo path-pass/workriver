@@ -18,6 +18,7 @@ import { ShowConversation, ShowWork } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
 import { useNeedsNews } from '../attention/news'
 import { go, useAddress } from './route'
+import { ofInputMethod } from '@/lib/keys'
 import { remember } from '@/lib/storage'
 import { kept, record } from './kept'
 import { plainKey } from '../lib/keys'
@@ -114,6 +115,7 @@ export function App() {
   const pending = useRef<string | null>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (ofInputMethod(e)) return
       const mod = e.metaKey || e.ctrlKey
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault()

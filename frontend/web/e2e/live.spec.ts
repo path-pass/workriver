@@ -116,7 +116,7 @@ test('a_connection_that_died_silently_is_said_and_made_again_and_nothing_is_lost
   page.on('request', r => sent.push({ path: new URL(r.url()).pathname + new URL(r.url()).search, body: r.method() === 'POST' ? r.postData() : null }))
   // What the user does meanwhile reaches the service: its answers do not come.
   await box.fill('Sent into the silence')
-  await box.press('Enter')
+  await box.press('ControlOrMeta+Enter')
   await box.fill('half a sent')
   await page.getByRole('button', { name: 'New intent' }).click()
   const dialog = page.getByRole('dialog')
@@ -344,7 +344,7 @@ test('messages_written_while_a_module_never_arrives_are_sent_once_each_when_conn
   const box = page.locator('[data-composer] [data-box]')
   for (const text of ['Written first', 'Written second']) {
     await box.fill(text)
-    await box.press('Enter')
+    await box.press('ControlOrMeta+Enter')
   }
   await page.clock.resume()
   await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'connected')

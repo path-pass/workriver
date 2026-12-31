@@ -3,6 +3,7 @@
 // notice or a reconnection while it is open, and an answer of an earlier opening is never shown.
 import { useEffect, useRef, useState } from 'react'
 import { visible } from '@/content/visible'
+import { ofInputMethod } from '@/lib/keys'
 import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import * as calls from '../api/calls'
 import { together } from '../api/client'
@@ -69,6 +70,7 @@ export function GoTo({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
             setAt(0)
           }}
           onKeyDown={e => {
+            if (ofInputMethod(e.nativeEvent)) return
             if (e.key === 'ArrowDown') setAt(Math.min(at + 1, shown.length - 1))
             else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0))
             else if (e.key === 'Enter') pick(shown[at])

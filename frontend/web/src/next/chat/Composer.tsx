@@ -1,19 +1,20 @@
-// The input box (page.md 7.1, 3.4 (b)): Markdown; Enter sends, Shift+Enter a new line; "attach"
-// (W32). The recipient is chosen in one place, the chip before the box: a click, or "@" typed
-// as the box's first thing, opens the picker (the manager, the teamlead, the intent's workers,
-// each with its state; one at most; one that cannot take it greyed with why). An agent named in
-// the text is a reference only, and the line under the box says who gets the message. "#"
-// opens the completion (the open intent's tasks, then the project's intents). A name typed is
-// looked up as the user types, for the line under the box; one that resolves to nothing is sent
-// as written, and the line says so. The draft is kept per place across a reload. Enter hands
-// the text over and the box is empty at once: the message is drawn at once, and the names in it
-// are resolved when it is sent (outbox.ts, compose.ts `made`).
+// The input box (page.md 7.1, 3.4 (b)): Markdown; Cmd+Enter or Ctrl+Enter sends, Enter is a new
+// line; "attach" (W32). The recipient is chosen in one place, the chip before the box: a click,
+// or "@" typed as the box's first thing, opens the picker (the manager, the teamlead, the
+// intent's workers, each with its state; one at most; one that cannot take it greyed with why).
+// An agent named in the text is a reference only, and the line under the box says who gets the
+// message. "#" opens the completion (the open intent's tasks, then the project's intents). A name
+// typed is looked up as the user types, for the line under the box; one that resolves to nothing
+// is sent as written, and the line says so. The draft is kept per place across a reload. Sending
+// hands the text over and the box is empty at once: the message is drawn at once, and the names
+// in it are resolved when it is sent (outbox.ts, compose.ts `made`).
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { proseSpans } from '@/content/proseSpans'
 import { visible } from '@/content/visible'
 import { ChipName } from '@/content/Chips'
 import { cn } from '@/lib/utils'
+import { ofInputMethod, sendKeys } from '@/lib/keys'
 import { recall, remember } from '@/lib/storage'
 import { Popover, PopoverAnchor, PopoverContent } from '@/ui/primitives/popover'
 import * as calls from '../api/calls'
@@ -302,7 +303,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing) return
+    if (ofInputMethod(e.nativeEvent)) return
     const bare = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
     if (hash !== null && options.length > 0) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -322,7 +323,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       close()
       return
     }
-    if (e.key === 'Enter' && bare) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       send()
     }
@@ -394,7 +395,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           aria-label={t('compose.box')}
-          placeholder={t('compose.placeholder')}
+          placeholder={t('compose.placeholder', { keys: sendKeys() })}
           className="field max-h-[calc(8lh+14px)] min-w-0 flex-1 field-sizing-content resize-none text-sm placeholder:truncate placeholder-shown:field-sizing-fixed"
           data-box=""
         />

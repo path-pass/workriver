@@ -16,6 +16,7 @@ import type { Unit } from '@/planning/types'
 import type { Talk, Answer } from './types'
 import { Choice } from '@/ui/Choice'
 import { DraftTextarea } from '@/ui/DraftField'
+import { ofInputMethod, sendKeys } from '@/lib/keys'
 import { createTextDrafts, useTextDraft, type TextDrafts } from '@/lib/text-drafts'
 import { Icon } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
@@ -37,9 +38,6 @@ const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files')
 
 /** The last request for the cursor that a box took, so a box shown later does not take it again. */
 let tookFocus = 0
-
-/** Whether the keyboard has a Cmd key (a Mac, an iPad's), so a shortcut is named the Mac's way. */
-const hasCmd = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 
 /** The box fixed at the bottom: chips and actions above it, a line under it, which ends with
  *  the keys that send. Cmd+Enter sends (Ctrl+Enter too, the key where there is no Cmd);
@@ -89,8 +87,7 @@ export function Box({ label, placeholder, drafts, draftKey, focusAt, above, belo
           disabled={closed}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => {
-            // keyCode 229: Safari ends composition before the key that confirms it (isComposing false).
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); send() }
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !ofInputMethod(e.nativeEvent)) { e.preventDefault(); send() }
           }}
           onPaste={e => {
             // A text box first. Rich text (a spreadsheet's cells, a document's paragraph) comes
@@ -120,7 +117,7 @@ export function Box({ label, placeholder, drafts, draftKey, focusAt, above, belo
       </div>
       <div className="mt-1.5 flex items-start gap-2 text-xs text-ink-2">
         <div className="min-w-0 flex-1">{below}</div>
-        <span className="flex-none">{t('talk.keys', { keys: hasCmd() ? '⌘↵' : 'Ctrl+Enter' })}</span>
+        <span className="flex-none">{t('talk.keys', { keys: sendKeys() })}</span>
       </div>
     </div>
   )

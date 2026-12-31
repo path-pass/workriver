@@ -69,7 +69,7 @@ export function outgoing(text: string, prose: Prose, resolved: ReadonlyMap<strin
   return out
 }
 
-/** What the box knows when Enter hands its text over; the post is made from it when it is sent. */
+/** What the box knows as it hands its text over; the post is made from it when it is sent. */
 export interface Handed extends Post {
   project: string
   /** The project's agents, as the box had them; undefined: it had not read them, the post reads them. */

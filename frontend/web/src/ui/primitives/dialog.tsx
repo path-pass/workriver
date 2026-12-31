@@ -2,6 +2,7 @@ import * as React from "react"
 import { cn } from "cn"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
+import { ofInputMethod } from "@/lib/keys"
 import { Button } from "./button"
 import { XIcon } from "lucide-react"
 
@@ -50,6 +51,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   closeLabel,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -69,6 +71,11 @@ function DialogContent({
           className
         )}
         {...props}
+        // Esc that gives up an input method's word leaves the dialog open. Radix asks only the
+        // key; the prevented default is not the input method's.
+        onEscapeKeyDown={(e) =>
+          ofInputMethod(e) ? e.preventDefault() : onEscapeKeyDown?.(e)
+        }
       >
         {children}
         {showCloseButton && (
