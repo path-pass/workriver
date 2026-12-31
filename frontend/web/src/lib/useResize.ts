@@ -4,7 +4,7 @@
 // depends on it (a graph that refits) hears of it.
 //
 // Hand-written instead of react-resizable-panels: that library cost +15.3 kB gzip for this
-// one handle (see docs/design/ui/navigation.md, the rail).
+// one handle.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
 interface Options {

@@ -13,9 +13,9 @@
 }
 
 /* Roles, not swatches (see docs/design/ui/presentation.md). Colour in the work area means one thing only: the
-   state of a piece of work. Water = it has flowed. Amber = flowing now. Violet = waiting
-   for you, and what you picked. Each token is light-dark(light, dark); the theme follows
-   the system and data-theme on <html> overrides it. */
+   state of a piece of work. Water = it has flowed. Amber = flowing now. Violet = where
+   you act: what waits for you, and the primary action. Each token is light-dark(light, dark);
+   the theme follows the system and data-theme on <html> overrides it. */
 :root {
   color-scheme: light dark;
   --canvas: light-dark(oklch(97.4% 0.006 232), oklch(17% 0.012 242));
