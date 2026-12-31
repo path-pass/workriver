@@ -263,12 +263,13 @@ const INSTRUCTIONS: &str = "A repository's agent instructions are in AGENTS.md a
 
 /// What the project's shared folder is for: only a teamlead is told its path, and makes and removes the
 /// worktrees. A link left in one is always one git ignores, so removing the worktree takes the link alone.
+/// Neither command depends on `status.showUntrackedFiles`, with which `git status` shows less, or nothing.
 const LOCAL_FILES: [&str; 3] = [
     "Big files and local settings not in git belong here, one copy for all branches on this machine (one repository's own under its name). \
         Look here for a missing file before downloading it, and download here, not into a worktree.",
-    "Link what a line needs into its worktree. If git status shows the link, a commit would carry it: unlink it (never rm -r) and name the path in the task; \
-        workers are not told it.",
-    "Before git worktree remove, read git status --ignored: all it lists is deleted (of a link, only the link, but one may have become a file). \
+    "Link what a line needs into its worktree, and run git check-ignore there with the link's path. If it prints nothing, a commit would carry the link: \
+        unlink it (never rm -r) and name the shared path in the task; workers are not told it.",
+    "Before git worktree remove, read git status --ignored -unormal: all it lists is deleted (of a link, only the link, but one may have become a file). \
         Save here, under a new name, what is no build output and is nowhere else. In doubt, or if git refuses, the folder stays: name it in the handoff and go on.",
 ];
 

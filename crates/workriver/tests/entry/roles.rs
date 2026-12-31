@@ -67,11 +67,12 @@ fn brief_by_role() {
             assert!(text.contains("\n  A repository's agent instructions are in AGENTS.md at its root. Without one, they are in the file there that your harness, or another, reads by itself.\nLocal files: "),"{text}");
             // What the shared folder is for, where its path is: no worker is told of it. A link git
             // would commit is taken away at once, so those left go with the worktree and leave the
-            // files behind them; what is in the worktree alone is looked at before it goes.
+            // files behind them; what is in the worktree alone is looked at before it goes. Both are asked
+            // in words that no setting of git's changes (status.showUntrackedFiles).
             assert!(text.contains(&format!("/repos/{p}/.local\"\n  Big files and local settings not in git belong here, one copy for all branches on this machine \
                 (one repository's own under its name). Look here for a missing file before downloading it, and download here, not into a worktree.\n  \
-                Link what a line needs into its worktree. If git status shows the link, a commit would carry it: unlink it (never rm -r) and name the path in the task; workers are not told it.\n  \
-                Before git worktree remove, read git status --ignored: all it lists is deleted (of a link, only the link, but one may have become a file). \
+                Link what a line needs into its worktree, and run git check-ignore there with the link's path. If it prints nothing, a commit would carry the link: unlink it (never rm -r) and name the shared path in the task; workers are not told it.\n  \
+                Before git worktree remove, read git status --ignored -unormal: all it lists is deleted (of a link, only the link, but one may have become a file). \
                 Save here, under a new name, what is no build output and is nowhere else. In doubt, or if git refuses, the folder stays: name it in the handoff and go on.\n")),"{text}");
             assert_eq!(b["agents"]["items"].as_array().unwrap().len(),2);
         } else {
