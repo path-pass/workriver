@@ -925,7 +925,7 @@ each port method takes its owner's witness and, where it leans on the backend, h
    removed while a line in it is open is refused. The teamlead's brief names each
    repository's base (`<data>/repos/<project>/<repository>/`, or the local path), **its
    worktrees place (`<data>/repos/<project>/<repository>.worktrees/`)**, which repositories
-   cannot be used here, and `.local/` at the project's level.
+   cannot be used here, and `.local/` at the project's level, with what it is for.
 9. Mechanism refusals: a delivery without a note; a line's close and a team's finish without
    a handoff; a merge request on an open line; `team finish` with a waiting gate, an open
    task, an approval awaiting the user (the card of a denial under `auto` is one for at most its 1
@@ -1147,7 +1147,8 @@ These follow from the decisions and cannot be designed away.
    The product shows the requests together and the manager coordinates; nothing more.
 7. **Files that are not in git are not solved.** Dependencies, local configuration, secrets
    and caches of a project are the user's to put in place on each machine; `.local/` under
-   the project's place is only where they are expected.
+   the project's place is only where they are expected, and where the teamlead is told to
+   look for them, to download what is missing, and to link from ([data.md](data.md) 6.1).
 8. **Everything recorded is on the always-on machine's disk, and there is no backup in this
    version** ([services.md](services.md) section 9).
 9. While the data service is down nobody can write an input; agents work on, and their

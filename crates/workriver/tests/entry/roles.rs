@@ -63,10 +63,16 @@ fn brief_by_role() {
             assert!(text.contains(&format!("task {} todo review blind",fx.blind_task)));
             assert!(text.contains(&format!("harness \"codex\" on machine {}",fx.w.n.me)), "{text}");
             assert!(text.contains("not usable here") && text.contains("guide teamlead"));
+            // What the shared folder is for, where its path is: no worker is told of it, and what a
+            // worktree has of it goes, or stays, with the worktree.
+            assert!(text.contains(&format!("/repos/{p}/.local\"\n  Big files and local settings not in git belong here, one copy for all branches on this machine \
+                (one repository's own under its name). When you make a worktree, link in what its line needs, or name the path in the task: workers are not told it. \
+                Look here for a missing file before you download it, and download it here, not into a worktree: removing that deletes what git ignores. \
+                Before git worktree remove, delete your links with unlink: rm -r can delete the files behind them.\n")),"{text}");
             assert_eq!(b["agents"]["items"].as_array().unwrap().len(),2);
         } else {
             check(&b,&text,&["Assigned to you."],&["my note","the goal of first",fx.gate.as_str(),"feat/x"]);
-            assert!(text.contains("guide worker"));
+            assert!(text.contains("guide worker") && !text.contains(".local"));
             if token == &fx.worker {
                 check(&b,&text,&["do a task",p.as_str()],&[fx.implement.as_str(),"blind review"]);
             } else {

@@ -257,6 +257,12 @@ fn preview(mut row:String,label:&str,m:Option<Preview>) -> String {
     row
 }
 
+/// What the project's shared folder is for: only a teamlead is told its path, and makes the worktrees.
+const LOCAL_FILES: &str = "Big files and local settings not in git belong here, one copy for all branches on this machine \
+    (one repository's own under its name). When you make a worktree, link in what its line needs, or name the path in the task: workers are not told it. \
+    Look here for a missing file before you download it, and download it here, not into a worktree: removing that deletes what git ignores. \
+    Before git worktree remove, delete your links with unlink: rm -r can delete the files behind them.";
+
 fn lead(b: Lead,text: &mut String) {
     let a = b.agent;
     *text = format!("You are agent {} {}, the teamlead of intent {} {} in project {} {}.\ngeneration {} turn {}. Your start guide: workriver guide teamlead\n",
@@ -278,7 +284,7 @@ fn lead(b: Lead,text: &mut String) {
         };
         format!("{} {}  {places}",r.id,short(r.name))
     }).collect());
-    section("Local files",vec![short(b.local)]);
+    section("Local files",vec![short(b.local),LOCAL_FILES.into()]);
     section("Harnesses here",b.harnesses.lines(harness).collect());
     section("Team",vec![format!("{}  teamlead {}",b.team,b.state)]);
     let (all_tasks,intent_show) = (format!("workriver task list {}",b.intent),format!("workriver intent show {}",b.intent));

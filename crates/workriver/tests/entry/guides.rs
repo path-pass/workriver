@@ -249,6 +249,25 @@ fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
 }
 
+/// A finished team leaves no folder behind, but one git will not remove: it has work that is not
+/// committed. A line opened again has its branch still, and no folder: a worker would not start there.
+#[test]
+fn the_lines_worktrees_go_at_the_end_and_come_back_with_a_reopened_line() {
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.contains("close workers, unlink the local files you linked into the lines' worktrees, remove these with git worktree remove (never forced), resolve or withdraw merge requests"),"{merge}");
+    assert!(merge.contains("Make a reopened line's worktree again from its branch."),"{merge}");
+}
+
+/// The teamlead starts above every repository, where no harness gives it their rules: it is told to
+/// read them before it plans, and that they come before the recipe's own way to merge.
+#[test]
+fn a_teamlead_follows_each_repositorys_own_rules() {
+    let lead = run(&mut cli(&["guide","teamlead"]),0);
+    assert!(lead.contains("Split it into lines (a branch each) and tasks. First read and follow each repository's AGENTS.md."),"{lead}");
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.contains("On “merge now”, do as the repository's AGENTS.md says (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
+}
+
 /// A manager closes no teamlead: what the user does, and where the manager may do it itself.
 #[test]
 fn a_running_teamleads_harness_and_model_are_the_users_to_change() {

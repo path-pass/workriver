@@ -224,7 +224,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// "This intent is delegated to you.", in the intent's channel, to the teamlead (W12;
     /// agents-cli.md 5.2): a system message, which waits for the teamlead's first start.
     fn delegated(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId) -> Result<MessageId, Error>;
-    /// What the user set or picked for the whole of an intent, in its channel, to the teamlead.
+    /// What the user or the manager set, or the user picked, for the whole of an intent, in its
+    /// channel, to the teamlead.
     fn lead_told(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, text: &str) -> Result<MessageId, Error>;
     /// A delegated intent abandoned, or superseded by `superseded_by`, in its channel, to
     /// the teamlead (W14, W15).
@@ -623,20 +624,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W9 `intent edit` (title, goal, brief, size): draft or delegated.
+    /// W9 `intent edit` (title, goal, brief, size): draft or delegated. The teamlead of a
+    /// delegated one is told, in one message, what changed of who decides the findings and of
+    /// what the team works from: the title, the goal and the brief.
     pub fn edit_intent(&self, c: &Caller<'_, B>, id: &IntentId, edit: &IntentEdit) -> Result<(), Error> {
         self.intent_write(c, id, Action::IntentEdit, |unit, by, row, mut intent| {
             open(row, &intent)?;
+            let was = intent.clone();
             if let Some(findings) = edit.findings {
                 if by.agent.is_some() {
                     return Err(Error::Invalid(Why::new("work.decider_is_the_users", "only the user says who decides an intent's findings")));
-                }
-                if intent.findings != findings && intent.state == IntentState::Delegated {
-                    let text = match findings {
-                        Decider::User => "The user now decides the findings of this intent, on the page. You are told each decision.",
-                        Decider::Teamlead => "You decide the findings of this intent again, with `workriver finding decide`.",
-                    };
-                    self.posts.lead_told(unit, &system()?, &channel(&intent), id, text)?;
                 }
                 intent.findings = findings;
             }
@@ -652,6 +649,24 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             if let Some(size) = edit.size {
                 intent.size = size;
+            }
+            let mut told = Vec::new();
+            if intent.findings != was.findings {
+                told.push(match intent.findings {
+                    Decider::User => "The user now decides the findings of this intent, on the page. You are told each decision.",
+                    Decider::Teamlead => "You decide the findings of this intent again, with `workriver finding decide`.",
+                });
+            }
+            // No brief and an empty one are the same to a reader.
+            let brief = |i: &Intent| i.brief.clone().unwrap_or_default();
+            if (&intent.title, &intent.goal, brief(&intent)) != (&was.title, &was.goal, brief(&was)) {
+                told.push(match by.agent {
+                    None => "The user changed this intent's title, goal or brief. Run `workriver brief` to read them as they are now, and adjust the work.",
+                    Some(_) => "The manager changed this intent's title, goal or brief. Run `workriver brief` to read them as they are now, and adjust the work.",
+                });
+            }
+            if intent.state == IntentState::Delegated && !told.is_empty() {
+                self.posts.lead_told(unit, &system()?, &channel(&intent), id, &told.join("\n\n"))?;
             }
             self.b.update_intent(O, unit, &intent)?;
             Ok(())
