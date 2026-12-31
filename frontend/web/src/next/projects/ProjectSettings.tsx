@@ -62,8 +62,8 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
     <section className="flex flex-col gap-3" aria-label={t('settings.general')}>
       <h3 className="text-sm font-[650]">{t('settings.general')}</h3>
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
-      <ModelField label={t('form.manager')} value={manager} onChange={setManager} harnesses={all} />
-      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={all} />
+      <ModelField label={t('form.manager')} value={manager} saved={was.manager} onChange={setManager} harnesses={all} />
+      <ModelField label={t('form.lead')} value={lead} saved={was.lead} onChange={setLead} harnesses={all} />
       {w.error !== null && <RefusalLine error={w.error} />}
       <div>
         <Button size="sm" disabled={w.busy || !title.trim()} onClick={() => void save()}>

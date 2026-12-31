@@ -160,13 +160,17 @@ export function harnessNames(machines: Machine[]): string[] {
   return [...names].sort()
 }
 
-/** A harness and a model: the harness one of those found, the model as typed (none: its default). */
-export function ModelField({ label, value, onChange, harnesses, noModel }: { label: string; value: Model; onChange: (m: Model) => void; harnesses: string[]; /** What an empty model means, when not the harness's default. */ noModel?: string }) {
+/**
+ * A harness and a model: the harness one of those found, the model as typed (none: its default).
+ * Another harness empties the model, whose name was the one before's; the harness of `saved`, what is
+ * recorded now, brings its own back. `noModel`: what an empty model means, when not the harness's default.
+ */
+export function ModelField({ label, value, saved, onChange, harnesses, noModel }: { label: string; value: Model; saved?: Model; onChange: (m: Model) => void; harnesses: string[]; noModel?: string }) {
   const { t } = useProjectsText()
   return (
     <fieldset className="flex flex-col gap-2 rounded-sm border border-line p-2.5">
       <legend className="px-1 text-xs text-ink-2">{label}</legend>
-      <Choice label={t('form.harness')} value={value.harness} onChange={h => onChange({ ...value, harness: h })} options={harnesses.map(n => ({ value: n, label: n }))} placeholder={t('form.pickHarness')} />
+      <Choice label={t('form.harness')} value={value.harness} onChange={h => onChange(h === saved?.harness ? saved : { harness: h, model: null })} options={harnesses.map(n => ({ value: n, label: n }))} placeholder={t('form.pickHarness')} />
       <Field label={t('form.model')} value={value.model ?? ''} placeholder={noModel ?? t('form.modelDefault')} onChange={m => onChange({ ...value, model: m.trim() ? m : null })} />
     </fieldset>
   )

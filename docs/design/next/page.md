@@ -2132,6 +2132,10 @@ with its conversation, with the model named or, with none, the model it last use
 field says that too); another harness begins a new conversation without the old one, and the
 tasks and messages stay. On a removed machine it is always a new one.
 
+**A harness and its model**, in every form that asks for them (W1, W2, W8, W10, W15, W16): picking
+another harness empties the model, which was the one before's; picking the saved one again brings
+its saved model back.
+
 **Reopen (W13).** In the intent channel alone, never in a thread, use the intent
 and team from the same read. When the team is `finished`, offer "Reopen" with
 a line explaining how to add more tasks. For a `done` intent it replaces the

@@ -160,6 +160,11 @@ test.describe('with a teamlead the user closed', () => {
     await act(page, 'i14', 'Teamlead’s harness and model')
     const dialog = page.getByRole('dialog', { name: 'Teamlead of i14' })
     await expect(dialog).toContainText('The next start continues the same conversation, with this model.')
+    // Another harness empties the model; the saved one brings its own back.
+    await choose(dialog, page, 'Harness', 'claude')
+    await expect(dialog.getByLabel('Model')).toHaveValue('')
+    await choose(dialog, page, 'Harness', 'codex')
+    await expect(dialog.getByLabel('Model')).toHaveValue('made-up-lead')
     await dialog.getByLabel('Model').fill('')
     await expect(dialog).toContainText('The next start continues the same conversation, with the model it last used.')
     await choose(dialog, page, 'Harness', 'claude')
