@@ -899,6 +899,53 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     assert!(c.quit().success());
 }
 
+/// A page whose first script says whether it finds wry's message handler, and one of a frame of
+/// another origin in it; each sends half a character by it when told, and says how that went.
+const SENDS: &str = r#"<!doctype html><script>
+const S = `const found = !!window.webkit?.messageHandlers?.ipc;
+const half = () => [() => webkit.messageHandlers.ipc.postMessage('\\ud800'), () => ipc.postMessage('\\ud800')].map(f => { try { f(); return 'sent' } catch { return 'nothing there' } });`
+window.__said = {}
+onmessage = e => Object.assign(__said, e.data)
+eval(S + "__said.page = found; window.__half = half")
+const f = document.createElement('iframe')
+f.sandbox = 'allow-scripts'
+f.src = URL.createObjectURL(new Blob(['<script>' + S + "parent.postMessage({ frame: found }, '*'); onmessage = () => parent.postMessage({ frame_sent: half() }, '*')</" + 'script>'], { type: 'text/html' }))
+document.documentElement.append(f)
+</script><title>stand-in</title><p id=here>the page</p>"#;
+
+/// Client.md 4, check 1: the page has no message handler of the client's, from its first script on,
+/// nor has a frame in it; so half a character, at which wry's ends the client and the terminal's
+/// shell with it, reaches nothing. It holds for each view made for the page.
+#[test]
+fn the_page_has_no_message_handler_to_end_the_client_by() {
+    let _one = one_at_a_time();
+    let (service, other) = (Service::with_page(SENDS), Service::with_page(SENDS));
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let shell = terminal(&mut c);
+    let none = |c: &mut Client, when: &str| {
+        assert!(until(SHORT, || c.eval("page", "window.__said?.frame ?? null") != Value::Null), "the frame's script ran, {when}");
+        // Not by `eval`, which waits for an answer that a client that ended does not give.
+        c.send(json!({"eval": "page", "js": "__said.sent = __half(), document.querySelector('iframe').contentWindow.postMessage('send', '*'), 1"}));
+        c.during(Duration::from_secs(1));
+        assert!(c.child.try_wait().unwrap().is_none(), "the page ended the client, {when}");
+        assert_eq!(unsafe { libc::kill(shell as i32, 0) }, 0, "the shell stays, {when}");
+        let nothing = ["nothing there", "nothing there"];
+        assert_eq!(c.eval("page", "__said"), json!({"page": false, "frame": false, "sent": nothing, "frame_sent": nothing}), "{when}");
+    };
+    none(&mut c, "as it was loaded first");
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    none(&mut c, "loaded again after its process ended");
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    set(&mut c, &other.url());
+    c.wait(|v| v["shown"] == "page", LONG);
+    none(&mut c, "at another address");
+    assert!(c.quit().success());
+}
+
 // ---- the page's notifications
 
 /// A page that asks for the permission at a click, as the page's switch does, and keeps the answer.

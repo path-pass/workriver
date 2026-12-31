@@ -194,7 +194,9 @@ It holds as these checks, each a test of C2 on the packaged application, each wi
 allowed call, which arrives once, and its refused calls, which arrive never:
 
 1. **The view `page` reaches no command.** Tauri 2 puts its call bridge into every view;
-   the access list refuses each call from the page by name before any handler.
+   the access list refuses each call from the page by name before any handler. The page's view has
+   no message handler either, from the page's first script on: wry's, `ipc`, is taken off as the view
+   is made, since a script could end the client by it, and the terminal's shell with it.
 2. **A capability names a view; the command checks the document**: its caller's label and
    that the caller's address is that bundled document, and refuses anything else (another
    document, a frame, a redirect, a new window, an address a script changed in place).

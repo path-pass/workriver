@@ -440,6 +440,8 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
             }
         });
     let p = add(app, b, upper_frame(app)?)?;
+    // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+    p.with_webview(|w| unsafe { webkit::take_no_messages(w.controller()) })?;
     if lock(&c.place).shows_settings() { p.hide() } else { focus_above(&p) }
 }
 

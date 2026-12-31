@@ -1,5 +1,6 @@
 //! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, the keys
-//! that a document may not take ([`take_no_keys`]) and which view has them ([`has_keys`]), the one question the client asks the page
+//! that a document may not take ([`take_no_keys`]) and which view has them ([`has_keys`]), the
+//! page's want of a message handler ([`take_no_messages`]), the one question the client asks the page
 //! ([`ask_page`]), and a text the page chose ([`text`]).
 //!
 //! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
@@ -104,6 +105,23 @@ pub unsafe fn ask_page(view: *mut c_void, answered: impl Fn(bool) + 'static) {
             _ => {}
         });
         let _: () = msg_send![view, _evaluateJavaScriptWithoutUserGesture: &*NSString::from_str(RUNS), completionHandler: &*done];
+    }
+}
+
+/// Takes every message handler off the page view's content controller, which is wry's one, `ipc`:
+/// Tauri's bridge falls back to it where its own scheme is refused, and the page has no command to
+/// call. It reads a text of the page's as if it were always whole characters: half of one ends the
+/// client (wry 0.58, `did_receive`). Called as the view is made, before the main thread is left:
+/// WebKit asks there whether the page may load, so no script of it has run.
+///
+/// # Safety
+///
+/// `controller` is the live WKUserContentController of a view, and this runs on the main thread.
+pub unsafe fn take_no_messages(controller: *mut c_void) {
+    // SAFETY: the caller's; the method is WebKit's public one, of macOS 11.
+    unsafe {
+        let controller = &*(controller as *mut AnyObject);
+        let _: () = msg_send![controller, removeAllScriptMessageHandlers];
     }
 }
 
