@@ -20,15 +20,22 @@ pub enum Kind {
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
 /// The 48 original cases gave the same 199 verdicts on all three versions.
-/// Automatic compaction and a message into a running turn were measured only on 0.179.0.
+/// Automatic compaction, a message into a running turn and a resume with another model were
+/// measured only on 0.179.0.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("0.174.0", &[V0_174_0]),
     ("0.177.4", &[V0_174_0]),
-    ("0.179.0", &[V0_174_0, COMPACTION, INTO]),
+    ("0.179.0", &[V0_174_0, COMPACTION, INTO, RESUMED_MODEL]),
 ];
 
 const COMPACTION: &[Entry] = &[
     ("compaction_at_the_automatic_limit", "automatic compaction in turn four, then another turn", Found, Checked),
+];
+
+const RESUMED_MODEL: &[Entry] = &[
+    ("m23_a_resume_with_another_model", "a start's model is the one that runs", Found, Checked),
+    ("m23_a_resume_with_another_model", "a resume that names another model runs that one", Found, Checked),
+    ("m23_a_resume_with_another_model", "a resume that names none runs what the thread last ran", Found, Checked),
 ];
 
 const INTO: &[Entry] = &[

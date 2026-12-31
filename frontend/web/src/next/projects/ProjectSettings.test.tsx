@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { Refused } from '../api/client'
-import { editIntent, editProject, startTeamAgain } from '../api/calls'
+import { editIntent, editProject, setLead, startTeamAgain } from '../api/calls'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import type { Harness, Machine, Model, Project } from '../api/wire'
@@ -12,7 +12,7 @@ import { ProjectSettings } from './ProjectSettings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn(), editIntent: vi.fn(), startTeamAgain: vi.fn() }))
+vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), machines: async () => ({ items: machines, this: 'here' }), editProject: vi.fn(), editIntent: vi.fn(), setLead: vi.fn(), startTeamAgain: vi.fn() }))
 
 const harness = (name: string): Harness => ({
   harness: name, path: `/bin/${name}`, version: '1.0', models: null,
@@ -281,7 +281,7 @@ it.each(['here', 'gone'])('reopen on the original machine (%s) or choose another
   const trigger = dialog.querySelector('[role="combobox"]')!
   const submit = dialog.querySelector<HTMLButtonElement>('[type="submit"]')!
   const original = machine === 'here'
-  const same = 'The teamlead continues its conversation'
+  const same = 'The teamlead continues its conversation, or starts a new one if that is gone or its harness was changed.'
   expect(trigger.textContent).toBe(original ? 'desk (original machine)' : 'Pick a machine')
   expect(submit.disabled).toBe(!original)
   if (original) expect(dialog.textContent!.indexOf(same)).toBeGreaterThan(dialog.textContent!.indexOf(trigger.textContent!))
@@ -303,4 +303,101 @@ it.each(['here', 'gone'])('reopen on the original machine (%s) or choose another
   await act(async () => submit.click())
   expect(startTeamAgain).toHaveBeenLastCalledWith('i', { reopen: { machine: 'away' } })
   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The teamlead has not closed yet.')
+})
+
+// W10: what the next start keeps, one sentence that is true whatever is picked and whatever it last
+// ran; none for a draft, which has run nothing.
+it.each([
+  { state: 'draft', machine: null, offered: ['alpha', 'codex', 'remote'] },
+  { state: 'delegated', machine: 'here', offered: ['alpha', 'codex'] },
+  { state: 'done', machine: 'here', offered: ['alpha', 'codex'] },
+  // It can only be reopened on another machine.
+  { state: 'done', machine: 'gone', offered: ['alpha', 'codex', 'remote'] },
+] as const)('W10 of a $state intent on $machine', async ({ state, machine, offered }) => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state, rank: 1, size: null,
+    machine, brief: null, lead: { harness: 'codex', model: 'one' }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<IntentAct act="lead" intent={intent} machines={machines} onClose={() => {}} />))
+  const dialog = document.querySelector('[role="dialog"]')!
+  const says = 'The same harness goes on with its conversation if that is still there; another harness begins a new one. The tasks and messages stay.'
+  const holds = () => {
+    expect(dialog.textContent!.includes(says)).toBe(state !== 'draft')
+    expect((labelled(dialog, 'Model') as HTMLInputElement).placeholder).toBe(state === 'draft' ? 'The harness’s default' : 'The model it last used, or the harness’s default')
+  }
+  holds()
+  act(() => { labelled(dialog, 'Harness').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const options = [...document.querySelectorAll('[role="option"]')]
+  expect(options.map(o => o.textContent)).toEqual(offered)
+  act(() => { options[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  holds()
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[type="submit"]')!.click())
+  expect(setLead).toHaveBeenLastCalledWith('i', { harness: 'alpha', model: null })
+})
+
+/** The field labelled `name` in the part of a dialog `at` is in: its harness, or its model. */
+const labelled = (at: Element, name: string) => at.querySelector<HTMLElement>(`#${CSS.escape([...at.querySelectorAll('label')].find(l => l.textContent === name)!.htmlFor)}`)!
+const modelOf = (at: Element) => (labelled(at, 'Model') as HTMLInputElement).value
+const pickHarness = (at: Element, name: string) => {
+  act(() => { labelled(at, 'Harness').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const option = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent === name)!
+  act(() => { option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+}
+
+// A model is one harness's: another would be started with a name it does not know.
+it.each(['lead', 'supersede', 'split', 'new intent', 'new project'] as const)('another harness empties the model, and the saved one brings its own back: %s', async where => {
+  const { AddProject, IntentAct, NewIntent } = await import('./acts')
+  const saved = { harness: 'codex', model: 'one' }
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
+    machine: null, brief: null, lead: saved, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  const of: Project = { id: 'p', title: 'First', state: 'open', manager: saved, lead: saved }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(
+    <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+      {where === 'new project' ? <AddProject open onOpenChange={() => {}} />
+        : where === 'new intent' ? <NewIntent open project={of} machines={machines} onOpenChange={() => {}} />
+          : <IntentAct act={where} intent={intent} machines={machines} onClose={() => {}} />}
+    </LiveContext.Provider>,
+  ))
+  const fields = document.querySelectorAll('[role="dialog"] fieldset')
+  expect(fields).toHaveLength(where === 'new project' ? 2 : 1)
+  for (const at of fields) {
+    // A new project has nothing saved: what was typed for the first harness does not come back.
+    const back = where === 'new project' ? '' : 'one'
+    if (where === 'new project') {
+      pickHarness(at, 'codex')
+      const model = labelled(at, 'Model')
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model, 'one')
+        model.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    expect(modelOf(at)).toBe('one')
+    pickHarness(at, 'alpha')
+    expect([labelled(at, 'Harness').textContent, modelOf(at)]).toEqual(['alpha', ''])
+    pickHarness(at, 'codex')
+    expect([labelled(at, 'Harness').textContent, modelOf(at)]).toEqual(['codex', back])
+  }
+})
+
+it('W2: another harness empties the model; the one last saved here brings its own back, and then nothing is sent', async () => {
+  const dialog = await settings({ harness: 'codex', model: 'one' })
+  const at = dialog.querySelector('section fieldset')!
+  const save = () => act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Save')!.click())
+  vi.mocked(editProject).mockClear()
+  pickHarness(at, 'remote')
+  pickHarness(at, 'codex')
+  expect(modelOf(at)).toBe('one')
+  await save()
+  expect(editProject).not.toHaveBeenCalled()
+  pickHarness(at, 'remote')
+  await save()
+  expect(editProject).toHaveBeenCalledExactlyOnceWith('p', { manager: { harness: 'remote', model: null } })
+  // The dialog stays open: what is saved is that now, and the first model is gone.
+  pickHarness(at, 'codex')
+  expect(modelOf(at)).toBe('')
 })

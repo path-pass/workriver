@@ -337,7 +337,8 @@ the intents are the list under it.
 - **Order**: by rank. Drag a row, or Alt+↑/↓ on it, to rank (W11). Drafts are in the list.
 - **The picked row** (the bar and the semibold title above) opens to two more lines: its teamlead's name (a chip that opens the
   agents view) and its row menu "⋯": edit title, goal, delegation note and size (W9; the
-  note is `brief`), the teamlead's harness and model (W10, draft only), delegate to a machine (W12,
+  note is `brief`), the teamlead's harness and model (W10: a draft, or once the teamlead
+  has ended), delegate to a machine (W12,
   draft only, same picker in the rail and the middle), start again (W13), abandon
   (W14, draft or delegated), supersede (W15, draft or delegated), split (W16, delegated),
   mark done (W17). Each is offered only in the state its row allows (section 10); a
@@ -2082,7 +2083,7 @@ all the same and refused in place.
 | W7 | Register (its name; the ssh name typed beside it stays in the page), remove a machine | Machines (middle) | remove: once | In place |
 | W8 | New intent: title, goal, size, the teamlead's harness and model | Left, level two, "＋" on the intent list's head | — | In place |
 | W9 | Edit title, goal, delegation note (`brief`), size, who decides its findings; a field is sent only when it was changed in the dialog and what would be sent is not what the intent has at that moment | The intent's row "⋯" | — | In place |
-| W10 | The teamlead's harness and model | The intent's row "⋯", draft only | — | In place |
+| W10 | The teamlead's harness and model | The intent's row "⋯", in a draft and once the teamlead has ended, a done intent too (below) | — | In place |
 | W11 | Rank | Drag or Alt+↑/↓ on the left | — | In place |
 | W12 | Delegate | The intent's row "⋯", draft only | once | In place |
 | W13 | Start the team again | The intent's row (state line and "⋯"); the teamlead's line | — | In place; refused for a removed machine (below) |
@@ -2122,18 +2123,31 @@ Q7, say whether this manager will start automatically or the user starts it
 afterwards, and warn that unpushed work stays behind and old messages may run
 again on a return. Cancelling sends nothing.
 
+**The teamlead's harness and model (W10).** Offered while the row's `acts` has `lead`; not shown
+while the teamlead runs. An intent that has a machine is offered the harnesses of that machine;
+one with none, or whose machine was removed, those of every active machine. Once the intent is
+no draft, one sentence says what the next start keeps, the same whatever is picked and with
+nothing read for it: the same harness goes on with its conversation if that is still there,
+another begins a new one, the tasks and messages stay. The empty model then says "the model it
+last used, or the harness's default".
+
+**A harness and its model**, in every form that asks for them (W1, W2, W8, W10, W15, W16): picking
+another harness empties the model, which was the one before's; picking the saved one again brings
+its saved model back.
+
 **Reopen (W13).** In the intent channel alone, never in a thread, use the intent
 and team from the same read. When the team is `finished`, offer "Reopen" with
 a line explaining how to add more tasks. For a `done` intent it replaces the
 input box. For a `delegated` intent it sits above the still usable box. No other
-state offers it.
+state offers it, nor any intent of an archived project.
 
 All three places open the same dialog. Say that more tasks go into the same
 intent. List machines as for W12, with the original first, labelled and selected
 even when offline. If removed, name it and require a choice before enabling
 Reopen. Explain what happens to the conversation below the picker only when a
 machine is selected. For the original, say in normal text that the teamlead
-continues its conversation or starts a new one if it is gone. For another
+continues its conversation or starts a new one if it is gone or its harness was
+changed (W10). For another
 machine, warn that a new conversation starts without the earlier one. Unless
 the original was removed, add W2a's warning about unpushed work and old messages
 on a return. Send `reopen: {}` to start-again for the original machine and put

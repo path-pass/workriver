@@ -2669,6 +2669,8 @@ fn a_missing_session_keeps_the_count_until_the_fifth_short_run() {
         let t = up_with_its_waits_held();
         let a = if manager { t.k.w.manager.id.clone() } else { lead_of(&t) };
         t.k.w.n.raw().execute("UPDATE agent SET harness='claude', launch_try=0 WHERE id=?1", [a.as_str()]).unwrap();
+        // A teamlead is started again with its intent's lead: the harness it runs.
+        t.k.w.n.raw().execute("UPDATE intent SET lead_harness='claude' WHERE id=(SELECT intent_id FROM agent WHERE id=?1)", [a.as_str()]).unwrap();
         comes_up(&t, &a);
         for count in 1..5 {
             ends_after(&t, &a, Duration::ZERO, Ends::Exits);
@@ -5761,4 +5763,28 @@ fn an_answer_waits_for_an_agent_that_starts_again() {
     }
     assert_eq!(t.state(&row).0, State::Begun, "given to the new start");
     t.no_failures();
+}
+
+/// Its machine's service begins again while a teamlead starts under what W10 set: the start after
+/// it is of the same, with the session only where the harness is the one it is of.
+#[test]
+fn a_changed_start_cut_short_by_its_machine_is_made_again_the_same() {
+    for (harness, session) in [("codex", Some("old")), ("claude", None)] {
+        let t = up_with_its_waits_held();
+        let a = lead_of(&t);
+        comes_up(&t, &a);
+        ends_after(&t, &a, Duration::ZERO, Ends::Exits);
+        t.k.w.n.raw().execute("UPDATE agent SET session='old' WHERE id=?1", [a.as_str()]).unwrap();
+        t.k.w.work().set_lead(&t.k.w.user, &t.crew.team.intent, &node::world::model(harness, Some("second"))).unwrap();
+        t.defer_up.set(true);
+        start_again(&t, false).unwrap();
+        t.tell(Event::Changed);
+        t.run();
+        assert_launch(&t, &a, 2, session);
+        machine_begins_again(&t, &a);
+        assert_launch(&t, &a, 3, session);
+        let start = t.agent(&a).start.unwrap();
+        assert_eq!((start.harness.as_str(), start.model.as_deref()), (harness, Some("second")));
+        t.no_failures();
+    }
 }

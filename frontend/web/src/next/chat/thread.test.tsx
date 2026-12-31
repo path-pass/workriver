@@ -13,6 +13,7 @@ import type { ChatPage, Message } from '../api/messages'
 import type { Agent, TaskDetail, TaskRow } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Right } from '../app/Right'
+import { SharedProjects, type Projects } from '../projects/shared'
 import { Outboxes, OutboxesContext, pendingId } from './outbox'
 import { Seen } from './seen'
 import { Conversation, TaskThread, Thread, type Talk } from './Thread'
@@ -327,20 +328,25 @@ describe("a task's thread", () => {
 
 describe('reopening from the intent channel', () => {
   it.each([
-    ['done', 'finished', true, false],
-    ['delegated', 'finished', true, true],
-    ['delegated', 'working', false, true],
-    ['abandoned', 'finished', false, false], // Also the state of a superseded attempt.
-    ['done', 'working', false, false],
-  ] as const)('%s intent, %s team', async (state, team, reopen, box) => {
+    ['done', 'finished', 'open', true, false],
+    ['delegated', 'finished', 'open', true, true],
+    ['delegated', 'working', 'open', false, true],
+    ['abandoned', 'finished', 'open', false, false], // Also the state of a superseded attempt.
+    ['done', 'working', 'open', false, false],
+    ['done', 'finished', 'archived', false, false],
+  ] as const)('%s intent, %s team, %s project', async (state, team, project, reopen, box) => {
     const { intent } = await import('../api/calls')
     const of = { intent: 'i1', project: 'p' }
     const record = { id: 'i1', project: 'p', no: 1, title: 'Export', state, machine: 'm' }
     vi.mocked(intent).mockResolvedValue({ intent: record, team: { state: team } } as Awaited<ReturnType<typeof intent>>)
+    // The page's list is of the open projects.
+    const projects = { data: { items: project === 'open' ? [{ id: 'p', title: 'First' }] : [] }, error: undefined, retry() {} } as unknown as Projects
     const draw = (task?: string) => show(
-      <OutboxesContext.Provider value={new Outboxes()}>
-        <Right address={{ kind: 'intent', ...of, task }} conversation={of} />
-      </OutboxesContext.Provider>,
+      <SharedProjects.Provider value={projects}>
+        <OutboxesContext.Provider value={new Outboxes()}>
+          <Right address={{ kind: 'intent', ...of, task }} conversation={of} />
+        </OutboxesContext.Provider>
+      </SharedProjects.Provider>,
     )
     await draw()
     expect(host.textContent).toContain('Export')

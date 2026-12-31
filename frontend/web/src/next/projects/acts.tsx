@@ -89,7 +89,7 @@ export function NewIntent({ open, onOpenChange, project, machines }: { open: boo
       <Field label={t('form.title')} value={title} onChange={setTitle} required />
       <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
       <SizeField value={size} onChange={setSize} />
-      <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={harnessNames(machines)} />
+      <ModelField label={t('form.lead')} value={lead} saved={project.lead} onChange={setLead} harnesses={harnessNames(machines)} />
     </ActDialog>
   )
 }
@@ -172,12 +172,17 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
           <Choice label={t('form.decider')} value={form.findings} onChange={change('findings')} options={(['teamlead', 'user'] as const).map(d => ({ value: d, label: t(`form.deciders.${d}`) }))} />
         </ActDialog>
       )
-    case 'lead':
+    case 'lead': {
+      // Its machine's, once it has one; one removed is left at the reopening, for any other.
+      const own = machines.filter(m => m.id === intent.machine && m.state === 'active')
+      const draft = intent.state === 'draft'
       return (
         <ActDialog {...common} title={t('w10.title', { name })} submit={t('form.save')} disabled={!lead.harness} onSubmit={() => calls.setLead(intent.id, lead)}>
-          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+          <ModelField label={t('form.lead')} value={lead} saved={intent.lead} onChange={setLead} harnesses={own.length > 0 ? harnessNames(own) : hs} noModel={draft ? undefined : t('w10.noModel')} />
+          {!draft && <p className="text-sm wrap-anywhere">{t('w10.next')}</p>}
         </ActDialog>
       )
+    }
     case 'delegate': {
       const picked = options.find(o => o.value === machine && !o.disabled)
       return (
@@ -220,7 +225,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
         >
           <Field label={t('form.title')} value={title} onChange={setTitle} required />
           <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
-          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+          <ModelField label={t('form.lead')} value={lead} saved={intent.lead} onChange={setLead} harnesses={hs} />
           <Field label={t('form.note')} value={note} onChange={setNote} lines={2} />
         </ActDialog>
       )
@@ -238,7 +243,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
         >
           <Field label={t('form.title')} value={title} onChange={setTitle} required />
           <Field label={t('form.goal')} value={goal} onChange={setGoal} lines={4} required />
-          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+          <ModelField label={t('form.lead')} value={lead} saved={intent.lead} onChange={setLead} harnesses={hs} />
         </ActDialog>
       )
     case 'done':

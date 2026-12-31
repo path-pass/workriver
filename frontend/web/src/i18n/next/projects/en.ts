@@ -135,12 +135,16 @@ const en = {
   w6: { submit: 'Start again' },
   w8: { title: 'New intent', submit: 'Add' },
   w9: { title: 'Edit {{name}}' },
-  w10: { title: 'Teamlead of {{name}}' },
+  w10: {
+    title: 'Teamlead of {{name}}',
+    noModel: 'The model it last used, or the harness’s default',
+    next: 'The same harness goes on with its conversation if that is still there; another harness begins a new one. The tasks and messages stay.',
+  },
   w12: { title: 'Delegate {{name}}', ask: '{{name}} starts on {{machine}}: its teamlead is started there.', submit: 'Delegate' },
   reopen: {
     title: 'Reopen {{name}}',
     ask: 'More tasks go into the same intent.',
-    same: 'The teamlead continues its conversation, or starts a new one if that is gone.',
+    same: 'The teamlead continues its conversation, or starts a new one if that is gone or its harness was changed.',
     original: '{{machine}} (original machine)',
     other: 'Another machine means a new conversation, without the earlier one.',
     removed: 'The original machine, {{machine}}, was removed. Pick another.',

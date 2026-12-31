@@ -134,12 +134,16 @@ const ja: OneForm<typeof en> = {
   w6: { submit: '再起動' },
   w8: { title: '新しい intent', submit: '追加' },
   w9: { title: '{{name}} を編集' },
-  w10: { title: '{{name}} の teamlead' },
+  w10: {
+    title: '{{name}} の teamlead',
+    noModel: '前回使ったモデル、または harness の既定',
+    next: 'harness が同じなら、会話が残っていれば続けます。別の harness では新しい会話を始めます。タスクとメッセージは残ります。',
+  },
   w12: { title: '{{name}} を委任', ask: '{{name}} は {{machine}} で始まり、teamlead がそこで起動します。', submit: '委任' },
   reopen: {
     title: '{{name}} を再開',
     ask: '同じ intent にタスクを追加します。',
-    same: 'teamlead は前の会話を続けます。会話が残っていない場合は、新しい会話を始めます。',
+    same: 'teamlead は前の会話を続けます。会話が残っていない場合や harness を変えた場合は、新しい会話を始めます。',
     original: '{{machine}}（元のマシン）',
     other: 'マシンを変えると新しい会話になり、これまでの会話は引き継がれません。',
     removed: '元のマシン {{machine}} は削除されました。別のマシンを選んでください。',

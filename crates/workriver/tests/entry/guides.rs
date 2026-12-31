@@ -240,13 +240,26 @@ fn shorter_sentences_keep_their_conditions() {
 fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     let manager = run(&mut cli(&["guide","manager-work"]),0);
     for says in ["When a team has finished, workriver closes its teamlead by itself. Do not press the teamlead to end, and do not ask the user to close it.",
-        "start it again with --reopen and post the work to its teamlead: it goes on in the same intent and conversation.",
+        "start it again with --reopen and post the work to its teamlead: it goes on in the same intent and, unless its harness changed, the same conversation.",
         "An abandoned intent cannot be opened again.", "\nworkriver intent start-again \"$I\" --reopen\n"] {
         assert!(manager.contains(says),"{says}: {manager}");
     }
     let merge = run(&mut cli(&["guide","merge"]),0);
     assert!(merge.contains("Finishing the team ends your work: workriver then closes you. Do nothing after it."),"{merge}");
     assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
+}
+
+/// A manager closes no teamlead: what the user does, and where the manager may do it itself.
+#[test]
+fn a_running_teamleads_harness_and_model_are_the_users_to_change() {
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(manager.contains("To change a running teamlead's harness or model, ask the user to close it, set them in the intent's menu and start it again there. \
+        Set them yourself with intent lead for a draft, a stopped teamlead or a finished team."),"{manager}");
+    let help = run(&mut cli(&["intent","lead","--help"]),0).split_whitespace().collect::<Vec<_>>().join(" ");
+    for says in ["Set the teamlead's harness and model: for a draft, a stopped teamlead or a finished team", "Only the user can close a running teamlead",
+        "It starts nothing. The next start takes them", "Without it, the model it last used, or the harness's default"] {
+        assert!(help.contains(says),"{says}: {help}");
+    }
 }
 
 /// The examples of a guide, each the lines of one fence.

@@ -9,7 +9,7 @@ use node::world::*;
 use node::*;
 use workriver::access::{Caller, Error, Role};
 use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, MessageId, TaskId};
-use workriver::projects::{self, Here, NewProject};
+use workriver::projects::{self, Here, Model, NewProject};
 use workriver::views::brief;
 use workriver::work::{self, *};
 use workriver_unit::Backend;
@@ -109,8 +109,8 @@ fn w9_to_w12_edit_rank_lead_and_delegate_in_their_states() {
     let i = intent_of(&w, &id);
     assert_eq!((i.title.as_str(), i.rank, i.state, i.machine.as_ref()), ("one, better", 7, IntentState::Delegated, Some(&w.n.me)));
     assert_eq!((i.lead, i.brief.as_deref()), (model("claude", Some("opus")), Some("the note")));
-    // W10 and W12 only in a draft; W9 and W11 also delegated, not after it ended.
-    invalid(w.work().set_lead(&w.mc, &id, &model("codex", None)), "not a draft");
+    // W12 only in a draft (W10's states are `w10_...`'s); W9 and W11 also delegated, not after
+    // it ended.
     invalid(w.work().delegate(&w.mc, &id, &w.n.me, None, None), "not a draft");
     w.work().rank_intent(&w.mc, &id, 3).unwrap();
     let _ = w.work().abandon(&w.mc, &id, Some("no longer")).unwrap();
@@ -121,6 +121,175 @@ fn w9_to_w12_edit_rank_lead_and_delegate_in_their_states() {
     let t = w.team("t");
     not_allowed(w.work().edit_intent(&t.tl, &t.intent, &edit));
     not_allowed(w.work().rank_intent(&t.tl, &t.intent, 1));
+}
+
+/// What the user is offered for an intent, in the sidebar or in the ended list.
+fn offered(w: &World, id: &IntentId) -> Vec<workriver::views::intent::IntentAct> {
+    let (under_way, ended) = w.n.b.read(|v| {
+        let under_way = workriver::views::sidebar(w.n.b, v, w.n.chat, w.n.others, &w.user, &w.project)?.intents;
+        Ok::<_, Error>((under_way, workriver::views::ended(w.n.b, v, &w.user, &w.project)?))
+    }).unwrap();
+    under_way.into_iter().chain(ended).find(|l| l.intent.id == *id).unwrap().acts
+}
+
+/// W10: a draft, and wherever W13 could start the team again or reopen it, once the teamlead
+/// has ended with no close owed and no start asked for; to the user and to the manager alike,
+/// but for a teamlead the user closed, which only the user starts again. A refusal says what
+/// leads to it, never to wait for what will be refused again, and writes nothing; what is taken
+/// changes the lead alone and starts nothing.
+#[test]
+fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
+    type Says = Result<(), &'static str>;
+    const RUNS: Says = Err("Only the user can close it");
+    const CLOSES: Says = Err("has not closed yet");
+    const ASKED: Says = Err("a start of the teamlead is asked for");
+    const USERS: Says = Err("only the user starts it again or sets its harness and model, in the intent's menu");
+    let cases: [(&str, Says, Says); 27] = [
+        ("draft", Ok(()), Ok(())),
+        ("delegated, not started yet", ASKED, ASKED),
+        ("delegated, its machine removed", Err("was removed"), Err("was removed")),
+        ("starting", RUNS, RUNS),
+        ("idle", RUNS, RUNS),
+        ("working", RUNS, RUNS),
+        ("lost", RUNS, RUNS),
+        ("closing", CLOSES, USERS),
+        ("stopped, its close owed", CLOSES, USERS),
+        ("stopped", Ok(()), Ok(())),
+        ("closed by the user", Ok(()), USERS),
+        ("closed by workriver", Ok(()), Ok(())),
+        ("closed, a start asked", ASKED, ASKED),
+        ("its start failed", Ok(()), Ok(())),
+        ("its start failed, closed by the user", Ok(()), USERS),
+        ("its machine removed", Err("was removed"), Err("was removed")),
+        ("finished, idle", CLOSES, CLOSES),
+        ("finished, closing", CLOSES, CLOSES),
+        ("finished, closing, its project archived", Err("is not open"), Err("is not open")),
+        ("finished, closed", Ok(()), Ok(())),
+        ("finished, closed by the user", Ok(()), Ok(())),
+        ("finished, its machine removed", Ok(()), Ok(())),
+        ("finished, its project archived", Err("is not open"), Err("is not open")),
+        ("reopened, idle", RUNS, RUNS),
+        ("done", Ok(()), Ok(())),
+        ("done, its project archived", Err("is not open"), Err("is not open")),
+        ("abandoned", Err("Abandoned"), Err("Abandoned")),
+    ];
+    for (state, user, manager) in cases {
+        for (by_user, expected) in [(true, user), (false, manager)] {
+            let case = format!("{state}, by the user: {by_user}");
+            let w = World::new();
+            let set = |sql: &str| w.n.raw().execute(sql, []).unwrap();
+            let id = match state {
+                "draft" => w.intent("one"),
+                "delegated, not started yet" | "delegated, its machine removed" | "starting" => {
+                    let id = w.intent("one");
+                    w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
+                    if state == "starting" { w.pass() }
+                    id
+                }
+                s if s.starts_with("finished") || s.starts_with("done") || s == "reopened, idle" => finished(&w).intent,
+                _ => w.team("one").intent,
+            };
+            let lead = lead_of(&w, &id);
+            match state {
+                "working" => { set("UPDATE agent SET state = 'working' WHERE role = 'teamlead'"); }
+                "lost" | "stopped" => w.n.set_life(&lead, state, false),
+                "closing" | "finished, closing" | "finished, closing, its project archived" => closing(&w, &lead),
+                "stopped, its close owed" => {
+                    w.n.set_life(&lead, "stopped", false);
+                    closing(&w, &lead);
+                }
+                "closed by the user" | "finished, closed by the user" => w.n.set_life(&lead, "closed", true),
+                "closed by workriver" | "finished, closed" | "finished, its project archived" | "its machine removed" | "finished, its machine removed" => w.n.set_life(&lead, "closed", false),
+                "closed, a start asked" => {
+                    w.n.set_life(&lead, "closed", false);
+                    w.work().start_team_again(&w.mc, &id).unwrap();
+                }
+                "its start failed" | "its start failed, closed by the user" => {
+                    set("UPDATE team SET state = 'failed', fail_reason = 'no harness'");
+                    w.n.set_life(&lead, "stopped", false);
+                    if state.ends_with("user") { w.n.set_life(&lead, "closed", true) }
+                }
+                "reopened, idle" => { w.work().reopen(&w.user, &id, None).unwrap(); }
+                "done" | "done, its project archived" => {
+                    w.n.set_life(&lead, "closed", false);
+                    w.work().done(&w.mc, &id, None).unwrap();
+                }
+                "abandoned" => { let _ = w.work().abandon(&w.mc, &id, None).unwrap(); }
+                _ => {}
+            }
+            if state.ends_with("its machine removed") {
+                w.n.raw().execute("UPDATE machine SET state = 'removed' WHERE id = ?1", [w.n.me.as_str()]).unwrap();
+            }
+            let archived = state.ends_with("its project archived");
+            if archived { projects::archive_project(w.n.b, &w.user, &w.project).unwrap() }
+            let was = (intent_of(&w, &id), team_of(&w, &id), w.n.row_of(&lead));
+            // The page offers it where the user's write takes it, and no reopening in an archived project.
+            if by_user {
+                use workriver::views::intent::IntentAct;
+                let acts = offered(&w, &id);
+                assert_eq!(acts.iter().any(|a| matches!(a, IntentAct::Lead)), expected.is_ok(), "{case}");
+                assert!(!(archived && acts.iter().any(|a| matches!(a, IntentAct::Reopen))), "{case}");
+            }
+            let new = model("claude", Some("opus"));
+            assert_ne!(was.0.lead, new);
+            let set = w.work().set_lead(if by_user { &w.user } else { &w.mc }, &id, &new);
+            match (&set, expected) {
+                (Ok(()), Ok(())) => {}
+                (Err(Error::Invalid(why)), Err(says)) if why.contains(says) => {}
+                _ => panic!("{case}: {set:?}, not {expected:?}"),
+            }
+            let lead_now = if expected.is_ok() { new } else { was.0.lead.clone() };
+            assert_eq!((intent_of(&w, &id), team_of(&w, &id), w.n.row_of(&lead)), (Intent { lead: lead_now, ..was.0 }, was.1, was.2), "{case}: the lead alone");
+        }
+    }
+}
+
+#[test]
+fn w10_is_refused_for_other_principals_and_outside_its_scope() {
+    let w = World::new();
+    let t = w.team("one");
+    let (_, worker) = w.worker(&t, &model("codex", None));
+    let om = w.n.put_agent(Role::Manager, &other_project(&w), None, &w.n.me, &model("claude", None));
+    w.n.set_life(&t.lead.id, "stopped", false);
+    for id in [&t.intent, &w.intent("draft")] {
+        for c in [&t.tl, &worker, &w.n.sidecar_caller(&t.lead), &w.n.caller_of(&om), &wr()] {
+            not_allowed(w.work().set_lead(c, id, &model("claude", None)));
+        }
+    }
+}
+
+/// The next start of a teamlead whose lead was changed has the new harness and model, whichever
+/// way it starts: again, reopened, here or on another machine, or by workriver itself (X10). Its session goes on under the
+/// same harness and not under another.
+#[test]
+fn w10_the_next_start_takes_the_lead_as_it_is_now() {
+    for (new, session) in [(model("codex", Some("another")), Some("s1")), (model("codex", None), Some("s1")), (model("claude", Some("opus")), None)] {
+        for way in ["start again", "reopen", "reopen a done one", "reopen on another machine", "workriver itself"] {
+            let case = format!("{new:?}, {way}");
+            let elsewhere = way == "reopen on another machine";
+            let w = World::new();
+            let t = if way.starts_with("reopen") { finished(&w) } else { w.team("one") };
+            w.n.raw().execute("UPDATE agent SET session = 's1' WHERE id = ?1", [t.lead.id.as_str()]).unwrap();
+            let was = w.n.row_of(&t.lead.id).start.unwrap();
+            assert_eq!(Model { harness: was.harness, model: was.model }, model("codex", Some("gpt-lead")), "{case}");
+            w.n.set_life(&t.lead.id, if way == "workriver itself" { "stopped" } else { "closed" }, false);
+            if way == "reopen a done one" { w.work().done(&w.mc, &t.intent, None).unwrap() }
+            // What it was changed to in between counts for nothing.
+            for lead in [&model("claude", Some("between")), &new] { w.work().set_lead(&w.mc, &t.intent, lead).unwrap() }
+            match way {
+                "start again" => { w.work().start_team_again(&w.mc, &t.intent).unwrap(); }
+                "workriver itself" => {}
+                _ => { w.work().reopen(&w.mc, &t.intent, elsewhere.then(|| mid(B)).as_ref()).unwrap(); }
+            }
+            w.pass_on(&Here { me: if elsewhere { mid(B) } else { w.n.me.clone() } });
+            let row = w.n.row_of(&t.lead.id);
+            let start = row.start.unwrap();
+            assert_eq!(row.generation, 2, "{case}");
+            // A session is on the machine it ran on.
+            let session = session.filter(|_| !elsewhere);
+            assert_eq!((Model { harness: start.harness, model: start.model }, row.session.as_deref()), (new.clone(), session), "{case}");
+        }
+    }
 }
 
 /// W11 bounds a rank as W18 does (`projects::MOST_RANK`); a new intent after one ranked at

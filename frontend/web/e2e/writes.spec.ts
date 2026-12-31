@@ -138,6 +138,86 @@ test("W10: a draft's teamlead", async ({ page, d }) => {
   expect(read.intent.lead.model).toBe('made-up-other')
 })
 
+test('W10, W13: a done intent of an archived project offers neither, in its row or at the foot of its channel', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: /ended/i }).click()
+  const done = page.locator('[data-ended] [data-intent="i1"]')
+  await done.locator('.row-main').click()
+  const channel = page.locator('aside').filter({ has: page.locator('[data-conversation-title]') })
+  await expect(channel.getByRole('button', { name: 'Reopen' })).toBeVisible()
+  await expect(done.locator('[data-act]')).toHaveText('Reopen')
+  expect((await d.api.post(`/api/projects/${(await project(d, 'harbor')).id}/archive`)).status).toBe(200)
+  await page.reload()
+  await page.getByRole('button', { name: /ended/i }).click()
+  await expect(done).toBeVisible()
+  await expect(done.locator('[data-act]')).toHaveCount(0)
+  await expect(channel.locator('[data-conversation-title]')).toContainText('i1')
+  await expect(channel.getByRole('button', { name: 'Reopen' })).toHaveCount(0)
+  // Nothing may be done to it: it has no menu.
+  await expect(done.getByRole('button', { name: 'Actions of i1' })).toHaveCount(0)
+})
+
+test.describe('with a teamlead the user closed', () => {
+  const harbor = "(select id from project where title='harbor')"
+  const lead = `(select id from agent where role='teamlead' and intent_id=(select id from intent where no=14 and project_id=${harbor}))`
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `
+    update agent set state='closed',closed_generation=generation,close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where id=${lead};
+    update delivery set by='human', agent_id=${lead},generation=(select generation from agent where id=${lead}) where rowid=(select rowid from delivery where kind='close' and agent_id in (select id from agent where project_id=${harbor}) limit 1);`,
+      },
+    },
+  })
+
+  test('W10: another harness for it, and its next start takes it', async ({ page, d }) => {
+    const p = await project(d, 'harbor')
+    const intent = p.intent(14).id
+    await enter(page, d, 'harbor')
+    await pick(page, 'i14')
+    await act(page, 'i14', 'Teamlead’s harness and model')
+    const dialog = page.getByRole('dialog', { name: 'Teamlead of i14' })
+    await expect(dialog).toContainText('The same harness goes on with its conversation if that is still there; another harness begins a new one. The tasks and messages stay.')
+    // Another harness empties the model; the saved one brings its own back.
+    await choose(dialog, page, 'Harness', 'claude')
+    await expect(dialog.getByLabel('Model')).toHaveValue('')
+    await choose(dialog, page, 'Harness', 'codex')
+    await expect(dialog.getByLabel('Model')).toHaveValue('made-up-lead')
+    await choose(dialog, page, 'Harness', 'claude')
+    await dialog.getByLabel('Model').fill('made-up-other')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toBeHidden()
+    const read = await d.api.get(`/api/intents/${intent}`)
+    expect(read.intent.lead).toEqual({ harness: 'claude', model: 'made-up-other' })
+    const ran = async () => {
+      const { agent } = await d.api.get<{ agent: { harness: string; model: string; generation: number } }>(`/api/agents/${read.team.lead}`)
+      return [agent.harness, agent.model, agent.generation]
+    }
+    // It starts nothing by itself: the teamlead is as its last start ran it.
+    expect(await ran()).toEqual(['codex', 'made-up-lead', 1])
+    await act(page, 'i14', 'Start again')
+    await expect.poll(ran).toEqual(['claude', 'made-up-other', 2])
+  })
+
+  test('W10: offered on a done intent, and not while the teamlead runs', async ({ page, d }) => {
+    const lead = page.locator('[data-slot=popover-content]').getByRole('button', { name: 'Teamlead’s harness and model' })
+    const { intent } = await idleTeamlead(d)
+    const no = (await project(d, 'harbor')).intents.find(i => i.id === intent)!.no
+    await enter(page, d, 'harbor')
+    await pick(page, `i${no}`)
+    await row(page, `i${no}`).getByRole('button', { name: `Actions of i${no}` }).click()
+    await expect(page.locator('[data-slot=popover-content]').getByRole('button', { name: 'Edit' })).toBeVisible()
+    await expect(lead).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /ended/i }).click()
+    const done = page.locator('[data-ended] [data-intent="i1"]')
+    await done.locator('.row-main').click()
+    await done.getByRole('button', { name: 'Actions of i1' }).click()
+    await expect(lead).toBeVisible()
+  })
+})
+
 test('W11: rank an intent by keys, in one write', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   const names = () => page.locator('[data-level="two"] [data-intent]').evaluateAll(rs => rs.map(r => r.getAttribute('data-intent')))

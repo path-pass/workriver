@@ -100,6 +100,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
   const d = live.data
   // A project's title is the page's own once read; its line has its height from the start, so a title
   // that comes later moves nothing under it.
+  // Known of an open project alone: in an archived one no intent is reopened (W13).
   const known = useContext(SharedProjects)?.data?.items.find(p => p.id === conversation.project)?.title
   const projectTitle = (d?.kind === 'project' ? d.project.title : known) ?? '\u00a0'
   // An intent of another project than the address names is not here, as in the middle.
@@ -158,7 +159,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             conversation={conversation}
             intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
             open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
-            footer={d?.kind === 'intent' && d.team?.state === 'finished' && (d.intent.state === 'delegated' || d.intent.state === 'done') && <ReopenHere intent={d.intent} />}
+            footer={known !== undefined && d?.kind === 'intent' && d.team?.state === 'finished' && (d.intent.state === 'delegated' || d.intent.state === 'done') && <ReopenHere intent={d.intent} />}
             message={message}
           />
         </ShowBetweenAgents>

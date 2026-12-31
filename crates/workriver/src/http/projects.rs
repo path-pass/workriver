@@ -267,12 +267,11 @@ async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     };
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| work::intents_of(b, v, &called.caller, &id, Some(phase)))?;
         Ok(axum::Json(match phase {
-            Phase::UnderWay => Intents::UnderWay(Items::of(&all)),
+            Phase::UnderWay => Intents::UnderWay(Items::of(&b.read(|v| work::intents_of(b, v, &called.caller, &id, Some(phase)))?)),
             Phase::Ended => {
-                let items = all.into_iter().map(|i| views::intent::Line::ended(i).map(IntentLine::from)).collect::<Result<_, _>>()?;
-                Intents::Ended(Items { items })
+                let items = b.read(|v| views::ended(b, v, &called.caller, &id))?;
+                Intents::Ended(Items { items: items.into_iter().map(IntentLine::from).collect() })
             }
         }))
     }).await

@@ -151,17 +151,29 @@ pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>,
     let teams: HashMap<_, _> = work::teams_of(b, view, &ids)?.into_iter().map(|t| (t.intent.clone(), t)).collect();
     let leads = agents::teamleads_of(b, view, &ids)?;
     let leads: HashMap<_, _> = leads.iter().filter_map(|(a, c)| a.intent().map(|id| (id, (a, c)))).collect();
+    let open = is_open(b, view, project)?;
     let intents = rows.into_iter().map(|i| {
         let n = counts.of_intent(&i.id);
         let but_lead = n - u32::from(counts.leadless.contains(&i.id));
         let team = teams.get(&i.id);
         let lead = leads.get(&i.id).copied();
         // Its word says why the teamlead does not run; its number counts that row too.
-        Ok::<_, Error>(intent::Line { needs: n, ..intent::line(b, view, others, &p, i, team, lead, but_lead)? })
+        Ok::<_, Error>(intent::Line { needs: n, ..intent::line(b, view, others, &p, open, i, team, lead, but_lead)? })
     }).collect::<Result<_, _>>()?;
     let ended = work::count_intents(b, view, c, project, work::Phase::Ended)?;
     let others = counts.projects.iter().filter(|(p, _)| *p != project).map(|(_, n)| n).sum();
     Ok(Sidebar { intents, ended, others })
+}
+
+/// `projects/{id}/intents?state=ended` (R4): what has ended, each with what may be done to it.
+pub fn ended(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId) -> Result<Vec<intent::Line>, Error> {
+    let rows = work::intents_of(b, view, c, project, Some(work::Phase::Ended))?;
+    let open = is_open(b, view, project)?;
+    Ok(rows.into_iter().map(|i| intent::Line::ended(i, open)).collect::<Result<_, _>>()?)
+}
+
+fn is_open(b: &Sqlite, view: &View<'_>, project: &ProjectId) -> Result<bool, Fault> {
+    Ok(projects::project(b, view, project)?.is_some_and(|p| p.state == projects::ProjectState::Open))
 }
 
 /// `projects/{id}`: the project (R2), its manager's line (R12: an R2 reader reads its

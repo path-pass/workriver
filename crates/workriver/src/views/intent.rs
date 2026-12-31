@@ -92,10 +92,11 @@ pub struct Line {
 }
 
 impl Line {
-    /// One of the ended list. A done intent's team has finished (W17), so it may be opened
-    /// again; an abandoned one never is.
-    pub fn ended(intent: Intent) -> Result<Self, Fault> {
-        let acts = if intent.state == IntentState::Done { vec![IntentAct::Reopen] } else { vec![] };
+    /// One of the ended list. A done intent's team has finished and its teamlead is closed
+    /// (W17), so it may be opened again, with another lead, while its project is open; an
+    /// abandoned one never is.
+    pub(super) fn ended(intent: Intent, open: bool) -> Result<Self, Fault> {
+        let acts = if intent.state == IntentState::Done && open { vec![IntentAct::Lead, IntentAct::Reopen] } else { vec![] };
         Ok(Self { shown: shown(&intent, None, None, 0, None, false)?, intent, needs: 0, acts })
     }
 }
@@ -130,8 +131,9 @@ pub(super) fn restart(b: &Sqlite, view: &View<'_>, p: &Principal<'_>, i: &Intent
     Ok(Again::on(b, view, i.machine.as_ref())?)
 }
 
-/// R1 has already authorized the user. W9, W14 and W15 share one test, as do W10 and W12.
-pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
+/// R1 has already authorized the user. W9, W14 and W15 share one test. `open`: its project is,
+/// without which W13 reopens nothing, nor W10 sets the lead of a finished team.
+pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, p: &Principal<'_>, open: bool, i: Intent, team: Option<&Team>, lead: Option<(&Agent, &Closes)>, needs: u32) -> Result<Line, Error> {
     use IntentAct::*;
     let cut_off = match &i.machine {
         Some(m) => projects::cut_off(b, view, m)?.map(|(_, since)| since),
@@ -146,15 +148,17 @@ pub(super) fn line(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite
     let mut acts = vec![];
     if allowed(work::open(authorize(p, Action::IntentEdit, &target)?, &i))? {
         acts.push(Edit);
-        if allowed(work::draft(authorize(p, Action::IntentLeadModel, &target)?, &i))? {
-            acts.extend([Lead, Delegate]);
+        let draft = allowed(work::draft(authorize(p, Action::IntentDelegate, &target)?, &i))?;
+        let again = match lead {
+            Some((a, c)) => matches!(restart(b, view, p, &i, team, a, c)?, Again::Yes),
+            None => false,
+        };
+        let reopen = open && allowed(work::finished(authorize(p, Action::IntentStartTeam, &target)?, &i.id, team).map(|_| ()))?;
+        let facts = || lead.map(|(a, c)| agents::work_facts(a, c)).ok_or_else(|| Fault::new(FaultKind::Broken, format!("intent {}: no teamlead", i.id)));
+        if (draft || again || reopen) && allowed(work::lead_open(authorize(p, Action::IntentLeadModel, &target)?, &i, team, p.agent().is_some(), facts))? {
+            acts.push(Lead);
         }
-        if let Some((a, c)) = lead && matches!(restart(b, view, p, &i, team, a, c)?, Again::Yes) {
-            acts.push(StartAgain);
-        }
-        if allowed(work::finished(authorize(p, Action::IntentStartTeam, &target)?, &i.id, team).map(|_| ()))? {
-            acts.push(Reopen);
-        }
+        acts.extend(draft.then_some(Delegate).into_iter().chain(again.then_some(StartAgain)).chain(reopen.then_some(Reopen)));
         acts.extend([Abandon, Supersede]);
         let split = Target::project(&i.project).and(Target::intent(&i.project, &i.id));
         if allowed(work::delegated(authorize(p, Action::IntentSplit, &split)?, &i))? {
