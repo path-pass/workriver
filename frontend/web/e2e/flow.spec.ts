@@ -977,7 +977,7 @@ test("a commit that names no task has a node of its own once its code arrives, t
   await copied(d, c)
   const tasks = (await d.api.get<{ items: (Task & { kind: string })[] }>(`/api/intents/${c.intent}/tasks`)).items
   const t = tasks.find(t => t.line === c.line && t.kind === 'implement')!
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.setViewportSize({ width: 1440, height: 1600 })
   await openFlow(page, d, c.project, c.intent)
   const loose = page.locator('.fnode[data-look="loose"]')
   await expect(loose).toHaveCount(2)
@@ -1007,7 +1007,7 @@ test("a commit that names no task has a node of its own once its code arrives, t
 test('before any code arrives a task says what the code page says; a commit linked as soon as it is made is there once its code arrives', async ({ page, d }) => {
   const c = codeLine(d.data)
   const t = (await d.api.get<{ items: (Task & { kind: string })[] }>(`/api/intents/${c.intent}/tasks`)).items.find(t => t.line === c.line && t.kind === 'implement')!
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.setViewportSize({ width: 1440, height: 1600 })
   await signIn(page, d)
   const at = `${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}`
   await page.goto(`${at}?view=code`)
