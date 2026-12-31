@@ -20,6 +20,11 @@
 //! - `{"screen_time": "<view>"}`: whether WebKit installed its Screen Time controller in the
 //!   view (`{"screen_time": "<view>", "installed": true | false | null}`, null when WebKit does
 //!   not say).
+//! - `{"notify_answer": true | false}`: the user's answer to macOS's question whether the client may
+//!   notify, once the client asked it (`{"notify": "ask"}`).
+//! - `{"notify_click": "<id>"}`: the user's click on the notification macOS was given under that
+//!   identifier (`{"notify": "show", "id": …, "title": …, "body": …}`, and `{"notify": "take_away",
+//!   "id": …}`).
 //! - `{"close": true}`: the window is closed, as by its close button.
 //! - `{"quit": true}`: the client quits as its menu's Quit does.
 
@@ -137,6 +142,11 @@ pub fn listen(app: AppHandle) {
                     }
                     None => tell(json!({"screen_time": label, "error": "no such view"})),
                 }
+            } else if let Some(allowed) = asked["notify_answer"].as_bool() {
+                let _ = app.run_on_main_thread(move || crate::notify::answered(allowed));
+            } else if let Some(id) = asked["notify_click"].as_str() {
+                let (a, id) = (app.clone(), id.to_string());
+                let _ = app.run_on_main_thread(move || crate::notify::clicked(&a, &id));
             } else if asked["close"] == true {
                 if let Some(w) = app.get_window(crate::WINDOW) {
                     let _ = w.close();
@@ -146,6 +156,37 @@ pub fn listen(app: AppHandle) {
             }
         }
     });
+}
+
+/// Whether the test is of the page's notifications: `WR_TEST_NOTIFY` says what macOS lets the client
+/// do as it starts (`allowed`, or anything else). The page's storage is then WebKit's usual one, in
+/// the home `CFFIXED_USER_HOME` names, the test's own.
+pub fn notifies() -> bool {
+    let set = std::env::var_os("WR_TEST_NOTIFY").is_some();
+    assert!(!set || std::env::var_os("CFFIXED_USER_HOME").is_some(), "a test keeps its storage in its own home");
+    set
+}
+
+/// macOS's part in the page's notifications (src/notify.rs), said and never done.
+pub mod system {
+    use super::{AppHandle, json, tell};
+
+    pub fn start(app: &AppHandle) {
+        let allowed = std::env::var("WR_TEST_NOTIFY").is_ok_and(|v| v == "allowed");
+        let _ = app.run_on_main_thread(move || crate::notify::known(allowed));
+    }
+
+    pub fn ask(_: &AppHandle) {
+        tell(json!({"notify": "ask"}));
+    }
+
+    pub fn show(id: &str, title: &str, body: &str) {
+        tell(json!({"notify": "show", "id": id, "title": title, "body": body}));
+    }
+
+    pub fn take_away(id: &str) {
+        tell(json!({"notify": "take_away", "id": id}));
+    }
 }
 
 use objc2::rc::Retained;

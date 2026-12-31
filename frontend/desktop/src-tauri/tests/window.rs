@@ -793,6 +793,185 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     assert!(c.quit().success());
 }
 
+// ---- the page's notifications
+
+/// A page that asks for the permission at a click, as the page's switch does, and keeps the answer.
+const ASKS: &str = "<!doctype html><title>stand-in</title><p id=here>the page</p><script>onclick = () => Notification.requestPermission().then(p => window.__answered = p); window.__n = {}; window.__clicked = []; const show = (name, title, o) => { const n = new Notification(title, o); n.onclick = () => __clicked.push(name); __n[name] = n; return 1 }</script>";
+
+/// A client whose macOS allows its notifications (`allowed`) or was never asked, on the page.
+fn notifying(home: &Home, macos: &str) -> Client {
+    let mut c = home.client(&[("WR_TEST_NOTIFY", macos)]);
+    c.until_shows("page");
+    assert!(until(SHORT, || c.eval("page", "document.readyState") == "complete"));
+    c
+}
+
+/// The next thing the client asks of macOS for a notification.
+fn asked_of_macos(c: &mut Client) -> Value {
+    c.wait(|v| v.get("notify").is_some(), SHORT)
+}
+
+/// What the client asks of macOS for `js` of the page, which may come before the script's value does.
+fn asked_of_macos_by(c: &mut Client, js: &str) -> Value {
+    let from = c.seen.len();
+    c.eval("page", js);
+    let told = c.seen[from..].iter().find(|v| v.get("notify").is_some()).cloned();
+    told.unwrap_or_else(|| asked_of_macos(c))
+}
+
+/// Nothing more of a notification reached macOS, from line `from` on.
+fn nothing_of_macos(c: &mut Client, from: usize) {
+    c.during(Duration::from_secs(1));
+    assert!(c.seen[from..].iter().all(|v| v.get("notify").is_none()), "{:?}", &c.seen[from..]);
+}
+
+/// Client.md 2: the page asks at the user's click, macOS is asked once and the page has its answer; a
+/// notification is macOS's, plain text; one of the same tag replaces the one before, which can no
+/// longer take it away; a click reaches the page's own handler; `close()` takes it away.
+#[test]
+fn a_notification_of_the_page_is_macos_own_and_its_click_reaches_the_page() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "not asked");
+    // A script by itself asks nobody.
+    let from = c.seen.len();
+    late(&mut c, "Notification.requestPermission().then(p => window.__alone = p)");
+    assert!(until(SHORT, || c.eval("page", "window.__alone") == "denied"));
+    nothing_of_macos(&mut c, from);
+    assert_eq!(c.eval("page", "Notification.permission"), "default");
+    click(&mut c);
+    assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+    assert_eq!(c.eval("page", "[Notification.permission, window.__answered ?? null]"), json!(["default", null]), "until the user answers");
+    c.send(json!({"notify_answer": true}));
+    assert!(until(SHORT, || c.eval("page", "window.__answered") == "granted"));
+    assert_eq!(c.eval("page", "Notification.permission"), "granted");
+
+    let first = asked_of_macos_by(&mut c, "show('first', 'i3#8 <b>50% %@</b>', { body: 'needs \u{201c}you\u{201d}\\nnow', tag: 'workriver:a' })");
+    assert_eq!((&first["notify"], &first["title"], &first["body"]), (&json!("show"), &json!("i3#8 <b>50% %@</b>"), &json!("needs \u{201c}you\u{201d}\nnow")));
+    let second = asked_of_macos_by(&mut c, "show('second', 'again', { tag: 'workriver:a' })");
+    assert_eq!((&second["notify"], &second["title"], &second["body"], &second["id"]), (&json!("show"), &json!("again"), &json!(""), &first["id"]));
+    let other = asked_of_macos_by(&mut c, "show('other', 'no tag', {})");
+    assert!(asked_of_macos_by(&mut c, "show('more', 'no tag', {})")["id"] != other["id"] && other["id"] != first["id"]);
+
+    // The one that was replaced is gone: closing it leaves the one in its place.
+    let from = c.seen.len();
+    c.eval("page", "__n.first.close(), 1");
+    nothing_of_macos(&mut c, from);
+    c.send(json!({"notify_click": second["id"]}));
+    c.wait(|v| v["raised"] == true, SHORT);
+    assert!(until(SHORT, || c.eval("page", "window.__clicked") == json!(["second"])));
+    assert_eq!(asked_of_macos_by(&mut c, "__n.second.close(), 1"), json!({"notify": "take_away", "id": second["id"]}));
+    // One of an earlier run of the client, still in Notification Center: the window alone.
+    c.send(json!({"notify_click": "tag:of another run"}));
+    c.wait(|v| v["raised"] == true, SHORT);
+    c.during(Duration::from_millis(500));
+    assert_eq!(c.eval("page", "window.__clicked"), json!(["second"]));
+    assert!(c.quit().success());
+}
+
+/// Refused by the user or the system: the page has that answer, and nothing it shows reaches macOS.
+/// Asked again by the user's click, macOS is asked again (it answers by itself then).
+#[test]
+fn a_notification_macos_refuses_is_refused_to_the_page() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "not asked");
+    for allowed in [false, true] {
+        c.eval("page", "window.__answered = null");
+        click(&mut c);
+        assert_eq!(asked_of_macos(&mut c)["notify"], "ask");
+        c.send(json!({"notify_answer": allowed}));
+        let answer = if allowed { "granted" } else { "denied" };
+        assert!(until(SHORT, || c.eval("page", "window.__answered") == answer));
+        let from = c.seen.len();
+        if allowed {
+            assert_eq!(asked_of_macos_by(&mut c, "show('one', 'one', {})")["title"], "one");
+        } else {
+            c.eval("page", "show('one', 'one', {})");
+            nothing_of_macos(&mut c, from);
+        }
+    }
+    assert!(c.quit().success());
+}
+
+/// The permission is macOS's: a client started again has it with nobody asked, in a page loaded again
+/// too, for the address of the settings alone.
+#[test]
+fn the_permission_is_there_after_a_restart_for_the_pages_origin_alone() {
+    let _one = one_at_a_time();
+    let (service, other) = (Service::with_page(ASKS), Service::with_page(ASKS));
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "allowed");
+    let granted = |c: &mut Client| until(SHORT, || c.eval("page", "Notification.permission") == "granted");
+    assert!(granted(&mut c));
+    assert_eq!(asked_of_macos_by(&mut c, "show('one', 'one', { tag: 'a' })")["notify"], "show");
+    // A document of the page's process that is not of its origin has none.
+    c.eval("page", "(() => { onmessage = e => window.__frame = e.data; const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.src = URL.createObjectURL(new Blob([`<script>const n = Notification.permission; let e = 'made'; try { new Notification('of a frame') } catch { e = 'thrown' } parent.postMessage(n, '*')</` + `script>`], { type: 'text/html' })); document.body.append(f); return 1 })()");
+    let from = c.seen.len();
+    assert!(until(SHORT, || c.eval("page", "window.__frame ?? null") != Value::Null), "the frame's script ran");
+    assert_ne!(c.eval("page", "window.__frame"), "granted");
+    nothing_of_macos(&mut c, from);
+    // The page's process ended: the next one knows it too.
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    assert!(granted(&mut c));
+    // Another address set by the user: its page has it, in a process that knows no other.
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    set(&mut c, &other.url());
+    c.wait(|v| v["shown"] == "page", LONG);
+    assert!(granted(&mut c));
+    assert!(c.seen.iter().all(|v| v["notify"] != "ask"), "nobody was asked");
+    assert!(c.quit().success());
+}
+
+/// What the click opens in the page is seen: the settings opened over it are left, and a terminal
+/// that has the whole window gives the page's place back, with its shell and the keys as they were.
+#[test]
+fn a_clicked_notification_shows_the_page() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = notifying(&home, "allowed");
+    assert!(until(SHORT, || c.eval("page", "Notification.permission") == "granted"));
+    let id = asked_of_macos_by(&mut c, "show('one', 'one', { tag: 'a' })")["id"].clone();
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    c.send(json!({"menu": "terminal"}));
+    c.wait(|v| v.get("pid").is_some(), LONG);
+    press(&mut c, "max");
+    assert_eq!(frames(&mut c)["frames"]["page"][4], 0.0, "nothing is seen above the terminal");
+    let from = c.seen.len();
+    c.send(json!({"notify_click": id}));
+    c.wait(|v| v["shown"] == "page", SHORT);
+    assert!(until(SHORT, || c.eval("page", "window.__clicked") == json!(["one"])));
+    let f = frames(&mut c);
+    assert!(!hidden(&f, "page") && f["frames"]["page"][4].as_f64().unwrap() >= 120.0, "the page is seen: {f}");
+    assert_eq!(keys(&mut c), "terminal");
+    assert!(c.seen[from..].iter().all(|v| v.get("shell_ended").is_none()));
+    assert!(c.quit().success());
+}
+
+/// Where the client cannot take part (another wry, another WebKit) the page is refused, as WebKit
+/// does by itself, and nothing is asked of macOS.
+#[test]
+fn without_the_clients_part_the_page_is_refused() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    let mut c = home.client(&[("WR_TEST_NOTIFY", "allowed"), ("WR_TEST_WRAPPERS", "off")]);
+    c.until_shows("page");
+    assert!(until(SHORT, || c.eval("page", "document.readyState") == "complete"));
+    click(&mut c);
+    assert!(until(SHORT, || c.eval("page", "window.__answered ?? null") == "denied"));
+    c.eval("page", "show('one', 'one', {})");
+    nothing_of_macos(&mut c, 0);
+    assert!(c.quit().success());
+}
+
 /// Without WebKit's facts (the wrappers left out, as another wry would leave them) the page still
 /// loads and works on its origin, and a user's click on a link to another origin opens nothing.
 #[test]
