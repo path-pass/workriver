@@ -499,7 +499,7 @@ are named by their full ids (40 or 64 lowercase hex digits).
 | `state` | `waiting` / `begun` / `effect` / `not_done` / `unknown` / `taken_back` | The data service, from the sidecar's statements: a row that is not ended takes what is stated, an ended row never changes ([delivery.md](delivery.md) R6); and, for a close of a start whose sidecar is dead, from the machine service's report (R8). Written ended only by chat, for a recipient that may not read the message's place |
 | `reason?` | Why, for `not_done`: `refused` / `no_output` / `turn_ended` / `request_ended` / `cannot_read` / `not_visible` | With the state |
 | `begun_at?` | When `begun` was recorded; emptied when the row goes back to `waiting`. A `give` says `begun` of a row whose state is `begun` | With the statement |
-| `created_at`, `updated_at` | The table's own two times (section 6). **"How long it has waited" is read from `created_at`; "in progress for how long" from `begun_at`.** For display only, on the data service's clock; they order nothing | The store |
+| `created_at`, `updated_at` | The table's own two times (section 6). **"How long it has waited" is read from `created_at`; "in progress for how long" from `begun_at`.** For display, on the data service's clock; they order nothing. One other use of `begun_at`: how long an idle agent has waited ([runtime.md](runtime.md) section 6) | The store |
 
 Indexes (the SQLite backend's; **[two-way]**):
 
@@ -595,8 +595,8 @@ R3 and the agents’ briefs list only harnesses with paths.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`. The subject is
 the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the
-agent for the others
-([runtime.md](runtime.md) section 6).
+agent for the others. `idle_since`: what the threshold counted from, not always the agent's
+`state_since` ([runtime.md](runtime.md) section 6).
 
 **`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, the record it
 was given with: `owner` (`message`, `evidence`, `finding` or `note`) and `owner_id`, both always there

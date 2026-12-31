@@ -111,7 +111,7 @@ fn state_of(t: &str) -> Option<AgentState> {
 }
 
 const ESCALATED: &str = "SELECT r.subject_id FROM json_each(?1) j CROSS JOIN reminder r
-     WHERE r.subject_id = j.value ->> 0 AND r.kind = 'task' AND r.stage = 2 AND r.idle_since = j.value ->> 1";
+     WHERE r.subject_id = j.value ->> 0 AND r.kind = 'task' AND r.stage = 2 AND r.idle_since >= j.value ->> 1";
 
 fn on_machines_sql() -> String {
     format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id IN (SELECT value FROM json_each(?1)) AND state IN (SELECT value FROM json_each(?2)) ORDER BY created_at, id")
@@ -525,12 +525,12 @@ impl Port for Sqlite {
         rows.into_iter().map(harness).collect()
     }
 
-    fn reminded(&self, _: Own, view: &View<'_>, r: &Reminder) -> Result<bool, Fault> {
+    fn reminded(&self, _: Own, view: &View<'_>, r: &Reminder, new: SystemTime) -> Result<bool, Fault> {
         let found = view
             .conn()
             .query_row(
-                "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since = ?4",
-                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(r.idle_since)],
+                "SELECT 1 FROM reminder WHERE subject_id = ?1 AND kind = ?2 AND stage = ?3 AND idle_since >= ?4 LIMIT 1",
+                params![r.subject, kind_text(r.kind), stage_no(r.kind), time(new)],
                 |_| Ok(()),
             )
             .optional()

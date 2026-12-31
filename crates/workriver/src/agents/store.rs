@@ -246,7 +246,7 @@ pub struct Reminder {
     /// What it is about: the task for a task's reminder, the idle agent for the others.
     pub subject: String,
     pub kind: ReminderKind,
-    /// When that idle period began: one reminder of a kind and stage per idle period.
+    /// What its threshold counted from: one reminder of a kind and stage per wait.
     pub idle_since: SystemTime,
 }
 
@@ -301,11 +301,11 @@ pub trait Port: Backend {
     /// The harness rows of `machine`, by name. Needs: read in a unit, as `put_harness` says.
     fn harnesses(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Harness>, Fault>;
 
-    /// Whether that reminder was sent.
+    /// Whether a reminder of that subject, kind and stage was sent in the wait that began at `new`.
     /// Needs: read in a unit, no other unit sends it before it commits.
-    fn reminded(&self, own: Own, view: &Self::View<'_>, reminder: &Reminder) -> Result<bool, Fault>;
-    /// Of these tasks, each with when its agent became idle, those whose second reminder of
-    /// that idle period was sent.
+    fn reminded(&self, own: Own, view: &Self::View<'_>, reminder: &Reminder, new: SystemTime) -> Result<bool, Fault>;
+    /// Of these tasks, each with when its agent's wait began, those whose second reminder of that
+    /// wait was sent.
     fn escalated(&self, own: Own, view: &Self::View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault>;
     /// The agents of these machines in one of `states`, by when they were made.
     fn on_machines(&self, own: Own, view: &Self::View<'_>, machines: &[MachineId], states: &[AgentState]) -> Result<Vec<Agent>, Fault>;

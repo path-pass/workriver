@@ -141,6 +141,10 @@ const NOT_ENDED: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED B
 const MESSAGE_WAITS: &str = "SELECT DISTINCT agent_id FROM delivery INDEXED BY delivery_open
     WHERE agent_id IN (SELECT value FROM json_each(?1)) AND state IN ('waiting', 'begun') AND kind = 'message'";
 
+/// An agent's last written message of a turn up to this one: sought from the newest row back, past
+/// what was written to the others since, so it costs the same whatever the history before it.
+const LAST_UP_TO_TURN: &str = concat!("SELECT ", columns!(), " FROM delivery WHERE agent_id = ?1 AND kind = 'message' AND (generation, turn) <= (?2, ?3) ORDER BY rowid DESC LIMIT 1");
+
 /// The user's stops and closes of an agent not ended (R24's part of an agent): among its rows
 /// not ended, which are few whatever its history.
 const USER_ORDERS_OPEN: &str = concat!("SELECT ", columns!(), " FROM delivery INDEXED BY delivery_open WHERE agent_id = ?1 AND state IN ('waiting', 'begun') AND by = 'human' AND kind IN ('stop', 'close')");
@@ -238,6 +242,10 @@ impl Port for Sqlite {
         ids.iter().map(|a| parsed(a, AgentId::parse, "an agent id")).collect()
     }
 
+    fn last_up_to_turn(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32, turn: u32) -> Result<Option<Timed>, Fault> {
+        Ok(rows(view.conn(), LAST_UP_TO_TURN, params![agent.as_str(), generation, turn])?.pop())
+    }
+
     fn closes_of(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Vec<Delivery>, Fault> {
         Ok(rows(view.conn(), CLOSES_OF, params![agent.as_str(), generation])?.into_iter().map(|t| t.row).collect())
     }
@@ -330,6 +338,37 @@ mod tests {
             n
         };
         assert_eq!(measure(10), measure(1_000));
+    }
+
+    /// What began an agent's turn is found from the newest row back: 20 rows or 20,000 before the
+    /// agent's own cost the same, and the one table read has no sort.
+    #[test]
+    fn the_last_message_of_a_turn_costs_the_same_whatever_came_before_it() {
+        let measure = |before: i64| {
+            let c = Connection::open_in_memory().unwrap();
+            v1(&c).unwrap();
+            let (agent, other) = (AgentId::new(), AgentId::new());
+            let put = |no: i64, to: &AgentId, turn: Option<u32>| {
+                c.execute(
+                    "INSERT INTO delivery(thing_id, created_at, updated_at, kind, origin, agent_id, generation, turn, order_no, no, state)
+                     VALUES (?1, 'now', 'now', 'message', 'row', ?2, ?3, ?4, 1000, ?5, ?6)",
+                    params![ThingId::new().as_str(), to.as_str(), turn.map(|_| 1), turn, no, if turn.is_some() { "effect" } else { "waiting" }],
+                )
+                .unwrap();
+            };
+            (0..before).for_each(|no| put(no, &other, Some(1)));
+            put(before, &agent, Some(1));
+            put(before + 1, &agent, Some(2));
+            put(before + 2, &agent, Some(3));
+            put(before + 3, &agent, None);
+            (0..50).for_each(|no| put(before + 4 + no, &other, Some(2)));
+            let mut got = None;
+            let n = steps(&c, || got = rows(&c, LAST_UP_TO_TURN, params![agent.as_str(), 1, 2]).unwrap().pop());
+            assert_eq!(got.map(|t| (t.row.no - before, t.row.turn)), Some((1, Some(2))));
+            n
+        };
+        assert_eq!(measure(20), measure(20_000));
+        assert!(!plan(LAST_UP_TO_TURN).contains("TEMP B-TREE"));
     }
 
     #[test]

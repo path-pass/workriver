@@ -223,6 +223,14 @@ pub fn waiting<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> 
     b.not_ended(O, view, agent)
 }
 
+/// The last written message that went into this turn of `agent`; none when no message did, or when
+/// the one that began it had waited while later ones went before it. A message that joins a running
+/// turn answers what the agent asked and is written after the one that began it, so a reminder
+/// found here was alone in its turn.
+pub fn last_in_turn<B: DeliveryStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32, turn: u32) -> Result<Option<Timed>, Fault> {
+    Ok(b.last_up_to_turn(O, view, agent, generation, turn)?.filter(|t| (t.row.generation, t.row.turn) == (Some(generation), Some(turn))))
+}
+
 /// Which of `agents` have a message not ended, in one read: what waits for a harness that
 /// cannot be used now (page.md 7.2). One begun is being tried (section 5 of delivery.md).
 pub fn message_waits<B: DeliveryStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> Result<BTreeSet<AgentId>, Fault> {

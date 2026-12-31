@@ -39,7 +39,7 @@ pub use posts::{ChatPosts, RecordKind};
 pub use cause::Cause;
 pub use options::{GateOption, OTHER};
 pub use outputs::{Given, Handed, NotGiven, answered_with, awaited, not_given, output, outputs};
-pub use store::{Copied, Counted, Decider, Dropped, Ended, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Standing, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
+pub use store::{Copied, Counted, Decider, Dropped, Ended, Evidence, External, Finding, FindingState, GateRefusal, GateResult, Gates, Intent, IntentState, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Phase, By, Standing, Suggested, Suggestion, Task, TaskState, Team, TeamState, Times, Use, Verdict, WaitingGate};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
@@ -3089,6 +3089,16 @@ pub(crate) fn gate_ended<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentI
     b.gate_ended(O, view, agent)
 }
 
+/// When `agent` last handed a task in.
+pub(crate) fn handed_in<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault> {
+    b.handed_in(O, view, agent)
+}
+
+/// Whether a gate of the intent waits for the user, and when the last of them ended.
+pub(crate) fn gates_in<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<Gates, Fault> {
+    b.gates_in(O, view, intent)
+}
+
 /// The gates put before `tasks` that are not over: they wait for the user, or do in the next pass.
 fn gates_before<B: WorkStore>(b: &B, view: &B::View<'_>, tasks: &[TaskId]) -> Result<Vec<Task>, Fault> {
     let after: Vec<TaskId> = b.deps_of(O, view, tasks)?.into_iter().filter(|(.., s)| matches!(s, Some(TaskState::Todo | TaskState::Waiting))).map(|(_, after, _)| after).collect();
@@ -3134,7 +3144,7 @@ pub(crate) fn delegated_in<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &B
     b.delegated_in(O, view, &projects.iter().cloned().collect::<Vec<_>>())
 }
 
-/// Whether a gate of `agent`'s task waits (runtime.md 6, the manager's reading): a task
+/// Whether a gate of `agent`'s task waits (runtime.md 6): a task
 /// assigned to it, `todo` or `doing`, comes after a gate that is `waiting`. A gate after a
 /// task it delivered is not of its task.
 pub fn waits_on_gate<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {

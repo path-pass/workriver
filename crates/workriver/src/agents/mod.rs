@@ -53,6 +53,7 @@ pub mod sidecars;
 pub(crate) mod store;
 mod consumer;
 mod daemon;
+mod idle;
 mod notice;
 pub mod seam;
 
@@ -131,10 +132,14 @@ fn wait_before_start(short_runs: u32) -> Duration {
 /// (runtime.md 12.2; two-way: N2 sets it).
 pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
-/// The agent waits on the user (runtime.md 6): an approval of it is pending (`inputs`), or a
-/// gate its held task depends on waits (`work`).
-fn waits_on_user<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
-    Ok(inputs::pending_of(b, view, agent)? || work::waits_on_gate(b, view, agent)?)
+/// The agent waits on the user (runtime.md 6): an approval of it is pending (`inputs`), or a gate
+/// waits (`work`): any of its intent for a teamlead, one its held task depends on for a worker.
+fn waits_on_user<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
+    let gate = match &a.scope {
+        RoleScope::Teamlead(intent) => work::gates_in(b, view, intent)?.waits,
+        _ => work::waits_on_gate(b, view, &a.id)?,
+    };
+    Ok(gate || inputs::pending_of(b, view, &a.id)?)
 }
 
 /// What `work` asks of `agents` and chat (`work::Others`): `work` does not depend on `agents`,
@@ -1116,9 +1121,11 @@ fn not_closing<B: AgentsStore + DeliveryStore>(b: &B, view: &B::View<'_>, agents
     Ok(with_closes(b, view, agents)?.into_iter().filter(|(_, c)| !c.closed()).map(|(a, _)| a).collect())
 }
 
-/// Of these tasks, each with when its agent became idle, those X14 told the teamlead of.
-pub(crate) fn escalated<B: AgentsStore>(b: &B, view: &B::View<'_>, tasks: &[(TaskId, SystemTime)]) -> Result<Vec<TaskId>, Fault> {
-    b.escalated(O, view, tasks)
+/// Of these tasks, each with its idle agent, those X14 told the teamlead of in the wait the agent
+/// is in.
+pub(crate) fn escalated<B: AgentsStore + DeliveryStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, view: &B::View<'_>, tasks: &[(TaskId, &Agent)]) -> Result<Vec<TaskId>, Error> {
+    let since = tasks.iter().map(|(t, a)| Ok((t.clone(), idle::wait(b, chat, view, a)?.new))).collect::<Result<Vec<_>, Error>>()?;
+    Ok(b.escalated(O, view, &since)?)
 }
 
 /// The managers of these projects, read together.
@@ -1803,7 +1810,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     // --- X14: idle reminders ---
 
     /// X14 (runtime.md 6): for each idle agent of this machine, the reminders due at `now`
-    /// that were not sent for this idle period, each one ordinary message with its one
+    /// that were not sent in the wait it is in ([`idle`]), each one ordinary message with its one
     /// recipient and a `reminder` row, in one unit that checks everything again. Returns what
     /// it sent and the deadline of the next one.
     #[deny(dead_code)]
@@ -1811,34 +1818,45 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
         for a in idle {
-            // The time it waited on the user for a gate is not idle time.
-            let since = |view: &B::View<'_>, a: &Agent| Ok::<_, Error>(work::gate_ended(self.b, view, &a.id)?.map_or(a.state_since, |end| end.max(a.state_since)));
-            let (plan, from) = match self.b.read(|view| Ok::<_, Error>((self.plan(view, &a)?, since(view, &a)?))) {
-                Ok(p) => p,
+            let read = |view: &B::View<'_>| {
+                let plan = self.plan(view, &a)?;
+                let wait = if plan.is_empty() { None } else { Some(idle::wait(self.b, self.chat, view, &a)?) };
+                Ok::<_, Error>((plan, wait))
+            };
+            let (plan, wait) = match self.b.read(read) {
+                Ok((plan, Some(wait))) => (plan, wait),
+                Ok((_, None)) => continue,
                 Err(e) => {
                     out.each.push((a.id.clone(), Err(e)));
                     continue;
                 }
             };
             for d in plan {
-                let due = from + d.wait;
+                let due = wait.from + d.wait;
                 if due > now {
                     out.next = Some(out.next.map_or(due, |n| n.min(due)));
                     continue;
                 }
-                let reminder = Reminder { subject: d.subject.clone(), kind: d.kind, idle_since: a.state_since };
+                let reminder = Reminder { subject: d.subject.clone(), kind: d.kind, idle_since: wait.from };
                 let sent = self.b.write(|unit| {
                     let view = B::view(unit);
                     let row = self.row(view, &a.id)?;
-                    if row.state != AgentState::Idle || row.state_since != a.state_since || row.generation != a.generation || self.b.reminded(O, view, &reminder)? {
+                    if row.state != AgentState::Idle || row.state_since != a.state_since || row.generation != a.generation || self.b.reminded(O, view, &reminder, wait.new)? {
                         return Ok(false);
                     }
                     // Everything the plan looked at, again in this unit.
-                    if since(view, &row)? != from || !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
+                    if idle::wait(self.b, self.chat, view, &row)? != wait || !self.plan(view, &row)?.iter().any(|n| n.subject == d.subject && n.kind == d.kind) {
                         return Ok(false);
                     }
+                    let said = match &d.to {
+                        Recipient::Agent(_) => idle::mark(Some((&row, wait))),
+                        Recipient::Teamlead => self.teamlead_mark(view, &row)?,
+                        // A manager is reminded of nothing, so its wait is nobody's question.
+                        Recipient::Manager | Recipient::Human => idle::mark(None),
+                    };
                     self.b.put_reminder(O, unit, &reminder)?;
-                    self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, &row), &row)?;
+                    let record = workriver_chat::RecordRef { said: Some(said), ..crate::work::RecordKind::Agent.record(&row.id) };
+                    post(self.b, self.chat, unit, &d.place, d.to.clone(), &reminder_text(d.kind, &row), record)?;
                     Ok::<_, Error>(true)
                 });
                 if let Err(e) = sent {
@@ -1847,6 +1865,17 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             }
         }
         Ok(out)
+    }
+
+    /// The mark of a reminder about `a` to its teamlead, with the teamlead's own wait: woken by
+    /// this alone it goes on with that one.
+    fn teamlead_mark(&self, view: &B::View<'_>, a: &Agent) -> Result<String, Error> {
+        let lead = self.b.role(O, view, &a.project, a.intent())?.ok_or_else(|| broken(format!("agent {} has no teamlead's row", a.id)))?;
+        if lead.state != AgentState::Idle {
+            return Ok(idle::mark(None));
+        }
+        let wait = idle::wait(self.b, self.chat, view, &lead)?;
+        Ok(idle::mark(Some((&lead, wait))))
     }
 
     /// The reminders runtime.md 6's table gives for `a` now. None while its harness cannot be
@@ -1858,7 +1887,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// not while a gate asks the user about a design or research it delivered.
     /// Read again in the unit that sends one, so all of it is checked there too.
     fn plan(&self, view: &B::View<'_>, a: &Agent) -> Result<Vec<Due>, Error> {
-        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || waits_on_user(self.b, view, &a.id)? || self.team_stopped(view, a)? {
+        if a.unusable_reason.is_some() || closes(self.b, view, a)?.closed() || waits_on_user(self.b, view, a)? || self.team_stopped(view, a)? {
             return Ok(Vec::new());
         }
         let Some(intent) = a.intent() else { return Ok(Vec::new()) };

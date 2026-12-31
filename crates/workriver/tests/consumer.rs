@@ -1916,6 +1916,450 @@ fn the_agent_of_a_design_is_not_free_until_its_gate_is_answered() {
     assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
 }
 
+// ---- one wait, one reminder (runtime.md 6) ----------------------------------------------------
+
+/// `d` goes by and nothing happens: every time on record is that much further back, as the pass
+/// reads the time from the one clock ([`idle_for`] moves one row's alone).
+fn goes_by(t: &T, d: Duration) {
+    let back = |s: &str| humantime::parse_rfc3339(s).ok().map(|at| humantime::format_rfc3339_micros(at - d).to_string());
+    let raw = t.k.w.n.raw();
+    for (table, column) in [
+        ("agent", "state_since"), ("agent", "up_since"), ("delivery", "created_at"), ("delivery", "begun_at"),
+        ("reminder", "idle_since"), ("reminder", "created_at"), ("task", "updated_at"), ("task", "delivered_at"),
+    ] {
+        let mut st = raw.prepare(&format!("SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL")).unwrap();
+        let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        for (id, at) in rows {
+            raw.execute(&format!("UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"), (back(&at).unwrap(), id)).unwrap();
+        }
+    }
+    // What a reminder keeps beside its text is times too.
+    let mut st = raw.prepare("SELECT rowid, said FROM message WHERE record_kind = 'agent' AND said IS NOT NULL").unwrap();
+    let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+    for (id, said) in rows {
+        let moved = said.split('"').map(|s| back(s).unwrap_or_else(|| s.to_string())).collect::<Vec<_>>().join("\"");
+        raw.execute("UPDATE message SET said = ?1 WHERE rowid = ?2", (moved, id)).unwrap();
+    }
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// The teamlead's sidecar bound, its team working, and what it was given at its start done: idle.
+/// The workers are not here, so that nothing is said of them.
+fn lead_up() -> (T, AgentId) {
+    let t = T::new();
+    let lead = lead_of(&t);
+    t.sidecar(&lead, 1);
+    answers(&t, &lead);
+    assert_eq!(t.agent(&lead).state, AgentState::Idle);
+    (t, lead)
+}
+
+/// `a` runs one turn for the message given to it, says something and ends it.
+fn answers(t: &T, a: &AgentId) {
+    begins(t, a);
+    ends(t, a);
+}
+
+/// The turn that the message given to `a` began, up to its first output.
+fn begins(t: &T, a: &AgentId) {
+    t.run();
+    let turn = t.agent(a).turn;
+    assert_eq!((t.agent(a).state, t.agent(a).ended_turn), (AgentState::Working, turn.checked_sub(1)), "a message was given to it");
+    let h = format!("h{turn}");
+    t.cars.borrow_mut().get_mut(a).unwrap().r.runs(&h);
+    t.line(a, json!({"t": "output", "turn": h, "text": "I wait for the user"}));
+}
+
+/// `a`'s running turn ends; a message that waits begins the next at once.
+fn ends(t: &T, a: &AgentId) {
+    let turn = t.agent(a).turn;
+    t.line(a, json!({"t": "ended", "turn": format!("h{turn}"), "how": "completed"}));
+    assert_eq!(t.agent(a).ended_turn, Some(turn));
+}
+
+/// Hours go by with a pass every ten minutes; whoever is reminded answers.
+fn hours(t: &T, a: &AgentId) {
+    for _ in 0..30 {
+        goes_by(t, 10 * MINUTE);
+        let before = t.k.w.n.posted("agent").len();
+        pass_reminding(t);
+        let to = t.k.w.n.posted("agent").split_off(before).into_iter().filter_map(|m| m.recipient).collect::<Vec<_>>();
+        if to.iter().any(|r| r == a.as_str() || r == "teamlead" && *a == lead_of(t)) {
+            answers(t, a);
+        }
+    }
+}
+
+fn lead_reminder(lead: &AgentId, stage: u32) -> (String, String, u32) {
+    (lead.to_string(), "lead".into(), stage)
+}
+
+/// The loop of the trial: the teamlead answers "I wait for the user", and that turn made it idle
+/// anew, so that it was reminded every ten minutes and its manager never told. One wait is one
+/// reminder, its manager told once at thirty minutes, and nothing after.
+#[test]
+fn a_teamlead_that_waits_is_reminded_once_and_its_manager_told_once() {
+    let (t, lead) = lead_up();
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1)]);
+    answers(&t, &lead);
+    goes_by(&t, 10 * MINUTE + PAST);
+    let next = pass_reminding(&t).expect("its manager is told at thirty minutes");
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1)], "its own answer is nothing new");
+    let left = next.duration_since(SystemTime::now()).unwrap();
+    assert!(left <= 10 * MINUTE && left > 9 * MINUTE, "thirty minutes from when the wait began: {left:?}");
+    goes_by(&t, 10 * MINUTE);
+    pass_reminding(&t);
+    let both = vec![lead_reminder(&lead, 1), lead_reminder(&lead, 2)];
+    assert_eq!(reminded(&t), both);
+    hours(&t, &lead);
+    assert_eq!(reminded(&t), both, "silence after that");
+    t.no_failures();
+}
+
+/// The same for an agent reminded of a task it holds; once its teamlead was told, the user has the
+/// row of "needs you", which looks for that reminder.
+#[test]
+fn a_worker_that_waits_on_its_task_is_reminded_once_and_its_teamlead_told_once() {
+    let t = up();
+    let x = t.x();
+    let id = t.k.w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    t.work.assign(&t.crew.team.tl, &id, &x).unwrap();
+    answers(&t, &x);
+    let of = |stage| (id.to_string(), "task".to_string(), stage);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![of(1)]);
+    answers(&t, &x);
+    assert_eq!(stopped_rows(&t).0, vec![]);
+    hours(&t, &x);
+    assert_eq!(reminded(&t), vec![of(1), of(2)]);
+    assert_eq!(stopped_rows(&t).0, vec![(id.to_string(), false)]);
+    t.no_failures();
+}
+
+/// Something new begins a new period, whose reminders are its own: a message, also one that joins
+/// the turn a reminder began.
+#[test]
+fn a_message_after_a_reminder_begins_a_new_period() {
+    use workriver::agents::question::{Row, cards};
+    use workriver_chat::{Addressee, Channel, Place, Places, Scope};
+    for joins in [false, true] {
+        let (t, lead) = lead_up();
+        let n = &t.k.w.n;
+        goes_by(&t, 10 * MINUTE + PAST);
+        pass_reminding(&t);
+        begins(&t, &lead);
+        if joins {
+            // What the teamlead asked and did not wait for is answered into its running turn.
+            let body = r#"{"text":"Which colour?","questions":[{"title":"Which colour?","options":["red"]}]}"#;
+            cards(n.b, n.chat, &lead, "0123456789abcdef0123456789abcdef", 1, std::iter::once(Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body })).unwrap();
+            let card = n.messages().into_iter().rfind(|m| m.kind == "question").unwrap().id;
+            let scope = Scope { who: Who::Human, read: Places::All, post: Places::All };
+            let place = Place { channel: Channel::Intent(t.crew.team.intent.clone()), root: None };
+            let m = n.b.write(|u| Ok::<_, workriver::access::Error>(n.chat.post_to(u, &scope, place.clone(), "red", Addressee::Agent(lead.clone()), None, Some(card.as_str()))?)).unwrap();
+            t.run();
+            assert_eq!((t.row(&thing(&m)).state, t.row(&thing(&m)).turn), (State::Begun, Some(2)), "in the turn the reminder began");
+            let id = t.cars.borrow().get(&lead).unwrap().r.written.iter().rev().find(|(v, _)| v["t"] == "prompt").unwrap().0["id"].clone();
+            t.line(&lead, json!({"t": "accepted", "id": id, "turn": "h2"}));
+            t.line(&lead, json!({"t": "echo", "id": id, "turn": "h2"}));
+            t.line(&lead, json!({"t": "output", "turn": "h2", "text": "red it is"}));
+            ends(&t, &lead);
+        } else {
+            ends(&t, &lead);
+            t.send(Who::Human, Recipient::Agent(lead.clone()), "go on with the second part");
+            answers(&t, &lead);
+        }
+        goes_by(&t, 9 * MINUTE);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t).len(), 1, "joins: {joins}: counted from the new turn's end");
+        goes_by(&t, MINUTE + PAST);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1); 2], "joins: {joins}");
+        t.no_failures();
+    }
+}
+
+/// A message that goes before a reminder written in the same moment is not passed over: the reminder
+/// was written when the teamlead still waited, and began the turn after that message's.
+#[test]
+fn a_message_that_goes_before_a_reminder_begins_a_new_period() {
+    let (t, lead) = lead_up();
+    let y = t.crew.y.id.clone();
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    answers(&t, &lead);
+    t.sidecar(&y, 1);
+    t.run();
+    idle_for(&t, &y, 10 * MINUTE + PAST);
+    let m = t.post(Who::Human, &lead, "go on with the second part");
+    pass_reminding(&t);
+    let free = (y.to_string(), "free".to_string(), 1);
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1), free.clone()]);
+    assert_eq!(t.row(&m).turn, Some(3), "the message first");
+    answers(&t, &lead);
+    answers(&t, &lead);
+    assert_eq!(t.agent(&lead).ended_turn, Some(4));
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1), free, lead_reminder(&lead, 1)]);
+}
+
+/// A turn that no message began (a harness goes on by itself when what it started has ended) is
+/// something new too.
+#[test]
+fn a_turn_the_harness_began_by_itself_begins_a_new_period() {
+    let (t, lead) = lead_up();
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    answers(&t, &lead);
+    t.line(&lead, json!({"t": "started", "turn": "h3"}));
+    t.line(&lead, json!({"t": "output", "turn": "h3", "text": "the build has ended"}));
+    assert_eq!(t.agent(&lead).turn, 3);
+    ends(&t, &lead);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1); 2]);
+}
+
+/// An idle worker's reminder wakes the teamlead and is nothing new to it: its own come when they
+/// would have come, once each.
+#[test]
+fn an_idle_workers_reminder_does_not_move_its_teamleads() {
+    let (t, lead) = lead_up();
+    let x = t.x();
+    t.sidecar(&x, 1);
+    t.run();
+    idle_for(&t, &x, 5 * MINUTE);
+    let free = (x.to_string(), "free".to_string(), 1);
+    goes_by(&t, 5 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![free.clone()]);
+    answers(&t, &lead);
+    goes_by(&t, 4 * MINUTE);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t).len(), 1, "nine minutes");
+    goes_by(&t, MINUTE);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![free.clone(), lead_reminder(&lead, 1)], "ten minutes from when it became idle");
+    answers(&t, &lead);
+    hours(&t, &lead);
+    assert_eq!(reminded(&t), vec![free, lead_reminder(&lead, 1), lead_reminder(&lead, 2)]);
+    t.no_failures();
+}
+
+/// What was said is not said again because the data service started again, or the link to an agent's
+/// machine was cut and came back: the row was `lost` and is `idle` anew, with nothing new for any.
+#[test]
+fn a_restart_of_either_service_repeats_no_reminder() {
+    for data_service in [true, false] {
+        a_restart_repeats_no_reminder(data_service);
+    }
+}
+
+fn a_restart_repeats_no_reminder(data_service: bool) {
+    let (t, lead) = lead_up();
+    let x = t.x();
+    t.sidecar(&x, 1);
+    t.send(t.lead(), Recipient::Agent(x.clone()), "one");
+    answers(&t, &x);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    let mut all = vec![lead_reminder(&lead, 1), (x.to_string(), "free".into(), 1)];
+    let sent = |t: &T| { let mut r = reminded(t); r.sort_by_key(|(_, kind, stage)| (*stage, kind != "lead")); r };
+    assert_eq!(sent(&t), all);
+    // One message each: two turns.
+    answers(&t, &lead);
+    answers(&t, &lead);
+    let since = t.agent(&x).state_since;
+    if data_service {
+        t.restart();
+    } else {
+        for a in [&x, &lead] {
+            t.cut(a);
+            assert_eq!(t.agent(a).state, AgentState::Lost);
+            t.connect(a);
+            t.run();
+        }
+    }
+    assert_eq!((t.agent(&x).state, t.agent(&lead).state), (AgentState::Idle, AgentState::Idle));
+    assert!(t.agent(&x).state_since > since, "the row was `lost` in between");
+    hours(&t, &lead);
+    all.push(lead_reminder(&lead, 2));
+    assert_eq!(sent(&t), all, "only what was still to come (the data service: {data_service})");
+    t.no_failures();
+}
+
+/// After a cut the data service can hear that an agent is idle before it hears what began the turn
+/// that ended: the message is on record as begun later than that. Red: a reminder at every pass.
+#[test]
+fn a_turn_whose_message_is_recorded_after_its_end_brings_one_reminder() {
+    let t = up();
+    let x = t.x();
+    t.send(t.lead(), Recipient::Agent(x.clone()), "one");
+    answers(&t, &x);
+    idle_for(&t, &x, 10 * MINUTE + PAST);
+    for _ in 0..3 {
+        pass_reminding(&t);
+    }
+    assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
+}
+
+/// A new start of the agent is something new: it is told to look again, and one that then waits is
+/// reminded as any.
+#[test]
+fn a_new_start_of_the_agent_begins_a_new_period() {
+    let t = up();
+    let x = t.x();
+    let id = t.k.w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    t.work.assign(&t.crew.team.tl, &id, &x).unwrap();
+    answers(&t, &x);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    answers(&t, &x);
+    t.kill(&x);
+    t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    assert_eq!(t.agent(&x).generation, 2);
+    answers(&t, &x);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(id.to_string(), "task".into(), 1); 2]);
+}
+
+/// The time an agent worked on what a reminder told it is not idle time, and what it handed in then
+/// is something new.
+#[test]
+fn a_long_turn_a_reminder_began_is_not_idle_time() {
+    for delivers in [false, true] {
+        let t = up();
+        let x = t.x();
+        let w = &t.k.w;
+        let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+        t.work.assign(&t.crew.team.tl, &id, &x).unwrap();
+        let xc = w.n.agent_caller(&t.crew.x, None);
+        t.work.start_task(&xc, &id).unwrap();
+        answers(&t, &x);
+        goes_by(&t, 10 * MINUTE + PAST);
+        pass_reminding(&t);
+        let first = (id.to_string(), "task".to_string(), 1);
+        assert_eq!(reminded(&t), vec![first.clone()]);
+        begins(&t, &x);
+        goes_by(&t, 120 * MINUTE);
+        if delivers {
+            t.work.deliver(&xc, &id, &node::world::note("done")).unwrap();
+        }
+        ends(&t, &x);
+        goes_by(&t, 9 * MINUTE);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![first.clone()], "delivers: {delivers}");
+        goes_by(&t, 11 * MINUTE);
+        pass_reminding(&t);
+        let then = if delivers { (x.to_string(), "free".to_string(), 1) } else { (id.to_string(), "task".to_string(), 2) };
+        assert_eq!(reminded(&t), vec![first, then], "delivers: {delivers}");
+    }
+}
+
+/// While a gate of its intent waits for the user, a teamlead is reminded of nothing; once none
+/// does, both reminders count from the last one's end, answered or dropped.
+#[test]
+fn a_teamlead_is_not_reminded_while_a_gate_of_its_intent_waits() {
+    use workriver::work::{Kind, TaskState, Verdict};
+    for dropped in [false, true] {
+        let (t, lead) = lead_up();
+        let w = &t.k.w;
+        let gates = [(); 2].map(|()| w.task(&t.crew.team, Kind::Gate, None));
+        t.handle(Event::Changed);
+        assert!(gates.iter().all(|g| gate_state(w, g) == TaskState::Waiting));
+        let end = |gate| if dropped {
+            w.work().drop_task(&w.user, gate, "not needed").unwrap();
+        } else {
+            workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, gate, Verdict::Done(None), Ok(&[])).unwrap();
+        };
+        goes_by(&t, 40 * MINUTE);
+        assert_eq!((pass_reminding(&t), reminded(&t)), (None, vec![]), "past both");
+        end(&gates[0]);
+        goes_by(&t, 40 * MINUTE);
+        assert_eq!((pass_reminding(&t), reminded(&t)), (None, vec![]), "the other still waits");
+        end(&gates[1]);
+        let left = pass_reminding(&t).expect("a reminder to come").duration_since(SystemTime::now()).unwrap();
+        assert!(left <= 10 * MINUTE && left > 9 * MINUTE, "{left:?}");
+        goes_by(&t, 10 * MINUTE + PAST);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1)], "dropped: {dropped}");
+        goes_by(&t, 20 * MINUTE);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1), lead_reminder(&lead, 2)], "dropped: {dropped}");
+    }
+}
+
+/// A gate that waited and ended after the teamlead was reminded is something new to it.
+#[test]
+fn a_gate_that_ends_after_a_reminder_begins_a_new_period() {
+    let (t, lead) = lead_up();
+    let w = &t.k.w;
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    answers(&t, &lead);
+    let gate = w.task(&t.crew.team, workriver::work::Kind::Gate, None);
+    t.handle(Event::Changed);
+    goes_by(&t, 40 * MINUTE);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1)]);
+    w.work().drop_task(&w.user, &gate, "not needed").unwrap();
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![lead_reminder(&lead, 1); 2]);
+}
+
+/// While a gate waits only the reminders of the teamlead's own waiting are held back: those about
+/// an idle worker, free or on an open task, ask it for something it can do now. Each goes out once.
+#[test]
+fn what_is_said_of_an_idle_worker_goes_to_its_teamlead_while_a_gate_waits() {
+    let (t, lead) = lead_up();
+    let w = &t.k.w;
+    let (x, y) = (t.x(), t.crew.y.id.clone());
+    for a in [&x, &y] {
+        t.sidecar(a, 1);
+        t.run();
+    }
+    let task = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    t.work.assign(&t.crew.team.tl, &task, &x).unwrap();
+    answers(&t, &x);
+    let gate = w.task(&t.crew.team, workriver::work::Kind::Gate, None);
+    t.handle(Event::Changed);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    answers(&t, &x);
+    answers(&t, &lead);
+    goes_by(&t, 20 * MINUTE + PAST);
+    pass_reminding(&t);
+    answers(&t, &lead);
+    hours(&t, &lead);
+    let mut sent = reminded(&t);
+    sent.sort_by_key(|(_, kind, stage)| (kind.clone(), *stage));
+    assert_eq!(sent, vec![(y.to_string(), "free".into(), 1), (task.to_string(), "task".into(), 1), (task.to_string(), "task".into(), 2)]);
+    let to: Vec<_> = t.k.w.n.posted("agent").into_iter().filter(|m| m.text.contains("has been idle")).map(|m| m.recipient).collect();
+    assert_eq!(to, vec![Some("teamlead".to_string()); 2]);
+    t.no_failures();
+}
+
+#[test]
+fn a_gate_of_another_intent_holds_no_reminder() {
+    let (t, lead) = lead_up();
+    let w = &t.k.w;
+    let other = w.team("another");
+    let gate = w.task(&other, workriver::work::Kind::Gate, None);
+    t.handle(Event::Changed);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting);
+    goes_by(&t, 10 * MINUTE + PAST);
+    pass_reminding(&t);
+    assert!(reminded(&t).contains(&lead_reminder(&lead, 1)), "{:?}", reminded(&t));
+}
+
 // ---- X10: a manager or a teamlead that ends by itself is started again (runtime.md 7) ---------
 
 /// How `a` ends by itself: its harness exits, or its sidecar is killed.
@@ -1981,7 +2425,7 @@ fn said_of(t: &T, a: &AgentId) -> Vec<(Option<String>, String)> {
     t.k.w.n.posted("agent").into_iter().filter(|m| m.text.contains(a.as_str())).map(|m| (m.recipient, m.text)).collect()
 }
 
-/// The kinds and values beside those sentences, for the page (a reminder has none).
+/// The kinds and values beside those sentences, for the page (a reminder's are not for it).
 fn kinds_of(t: &T, a: &AgentId) -> Vec<serde_json::Value> {
     let c = t.k.w.n.raw();
     let mut st = c.prepare("SELECT said FROM message WHERE record_kind = 'agent' AND record_id = ?1 AND said IS NOT NULL ORDER BY created_at, pos").unwrap();

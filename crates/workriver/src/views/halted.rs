@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
+use workriver_chat::Chat;
 use workriver_unit::Fault;
 
 use super::intent::{Shown, shown};
@@ -67,7 +68,7 @@ fn here(b: &Sqlite, view: &View<'_>) -> Result<Vec<MachineId>, Fault> {
 
 /// The rows of the open projects (`open`) at `now`, the oldest first. `asking`: the agents a
 /// request of which waits for the user, who are not stopped but wait.
-pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
+pub fn halted(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
     let machines = here(b, view)?;
     let intents: BTreeMap<IntentId, Intent> = work::delegated_in(b, view, open)?.into_iter().map(|i| (i.id.clone(), i)).collect();
     // From the work not done, never from the agents: those at rest are as many as the history.
@@ -91,8 +92,8 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
         .into_iter()
         .filter_map(|t| t.agent.as_ref().and_then(|a| agents.get(a)).map(|a| (t, a)))
         .collect();
-    let idle: Vec<(TaskId, SystemTime)> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, a)| (t.id.clone(), a.state_since)).collect();
-    let told: BTreeSet<TaskId> = agents::escalated(b, view, &idle)?.into_iter().collect();
+    let idle: Vec<(TaskId, &agents::Agent)> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, a)| (t.id.clone(), *a)).collect();
+    let told: BTreeSet<TaskId> = agents::escalated(b, chat, view, &idle)?.into_iter().collect();
     let mut stopped: Vec<Stopped> = held
         .into_iter()
         .filter(|(t, a)| a.state != AgentState::Idle || told.contains(&t.id))
