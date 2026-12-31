@@ -2069,6 +2069,8 @@ fn a_missing_session_keeps_the_count_until_the_fifth_short_run() {
         let t = up_with_its_waits_held();
         let a = if manager { t.k.w.manager.id.clone() } else { lead_of(&t) };
         t.k.w.n.raw().execute("UPDATE agent SET harness='claude', launch_try=0 WHERE id=?1", [a.as_str()]).unwrap();
+        // A teamlead is started again with its intent's lead: the harness it runs.
+        t.k.w.n.raw().execute("UPDATE intent SET lead_harness='claude' WHERE id=(SELECT intent_id FROM agent WHERE id=?1)", [a.as_str()]).unwrap();
         comes_up(&t, &a);
         for count in 1..5 {
             ends_after(&t, &a, Duration::ZERO, Ends::Exits);

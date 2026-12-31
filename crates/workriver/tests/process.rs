@@ -2161,7 +2161,7 @@ fn x17_x3_gate_and_finish() {
     let done = c.intent_line(&user, true);
     assert_eq!([&waiting["shown"]["word"], &finished["shown"]["word"], &done["shown"]["word"]], ["needs_you", "finished", "done"]);
     assert!(finished["acts"].as_array().unwrap().contains(&json!("done")));
-    assert_eq!(done["acts"], json!(["reopen"]));
+    assert_eq!(done["acts"], json!(["lead", "reopen"]));
 }
 
 /// E1: a message for a started agent.
