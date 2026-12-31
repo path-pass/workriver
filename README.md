@@ -21,10 +21,11 @@ carries messages between them, and simple questions get hard to answer:
 workriver starts Claude Code and Codex for you, passes messages between them and to you,
 and keeps the record of what was asked, done, found and decided.
 
-- **One machine is always on.** A Linux computer keeps the data and serves the page. You
+- **One machine keeps the data and serves the page.** Your Mac can do it alone, and agents
+  then stop while it sleeps. A Linux computer that is always on keeps them going, and you
   open the page in a browser from wherever you work.
-- **Agents run on one machine or several.** Your Mac, a server, both. Each machine connects
-  to the always-on one through your own ssh. Code moves between them only by git.
+- **Agents run on one machine or several.** Your Mac, a server, both. Every other machine
+  connects to the always-on one through your own ssh. Code moves between them only by git.
 - **Every project has a manager.** You tell this agent what you want. It turns that into
   intents, decides with you what goes first, and says when a branch may be merged. It
   never touches code.
@@ -42,12 +43,13 @@ it is back.
 
 ## Get started
 
-You need a Linux machine that stays on, with systemd. Other machines can be Linux
-(x86_64, ARM64) or a Mac with Apple silicon. Claude Code or Codex must be installed and
-signed in wherever agents are to run.
+One Mac with Apple silicon is enough. To keep agents going while it sleeps, or to use
+several machines, you need a Linux machine that stays on, with systemd. The others can be
+Linux (x86_64, ARM64) or a Mac with Apple silicon. Claude Code or Codex must be installed
+and signed in wherever agents are to run.
 
-- **By hand:** [Getting started](docs/getting-started.md) goes from an empty Linux machine
-  to a first job on your Mac.
+- **By hand:** [Getting started](docs/getting-started.md) goes from an empty machine to a
+  first job on your Mac, for either setup.
 - **With an agent:** tell the agent you already use, "Install workriver by following
   https://github.com/path-pass/workriver/blob/main/skills/workriver-install/SKILL.md".
 

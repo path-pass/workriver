@@ -2,7 +2,37 @@
 
 [English](getting-started.md)
 
-常开的 Linux 机器保存数据、提供网页，也运行项目的 manager。你在 Mac 上打开网页，把第一件事交给 Mac 上的 agent。
+workriver 有两种装法。
+
+- **只用一台 Mac。** 它保存数据、提供网页，也运行所有 agent。Mac 睡眠时 agent 会停住。照[只用一台 Mac](#只用一台-mac) 装好，再接着做[第 5 步](#5-开始第一件事)。
+- **加一台常开的 Linux 机器。** 想让 agent 在 Mac 睡眠时也继续工作，或者要用几台机器，选这种。Linux 保存数据、提供网页，也运行项目的 manager。你在 Mac 上打开网页，把第一件事交给 Mac 上的 agent。从[第 1 步](#1-准备两台机器)开始。
+
+## 只用一台 Mac
+
+1. 准备一台配备 Apple 芯片的 Mac。安装 Git（代码页需要 2.45 或更高版本），安装并登录 Claude Code 或 Codex。如果用过旧版，先停掉旧服务，把旧数据目录移到别处备份。
+2. 打开 [GitHub Releases](https://github.com/path-pass/workriver/releases)，把发布说明里的整条安装命令粘贴到终端。最后会显示 `Installed. Start it with:`，下面是两条启动命令和一条设密码的命令。数据不想放在 `~/workriver-data`，就在命令末尾加 `--data /绝对路径`。
+3. 开两个终端窗口，各运行一条启动命令，都保持打开。第一条打印 `serving on 127.0.0.1:47820`，第二条什么都不打印。Mac 重启后，两条都要再运行一次。使用默认目录时，命令如下。
+
+   ```sh
+   ~/workriver/bin/workriver serve --data ~/workriver-data
+   ```
+
+   ```sh
+   ~/workriver/bin/workriver machine --data ~/workriver-data
+   ```
+
+4. 再开一个窗口，运行打印的设密码命令，输入两遍网页密码，至少 15 个字符。打开 <http://127.0.0.1:47820/>，输入 Mac 的用户名和这个密码，点「登录」。你会看到「添加第一个项目」。
+5. 如果 `command -v workriver` 找到的是旧版程序，在添加项目之前，把它换成指向 `~/workriver/bin/workriver` 的链接，否则 agent 可能调用旧版。
+
+**升级**时，先等 agent 空闲，重启会中断当前这轮工作，进度会丢失。运行新版发布说明里的安装命令；安装时用过 `--data` 的，要带上同一个。然后在两个窗口按 Ctrl+C，再运行两条启动命令。在这之前，运行的仍是旧版本。
+
+**停止**时，先在运行 `workriver machine` 的窗口按 Ctrl+C，再在另一个窗口按。agent 不会跟着停，还可能提交代码；两个服务再启动后，它们接着原来的对话。要让 agent 也停下，等两个服务都停了，运行以下命令。
+
+```sh
+pkill -f "$HOME/workriver/.* host --lock-fd"
+```
+
+**`serve` 打印 `cannot be listened on`**，说明 47820 端口被别的程序占用。把数据目录里 `workriver.json` 的 `page_port` 改成一个空闲端口，重新启动 `serve`，网址也用这个端口。
 
 ## 1. 准备两台机器
 
@@ -48,8 +78,8 @@ ssh -N -L 127.0.0.1:47821:127.0.0.1:47820 always-on
 
 ## 5. 开始第一件事
 
-1. 在「机器」里依次展开标有「本机」的 Linux 卡片和 Mac 卡片。分别点「添加 Harness」，勾选已登录的程序，核对路径和版本后点「确认」。
-2. 点「项目」旁的「＋」，填标题。Manager 选 Linux 上的程序，Teamlead 选 Mac 上的程序。点「添加」，项目页打开，manager 在 Linux 上启动。
+1. 在「机器」里依次展开每张卡片，标有「本机」的是保存数据的那台。分别点「添加 Harness」，勾选已登录的程序，核对路径和版本后点「确认」。
+2. 点「项目」旁的「＋」，填标题。Manager 选「本机」上的程序，Teamlead 选 Mac 上的程序。点「添加」，项目页打开，manager 随即启动。
 3. **派任务前先加仓库。** 点左栏项目名旁的「…」，在「仓库」下点「添加」。填名称，例如 `notes`，再选来源。
 
    - 仓库有 remote（例如在 GitHub 上），选「远程地址」，填它的地址。agent 在 workriver 的数据目录里另外克隆一份来工作，不碰你的文件夹；能访问这个地址的已加入机器都能做。运行 agent 的机器（这里是 Mac）要能用 Git 从这个地址拉取和推送。
@@ -60,6 +90,8 @@ ssh -N -L 127.0.0.1:47821:127.0.0.1:47820 always-on
 5. 点「委派」，选 Mac，点「委派」。teamlead 在 Mac 上启动。当 agent 需要你批准操作、回答问题或动手时，打开右侧「需要你」，点对应的条目处理。
 
 ## 6. 升级、停止和排查
+
+只用一台 Mac 时，升级和停止见[只用一台 Mac](#只用一台-mac)，下面重设密码的命令在 Mac 上运行。
 
 **等 agent 空闲后再升级**，重启会中断当前这轮工作，进度会丢失。
 
