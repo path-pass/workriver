@@ -147,7 +147,9 @@ fn menu_item(app: &AppHandle, id: &str) -> tauri::Result<()> {
                 }
             }
             settle(app)?;
-            if *lock(&c.pane) == Pane::Collapsed { leave_terminal(app) } else { Ok(()) }
+            // The user's act: they do not stay in a terminal that folded by itself.
+            let a = app.clone();
+            folded(app, move |has_keys| if has_keys { leave_terminal(&a) } else { Ok(()) })
         }
         _ => Ok(()),
     }
@@ -215,18 +217,18 @@ fn focus(v: &Webview) -> tauri::Result<()> {
 /// terminal, where the user may be typing a password, nor from one that folded by itself meanwhile
 /// and has them still.
 fn focus_above(v: &Webview) -> tauri::Result<()> {
-    let app = v.app_handle();
+    let to = v.clone();
+    folded(v.app_handle(), move |has_keys| if has_keys { Ok(()) } else { focus(&to) })
+}
+
+/// Runs `f` where the terminal is folded, with whether its view has the keys still. On the main thread.
+fn folded(app: &AppHandle, f: impl FnOnce(bool) -> tauri::Result<()> + Send + 'static) -> tauri::Result<()> {
     if *lock(&client(app).pane) != Pane::Collapsed {
         return Ok(());
     }
-    let Some(terminal) = app.get_webview(TERMINAL) else { return focus(v) };
-    let v = v.clone();
-    terminal.with_webview(move |t| {
-        // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
-        if !unsafe { webkit::has_keys(t.inner()) } {
-            let _ = focus(&v);
-        }
-    })
+    let Some(terminal) = app.get_webview(TERMINAL) else { return f(false) };
+    // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+    terminal.with_webview(move |t| drop(f(unsafe { webkit::has_keys(t.inner()) })))
 }
 
 /// Tells a bundled document something, which no other document hears: as an event of its window,
