@@ -10,9 +10,10 @@
 //! action says for the view, on the main thread, then calls wry's own method, which calls the
 //! client's callback synchronously; the callback reads the note ([`now`]). The same for the
 //! user-interface delegate's request for a new window. Of a download it keeps the address, since
-//! the place to save it is asked for only later ([`take_begun`]). Nothing else of wry's changes. Both
-//! wrappers are put in place or neither; and whether the user clicked is answered in one place,
-//! [`clicked`]: when the wrappers are not whole, or the action does not say a fact (its source
+//! the place to save it is asked for only later ([`take_begun`]); and the name the page gives it
+//! comes to wry in whole characters ([`crate::webkit::text`]), which wry takes for granted. Nothing
+//! else of wry's changes. The wrappers are put in place together or not at all; and whether the user
+//! clicked is answered in one place, [`clicked`]: when the wrappers are not whole, or the action does not say a fact (its source
 //! frame, the user's gesture), nothing the page does opens anything (fail closed).
 
 use std::cell::{Cell, RefCell};
@@ -23,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Method, Sel};
 use objc2::{msg_send, sel};
 use objc2::runtime::NSObjectProtocol;
+use objc2_foundation::NSString;
 use objc2_web_kit::{WKNavigationAction, WKNavigationType};
 
 /// What the web view said of the navigation being decided now.
@@ -84,7 +86,9 @@ pub fn now() -> Option<Facts> {
 
 static POLICY: OnceLock<Imp> = OnceLock::new();
 static NEW_WINDOW: OnceLock<Imp> = OnceLock::new();
-/// Both wrappers are in place: set once, after the second is.
+static BECAME: OnceLock<Imp> = OnceLock::new();
+static SAVE: OnceLock<Imp> = OnceLock::new();
+/// The wrappers are in place: set once, after the last is.
 static WHOLE: AtomicBool = AtomicBool::new(false);
 
 /// Reads the action's facts.
@@ -140,15 +144,44 @@ unsafe extern "C-unwind" fn new_window(this: *mut AnyObject, cmd: Sel, view: *mu
     }
 }
 
-/// Whether both wrappers are in place. Until they are, [`clicked`] answers no to everything.
+type BecameFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut AnyObject);
+type SaveFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject, *mut NSString, *mut c_void);
+
+/// A navigation became a download, and wry gave it the delegate that is asked for its place: that
+/// one's method is wrapped at the first (no view leads to it before).
+unsafe extern "C-unwind" fn became(this: *mut AnyObject, cmd: Sel, view: *mut AnyObject, action: *mut AnyObject, download: *mut AnyObject) {
+    // SAFETY: as `policy`; the method replaced has the signature of `SaveFn` (WKDownloadDelegate's).
+    unsafe {
+        let original: BecameFn = std::mem::transmute::<Imp, BecameFn>(*BECAME.get().expect("put in place before it is called"));
+        original(this, cmd, view, action, download);
+        let delegate: *mut AnyObject = msg_send![download, delegate];
+        if let Some(d) = delegate.as_ref()
+            && let Ok(m) = method(d.class(), sel!(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))
+            && SAVE.set(m.implementation()).is_ok()
+        {
+            m.set_implementation(std::mem::transmute::<*const (), Imp>(save as SaveFn as *const ()));
+        }
+    }
+}
+
+unsafe extern "C-unwind" fn save(this: *mut AnyObject, cmd: Sel, download: *mut AnyObject, response: *mut AnyObject, name: *mut NSString, handler: *mut c_void) {
+    // SAFETY: as `policy`.
+    unsafe {
+        let name = NSString::from_str(&crate::webkit::text(&*name));
+        let original: SaveFn = std::mem::transmute::<Imp, SaveFn>(*SAVE.get().expect("put in place before it is called"));
+        original(this, cmd, download, response, (&raw const *name).cast_mut(), handler);
+    }
+}
+
+/// Whether the wrappers are in place. Until they are, [`clicked`] answers no to everything.
 pub fn installed() -> bool {
     WHOLE.load(Ordering::Acquire)
 }
 
 /// Puts the wrappers in place, once, on the classes of the delegates wry gave `view` (a
 /// WKWebView of wry's, on the main thread): wry's classes are named by its version, so they are
-/// taken from a live view of its own and not by a name. Both methods are looked up before
-/// either is replaced: both are put in place or neither. Called with a bundled view, before the
+/// taken from a live view of its own and not by a name. Every method is looked up before
+/// any is replaced: all are put in place or none. Called with a bundled view, before the
 /// page's is made. An error says what is missing.
 ///
 /// # Safety
@@ -157,8 +190,8 @@ pub fn installed() -> bool {
 pub unsafe fn install(view: *mut c_void) -> Result<(), String> {
     static DONE: OnceLock<Result<(), String>> = OnceLock::new();
     DONE.get_or_init(|| {
-        // SAFETY: the caller's; the methods replaced have the signatures of `PolicyFn` and
-        // `NewWindowFn` (WKNavigationDelegate's and WKUIDelegate's), and each original is kept
+        // SAFETY: the caller's; the methods replaced have the signatures of `PolicyFn`, `BecameFn`
+        // and `NewWindowFn` (WKNavigationDelegate's and WKUIDelegate's), and each original is kept
         // to be called before its wrapper can be.
         unsafe {
             let view = view as *mut AnyObject;
@@ -167,8 +200,11 @@ pub unsafe fn install(view: *mut c_void) -> Result<(), String> {
             let (Some(nav), Some(ui)) = (nav.as_ref(), ui.as_ref()) else { return Err("the view has no delegate".into()) };
             let policy_m = method(nav.class(), sel!(webView:decidePolicyForNavigationAction:decisionHandler:))?;
             let new_m = method(ui.class(), sel!(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))?;
+            let became_m = method(nav.class(), sel!(webView:navigationAction:didBecomeDownload:))?;
             POLICY.set(policy_m.implementation()).map_err(|_| "the navigation method was wrapped twice".to_string())?;
             NEW_WINDOW.set(new_m.implementation()).map_err(|_| "the new window's method was wrapped twice".to_string())?;
+            BECAME.set(became_m.implementation()).map_err(|_| "the download's method was wrapped twice".to_string())?;
+            became_m.set_implementation(std::mem::transmute::<*const (), Imp>(became as BecameFn as *const ()));
             policy_m.set_implementation(std::mem::transmute::<*const (), Imp>(policy as PolicyFn as *const ()));
             new_m.set_implementation(std::mem::transmute::<*const (), Imp>(new_window as NewWindowFn as *const ()));
             WHOLE.store(true, Ordering::Release);

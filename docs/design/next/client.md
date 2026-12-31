@@ -98,8 +98,8 @@ signed with no certificate (section 5).
     has the focus. To a document that has not asked, WebKit says `default` of a refusal too.
   - **Only the origin of the URL of the settings has it**, whichever URL that is. A script that
     asks by itself, a frame of another origin and a worker are refused by WebKit.
-  - **What passes is plain text**: the title, the body and the tag. No action, no attachment, no
-    address, no sound (the page plays its own). A second one of the same tag takes the place of the
+  - **What passes is plain text**: the title, the body and the tag, half a character in them
+    replaced (U+FFFD). No action, no attachment, no address, no sound (the page plays its own). A second one of the same tag takes the place of the
     first; the page's `close()` takes away the one that is there, not one that took its place.
   - **None comes over the client itself**: macOS shows no notification of the application in front
     unless that asks for it, and the client does not. The page makes none while it is in front; with
@@ -125,9 +125,11 @@ signed with no certificate (section 5).
   the whole window and back; one terminal with one shell in the first version, no tabs.
 - **Neither the client nor a page takes the keyboard from the user.** The client gives the keys to
   the page or the settings only while the terminal is folded: from an open one, where a password
-  may be half typed, they go only by the user's own click or key. Folding it is such an act: the
-  keys go to what is above it. WebKit would give them to a page whose script, or whose load, puts
-  the focus in a field; the client switches that off
+  may be half typed, they go only by the user's own click or key. Folding it by the menu item, its
+  key or the pane's own buttons is such an act: the keys go to what is above it. Where it folds with
+  no act of the user's (its document loaded again after its process ended), they stay where they are.
+  WebKit would give them to a page whose script, or whose load, puts the focus in a field; the client
+  switches that off
   (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
   the switch. And a view the client makes (a page loaded again) does not bring it in front of
   another application.

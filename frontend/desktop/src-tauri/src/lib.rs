@@ -187,10 +187,10 @@ fn toggle_pane(app: &AppHandle) -> tauri::Result<()> {
         _ => Pane::Collapsed,
     };
     move_pane(app, next)?;
-    match app.get_webview(TERMINAL) {
-        Some(t) if next != Pane::Collapsed => focus(&t),
-        _ => Ok(()),
+    if next == Pane::Collapsed {
+        return leave_terminal(app);
     }
+    app.get_webview(TERMINAL).map_or(Ok(()), |t| focus(&t))
 }
 
 fn client(app: &AppHandle) -> Arc<Client> {
@@ -258,16 +258,17 @@ fn arrange(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Puts the pane at `pane` and the views where it says.
+/// Puts the pane at `pane` and the views where it says. The keys stay where they are.
 fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
-    let c = client(app);
-    let had = std::mem::replace(&mut *lock(&c.pane), pane);
-    arrange(app)?;
-    if pane != Pane::Collapsed || had == Pane::Collapsed {
-        return Ok(());
-    }
-    // Folded away, the terminal leaves the keys to the view above it.
-    let above = if lock(&c.place).shows_settings() { SETTINGS } else { PAGE };
+    *lock(&client(app).pane) = pane;
+    arrange(app)
+}
+
+/// The user folded the terminal away, by its menu item or its own button: the keys go to the view
+/// above it. Not when it folds by itself (its document loaded again), as the user may be typing a
+/// password.
+fn leave_terminal(app: &AppHandle) -> tauri::Result<()> {
+    let above = if lock(&client(app).place).shows_settings() { SETTINGS } else { PAGE };
     app.get_webview(above).map_or(Ok(()), |v| focus(&v))
 }
 
@@ -686,7 +687,10 @@ fn pane_set(webview: Webview, pane: String, height: Option<f64>) -> Result<Value
     let app = webview.app_handle();
     let c = client(app);
     match (pane.as_str(), height) {
-        ("collapsed", _) => set_pane(app, Pane::Collapsed),
+        ("collapsed", _) => {
+            let folds = *lock(&c.pane) != Pane::Collapsed;
+            set_pane(app, Pane::Collapsed).and_then(|()| if folds { leave_terminal(app) } else { Ok(()) })
+        }
         ("max", _) => set_pane(app, Pane::Max),
         ("open", Some(h)) if h.is_finite() => open_at(app, h),
         ("open", None) => set_pane(app, Pane::Open(*lock(&c.height))),

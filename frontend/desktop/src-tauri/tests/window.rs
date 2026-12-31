@@ -662,6 +662,8 @@ fn folding_the_terminal_gives_the_keys_to_the_view_above() {
         c.send(json!({"menu": "terminal"}));
         assert!(until(SHORT, || keys(c) == "terminal"));
         assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == false));
+        // Its document is told a moment later: until then its button would open it.
+        assert!(until(SHORT, || c.eval("terminal", "document.getElementById('toggle').ariaExpanded") == "true"));
     };
     open(&mut c);
     c.send(json!({"menu": "terminal"}));
@@ -676,6 +678,29 @@ fn folding_the_terminal_gives_the_keys_to_the_view_above() {
     assert_eq!(keys(&mut c), "terminal");
     c.send(json!({"menu": "terminal"}));
     assert!(until(SHORT, || keys(&mut c) == "settings"), "under the settings");
+    assert!(c.quit().success());
+}
+
+/// The terminal folded by no act of the user's leaves the keys where they are: its process ended
+/// and its document is loaded again, collapsed, while the user may be typing a password.
+#[test]
+fn a_terminal_that_folds_by_itself_gives_the_keys_to_nobody() {
+    let _one = one_at_a_time();
+    let service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    c.send(json!({"front": true}));
+    c.send(json!({"menu": "terminal"}));
+    assert!(until(SHORT, || keys(&mut c) == "terminal"));
+    c.wait(|v| v.get("shell").is_some(), LONG);
+    let from = c.seen.len();
+    c.send(json!({"end_process": "terminal"}));
+    c.wait(|v| v["process_ended"] == "terminal", LONG);
+    c.wait(|v| v["by"] == "reload", LONG);
+    c.during(Duration::from_millis(500));
+    assert!(!c.seen[from..].iter().any(|v| v.get("focus").is_some()), "{:?}", &c.seen[from..]);
+    assert_ne!(keys(&mut c), "page");
+    assert_eq!(c.eval("page", "document.hasFocus()"), false);
     assert!(c.quit().success());
 }
 
@@ -842,6 +867,10 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['x'])); l.download = 'invoice\\u202efdp\\u200b.command'; l.style = 'position:absolute;inset:0'; e.append(l)");
     click(&mut c);
     assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "invoicefdp.command");
+    // One with half a character: it is replaced, and the rest is kept.
+    cover(&mut c, "const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['x'])); l.download = 'half\\ud800way.txt'; l.style = 'position:absolute;inset:0'; e.append(l)");
+    click(&mut c);
+    assert_eq!(c.wait(|v| v.get("saved").is_some(), Duration::from_secs(10))["saved"], "half\u{fffd}way.txt");
     // A script by itself.
     cover(&mut c, "");
     late(&mut c, "__wr_offer(document, 'script.txt')");
@@ -854,7 +883,7 @@ fn a_file_the_user_asks_for_is_saved_in_downloads_and_a_scripts_own_is_dropped()
     c.during(Duration::from_secs(1));
     let mut there: Vec<String> = std::fs::read_dir(&downloads).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     there.sort();
-    assert_eq!(there, ["a (1).txt", "a.txt", "invoicefdp.command", "zshrc"]);
+    assert_eq!(there, ["a (1).txt", "a.txt", "half\u{fffd}way.txt", "invoicefdp.command", "zshrc"]);
     assert!(c.quit().success());
 }
 

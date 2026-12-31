@@ -220,7 +220,7 @@ impl WebKit {
             let s = copy(notification);
             let text = Retained::from_raw((self.string_copy)(null(), s));
             (self.release)(s);
-            text.map(|t| t.to_string()).unwrap_or_default()
+            text.map(|t| crate::webkit::text(&t)).unwrap_or_default()
         }
     }
 }

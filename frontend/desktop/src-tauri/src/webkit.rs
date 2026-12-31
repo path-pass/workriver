@@ -1,6 +1,6 @@
 //! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, the keys
-//! that a document may not take ([`take_no_keys`]), and the one question the client asks the page
-//! ([`ask_page`]).
+//! that a document may not take ([`take_no_keys`]), the one question the client asks the page
+//! ([`ask_page`]), and a text the page chose ([`text`]).
 //!
 //! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
 //! the system's extension service for its Screen Time controller synchronously, on the main thread,
@@ -12,12 +12,13 @@
 //! WebKit has it and the client says so on its standard error.
 
 use std::ffi::c_void;
+use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
-use objc2_foundation::{NSArray, NSError, NSString};
+use objc2_foundation::{NSArray, NSError, NSRange, NSString};
 use objc2_web_kit::{WKPreferences, WKWebViewConfiguration, WKWebsiteDataStore};
 
 /// The configuration for the page view, on the main thread (`None` elsewhere): its storage kept
@@ -106,6 +107,18 @@ pub unsafe fn ask_page(view: *mut c_void, answered: impl Fn(bool) + 'static) {
     }
 }
 
+/// `s` in whole characters. A string of the page's is UTF-16 units, and one that is half a character
+/// stands in it as any other: it becomes U+FFFD, and the rest is kept. (`NSString::to_string` takes
+/// for granted that there is none, and is undefined where there is.)
+pub fn text(s: &NSString) -> String {
+    let mut units = vec![0u16; s.length()];
+    if let Some(to) = NonNull::new(units.as_mut_ptr()) {
+        // SAFETY: `units` has room for the whole of the string.
+        unsafe { s.getCharacters_range(to, NSRange::new(0, units.len())) };
+    }
+    String::from_utf16_lossy(&units)
+}
+
 /// Turns WebKit's feature `ScreenTimeEnabled` off in `prefs`; whether it is off.
 ///
 /// SAFETY: on the main thread, before a view has `prefs`.
@@ -129,5 +142,26 @@ unsafe fn screen_time_off(prefs: &WKPreferences) -> bool {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the page gives need not be whole characters: a unit that stands for none is replaced, and
+    /// the rest is kept.
+    #[test]
+    fn a_text_with_half_a_character_keeps_the_rest() {
+        let units = |u: &[u16]| {
+            // SAFETY: `u` is that many units, which the string copies.
+            unsafe { NSString::stringWithCharacters_length(NonNull::from(u).cast(), u.len()) }
+        };
+        let mut broken: Vec<u16> = "Approve ".encode_utf16().collect();
+        broken.push(0xd800);
+        broken.extend("「確認」😀".encode_utf16());
+        assert_eq!(text(&units(&broken)), "Approve \u{fffd}「確認」😀");
+        assert_eq!(text(&units(&[0xdc00])), "\u{fffd}");
+        assert_eq!(text(&NSString::from_str("")), "");
     }
 }
