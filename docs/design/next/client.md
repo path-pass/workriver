@@ -200,7 +200,7 @@ shell prints is content too: the far side of an `ssh` writes it.
 | Commands | Reached by | Never by |
 |---|---|---|
 | The settings' one: set the page service's URL | The bundled `settings` document, in the view `settings` | The page; the terminal view; any other document or view |
-| The pty's five: open, read, write, resize, close. **The pane's one** (`pane_set`): collapsed, open at a height, or maximized; it moves the two views and does nothing else | The bundled `terminal` document, in the view `terminal` | The page; the `settings` view; any other document or view |
+| The pty's five: open, read, write, resize, close. **The pane's one** (`pane_set`): collapsed, open at a height, or maximized; it moves the two views, answers the pane as it then is, and does nothing else. The client numbers what it says of the pane, an answer or the word of its menu item, and the document drops what comes after a newer | The bundled `terminal` document, in the view `terminal` | The page; the `settings` view; any other document or view |
 
 It holds as these checks, each a test of C2 on the packaged application, each with its
 allowed call, which arrives once, and its refused calls, which arrive never:

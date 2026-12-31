@@ -18,6 +18,7 @@ mod webkit;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -81,6 +82,8 @@ struct Client {
     /// What the window was last made to show.
     shown: Mutex<Option<Shown>>,
     pane: Mutex<Pane>,
+    /// How many states of the pane its document was given ([`pane_state`]).
+    states: AtomicU64,
     /// The height the pane opens at: the last one it was set open at, as it was (clamped).
     height: Mutex<f64>,
     /// The terminal's shell.
@@ -728,7 +731,9 @@ fn pane_set(webview: Webview, pane: String, height: Option<f64>) -> Result<Value
     Ok(pane_state(app))
 }
 
-/// The pane as it is: its kind and the terminal view's height.
+/// The pane as it is, for its document: its kind, the terminal view's height, and the number of this
+/// state. An answer and the client's own word reach the document in either order, and by the number
+/// the later is known; they are made on the main thread, one after another.
 fn pane_state(app: &AppHandle) -> Value {
     let c = client(app);
     let kind = match *lock(&c.pane) {
@@ -740,7 +745,7 @@ fn pane_state(app: &AppHandle) -> Value {
         let s = s.to_logical::<f64>(f);
         frames(s.width, s.height, *lock(&c.pane)).terminal.h
     });
-    json!({"pane": kind, "height": h})
+    json!({"pane": kind, "height": h, "n": c.states.fetch_add(1, Ordering::Relaxed) + 1})
 }
 
 /// The window: the terminal's pane, and above it what [`Place`] says.
@@ -898,6 +903,7 @@ pub fn run() {
                 downloads: home.join("Downloads"),
                 saving: Mutex::default(),
                 place: Mutex::new(place),
+                states: AtomicU64::new(0),
                 asked_anew: Condvar::new(),
                 shown: Mutex::new(None),
                 pane: Mutex::new(Pane::Collapsed),

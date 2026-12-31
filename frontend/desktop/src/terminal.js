@@ -38,6 +38,8 @@ const REPLY_ROOM = 1024
 
 /** The pane as the client last set it: `collapsed`, `open` or `max`. */
 let pane = 'collapsed'
+/** The client's number of the state `pane` is of: it counts them. */
+let newest = 0
 let term = null
 let fit = null
 /** The current shell generation, or none: `{ n, id, state, queue, writing, replies }`, where
@@ -74,7 +76,11 @@ async function setPane(kind, height) {
   apply(await I.invoke('pane_set', height === undefined ? { pane: kind } : { pane: kind, height }))
 }
 
+/** Shows a state of the pane, the answer to `pane_set` or the client's word of its own menu item: the
+ * two come by two ways, and one that comes after a newer is dropped. */
 function apply(state) {
+  if (state.n < newest) return
+  newest = state.n
   pane = state.pane
   render()
   if (pane !== 'collapsed') {
