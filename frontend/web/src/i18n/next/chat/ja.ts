@@ -24,7 +24,7 @@ const ja: OneForm<typeof en> = {
   remove: '削除',
   compose: {
     box: 'メッセージ',
-    placeholder: 'メッセージを書く（Markdown）。Enter で送信、Shift+Enter で改行、# でタスクを参照',
+    placeholder: 'メッセージを書く（Markdown）。{{keys}} で送信、Enter で改行、# でタスクを参照',
     attach: 'ファイルを添付',
     unattach: '{{name}} を外す',
     toOwner: '{{role}} 宛て',

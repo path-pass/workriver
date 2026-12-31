@@ -268,7 +268,7 @@ async function tell(n: number, text: string, who = 'teamlead') {
   const box = right.locator('[data-box]')
   await box.fill(text)
   const t = now()
-  await box.press('Enter')
+  await box.press('ControlOrMeta+Enter')
   return t
 }
 async function ready(n: number) {

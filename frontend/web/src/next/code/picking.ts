@@ -6,6 +6,7 @@
 // shown ends it. Esc or a press anywhere but the numbers and the pick's own buttons clears it.
 // Dragging over the code selects its text as a page does.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ofInputMethod } from '@/lib/keys'
 import type { LineRow } from './pick'
 import { lineKey, type Row } from './rows'
 
@@ -62,7 +63,7 @@ export function usePick(rows: readonly Row[], of: object) {
   }, [])
   useEffect(() => {
     if (pick === null) return
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && clear()
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && !ofInputMethod(e) && clear()
     const press = (e: MouseEvent) => !(e.target instanceof Element && e.target.closest(KEEP)) && clear()
     document.addEventListener('keydown', key)
     document.addEventListener('mousedown', press)

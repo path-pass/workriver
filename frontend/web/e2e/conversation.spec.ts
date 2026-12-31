@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, settled, test } from './fixtures'
+import { atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -151,12 +151,58 @@ for (const role of ['manager', 'teamlead'])
     if (role === 'teamlead') await expect(picker.locator('[data-pick="manager"]')).toBeVisible()
   })
 
+for (const send of ['Meta+Enter', 'Control+Enter'])
+  test(`${send} sends, once; Enter and Shift+Enter break the line`, async ({ page, d }) => {
+    const b = await idleTeamlead(d)
+    await open(page, d, `/p/${b.project}/i/${b.intent}`)
+    const posts: string[] = []
+    page.on('request', r => {
+      if (new URL(r.url()).pathname === '/api/chat/post') posts.push((r.postDataJSON() as { text: string }).text)
+    })
+    await box(page).focus()
+    await page.keyboard.type('one')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('two')
+    await page.keyboard.press('Shift+Enter')
+    await page.keyboard.type('three: reply')
+    await expect(box(page)).toHaveValue('one\ntwo\nthree: reply')
+    expect(posts).toEqual([])
+    await page.keyboard.press(send)
+    await expect(box(page)).toHaveValue('')
+    await expect(row(page, 'three: reply')).not.toHaveAttribute('data-message', /^draft:/)
+    expect(posts).toEqual(['one\ntwo\nthree: reply'])
+  })
+
+test('a key of the input method sends nothing, and neither moves, picks nor closes in the "#" list', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  await box(page).fill('安排')
+  for (const held of [{}, { metaKey: true }, { ctrlKey: true }] as const) await inputMethodKey(box(page), 'Enter', held)
+  await expect(box(page)).toHaveValue('安排')
+  await box(page).fill('安排 #')
+  const options = page.locator('[data-completion] [role="option"]')
+  // Both of its reads are in: the intent's tasks, then the project's intents.
+  await expect(options.filter({ hasText: /^i\d+#/ })).not.toHaveCount(0)
+  await expect(options.filter({ hasText: /^i\d+ / })).not.toHaveCount(0)
+  for (const key of ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape']) {
+    await inputMethodKey(box(page), key)
+    await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+    await expect(box(page)).toHaveValue('安排 #')
+  }
+  // The user's own keys still do.
+  await box(page).press('ArrowDown')
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true')
+  const name = await options.nth(1).locator('.font-mono').textContent()
+  await box(page).press('Enter')
+  await expect(box(page)).toHaveValue(`安排 ${name} `)
+})
+
 test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   // The fake harness holds a turn open on a message that ends in "hold" (its script).
   await box(page).fill('keep this turn open: hold')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   // The box is free at once, and the message is drawn from the draft before the service answers.
   await expect(box(page)).toHaveValue('')
   await expect(page.locator('[data-back]')).toBeVisible()
@@ -165,9 +211,9 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   // once: the root's id, for the service.
   const root = (await held.getAttribute('data-message'))!
   await box(page).fill('first of two')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await box(page).fill('second of two')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   const first = row(page, 'first of two')
   const second = row(page, 'second of two')
   // Each is replaced by its written row (its draft id) and waits its turn behind the held one.
@@ -223,7 +269,7 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
   // The channel's first read is held while the message is typed; once it is let go, the message
   // is sent as the list measures its first row, while it is putting itself at its bottom. It ends
   // in "hold": the turn it starts stays open, so nothing comes after it to move the list again.
-  const sent = await atFirstMeasured(page, '[data-conversation-list]', { enter: '[data-box]' })
+  const sent = await atFirstMeasured(page, '[data-conversation-list]', { send: '[data-box]' })
   // Keep this channel open for the measurement by starting the next draft before confirmation.
   let post!: () => void
   const nextDraft = new Promise<void>(ok => (post = ok))
@@ -278,10 +324,10 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   ])
   await expect(page.locator('[data-attached]')).toContainText('dot.png')
   // A post always has a text: the files alone are refused, and stay.
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await expect(page.locator('[data-problem="noText"]')).toBeVisible()
   await box(page).fill('two files')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await expect(page.locator('[data-back]')).toBeVisible()
   const r = row(page, 'two files')
   await expect(r).not.toHaveAttribute('data-message', /^draft:/)
@@ -306,7 +352,7 @@ test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => 
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/><script>document.title="ran"</script></svg>'
   await page.locator('[data-attach]').setInputFiles([{ name: 'mark.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) }])
   await box(page).fill('a picture')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await expect(page.locator('[data-back]')).toBeVisible()
   const img = row(page, 'a picture').locator('[data-files] img')
   await expect(img).toHaveAttribute('src', /^blob:/)
@@ -427,7 +473,7 @@ test('a new channel post opens its thread and Esc goes back', async ({ page, d }
   // effect whenever it comes. One that did not take effect would bring the system's message where
   // it was sent (page.md 7.1): a second reply in the thread, at a time no step here waits for.
   await box(page).fill('a root for a thread: reply')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await expect(page.locator('[data-back]')).toBeVisible()
   const root = row(page, 'a root for a thread')
   await expect(root).not.toHaveAttribute('data-message', /^draft:/)
@@ -438,7 +484,7 @@ test('a new channel post opens its thread and Esc goes back', async ({ page, d }
   await expect(page.locator('[data-back]')).toHaveText(/^← i\d+ channel$/)
   await expect(page.locator('[data-conversation-list] [data-message]').first()).toHaveAttribute('data-message', id)
   await box(page).fill('a reply in it: reply')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await expect(row(page, 'a reply in it')).not.toHaveAttribute('data-message', /^draft:/)
   const replies = await newest(d, `intent:${b.intent}`, id)
   expect(replies.map(m => [m.text, m.place.root])).toEqual([
@@ -490,7 +536,7 @@ async function sentAndHeld(page: Page, d: Daemon) {
     await r.continue()
   })
   await box(page).fill('sent first: reply')
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   await expect(box(page)).toHaveValue('')
   await expect(page.locator('[data-back]')).toHaveCount(0)
   const jump = async () => {
@@ -557,7 +603,7 @@ test('what is typed on after a channel post goes into the thread that opens, and
   await page.keyboard.type('and 3 more, 1 2: reply')
   await expect(box(page)).toHaveValue('and 3 more, 1 2: reply')
   await expect(page).toHaveURL(at.href)
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('ControlOrMeta+Enter')
   await expect(row(page, 'and 3 more, 1 2: reply')).not.toHaveAttribute('data-message', /^draft:/)
   const root = at.searchParams.get('thread')!
   // once: the row above is written, so the service has it.
@@ -625,7 +671,7 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await box(page).pressSequentially('and i99999 reply')
   const unresolved = page.locator('[data-unresolved="i99999"]')
   await expect(unresolved).toBeVisible()
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   // Sent once its names are resolved (outbox.ts): read when it is written.
   let sent: Message | undefined
   await expect.poll(async () => (sent = (await newest(d, `intent:${b.intent}`)).find(m => m.text.startsWith('look at'))) !== undefined).toBe(true)
@@ -713,7 +759,7 @@ test('sending clears the unknown id hint together with the box', async ({ page, 
     })
     return { first }
   })
-  await box(page).press('Enter')
+  await box(page).press('ControlOrMeta+Enter')
   // once: what the page recorded as the box was cleared.
   expect(await sent.evaluate(s => s.first)).toEqual({ hint: false, bottom: withoutHint })
   await expect(row(page, 'look at i99999')).toBeVisible()
@@ -789,7 +835,7 @@ test('the input grows with wrapped text, up to eight lines, in a channel and its
   await page.keyboard.insertText(Array.from({ length: 20 }, (_, n) => String(n)).join('\n'))
   await expect.poll(size).toEqual({ lines: 8, overflow: true })
   await expect.poll(bottom).toBeLessThanOrEqual(1)
-  await input.press('Enter')
+  await input.press('ControlOrMeta+Enter')
   await expect(page.locator('[data-back]')).toBeVisible()
   await expect(input).toHaveValue('')
   await expect.poll(lines).toBe(1)

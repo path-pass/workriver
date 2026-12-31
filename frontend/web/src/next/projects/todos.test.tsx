@@ -167,7 +167,7 @@ describe("a project's to-dos", () => {
   it('Alt+↑ on a row sends its new rank; on the first row nothing', async () => {
     svc.open = [todo('a', 1), todo('b', 2)]
     await show()
-    const key = (id: string, k: string) => row(id).dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
+    const key = (id: string, k: string) => row(id).querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
     await act(async () => key('a', 'ArrowUp'))
     expect(svc.posts).toEqual([])
     await act(async () => key('b', 'ArrowUp'))
@@ -177,7 +177,7 @@ describe("a project's to-dos", () => {
   it('takes no second move until the order the first made is shown', async () => {
     svc.open = [todo('a', 1), todo('b', 2), todo('c', 3)]
     await show()
-    const key = (id: string, k: string) => row(id).dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
+    const key = (id: string, k: string) => row(id).querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
     await act(async () => key('a', 'ArrowDown'))
     expect(svc.posts.length).toBe(1)
     const [, , rank] = svc.posts[0] as [string, string, number]
@@ -196,7 +196,7 @@ describe("a project's to-dos", () => {
   it('waits once per move: the row moved back by another later stops nothing', async () => {
     svc.open = [todo('a', 1), todo('b', 2), todo('c', 3)]
     await show()
-    const key = (id: string, k: string) => row(id).dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
+    const key = (id: string, k: string) => row(id).querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
     const read = async () => {
       await act(() => new Promise(r => setTimeout(r, 250)))
       await act(async () => live.notice({ kinds: ['projects'] }))

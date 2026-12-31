@@ -637,6 +637,21 @@ describe('picked lines (5.2, 7.1)', () => {
     expect(picked()).toEqual([])
   })
 
+  it('Esc of an input method, in a box beside the code, leaves the lines picked', async () => {
+    await reading()
+    await press(lineOf('two'))
+    await release()
+    const field = document.createElement('textarea')
+    document.body.append(field)
+    const esc = (its: KeyboardEventInit) => act(async () => void field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...its })))
+    await esc({ isComposing: true })
+    await esc({ keyCode: 229 })
+    expect(picked()).toEqual(['two'])
+    await esc({})
+    expect(picked()).toEqual([])
+    field.remove()
+  })
+
   it("a file's menu in the tree adds its path alone, as a code span that keeps its characters", async () => {
     box.open(t => added.push(t))
     await reading()

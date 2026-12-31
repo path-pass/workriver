@@ -103,7 +103,7 @@ describe('the outbox', () => {
   const item = (draft: string, make = async () => post(draft)) => ({ draft, message: row(draft), post: make })
   const settle = () => new Promise(r => setTimeout(r, 0))
 
-  it('draws each post at once and posts them in the order of Enter, each once the one before is answered', async () => {
+  it('draws each post at once and posts them in the order sent, each once the one before is answered', async () => {
     const answers: ((v: unknown) => void)[] = []
     const send = vi.fn((_: Post) => new Promise(r => answers.push(r)))
     const o = new Outbox(send)

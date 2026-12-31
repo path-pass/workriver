@@ -12,7 +12,7 @@ export function own(page: Page, end: number, hold: boolean) {
     box.setSelectionRange(text.length, text.length)
     box.dispatchEvent(new Event('input', { bubbles: true }))
     const start = Date.now()
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
     let own: number | undefined
     let written: number | undefined
     for (;;) {

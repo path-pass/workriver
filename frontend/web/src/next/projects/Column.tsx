@@ -5,6 +5,7 @@ import { useEffect, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeftClose, Plus, Search, Waves } from 'lucide-react'
 import { Virtuoso } from 'react-virtuoso'
 import { visible } from '@/content/visible'
+import { ofInputMethod } from '@/lib/keys'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { useAct } from '../api/act'
@@ -48,7 +49,7 @@ export function Column({ level, setLevel, address, fold, goTo }: ColumnProps) {
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(e: KeyboardEvent) => {
         // Esc on the left column goes back to the projects; a dialog's Esc is its own.
-        if (e.key === 'Escape' && level !== null && !e.defaultPrevented) {
+        if (e.key === 'Escape' && level !== null && !e.defaultPrevented && !ofInputMethod(e.nativeEvent)) {
           e.preventDefault()
           setLevel(null)
         }

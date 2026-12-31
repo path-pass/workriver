@@ -200,7 +200,8 @@ counts when the item is visible at its point on screen.
   button with option id `accept` can be hit and the material needed to
   answer has arrived. A missing card,
   a stopped output or an incomplete copy invalidates the run.
-- For 6 and 7, time Enter to the visible message and to the actual in-progress
+- For 6 and 7, time the send key (⌘↵ or Ctrl+Enter; Enter alone until
+  2026-12-31) to the visible message and to the actual in-progress
   state. For 9 start at the main file's commit of the other session's message.
   Run with no backlog, during verified progress of a backlog, and during 20.
   Run one API minute at 200/s. Measure the page at 200/s and separately
@@ -1023,7 +1024,7 @@ to its number and to its saved answer. Give rows still behind at insert,
 close commit, last paint and final answer. Match close by id from commit
 to the completed write to the sidecar.
 
-Use Enter to own paint and to the actual in-progress mark, and the other
+Use the send key to own paint and to the actual in-progress mark, and the other
 message's commit to its own paint. Discard three warm-ups. Require 50
 valid pairs and take the 48th sorted time for each p95. The limits are
 200, 300 and 1,000 ms respectively. Check both output and saved answers

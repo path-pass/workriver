@@ -267,7 +267,7 @@ test.describe('one repository, a team on each of two machines', () => {
         await page.locator('[data-picker] [data-pick]').filter({ hasText: 'w-impl' }).click()
       }
       await right.locator('[data-box]').fill(text)
-      await right.locator('[data-box]').press('Enter')
+      await right.locator('[data-box]').press('ControlOrMeta+Enter')
     }
     /** The worker was told to add `file`, and stands before the commit. */
     const about = async (file: string) => {

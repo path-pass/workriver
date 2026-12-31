@@ -595,7 +595,7 @@ frontend/web/
     │                                 # no api or domain UI imports
     ├── ui/                           # primitives/ (the shadcn files, radio-group.tsx and popover.tsx among them) Choice.tsx Icon.tsx
     │                                 # CopyButton.tsx Tip.tsx ActionMenu.tsx (the menu "⋯"); never feature/data/API imports
-    ├── lib/                          # utils.ts useResize.ts isField.ts
+    ├── lib/                          # utils.ts useResize.ts isField.ts keys.ts (an input method's key, the send key's name)
     ├── config/defaults.ts            # Quiet/resize/cache/preview defaults, widths, the graph's height, a hidden tab's reads.
     ├── theme.ts
     ├── i18n/                         # en, zh-CN, ja, index, the i18next declaration.

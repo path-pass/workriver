@@ -2,7 +2,7 @@
 // add, edit, order (drag and Alt+↑/↓), archive, restore, start; and a start by the manager,
 // which moves nothing on the page. Each goes through the page to the service and checks what
 // the service recorded and what the page shows after.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, managersRestarted, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
@@ -77,6 +77,49 @@ test('W18: order by Alt+↑ and by drag', async ({ page, d }) => {
   await expect.poll(async () => (await open(d, p)).map(t => t.id)).toEqual(dragged)
   await expect.poll(() => shown(page)).toEqual(dragged)
 })
+
+// Dispatched for an input method's key, which Playwright cannot drive; pressed for the user's own.
+const dispatched = (its: { isComposing?: true; keyCode?: 229 }) => async (form: Locator) => {
+  const free = await form.getByLabel('Title').evaluate((e, its) => e.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true, ...its })), its)
+  // once: what this one key was told.
+  expect(free, "the key's own act in the field stays").toBe(true)
+}
+for (const [how, press] of [
+  ['a key of an input method while it composes', dispatched({ isComposing: true })],
+  ['the key that ends its composition in WebKit', dispatched({ keyCode: 229 })],
+  ['Alt+↓ in a text', async form => {
+    await dispatched({})(form)
+    await form.getByLabel('Title').press('Alt+ArrowDown')
+  }],
+  ['Alt+↓ on the size, then in its list', async (form, page) => {
+    await form.getByLabel('Size').press('Alt+ArrowDown')
+    await expect(page.getByRole('option').first()).toBeVisible()
+    await page.keyboard.press('Alt+ArrowDown')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('option')).toHaveCount(0)
+  }],
+] as [string, (form: Locator, page: Page) => Promise<void>][])
+  test(`W18: ${how} in the edit form orders nothing`, async ({ page, d }) => {
+    const p = await todos(page, d)
+    const before = (await open(d, p)).map(t => t.id)
+    const ranked: string[] = []
+    page.on('request', r => {
+      const m = /\/api\/todos\/([^/]+)\/rank$/.exec(r.url())
+      if (m) ranked.push(m[1]!)
+    })
+    const row = page.locator(`[data-todo="${before[0]}"]`)
+    await row.getByRole('button', { name: /^Actions of/ }).click()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const form = row.locator('[data-todo-form="edit"]')
+    await press(form, page)
+    await expect(form).toBeVisible()
+    // The handle of the row under it orders still, and is the only one that did.
+    await page.locator(`[data-todo="${before[2]}"] button`).first().press('Alt+ArrowUp')
+    const after = [before[0], before[2], before[1], ...before.slice(3)]
+    await expect.poll(async () => (await open(d, p)).map(t => t.id)).toEqual(after)
+    await expect.poll(() => shown(page)).toEqual(after)
+    expect(ranked).toEqual([before[2]])
+  })
 
 test('W18: archive asks nothing; restore puts it back at the end', async ({ page, d }) => {
   const p = await todos(page, d)

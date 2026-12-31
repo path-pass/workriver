@@ -1,4 +1,4 @@
-// The input box (page.md 7.1, 3.4 (b)): Enter sends and the box is free at once; the recipient
+// The input box (page.md 7.1, 3.4 (b)): the send key sends and the box is free at once; the recipient
 // chip and its picker; the line under the box; names typed; "#"; the draft kept per place.
 import { act, Profiler, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -103,7 +103,13 @@ async function typeAtCaret(s: string) {
     b.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
-const key = (k: string, o: KeyboardEventInit = {}) => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })))
+/** Presses `k` in the box; whether the browser's own action (a new line, a move) was let through. */
+async function key(k: string, o: KeyboardEventInit = {}) {
+  let free = true
+  await act(async () => void (free = box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }))))
+  return free
+}
+const send = () => key('Enter', { ctrlKey: true })
 
 describe('opening a new channel post', () => {
   const opened: string[] = []
@@ -126,7 +132,7 @@ describe('opening a new channel post', () => {
     const reply = pending()
     await draw(place, true, enter)
     await type('new topic')
-    await key('Enter')
+    await send()
     expect(opened).toEqual([])
     const { message, draft } = outbox.snapshot()[0]!
     const list = () => act(async () => outbox.written([{ ...message, draft, id: 'written' }]))
@@ -144,9 +150,9 @@ describe('opening a new channel post', () => {
     vi.mocked(api.post).mockResolvedValue(receipt('next'))
     await draw(why === 'thread' ? { ...place, root: 'root' } : place, true, enter)
     await type('first')
-    await key('Enter')
+    await send()
     if (why === 'typing' || why === 'newer') await type('second')
-    if (why === 'newer') await key('Enter')
+    if (why === 'newer') await send()
     if (why === 'leaving') await act(async () => root.render(null))
     await act(async () => {
       if (why === 'failure') reply.reject(new Error('refused'))
@@ -177,7 +183,7 @@ describe('opening a new channel post', () => {
     const channel = box()
     channel.focus()
     await type('first')
-    await key('Enter')
+    await send()
     await act(async () => reply.resolve(receipt('written')))
     expect(box()).not.toBe(channel)
     expect(document.activeElement).toBe(box())
@@ -190,7 +196,7 @@ describe('opening a new channel post', () => {
     const channel = box()
     channel.focus()
     await type('first')
-    await key('Enter')
+    await send()
     const elsewhere = host.querySelector<HTMLElement>('[data-elsewhere]')!
     elsewhere.focus()
     await act(async () => reply.resolve(receipt('written')))
@@ -250,31 +256,77 @@ describe('the input box', () => {
     }
   })
 
-  it('Enter sends, as the text resolves, and the box is free at once; Shift+Enter does not send', async () => {
+  it.each([['Cmd', { metaKey: true }], ['Ctrl', { ctrlKey: true }]])('%s+Enter sends, once', async (_, held) => {
+    await draw()
+    await type('one message')
+    expect(await key('Enter', held)).toBe(false)
+    await flush()
+    expect(sent.map(p => p.text)).toEqual(['one message'])
+    expect(box().value).toBe('')
+  })
+
+  it.each([['Enter', {}], ['Shift+Enter', { shiftKey: true }]])('%s breaks the line and sends nothing', async (_, held) => {
+    await draw()
+    await type('two lines')
+    expect(await key('Enter', held)).toBe(true)
+    await flush()
+    expect(outbox.snapshot()).toEqual([])
+    expect(box().value).toBe('two lines')
+  })
+
+  // While it composes, and the key that ends it in WebKit: `isComposing` false by then, `keyCode` 229.
+  describe.each([['composing', { isComposing: true }], ['ending its composition in WebKit', { keyCode: 229 }]])('a key of an input method, %s', (_, its) => {
+    it('sends nothing', async () => {
+      await draw()
+      await type('安排')
+      for (const held of [{}, { metaKey: true }, { ctrlKey: true }]) expect(await key('Enter', { ...its, ...held })).toBe(true)
+      await flush()
+      expect(outbox.snapshot()).toEqual([])
+      expect(box().value).toBe('安排')
+    })
+
+    it('neither moves, picks nor closes in the "#" list', async () => {
+      await draw()
+      await type('see #')
+      await flush()
+      const on = () => host.querySelector('[data-completion] [aria-selected="true"]')?.textContent
+      for (const k of ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape']) {
+        expect(await key(k, its), k).toBe(true)
+        expect(on(), k).toBe('i14#5 conflict hint')
+        expect(box().value, k).toBe('see #')
+      }
+    })
+  })
+
+  it.each([['MacIntel', '⌘↵ sends, Enter a new line'], ['Win32', 'Ctrl+Enter sends, Enter a new line']])('the empty box says which keys send, as the keyboard of %s names them', async (platform, words) => {
+    vi.stubGlobal('navigator', { ...navigator, platform })
+    await draw()
+    expect(box().placeholder).toContain(words)
+  })
+
+  it('sends as the text resolves, and the box is free at once', async () => {
     await draw()
     await type('fix i14#5 with @worker-3')
-    await key('Enter', { shiftKey: true })
-    expect(outbox.snapshot()).toHaveLength(0)
-    await key('Enter')
+    await send()
     await flush()
     expect(sent).toEqual([{ to: { channel: 'intent', id: 'i1', root: undefined }, recipient: undefined, text: `fix <#task:${T}> with <@agent:w3>`, draft: 'd0', files: [] }])
     // Drawn from the draft, as typed, "not delivered", to the channel's owner.
     expect(outbox.snapshot()[0]!.message).toMatchObject({ id: 'draft:d0', text: 'fix i14#5 with @worker-3', recipient: 'teamlead', delivery: { word: 'not_delivered' } })
     expect(box().value).toBe('')
     await type('and then')
-    await key('Enter')
+    await send()
     await flush()
     expect(sent.map(p => p.draft)).toEqual(['d0', 'd1'])
   })
 
-  it('Enter hands the text over at once, while its names are still being looked up: a second Enter posts nothing more, and what is typed meanwhile stays', async () => {
+  it('the send key hands the text over at once, while its names are still being looked up: a second press posts nothing more, and what is typed meanwhile stays', async () => {
     let answer!: () => void
     asked.late = new Promise(ok => (answer = ok))
     await draw()
     await type('see i14#5')
-    await key('Enter')
+    await send()
     expect(box().value).toBe('')
-    await key('Enter')
+    await send()
     await type('next one')
     await act(async () => answer())
     await flush()
@@ -288,7 +340,7 @@ describe('the input box', () => {
     asked.agents = 0
     await draw(place, false)
     await type('ask @worker-3')
-    await key('Enter')
+    await send()
     await flush()
     expect(sent).toEqual([])
     expect(outbox.snapshot().map(i => i.state)).toEqual(['held'])
@@ -304,7 +356,7 @@ describe('the input box', () => {
     asked.agents = 0
     await draw(place, false)
     await type('plain text without names')
-    await key('Enter')
+    await send()
     await flush()
     expect(sent.map(p => p.text)).toEqual(['plain text without names'])
     expect(asked.agents).toBe(0)
@@ -318,7 +370,7 @@ describe('the input box', () => {
     const under = host.querySelector('[data-under]')!
     expect(under.textContent).toContain('Goes to teamlead; worker-3, named in the text, does not get it')
     expect(under.querySelector('[data-unresolved]')!.textContent).toBe('i99 is not an intent of this project; it is sent as written')
-    await key('Enter')
+    await send()
     await flush()
     expect(sent[0]!.text).toBe('<@agent:w3> should look at i99, not worker-3')
   })
@@ -347,7 +399,7 @@ describe('the input box', () => {
     await act(async () => pick('agent:w3').click())
     expect(host.querySelector('[data-recipient-chip]')!.textContent).toBe('→ worker-3')
     await type('hello')
-    await key('Enter')
+    await send()
     await flush()
     expect(sent[0]!.recipient).toBe('agent:w3')
   })
@@ -431,7 +483,7 @@ describe('the input box', () => {
       input.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(host.querySelector('[data-attached]')!.textContent).toContain('shot.png')
-    await key('Enter')
+    await send()
     expect(host.querySelector('[data-problem]')!.textContent).toBe('A message needs a text, files or not.')
     expect(outbox.snapshot()).toEqual([])
   })
