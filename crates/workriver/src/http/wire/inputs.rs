@@ -38,7 +38,7 @@ pub struct GateAnswer {
     pub progress: GateProgress,
     pub reason: Option<GateRefusal>,
     pub word: said::Word,
-    /// The files given with it, and what became of the message that tells the teamlead: in the
+    /// The files given with it, and what became of the message to the recipient: in the
     /// task's own read, of an answer that was accepted.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -46,7 +46,7 @@ pub struct GateAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub said: Option<Said>,
-    /// That message as the teamlead was given it, whole, in the same read.
+    /// That message as its recipient was given it, whole, in the same read.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub told: Option<String>,

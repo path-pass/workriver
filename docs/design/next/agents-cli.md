@@ -133,7 +133,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--purpose P] --repository R --branch B --base BASE [--worktree W]`, `line edit LINE [--title T] [--purpose P] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE TEXT` (why) | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT --line L [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]… [--blocks TASK]` (options: a decide gate's, task-panel.md 2.5; blocks: the task a gate is put before, 2.15, with none of the options from line to require-note) | `POST /api/intents/{id}/tasks` | T5, T5a |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT (--line L\|--blocks TASK) [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (a decide gate may offer options in either form, task-panel.md 2.5. A gate put before a task with --blocks takes its line and accepts none of --after, --reviews, --input, --revises, --blind or --cause, 2.15) | `POST /api/intents/{id}/tasks` | T5, T5a |
 | `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
@@ -190,7 +190,7 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    An output reads `dN vN "TITLE" from task ID: output ID`, a gate's answer
    `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version; one made from another says `, based on dN vN` before its id. `output show`
    prints that line, then a delivery's whole text; of an answer its result, the words of the
-   option picked, said to be the teamlead's, and the user's own words; then `Files, your own copies:`, each file's
+   option picked, said to be an agent's, and the user's own words; then `Files, your own copies:`, each file's
    number, size, type and quoted name with the path of its copy under it, and under a picture to open it with one's own image
    tool. What could not be fetched is said last, on standard error (`Files not fetched; run the same command to try again:`), with the exit of its failure, below. `task show` names a task's
    output: `Output: dN vN[, based on dN vN], workriver output show ID`, and each other text of the same delivery so, with its beginning.
@@ -628,7 +628,7 @@ Questions can still go in a thread.
 | `chat` | All | New topics in the channel, replies in the original thread; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
 | `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 385 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
-| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 480 |
+| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 

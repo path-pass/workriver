@@ -136,7 +136,7 @@ const en = {
     base: 'based on d{{doc}} v{{version}}',
     answer: 'Your answer to gate #{{no}}: {{title}}',
     picked: 'Option picked',
-    option: 'Option picked (the teamlead’s words)',
+    option: 'Option picked (an agent’s words)',
     words: 'Your words',
     noWords: 'You wrote nothing with it.',
   },
@@ -212,7 +212,7 @@ const en = {
     timedOut: 'The graph was not laid out within {{s}} s.',
     retry: 'Try again',
     key: 'Legend',
-    lines: { main: 'Main prerequisite', also: 'Other prerequisite or review', flowing: 'Flowing now', waits: 'Waiting for you', flowed: 'Flowed' },
+    lines: { main: 'Main prerequisite', also: 'Other prerequisite, review, finding or input', flowing: 'Flowing now', waits: 'Waiting for you', flowed: 'Flowed' },
     aria: {
       node: 'task',
       edge: 'dependency',

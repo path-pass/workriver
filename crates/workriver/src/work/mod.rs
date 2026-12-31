@@ -1213,8 +1213,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// What T5 asks of a task whose options were given, once it is written: that it is a `decide`
-    /// gate, whose list may be emptied; else a good list, on a gate that nothing follows yet, put
-    /// after it or reviewing it (what does depends on the pick).
+    /// gate, whose list may be emptied; else a good list. Only the task the gate was put before
+    /// may already depend on it; any other follow-up depends on the pick.
     fn may_offer(&self, view: &B::View<'_>, row: &Row, task: &Task) -> Result<(), Error> {
         let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
         if task.kind != Kind::Gate || task.subkind.as_deref() != Some(kinds::DECIDE) {
@@ -1229,7 +1229,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let mut open = self.b.tasks(O, view, &task.intent)?;
         open.retain(|t| t.state != TaskState::Dropped);
         let after = self.b.deps_of(O, view, &open.iter().map(|t| t.id.clone()).collect::<Vec<_>>())?;
-        match open.iter().find(|t| t.reviews.as_ref() == Some(&task.id) || after.iter().any(|(of, before, _)| *of == t.id && *before == task.id)) {
+        match open.iter().find(|t| t.reviews.as_ref() == Some(&task.id) || (task.blocks.as_ref() != Some(&t.id) && after.iter().any(|(of, before, _)| *of == t.id && *before == task.id))) {
             Some(t) => refuse(format!("task {} follows it already; what follows a question is added once it is answered", t.no)),
             None => Ok(()),
         }
@@ -1284,8 +1284,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(text) = &edit.text {
                 task.text = text.clone();
             }
-            if task.blocks.is_some() && (edit.options.as_ref().is_some_and(|o| !o.is_empty()) || edit.inputs.as_ref().is_some_and(|i| !i.is_empty())) {
-                return Err(Error::Invalid(format!("{row}: a gate put before a task has no options and no input: a question with either is a gate of its own").into()));
+            if task.blocks.is_some() && edit.inputs.as_ref().is_some_and(|i| !i.is_empty()) {
+                return Err(Error::Invalid(format!("{row}: a gate put before a task has no input: a question about an output is a gate of its own").into()));
             }
             if let Some(options) = &edit.options {
                 task.options = options.clone();
@@ -2483,6 +2483,10 @@ pub struct TaskRow {
     pub after: Vec<TaskId>,
     /// The subject of a review in the flow, independent of its prerequisites.
     pub review_of: Option<TaskId>,
+    /// The tasks that reported the findings this task answers, for the flow alone.
+    pub finding_sources: Vec<TaskId>,
+    /// The tasks that supplied the outputs this task works from, for the flow alone.
+    pub given_sources: Vec<TaskId>,
     /// An implement task delivered with no check run; not said to a blind worker.
     pub untested: bool,
     /// The commits linked to it by hand (T21, W40), by their ids; not said to a blind worker.
@@ -2637,10 +2641,21 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
     let mut linked = by_task(if blind { Vec::new() } else { b.commit_links(O, view, intent)? }, |(_, task)| Some(task));
     let mut documents = HashMap::new();
+    let mut given = HashMap::<TaskId, Vec<TaskId>>::new();
+    let mut sources = HashMap::<TaskId, Vec<TaskId>>::new();
     if !blind {
+        for (task, source) in b.given_sources(O, view, &ids)? {
+            given.entry(task).or_default().push(source);
+        }
         let reviews: Vec<_> = rows.iter().filter(|t| t.kind == Kind::Review && t.reviews.is_none()).map(|t| t.id.clone()).collect();
         if !reviews.is_empty() {
             documents.extend(b.document_reviews(O, view, &reviews)?);
+        }
+        let fixes: Vec<_> = rows.iter().filter(|t| !t.causes.is_empty()).map(|t| t.id.clone()).collect();
+        if !fixes.is_empty() {
+            for (task, source) in b.finding_sources(O, view, &fixes)? {
+                sources.entry(task).or_default().push(source);
+            }
         }
     }
     Ok(rows
@@ -2658,7 +2673,9 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
             let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
             let linked = linked.remove(&task.id).unwrap_or_default().into_iter().map(|(hash, _)| hash).collect();
             let review_of = if blind { None } else { task.reviews.clone().or_else(|| documents.remove(&task.id)) };
-            TaskRow { untested: unchecked.contains(&task.id), linked, task, after, review_of }
+            let finding_sources = sources.remove(&task.id).unwrap_or_default();
+            let given_sources = given.remove(&task.id).unwrap_or_default();
+            TaskRow { untested: unchecked.contains(&task.id), linked, task, after, review_of, finding_sources, given_sources }
         })
         .collect())
 }
@@ -3093,9 +3110,6 @@ fn may_hold(row: &Row, new: &NewTask, held: &Task) -> Result<(), Error> {
     }
     if !matches!(held.state, TaskState::Todo | TaskState::Doing) {
         return refuse(format!("task {} is {:?}; a gate is put before a task to do or under way", held.no, held.state));
-    }
-    if !new.options.is_empty() {
-        return refuse("a gate put before a task offers no options; for a choice, tell the teamlead, who adds a gate for it".into());
     }
     if new.blind || new.line.is_some() || new.reviews.is_some() || !(new.after.is_empty() && new.inputs.is_empty() && new.revises.is_empty() && new.causes.is_empty()) {
         return refuse("a gate put before a task stands where that task does: give it no line, order, input, review or finding".into());

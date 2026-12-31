@@ -2,6 +2,7 @@
 // data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
 // again; what the service holds then, and what is left of it on the right.
 import type { Page } from '@playwright/test'
+import type { Agent, GateAnswer, TaskRow } from '../src/next/api/wire'
 import { signIn, type Daemon } from './daemon'
 import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
 
@@ -91,6 +92,63 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   await thread.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' }).click()
   await expect(thread.locator('[data-card="gate_answered"] [data-head-line]')).toContainText('answered: Needs changes')
   await expect(thread.locator('[data-files], [data-gate-form]')).toHaveCount(0)
+})
+
+test('a choice before a design under way sends the answer to its designer', async ({ page, d }) => {
+  const { project, intent, line } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const path = `/api/intents/${intent}/tasks`
+  const call = async (url: string, body: object, to = 'teamlead') =>
+    expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to, text: `call POST ${url} ${JSON.stringify(body)}` })).status).toBe(200)
+  const find = async (title: string) => (await d.api.get<{ items: TaskRow[] }>(path)).items.find(t => t.title === title)
+  const title = 'Design the export'
+  await call(path, { title, line, kind: 'design', text: 'Describe the file format.' })
+  await expect.poll(async () => (await find(title))?.state).toBe('todo')
+  const design = (await find(title))!.id
+  const worker = async () => (await d.api.get<{ items: Agent[] }>(`/api/agents?project=${project}&intent=${intent}&state=live`)).items.find(a => a.name === 'worker-1')!
+  const { id: designer, name } = await worker()
+  await call(`/api/agents/${designer}/resume`, {})
+  await expect.poll(async () => (await worker()).state).toBe('idle')
+  await call(`/api/tasks/${design}/assign`, { agent: designer })
+  await expect.poll(async () => (await find(title))?.agent).toBe(designer)
+  await call(`/api/tasks/${design}/start`, {}, `agent:${designer}`)
+  await expect.poll(async () => (await find(title))?.state).toBe('doing')
+  const question = 'Which format?'
+  await call(path, { title: question, kind: 'gate', subkind: 'decide', blocks: design, text: 'Pick the first format to support.',
+    options: [{ id: 'csv', label: 'CSV table' }, { id: 'json', label: 'JSON document', needs_note: true }] })
+  await expect.poll(async () => (await find(question))?.state).toBe('waiting')
+  const gate = (await find(question))!.id
+  await page.route(`**${path}`, r => rewrite(r, b => { b.items = b.items.filter((t: TaskRow) => t.id === gate || t.id === design) }))
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?view=flow&task=${gate}`)
+  const edge = page.locator(`.react-flow__edge[data-id="${gate}>${design}"] path.react-flow__edge-path`)
+  await expect(edge).toHaveCSS('stroke-dasharray', /^5(px)?, 4(px)?$/)
+  const violet = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.color = 'var(--you)'
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })
+  await expect(edge).toHaveCSS('stroke', violet)
+  const panel = page.locator(`[data-task-panel="${gate}"]`), form = panel.locator('[data-gate-form]')
+  await expect(form.getByRole('radiogroup', { name: 'Options' }).getByRole('radio')).toHaveCount(3)
+  await form.getByText('JSON document').click()
+  // The stand-in replies to a prompt ending in “reply”, confirming it read the note.
+  await form.locator('textarea').fill('Keep nested data in the reply')
+  await form.getByRole('button', { name: 'Answer', exact: true }).click()
+  const answer = panel.locator('[data-answer="confirmed"]')
+  await expect(answer).toContainText('Chose: JSON document', { timeout: 15_000 })
+  await expect(answer).toContainText('Keep nested data in the reply')
+  await expect(answer).toContainText(name)
+  await expect(answer).toContainText('took effect')
+  const whole = await d.api.get<{ task: { answers: GateAnswer[] } }>(`/api/tasks/${gate}`)
+  const sent = whole.task.answers[0]!
+  expect(sent.said?.agent).toBe(designer)
+  expect(sent.told).toContain('option `json`')
+  expect(sent.told).toContain('Keep nested data in the reply')
+  expect(sent.told).not.toContain('JSON document')
 })
 
 for (const width of [1440, 420])

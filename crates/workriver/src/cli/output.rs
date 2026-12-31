@@ -60,7 +60,7 @@ impl Command {
                     out += &format!("\nThe user answered: {}",a.result);
                     if a.picked.as_deref() == Some(OTHER) { out += "\nOption: Other, none of those offered"; }
                     if let Some(words) = a.option {
-                        out += "\nOption (the teamlead's words):";
+                        out += "\nOption (an agent's words):";
                         body(&mut out,&words);
                     }
                     out += if o.text.is_some() { "\nThe user's words:" } else { "\nThe user wrote nothing with it." };

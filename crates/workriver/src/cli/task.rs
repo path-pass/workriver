@@ -117,7 +117,8 @@ pub enum Command {
         #[arg(long,help="A finding it answers; repeat for several")] cause: Vec<String>,
         /// A gate only the user can answer, put before a task to do or under way that cannot go on without it:
         /// by the agent on that task or the teamlead. The user is asked at once; the answer is sent to that agent.
-        #[arg(long,value_name="TASK",conflicts_with_all=["line","after","blind","reviews","input","revises","cause","option","require_note"])] blocks: Option<Id>,
+        /// With --gate decide you can ask which with --option and --require-note.
+        #[arg(long,value_name="TASK",conflicts_with_all=["line","after","blind","reviews","input","revises","cause"])] blocks: Option<Id>,
         #[command(flatten)] choice: Choice,
     },
     Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text, #[command(flatten)] choice: Choice,
@@ -142,7 +143,7 @@ pub enum Command {
 /// What a decide gate offers.
 #[derive(clap::Args)]
 pub struct Choice {
-    #[arg(long,value_name="ID=LABEL",help="For --gate decide: an option the user picks from (ID: 1 to 32 of a-z, 0-9, -); 2 to 8, in the order shown. workriver adds Other. A pick is an answer, not a go")] option: Vec<String>,
+    #[arg(long,value_name="ID=LABEL",help="For --gate decide: an option the user picks from (ID: 1 to 32 of a-z, 0-9, -); 2 to 8, in the order shown. workriver adds Other. A pick starts no new work")] option: Vec<String>,
     #[arg(long,value_name="ID",help="An option whose answer needs the user's note (why)")] require_note: Vec<String>,
 }
 

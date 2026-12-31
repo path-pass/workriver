@@ -126,6 +126,62 @@ it('draws the review subject once without making it a prerequisite', async () =>
   expect(shapeOf([review]).edges).toEqual([])
 })
 
+it('draws each visible finding source once, including shared review and prerequisite edges', () => {
+  const fix = task(4, { after: ['t1'], review_of: 't2', finding_sources: ['t3', 't1', 't3', 't2', 'hidden', 't4'] })
+  expect(shapeOf([task(1), task(2), task(3), fix]).edges).toEqual([['t1', 't4'], ['t2', 't4'], ['t3', 't4']])
+  expect(shapeOf([fix]).edges).toEqual([])
+})
+
+it('lays out a fix below its finding source while only a prerequisite can make it wait', async () => {
+  const fake = new Fake()
+  const gate = task(1, { kind: 'gate', state: 'waiting' })
+  const fix = task(2, { state: 'doing', finding_sources: ['t1'] })
+  draw(fake, [gate, fix])
+  await fake.answer()
+  expect(lines.map(e => [e.id, e.className])).toEqual([['t1>t2', 'flow-edge flowing also']])
+  expect(drawn[1]!.position.y).toBeGreaterThan(drawn[0]!.position.y)
+  expect(drawn[1]!.data.waits).toBe(false)
+  draw(fake, [gate, { ...fix, state: 'dropped' }])
+  expect(lines.map(e => e.className)).toEqual(['flow-edge none also'])
+  draw(fake, [gate, { ...fix, after: ['t1'] }])
+  expect(lines.map(e => e.className)).toEqual(['flow-edge waits'])
+  expect(drawn[1]!.data.waits).toBe(true)
+  expect(fake.asked).toHaveLength(1)
+})
+
+describe('lines from given outputs', () => {
+  it('keeps a way out of a cycle and preserves a stronger edge even with an alternate path', async () => {
+    const fake = new Fake()
+    const rows = [task(1, { review_of: 't2' }), task(2, { after: ['t1'] }), task(3, { given_sources: ['t2', 't1', 't2', 'hidden', 't3'] })]
+    draw(fake, rows)
+    await fake.answer()
+    expect(lines.map(e => e.id).sort()).toEqual(['t1>t2', 't2>t1', 't2>t3'])
+    draw(fake, [task(1, { ...rows[0], blocks: 't3' }), rows[1]!, rows[2]!])
+    await fake.answer()
+    expect(lines.map(e => e.id).sort()).toEqual(['t1>t2', 't1>t3', 't2>t1'])
+  })
+
+  const trials = [
+    { after: [[1, 2], [5, 6]], cause: [], given: [[3, 5], [4, 5]], keep: [[3, 5], [4, 5]] },
+    { after: [[2, 4], [5, 6]], cause: [[4, 5]], given: [[2, 5]], keep: [] },
+    { after: [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12]], cause: [[2, 3], [2, 5], [6, 7], [10, 11]], given: [[1, 3], [3, 5], [3, 9], [8, 9], [9, 11]], keep: [[3, 5], [8, 9]] },
+  ]
+  it.each(trials)('draws just the necessary given edges ($given)', async ({ after, cause, given, keep }) => {
+    const fake = new Fake()
+    const sources = (edges: number[][], no: number) => edges.filter(([, target]) => target === no).map(([source]) => `t${source}`)
+    const rows = Array.from({ length: 12 }, (_, i) => task(i + 1, {
+      after: sources(after, i + 1), finding_sources: sources(cause, i + 1), given_sources: sources(given, i + 1),
+    }))
+    draw(fake, rows)
+    await fake.answer()
+    const edges = [...after, ...cause, ...keep].map(([a, b]) => `t${a}>t${b}`).sort()
+    expect(lines.map(e => e.id).sort()).toEqual(edges)
+    for (const [a, b] of keep) expect(lines.find(e => e.id === `t${a}>t${b}`)!.className).toContain('also')
+    draw(fake, [...rows].reverse())
+    expect(fake.asked).toHaveLength(1)
+  })
+})
+
 describe('a node says its kind (page.md 5.1)', () => {
   it('by the word of its own kind, and whether finished work has no check', async () => {
     const fake = new Fake()
@@ -234,7 +290,7 @@ describe("the flow's layout (page.md 5.1)", () => {
   })
 
   it('the roots are on the first rank and a task is below everything it comes after', () => {
-    const placed = new Map(lay(shapeOf([task(1), task(2), task(3, { after: ['t1'] }), task(4, { after: ['t3', 't2'] })])).map(([id, x, y]) => [id, { x, y }]))
+    const placed = new Map(lay(shapeOf([task(1), task(2), task(3, { after: ['t1'] }), task(4, { after: ['t3', 't2'] })])).positions.map(([id, x, y]) => [id, { x, y }]))
     expect(placed.get('t1')!.y).toBe(placed.get('t2')!.y)
     expect(placed.get('t3')!.y).toBeGreaterThan(placed.get('t1')!.y)
     expect(placed.get('t4')!.y).toBeGreaterThan(placed.get('t3')!.y)
@@ -405,7 +461,7 @@ describe("a layout request belongs to the view that asked (page.md 5.1)", () => 
     expect(FakeWorker.made[1]!.given, 'the one still waiting, given to a new worker').toEqual([2])
     FakeWorker.answering = true
     FakeWorker.made[1]!.postMessage({ n: 2, shape: shapeOf([task(9)]) })
-    await expect(b).resolves.toHaveLength(1)
+    expect((await b).positions).toHaveLength(1)
     expect(layouter.waiting).toBe(0)
   })
 

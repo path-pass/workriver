@@ -533,12 +533,12 @@ option?: string,
  */
 text: string | null, at: string, progress: GateProgress, reason: ReceiptCode | null, word: Word, 
 /**
- * The files given with it, and what became of the message that tells the teamlead: in the
+ * The files given with it, and what became of the message to the recipient: in the
  * task's own read, of an answer that was accepted.
  */
 files?: Array<Attachment>, said?: Said, 
 /**
- * That message as the teamlead was given it, whole, in the same read.
+ * That message as its recipient was given it, whole, in the same read.
  */
 told?: string, };
 
@@ -1045,8 +1045,8 @@ export type Outcome = "passed" | "failed";
 export type Output = OutputPage | OutputRow;
 
 /**
- * An answer apart from the user's words: `option` is the words of the option picked, which the
- * teamlead wrote; none of `other`.
+ * An answer apart from the user's words: `option` is the words of the option picked, which an
+ * agent wrote; none of `other`.
  */
 export type OutputAnswer = { result: GateResult, picked?: string, option?: string, };
 
@@ -1565,7 +1565,7 @@ untested?: boolean,
 /**
  * In an intent's list: the full ids of the commits linked to it by hand.
  */
-linked?: Array<string>, review_of?: TaskId, };
+linked?: Array<string>, review_of?: TaskId, finding_sources?: Array<TaskId>, given_sources?: Array<TaskId>, };
 
 export type TaskDropIn = { 
 /**
@@ -1674,7 +1674,7 @@ untested?: boolean,
 /**
  * In an intent's list: the full ids of the commits linked to it by hand.
  */
-linked?: Array<string>, review_of?: TaskId, };
+linked?: Array<string>, review_of?: TaskId, finding_sources?: Array<TaskId>, given_sources?: Array<TaskId>, };
 
 /**
  * A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.

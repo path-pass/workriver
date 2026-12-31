@@ -231,19 +231,19 @@ to be in the words.
 ### 2.5 A gate that offers options
 
 **USER**: wanted. It keeps the present version's meaning (`GateResult::Answered`): **a pick
-answers a question; it is not a go-ahead**. Nothing starts from it, or from any answer: the
-teamlead reads it and decides.
+answers a question**. It gives no leave to start or merge what comes next. The teamlead
+decides what follows. A worker already waiting for that answer continues its task (2.15).
 
 | Part | Change |
 |---|---|
-| Who sets them | The teamlead: `task add --kind gate --gate decide … --option ID=LABEL… [--require-note ID]…`, as today's commands; `task edit` with the same, replacing the whole list, `--no-options` empties it. T5 as it is. Refused on any other gate or task, as now, and **once the gate waits**: the user must not press words that changed under the pointer. Then the teamlead drops the gate and makes another |
+| Who sets them | The teamlead, or the worker adding a gate before its own task (2.15): `task add --kind gate --gate decide … --option ID=LABEL… [--require-note ID]…`, or the same with `--blocks TASK`. The teamlead may use `task edit` with the same options, replacing the whole list, `--no-options` empties it. T5 as it is. Refused on any other gate or task, as now, and **once the gate waits**: the user must not press words that changed under the pointer. Then the teamlead drops the gate and makes another |
 | An option | `ID`: 1 to 32 of `a-z`, `0-9`, `-`, once in the list, never `other`; `LABEL`: one line, 1 to 200 characters. 2 to 8 options. **"Other" is always there**, last, added by workriver, and needs a note |
-| What follows | As now, a task that follows a gate with options (`--after`, or a review of it by `--reviews`; the present version has the one list of inputs for both) is refused until it is answered: what comes next depends on the pick. The same where the options are edited in after it |
+| What follows | As now, a task that follows a gate with options (`--after`, or a review of it by `--reviews`; the present version has the one list of inputs for both) is refused until it is answered: what comes next depends on the pick. The same where the options are edited in after it. The task named by `--blocks` is exempt, as it already exists |
 | Stored | `task.options?`: a JSON list of `{id, label, needs_note}`, in the order given. Not the present A2UI form: nothing in the new model draws it, and this is all it says |
 | The answer | `Verdict::Answered { option, note? }`; result `answered`, the present word; `gate_answer` has a column `option?` |
 | `POST /api/tasks/{id}/answer` | One flat object, tagged by `result`: `{"result": "answered", "option": "hold", "text": "after the release"}`; with files as 2.4, the same object as the part `answer` of the `multipart/form-data` body (`Content-Type: application/json`). Refused, with nothing written, as a failure without a text is: an option not offered; `other` or an option that asks for a note without one; `answered` at a gate with no options; `done` at a gate with options. `problem` is open to every gate. **Asked whatever the gate's state is**, before any file is kept: only an answer the gate could take gets a receipt that it came too late |
-| What the teamlead is told | The same message: "The user answered the gate: option `shared`.", then the note, then the files. The id and not the label: a system message holds no text an agent wrote (permissions.md 1.1), and an id cannot say anything. `task show` prints the options with their labels, and marks the one picked |
-| Reading | `options` with the task (R7); `GateAnswer.option`; with an answer that was accepted, `told`: the message as the teamlead was given it, its head and the next command too, which "Copy message" copies (R24) |
+| What the recipient (2.15) is told | The same message: "The user answered the gate: option `shared`.", then the note, then the files. The id and not the label: a system message holds no text an agent wrote (permissions.md 1.1), and an id cannot say anything. `task show` prints the options with their labels, and marks the one picked |
+| Reading | `options` with the task (R7); `GateAnswer.option`; with an answer that was accepted, `told`: the message as its recipient was given it, its head and the next command too, which "Copy message" copies (R24) |
 
 **On the page**, the present form: "Answer" and "Problem"; under "Answer" the options as radio
 buttons, none picked, with "say why" or "say what to do instead" beside those that need a note;
@@ -253,10 +253,10 @@ shown by its id: its options could still change, and the words that id has now m
 
 **As built (step 11).** The limits and the rules are the present version's; the record is the
 list above, so nothing of `choices/` came along: what the user sees and picks is the same, the stored form is not.
-The page makes the shape its component reads (`content/choice/`) from the list. **No new right**: T5 makes and edits
+The page makes the shape its component reads (`content/choice/`) from the list. **T5 and T5a** govern who may offer and edit
 the options, W26 is the pick. A label is an agent's text: the page draws it as text, `task show` quotes it, and no
-message carries it; the teamlead's names the gate, what it asked about, the option's id (or Other), the note, and that
-nothing follows from the answer by itself. A card carries the words of the option picked and
+system message carries it. The message names the gate, what it asked about, the option's id (or Other) and the note.
+It tells a waiting worker to go on with its task (2.15), or the teamlead that nothing follows from the answer by itself. A card carries the words of the option picked and
 not the list.
 
 **A text that must say something** (a note that is required, a label, a title, a delivery's note, a finding's words, the
@@ -583,15 +583,16 @@ The user, 2026-12-28: «task的input不是teamlead指定的吗»; «放什么tas
   - Which task it was put before is a column of the gate's row (`task.blocks`), written when it is made and never changed.
     A gate that a task merely comes after has none, and its answer goes to the teamlead as ever.
   - It has nothing before it and takes the task's line, so it waits for the user in the next pass, whatever became of what the
-    task comes after. It is never the task's main prerequisite. It offers no options and has no input, when it is made or
-    edited, and no gate is put before a gate.
+    task comes after. It is never the task's main prerequisite. A decide gate may offer options (2.5), also on edit.
+    It has no input when made or edited, and no gate is put before a gate.
   - It stops nothing: the task may go on, and be delivered. Several may stand before one task, each answered by itself.
   - **The answer** goes to the task's agent while the task is `todo` or `doing`; a stopped or closed agent does not count as
     there, and the teamlead's own task is the teamlead's. It is one message: the teamlead is told of the gate when it is put, and
     where to read the answer, and is sent none of its own. The answer is a numbered output, and is not written as an input of the task.
     The panel names whose message its state is of.
   - It may wait in the queue of an agent at work while the task goes to another or ends, so it, and the news that a gate was
-    dropped, say to look first with `task show`: not its own any more, or over, the agent stops and tells the teamlead.
+    dropped, say to look first with `task show`: not its own any more, or over, the agent stops and tells the teamlead. Otherwise
+    it goes on with the task, including when the answer is a pick.
   - **An answer the agent was not given** is told to the teamlead with the command that reads it: with the notice that the agent
     stopped, was closed or could not start, while it waits in the queue; in a notice of its own when it was given and
     failed or is not sure. An agent that starts again is given it all the same; one that takes the task over is not, and the teamlead passes it on.

@@ -1,4 +1,4 @@
-// The layout's worker (page.md 5.1, perf.md item 16): a shape in, its positions out, tagged with
+// The layout's worker (page.md 5.1, perf.md item 16): a shape in, its visible edges and positions out, tagged with
 // the request's number, which the page matches to its request.
 import { lay } from './layout'
 import type { Shape } from './graph'

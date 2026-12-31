@@ -133,7 +133,7 @@ const zh: OneForm<typeof en> = {
     base: '基于 d{{doc}} v{{version}}',
     answer: '你对关卡 #{{no}} 的答复：{{title}}',
     picked: '所选项',
-    option: '所选项（文字由 teamlead 写）',
+    option: '所选项（文字由 agent 写）',
     words: '你的原话',
     noWords: '你没有另外写什么。',
   },
@@ -208,7 +208,7 @@ const zh: OneForm<typeof en> = {
     timedOut: '{{s}} 秒内没能排布出图。',
     retry: '重试',
     key: '图例',
-    lines: { main: '主要的前置', also: '其他前置或审查', flowing: '正在流动', waits: '在等你', flowed: '已经流过' },
+    lines: { main: '主要的前置', also: '其他前置、审查、问题或输入来源', flowing: '正在流动', waits: '在等你', flowed: '已经流过' },
     aria: {
       node: '任务',
       edge: '依赖',
