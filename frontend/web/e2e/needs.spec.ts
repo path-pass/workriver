@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page } from '@playwright/test'
-import { expect, fixedTest, idleManager, idleTeamlead, managersRestarted, rewrite, settled, test } from './fixtures'
+import { expect, fixedTest, front, idleManager, idleTeamlead, managersRestarted, rewrite, settled, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -307,6 +307,7 @@ test("a request's notification, clicked with the conversation folded, opens it a
   await expect(talk).toBeVisible()
   await page.keyboard.press('Control+\\')
   await expect(talk).toBeHidden()
+  await front(page, false)
   const { id, card } = await asked(d, `intent:${intent}`, 'teamlead')
   const click = () => page.evaluate(tag => {
     const n = (window as unknown as { notes: Record<string, { onclick: (() => void) | null }> }).notes[tag]
@@ -316,6 +317,58 @@ test("a request's notification, clicked with the conversation folded, opens it a
   await expect.poll(click).toBe(true)
   await expect(page.locator(`[data-message="${card}"]`)).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/i/${intent}\\?view=code[^#]*#m-${card}$`))
+})
+
+test('a message to the user that comes on screen beside another window stays in needs you, notified, until the window is in front', async ({ page, d }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('workriver.notify', '1')
+    const w = window as unknown as { notes: Record<string, 'shown' | 'closed'> }
+    w.notes = {}
+    class Note {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      close: () => void
+      constructor(_: string, o: { tag: string }) {
+        w.notes[o.tag] = 'shown'
+        this.close = () => void (w.notes[o.tag] = 'closed')
+      }
+    }
+    Object.assign(window, { Notification: Note })
+  })
+  const { project, intent } = await idleTeamlead(d)
+  await signIn(page, d)
+  await page.goto(`${d.origin}/p/${project}/i/${intent}`)
+  await expect(page.locator('[data-conversation-list]')).toHaveAttribute('data-end', '')
+  const waiting = async () => (await d.api.get<{ items: { id: string; pos: number }[] }>(`/api/unread?place=intent:${intent}`)).items
+  const here = async () => (await waiting()).map(m => m.id)
+  // The place is read to its end: an older unread one would keep what comes unread by itself.
+  await expect
+    .poll(async () => {
+      const upto = Math.max(-1, ...(await waiting()).map(m => m.pos))
+      if (upto >= 0) await d.api.post('/api/chat/read', { place: `intent:${intent}`, upto })
+      return (await waiting()).length
+    })
+    .toBe(0)
+  await settled(page)
+  const before = await here()
+  expect(before).toEqual([])
+  await front(page, false)
+  expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: 'please slow' })).status).toBe(200)
+  let id = ''
+  await expect.poll(async () => (id = (await here()).find(x => !before.includes(x)) ?? '')).not.toBe('')
+  const note = () => page.evaluate(tag => (window as unknown as { notes: Record<string, string> }).notes[tag], `workriver:message:${id}`)
+  await expect(page.locator(`[data-message="${id}"]`)).toBeInViewport({ ratio: 1 })
+  await expect.poll(note).toBe('shown')
+  // Seen by nobody: neither read nor taken from "needs you", however long.
+  await settled(page)
+  expect(await here()).toContain(id)
+  expect(await unread(d)).toContain(id)
+  // once: what is still so after the wait.
+  expect(await note()).toBe('shown')
+  // The user comes back, and touches nothing.
+  await front(page, true)
+  await expect.poll(here).not.toContain(id)
+  await expect.poll(note).toBe('closed')
 })
 
 test("a request that comes while the page is open sounds and notifies once; it waits behind the open list's \"N new\", its head opens its card, where one of its options answers it", async ({ page, d }) => {
@@ -364,6 +417,7 @@ test("a request that comes while the page is open sounds and notifies once; it w
   // What was there at load is no news.
   // once: what the page recorded.
   expect(await told()).toEqual([])
+  await front(page, false)
   const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_file' })
   expect(sent.status).toBe(200)
   // A turn has no deadline. Only the test's timeout bounds these approval polls.

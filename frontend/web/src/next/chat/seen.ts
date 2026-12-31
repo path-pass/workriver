@@ -2,13 +2,14 @@
 // moving it marks every earlier message to the user there as read; so the page moves it only
 // up to the last message to the user below which every one of the user's unread messages in
 // that place has been on screen. A message has been on screen when its whole row was inside the
-// list's visible box (a row taller than the box: its top edge) while the page was visible. Each
-// is observed as the rule names it: the row, whole (rows are whole pixels: no tolerance), and
+// list's visible box (a row taller than the box: its top edge) while the page's window was in
+// front (lib/front.ts); as it comes to the front, what is on screen counts at once. Each is observed as the rule names it: the row, whole (rows are whole pixels: no tolerance), and
 // its top edge, a mark of no height at the row's top, which crosses the box's edges as the top
 // does (a ratio of a row more than four times the box's height crosses no threshold then).
 import { markRead } from '../api/conversation'
 import type { Conversation } from '../api/calls'
 import type { Message } from '../api/messages'
+import { inFront } from '../lib/front'
 
 /** The `pos` the place may be read up to: the last of the unread (by `pos`) before the first not seen; null: none. */
 export function readUpTo(unread: readonly Message[], seen: ReadonlySet<string>): number | null {
@@ -38,7 +39,7 @@ export class Seen {
   /** The last entry of each row, and whether its top edge is inside the box, by id. */
   private readonly rows = new Map<string, RowEntry>()
   private readonly tops = new Set<string>()
-  /** Rows on screen now, seen or not (the page may be hidden). */
+  /** Rows on screen now, seen or not (another window may be in front). */
   private readonly now = new Set<string>()
   private readonly seen = new Set<string>()
   private unread: readonly Message[] = []
@@ -51,9 +52,10 @@ export class Seen {
     private readonly mark: (c: Conversation, upto: number) => Promise<unknown> = markRead,
   ) {}
 
-  /** Watches while the conversation is drawn: its rows, and the page shown again. */
+  /** Watches while the conversation is drawn: its rows, and the page's window coming to the front. */
   open() {
     document.addEventListener('visibilitychange', this.shown)
+    window.addEventListener('focus', this.shown)
     for (const row of this.ids.keys()) this.observe(row)
   }
 
@@ -104,6 +106,7 @@ export class Seen {
     this.io?.disconnect()
     this.io = null
     document.removeEventListener('visibilitychange', this.shown)
+    window.removeEventListener('focus', this.shown)
   }
 
   private readonly saw = (entries: IntersectionObserverEntry[]) => {
@@ -121,7 +124,7 @@ export class Seen {
   }
 
   private readonly shown = () => {
-    if (document.visibilityState !== 'visible') return
+    if (!inFront()) return
     for (const id of this.now) this.seen.add(id)
     this.move()
   }

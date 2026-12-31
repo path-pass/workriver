@@ -542,6 +542,40 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     return null
   }
   const tell = (n: AllNeeds) => act(async () => root.render(frame(<News n={n} />)))
+  // The user is in another window, but where a test says otherwise.
+  let front: boolean
+  beforeEach(() => {
+    front = false
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => front)
+  })
+  afterEach(() => vi.mocked(document.hasFocus).mockRestore())
+
+  it('a row that comes while the window is in front sounds and does not notify, nor later, when the user has left', async () => {
+    const before = waits(), a = asks().approvals[0]!
+    front = true
+    await tell(before)
+    await tell({ ...before, approvals: [a] })
+    expect([told.played, told.notified]).toEqual([[[`approval:${a.approval.id}`]], []])
+    front = false
+    await tell({ ...before, approvals: [{ ...a }] })
+    expect(told.notified).toEqual([])
+    // What comes then does.
+    await tell({ ...before, approvals: [a], messages: [...before.messages, question] })
+    expect(told.notified.map(x => x[2])).toEqual([`message:${question.id}`])
+  })
+
+  it("a notification is not closed by the window coming to the front, only by its row leaving", async () => {
+    const before = waits()
+    await tell(before)
+    const more = { ...before, messages: [...before.messages, question] }
+    await tell(more)
+    expect(told.notified).toHaveLength(1)
+    front = true
+    await tell({ ...more })
+    expect(told.closed).toEqual([])
+    await tell(before)
+    expect(told.closed).toEqual([`message:${question.id}`])
+  })
 
   it('what was there at load is not news; a row that comes is, once; one that only changes is not', async () => {
     const before = waits()

@@ -218,6 +218,15 @@ export async function visibility(page: Page, state: 'hidden' | 'visible') {
   }, state)
 }
 
+/** Puts another window in front of the page's, or the page's again, as its document and window are
+ *  told: Playwright gives every page the focus, and keeps it there. */
+export async function front(page: Page, on: boolean) {
+  await page.evaluate(on => {
+    document.hasFocus = () => on
+    window.dispatchEvent(new Event(on ? 'focus' : 'blur'))
+  }, on)
+}
+
 /**
  * Answers a GET with the service's own answer, changed by `change`. Playwright's fetch can
  * meet a keep-alive connection the service has just closed (ECONNRESET): tried again then.

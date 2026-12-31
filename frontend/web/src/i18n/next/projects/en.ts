@@ -69,7 +69,7 @@ const en = {
     language: 'Language',
     sound: 'A sound when something new needs you',
     notify: 'A desktop notification when something new needs you',
-    notifyDenied: 'The browser does not allow notifications for this page.',
+    notifyDenied: 'The browser or the system does not allow notifications for this page.',
     session: 'Session',
     signOut: 'Sign out',
     signOutLead: 'Ends this browser’s session at workriver. Sign out before you drop a forward on a computer others use.',
