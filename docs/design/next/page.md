@@ -2204,6 +2204,8 @@ stays open), Ctrl+K that makes it katakana. WebKit ends the composition before t
 confirms it, so a handler that a field's keys reach asks both `isComposing` and `keyCode` 229
 (`ofInputMethod`, `lib/keys.ts`; the shared dialog asks for its Esc). A form's own submit
 by Enter needs no question: it goes by `keypress`, which such a key does not bring.
+**A key pressed in a row's edit form is the form's**: the row takes none of it (Alt+↑/↓ in a
+to-do's form orders nothing).
 
 For this release (the user, 2026-12-26, reaffirmed 2026-12-28), preserve keyboard
 operation and the basics below. Keep existing accessibility support. No additional

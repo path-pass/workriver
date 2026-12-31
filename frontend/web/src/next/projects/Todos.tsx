@@ -106,14 +106,9 @@ export function Todos({ project }: { project: string }) {
                   setDragging(null)
                   setOver(null)
                 }}
-                onKeyDown={e => {
-                  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
-                  e.preventDefault()
-                  send(stepTodo(list, x.id, e.key === 'ArrowUp' ? -1 : 1))
-                }}
                 className={cn('border-b border-line', over === x.id && dragging !== x.id && 'shadow-[inset_0_2px_0_var(--ink-2)]')}
               >
-                <TodoRow todo={x} by={addedBy(x, agents.byId)} note={note(x)} />
+                <TodoRow todo={x} by={addedBy(x, agents.byId)} note={note(x)} onStep={by => send(stepTodo(list, x.id, by))} />
               </li>
             ))}
           </ol>
@@ -142,15 +137,22 @@ export function Todos({ project }: { project: string }) {
   )
 }
 
-/** One open to-do: its handle, title, size, text folded to two lines, who added it and when; start, and "⋯" with edit and archive. */
-function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy>; note: React.ReactNode }) {
+/** One open to-do: its handle, title, size, text folded to two lines, who added it and when; start, and "⋯" with edit and archive. Alt+↑/↓ on it is `onStep`; its edit form stands outside that, so each key there is the form's. */
+function TodoRow({ todo, by, note, onStep }: { todo: Todo; by: ReturnType<typeof addedBy>; note: React.ReactNode; onStep: (by: -1 | 1) => void }) {
   const { t, date } = useProjectsText()
   const [editing, setEditing] = useState(false)
   // Start and archive are one row's writes, one at a time; the refusal shows in the row.
   const w = useAct()
   if (editing) return <TodoForm project={todo.project} todo={todo} onDone={() => setEditing(false)} />
   return (
-    <div className="flex items-start gap-2 py-2.5">
+    <div
+      className="flex items-start gap-2 py-2.5"
+      onKeyDown={e => {
+        if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
+        e.preventDefault()
+        onStep(e.key === 'ArrowUp' ? -1 : 1)
+      }}
+    >
       <button type="button" aria-label={t('todos.move', { title: visible(todo.title) })} title={t('todos.moveHint')} className="mt-0.5 flex-none cursor-grab text-ink-2 hover:text-ink">
         <GripVertical aria-hidden size={14} />
       </button>
