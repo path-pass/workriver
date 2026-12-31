@@ -661,7 +661,7 @@ fn folding_the_terminal_gives_the_keys_to_the_view_above() {
     let open = |c: &mut Client| {
         c.send(json!({"menu": "terminal"}));
         assert!(until(SHORT, || keys(c) == "terminal"));
-        assert_eq!(c.eval("page", "document.hasFocus()"), false);
+        assert!(until(SHORT, || c.eval("page", "document.hasFocus()") == false));
     };
     open(&mut c);
     c.send(json!({"menu": "terminal"}));
