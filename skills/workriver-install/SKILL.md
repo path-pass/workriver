@@ -89,30 +89,29 @@ The machine's card says **connected**.
 
 **All agents on the machine restart and lose a running turn.** For each
 machine the user sees on the page that its agents are idle, or accepts the
-loss, and says yes. Only that allows `echo y |`, which answers the installer.
-Never add or change `--data`.
+loss, and says yes. Only then answer the installer: the command's last part
+becomes `echo y | ~/workriver/VERSION/install.sh`, all its options kept,
+without `</dev/null`. Never add or change `--data`.
 
-A machine is done when its card says **connected** and **Machine service**
-with the new version.
+A machine is done when its card shows **Machine service** with the new
+version. If offline, only say so.
 
-1. The always-on machine first: the command in 2 with the new version, ending
-   in `echo y | ~/workriver/VERSION/install.sh`, without `</dev/null`.
+1. The always-on machine first: the command in 2 with the new version.
 2. The same day, every machine not done. The user reloads the page and gives
    you **Copy the upgrade command** from its card. If it has none, say what it
-   shows and stop.
-   - Linux: put `echo y |` before its `~/workriver/VERSION/install.sh`.
-   - Mac: only now the user presses Ctrl+C in workriver's terminal. You run
-     the command, they run the one it prints.
+   shows and stop. On a Mac, only now the user presses Ctrl+C in workriver's
+   terminal. You run the command, they run the one it prints.
 
 ## 5. If it fails
 
-**A refusal** says why and has changed nothing. Correct the command within the
-rules above and run it again. What it tells you to end, move, remove or
-replace is the user's to decide: say what that would do, and wait.
+**`Nothing is installed` or `Nothing is changed`** is a refusal, whatever else
+it says. Correct the command within the rules above and repeat it. What it
+tells you to end, move, remove or replace is the user's to decide: say what
+that would do, and wait.
 
-**Cut off, or `does not run`:** it stopped halfway. Show the user the log.
-The same command, `--data` included, goes on. If services run, it restarts
-them: ask first, as in 4.
+**Cut off, or `workriver-… does not run`:** it stopped halfway. Show the user
+the log. The same command goes on. If `workriver-machine` runs, get the yes
+and answer as in 4.
 
 ```sh
 journalctl --user -u workriver-data -u workriver-machine -n 50 --no-pager
