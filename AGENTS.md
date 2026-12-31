@@ -106,8 +106,9 @@ crates/workriver/guides/
                     goes into its guide and the guide's test.
 packaging/          install.sh, which the release's package carries (docs/design/next/services.md 10), and
                     its test on containers with systemd
-skills/workriver-recover/
-                    Recovery instructions for an agent a person starts by hand.
+skills/workriver-recover/, workriver-install/
+                    Instructions for an agent a person starts by hand: recovery, and how to
+                    install, join and upgrade (kept in step with packaging/install.sh).
 .local/             local-only working material; ignored by git, never commit it
 ```
 

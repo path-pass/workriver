@@ -25,6 +25,7 @@ work and conversations have the same folder names across layers.
 | `frontend/web/src/` | The page: `app/` (the shell), `api/` (the only way to the service), `workspace/` (loading the snapshot), a folder per domain (`planning/`, `work/`, `attention/`, `agents/`, `conversations/`, `code/`, `attachments/`, `commands/`, `machines/`, `session/`), then shared parts (`content/`, `ui/`, `lib/`, `config/`, `i18n/`) and `mock/` (sample data) |
 | `crates/workriver/guides/` | Three start guides and six recipes built into the binary. Run `workriver guide` to list them and `workriver guide NAME` to read one |
 | `skills/workriver-recover/` | Recovery instructions for an agent you start by hand |
+| `skills/workriver-install/` | How an agent installs workriver, joins a machine to it and upgrades it |
 | `docs/` | Documents for people (this one, getting started, security, the runtime) and, in `design/`, the specifications agents work from |
 
 ## Which way the dependencies go

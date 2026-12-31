@@ -620,6 +620,7 @@ crates/workriver/guides/
 ├── manager.md, teamlead.md, worker.md # Each follows start.md at launch.
 └── chat.md, task.md, manager-work.md, plan.md, review.md, merge.md
 skills/workriver-recover/SKILL.md      # For an agent a person starts by hand.
+skills/workriver-install/SKILL.md      # The same: installs, joins and upgrades, by packaging/install.sh.
 docs/
 ├── README.zh-CN.md, getting-started(.zh-CN).md, security(.zh-CN).md, images/
 ├── architecture.md / architecture.zh-CN.md   # A short code map for people.

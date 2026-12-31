@@ -24,6 +24,7 @@ workriver 的服务、CLI 和每个 agent 的内部宿主进程使用同一个 R
 | `frontend/web/src/` | 网页：`app/`（外壳）、`api/`（通往服务的唯一出口）、`workspace/`（载入快照），每个领域一个文件夹（`planning/`、`work/`、`attention/`、`agents/`、`conversations/`、`code/`、`attachments/`、`commands/`、`machines/`、`session/`），然后是共用部分（`content/`、`ui/`、`lib/`、`config/`、`i18n/`）和 `mock/`（示例数据） |
 | `crates/workriver/guides/` | 编进可执行文件的三篇启动指南和六篇用法。用 `workriver guide` 列出篇名，用 `workriver guide NAME` 读其中一篇 |
 | `skills/workriver-recover/` | 给你手动启动的 agent 看的恢复说明 |
+| `skills/workriver-install/` | 给 agent 看的说明：怎么安装 workriver、加入机器和升级 |
 | `docs/` | 给人看的文档（本文、上手、安全、运行时），以及 `design/` 里 agent 照着做的规格 |
 
 ## 依赖朝哪个方向
