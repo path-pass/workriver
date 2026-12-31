@@ -138,6 +138,25 @@ test("W10: a draft's teamlead", async ({ page, d }) => {
   expect(read.intent.lead.model).toBe('made-up-other')
 })
 
+test('W10, W13: a done intent of an archived project offers neither, in its row or at the foot of its channel', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: /ended/i }).click()
+  const done = page.locator('[data-ended] [data-intent="i1"]')
+  await done.locator('.row-main').click()
+  const channel = page.locator('aside').filter({ has: page.locator('[data-conversation-title]') })
+  await expect(channel.getByRole('button', { name: 'Reopen' })).toBeVisible()
+  await expect(done.locator('[data-act]')).toHaveText('Reopen')
+  expect((await d.api.post(`/api/projects/${(await project(d, 'harbor')).id}/archive`)).status).toBe(200)
+  await page.reload()
+  await page.getByRole('button', { name: /ended/i }).click()
+  await expect(done).toBeVisible()
+  await expect(done.locator('[data-act]')).toHaveCount(0)
+  await expect(channel.locator('[data-conversation-title]')).toContainText('i1')
+  await expect(channel.getByRole('button', { name: 'Reopen' })).toHaveCount(0)
+  // Nothing may be done to it: it has no menu.
+  await expect(done.getByRole('button', { name: 'Actions of i1' })).toHaveCount(0)
+})
+
 test.describe('with a teamlead the user closed', () => {
   const harbor = "(select id from project where title='harbor')"
   const lead = `(select id from agent where role='teamlead' and intent_id=(select id from intent where no=14 and project_id=${harbor}))`
@@ -152,23 +171,20 @@ test.describe('with a teamlead the user closed', () => {
     },
   })
 
-  test('W10: another harness for it, by what is picked, and its next start takes it', async ({ page, d }) => {
+  test('W10: another harness for it, and its next start takes it', async ({ page, d }) => {
     const p = await project(d, 'harbor')
     const intent = p.intent(14).id
     await enter(page, d, 'harbor')
     await pick(page, 'i14')
     await act(page, 'i14', 'Teamlead’s harness and model')
     const dialog = page.getByRole('dialog', { name: 'Teamlead of i14' })
-    await expect(dialog).toContainText('The next start continues the same conversation, with this model.')
+    await expect(dialog).toContainText('The same harness goes on with its conversation if that is still there; another harness begins a new one. The tasks and messages stay.')
     // Another harness empties the model; the saved one brings its own back.
     await choose(dialog, page, 'Harness', 'claude')
     await expect(dialog.getByLabel('Model')).toHaveValue('')
     await choose(dialog, page, 'Harness', 'codex')
     await expect(dialog.getByLabel('Model')).toHaveValue('made-up-lead')
-    await dialog.getByLabel('Model').fill('')
-    await expect(dialog).toContainText('The next start continues the same conversation, with the model it last used.')
     await choose(dialog, page, 'Harness', 'claude')
-    await expect(dialog).toContainText('The next start begins a new conversation, without the old one. The tasks and messages stay.')
     await dialog.getByLabel('Model').fill('made-up-other')
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog).toBeHidden()

@@ -83,17 +83,18 @@ pub enum Intent {
         #[arg(long, value_parser = ["S", "M", "L"])]
         size: Option<String>,
     },
-    /// Set the teamlead's harness and model: for a draft, or once the teamlead has ended
+    /// Set the teamlead's harness and model: for a draft, a stopped teamlead or a finished team
     ///
-    /// Close a running teamlead first. It starts nothing. The next start takes them: the same
-    /// harness goes on with its conversation, another harness begins a new conversation. The
-    /// tasks and messages stay.
+    /// Only the user can close a running teamlead. What the user closed before its team finished
+    /// is the user's to change and start again, in the intent's menu. It starts nothing. The next
+    /// start takes them: the same harness goes on with its conversation if that is still there,
+    /// another begins a new one. The tasks and messages stay.
     Lead {
         #[arg(value_parser = IntentId::parse)]
         intent: IntentId,
         #[arg(long, help = super::HARNESS_HELP)]
         harness: String,
-        /// Without it, the harness's default, or, in a conversation that goes on, the model it last used
+        /// Without it, the model it last used, or the harness's default
         #[arg(long)]
         model: Option<String>,
     },

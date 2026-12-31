@@ -123,32 +123,13 @@ fn w9_to_w12_edit_rank_lead_and_delegate_in_their_states() {
     not_allowed(w.work().rank_intent(&t.tl, &t.intent, 1));
 }
 
-/// A teamlead's row put in `life`, its close, if it has one, `by`: the user, the manager or
-/// workriver itself.
-fn lead_closed(w: &World, lead: &AgentId, by: &str) {
-    match by {
-        "the user" => w.n.set_life(lead, "closed", true),
-        "workriver" => w.n.set_life(lead, "closed", false),
-        "the manager" => {
-            w.n.set_life(lead, "running", false);
-            let mut a = w.n.row_of(lead);
-            (a.state, a.closed_generation, a.close_outcome) = (workriver::agents::AgentState::Closed, Some(a.generation), Some(workriver::agents::CloseOutcome::default().json()));
-            w.n.b
-                .write(|u| {
-                    workriver::agents::dev::put_agent(w.n.b, u, &a)?;
-                    workriver::delivery::dev::closed(w.n.b, u, lead, a.generation, workriver::delivery::Sender::Agent(w.manager.id.clone()))
-                })
-                .unwrap();
-        }
-        other => panic!("nobody named {other} closes"),
-    }
-}
-
-/// Whether the user is offered W10 for an intent, in the sidebar or in the ended list.
-fn offers_lead(w: &World, id: &IntentId) -> bool {
-    let under_way = w.n.b.read(|v| workriver::views::sidebar(w.n.b, v, w.n.chat, w.n.others, &w.user, &w.project)).unwrap().intents;
-    let line = under_way.into_iter().find(|l| l.intent.id == *id).unwrap_or_else(|| workriver::views::intent::Line::ended(intent_of(w, id)).unwrap());
-    line.acts.iter().any(|act| matches!(act, workriver::views::intent::IntentAct::Lead))
+/// What the user is offered for an intent, in the sidebar or in the ended list.
+fn offered(w: &World, id: &IntentId) -> Vec<workriver::views::intent::IntentAct> {
+    let (under_way, ended) = w.n.b.read(|v| {
+        let under_way = workriver::views::sidebar(w.n.b, v, w.n.chat, w.n.others, &w.user, &w.project)?.intents;
+        Ok::<_, Error>((under_way, workriver::views::ended(w.n.b, v, &w.user, &w.project)?))
+    }).unwrap();
+    under_way.into_iter().chain(ended).find(|l| l.intent.id == *id).unwrap().acts
 }
 
 /// W10: a draft, and wherever W13 could start the team again or reopen it, once the teamlead
@@ -158,7 +139,7 @@ fn offers_lead(w: &World, id: &IntentId) -> bool {
 #[test]
 fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
     type Says = Result<(), &'static str>;
-    const RUNS: Says = Err("close the teamlead first");
+    const RUNS: Says = Err("Only the user can close it");
     const CLOSES: Says = Err("has not closed yet");
     const ASKED: Says = Err("a start of the teamlead is asked for");
     const USERS: Says = Err("only the user starts it again");
@@ -173,7 +154,6 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
         ("stopped, its close owed", CLOSES, CLOSES),
         ("stopped", Ok(()), Ok(())),
         ("closed by the user", Ok(()), USERS),
-        ("closed by the manager", Ok(()), Ok(())),
         ("closed by workriver", Ok(()), Ok(())),
         ("closed, a start asked", ASKED, ASKED),
         ("its start failed", Ok(()), Ok(())),
@@ -184,6 +164,7 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
         ("finished, closed", Ok(()), Ok(())),
         ("finished, closed by the user", Ok(()), Ok(())),
         ("finished, its machine removed", Ok(()), Ok(())),
+        ("finished, its project archived", Err("is not open"), Err("is not open")),
         ("reopened, idle", RUNS, RUNS),
         ("done", Ok(()), Ok(())),
         ("done, its project archived", Err("is not open"), Err("is not open")),
@@ -214,23 +195,21 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
                     w.n.set_life(&lead, "stopped", false);
                     closing(&w, &lead);
                 }
-                "closed by the user" | "finished, closed by the user" => lead_closed(&w, &lead, "the user"),
-                "closed by the manager" => lead_closed(&w, &lead, "the manager"),
-                "closed by workriver" | "finished, closed" | "its machine removed" | "finished, its machine removed" => lead_closed(&w, &lead, "workriver"),
+                "closed by the user" | "finished, closed by the user" => w.n.set_life(&lead, "closed", true),
+                "closed by workriver" | "finished, closed" | "finished, its project archived" | "its machine removed" | "finished, its machine removed" => w.n.set_life(&lead, "closed", false),
                 "closed, a start asked" => {
-                    lead_closed(&w, &lead, "workriver");
+                    w.n.set_life(&lead, "closed", false);
                     w.work().start_team_again(&w.mc, &id).unwrap();
                 }
                 "its start failed" | "its start failed, closed by the user" => {
                     set("UPDATE team SET state = 'failed', fail_reason = 'no harness'");
                     w.n.set_life(&lead, "stopped", false);
-                    if state.ends_with("user") { lead_closed(&w, &lead, "the user") }
+                    if state.ends_with("user") { w.n.set_life(&lead, "closed", true) }
                 }
                 "reopened, idle" => { w.work().reopen(&w.user, &id, None).unwrap(); }
                 "done" | "done, its project archived" => {
-                    lead_closed(&w, &lead, "workriver");
+                    w.n.set_life(&lead, "closed", false);
                     w.work().done(&w.mc, &id, None).unwrap();
-                    if state != "done" { projects::archive_project(w.n.b, &w.user, &w.project).unwrap() }
                 }
                 "abandoned" => { let _ = w.work().abandon(&w.mc, &id, None).unwrap(); }
                 _ => {}
@@ -238,11 +217,15 @@ fn w10_the_lead_is_set_in_a_draft_and_once_the_teamlead_has_ended() {
             if state.ends_with("its machine removed") {
                 w.n.raw().execute("UPDATE machine SET state = 'removed' WHERE id = ?1", [w.n.me.as_str()]).unwrap();
             }
+            let archived = state.ends_with("its project archived");
+            if archived { projects::archive_project(w.n.b, &w.user, &w.project).unwrap() }
             let was = (intent_of(&w, &id), team_of(&w, &id), w.n.row_of(&lead));
-            // The page offers it where the user's write takes it. (As a reopening, it is offered
-            // in the ended list of an archived project, and refused.)
-            if by_user && state != "done, its project archived" {
-                assert_eq!(offers_lead(&w, &id), expected.is_ok(), "{case}");
+            // The page offers it where the user's write takes it, and no reopening in an archived project.
+            if by_user {
+                use workriver::views::intent::IntentAct;
+                let acts = offered(&w, &id);
+                assert_eq!(acts.iter().any(|a| matches!(a, IntentAct::Lead)), expected.is_ok(), "{case}");
+                assert!(!(archived && acts.iter().any(|a| matches!(a, IntentAct::Reopen))), "{case}");
             }
             let new = model("claude", Some("opus"));
             assert_ne!(was.0.lead, new);
@@ -288,7 +271,8 @@ fn w10_the_next_start_takes_the_lead_as_it_is_now() {
             assert_eq!(Model { harness: was.harness, model: was.model }, model("codex", Some("gpt-lead")), "{case}");
             w.n.set_life(&t.lead.id, if way == "workriver itself" { "stopped" } else { "closed" }, false);
             if way == "reopen a done one" { w.work().done(&w.mc, &t.intent, None).unwrap() }
-            w.work().set_lead(&w.mc, &t.intent, &new).unwrap();
+            // What it was changed to in between counts for nothing.
+            for lead in [&model("claude", Some("between")), &new] { w.work().set_lead(&w.mc, &t.intent, lead).unwrap() }
             match way {
                 "start again" => { w.work().start_team_again(&w.mc, &t.intent).unwrap(); }
                 "workriver itself" => {}

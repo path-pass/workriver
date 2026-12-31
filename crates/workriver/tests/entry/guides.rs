@@ -249,16 +249,16 @@ fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
 }
 
-/// The user may ask the manager for it: the order, and what the next start keeps.
+/// A manager closes no teamlead: what the user does, and where the manager may do it itself.
 #[test]
-fn a_teamleads_harness_and_model_are_changed_once_it_has_closed() {
+fn a_running_teamleads_harness_and_model_are_the_users_to_change() {
     let manager = run(&mut cli(&["guide","manager-work"]),0);
-    assert!(manager.contains("To change a teamlead's harness or model, close it, wait until it has closed, set them with intent lead, then start it again. \
-        The same harness goes on with its conversation, another begins a new one."),"{manager}");
-    let help = run(&mut cli(&["intent","lead","--help"]),0);
-    for says in ["Set the teamlead's harness and model: for a draft, or once the teamlead has ended", "It starts nothing. The next start takes them",
-        "another harness begins a new conversation", "Without it, the harness's default, or, in a conversation that goes on, the model it last used"] {
-        assert!(help.split_whitespace().collect::<Vec<_>>().join(" ").contains(says),"{says}: {help}");
+    assert!(manager.contains("To change a running teamlead's harness or model, ask the user to close it, set them in the intent's menu and start it again there. \
+        Set them yourself with intent lead for a draft, a stopped teamlead or a finished team."),"{manager}");
+    let help = run(&mut cli(&["intent","lead","--help"]),0).split_whitespace().collect::<Vec<_>>().join(" ");
+    for says in ["Set the teamlead's harness and model: for a draft, a stopped teamlead or a finished team", "Only the user can close a running teamlead",
+        "It starts nothing. The next start takes them", "Without it, the model it last used, or the harness's default"] {
+        assert!(help.contains(says),"{says}: {help}");
     }
 }
 

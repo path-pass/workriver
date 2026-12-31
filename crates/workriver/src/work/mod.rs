@@ -2292,10 +2292,10 @@ pub(crate) fn lead_open(row: &Row, intent: &Intent, team: Option<&Team>, by_agen
         return no("work.lead_closing", "the teamlead has not closed yet. Set its harness and model after it closes.");
     }
     if !matches!(lead.life, Life::Closed | Life::Stopped) {
-        return no("work.lead_not_closed", "the teamlead has not ended. To change its harness and model, close the teamlead first, then set them, then start it again.");
+        return no("work.lead_not_closed", "the teamlead has not ended. Only the user can close it: ask the user to close it, set its harness and model in the intent's menu and start it again there.");
     }
     if due(intent, team) {
-        return no("work.lead_start_asked", "a start of the teamlead is asked for. To change its harness and model, wait until it has started, then close the teamlead.");
+        return no("work.lead_start_asked", "a start of the teamlead is asked for. Once it has started, only the user can close it, set its harness and model in the intent's menu and start it again there.");
     }
     if finished(row, id, team).is_ok() {
         return Ok(());

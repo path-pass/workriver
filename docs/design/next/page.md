@@ -2125,12 +2125,11 @@ again on a return. Cancelling sends nothing.
 
 **The teamlead's harness and model (W10).** Offered while the row's `acts` has `lead`; not shown
 while the teamlead runs. An intent that has a machine is offered the harnesses of that machine;
-one with none, or whose machine was removed, those of every active machine. Once the teamlead
-has run, one sentence says what the next start does, by what is picked, compared with the
-harness the teamlead last ran and not with the intent's present one: the same harness goes on
-with its conversation, with the model named or, with none, the model it last used (the empty
-field says that too); another harness begins a new conversation without the old one, and the
-tasks and messages stay. On a removed machine it is always a new one.
+one with none, or whose machine was removed, those of every active machine. Once the intent is
+no draft, one sentence says what the next start keeps, the same whatever is picked and with
+nothing read for it: the same harness goes on with its conversation if that is still there,
+another begins a new one, the tasks and messages stay. The empty model then says "the model it
+last used, or the harness's default".
 
 **A harness and its model**, in every form that asks for them (W1, W2, W8, W10, W15, W16): picking
 another harness empties the model, which was the one before's; picking the saved one again brings
@@ -2140,15 +2139,15 @@ its saved model back.
 and team from the same read. When the team is `finished`, offer "Reopen" with
 a line explaining how to add more tasks. For a `done` intent it replaces the
 input box. For a `delegated` intent it sits above the still usable box. No other
-state offers it.
+state offers it, nor any intent of an archived project.
 
 All three places open the same dialog. Say that more tasks go into the same
 intent. List machines as for W12, with the original first, labelled and selected
 even when offline. If removed, name it and require a choice before enabling
 Reopen. Explain what happens to the conversation below the picker only when a
 machine is selected. For the original, say in normal text that the teamlead
-continues its conversation or starts a new one if it is gone, or, when W10 gave it
-another harness than it last ran, warn that a new conversation starts. For another
+continues its conversation or starts a new one if it is gone or its harness was
+changed (W10). For another
 machine, warn that a new conversation starts without the earlier one. Unless
 the original was removed, add W2a's warning about unpushed work and old messages
 on a return. Send `reopen: {}` to start-again for the original machine and put
