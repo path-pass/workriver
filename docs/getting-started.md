@@ -2,8 +2,60 @@
 
 [中文](getting-started.zh-CN.md)
 
-An always-on Linux machine stores your data, serves the page and runs your project
-manager. You'll open the page on your Mac and give an agent there its first job.
+There are two ways to run workriver.
+
+- **On one Mac.** It stores your data, serves the page and runs every agent. Agents stop
+  while it sleeps. Follow [On one Mac](#on-one-mac), then go to
+  [step 5](#5-start-your-first-job).
+- **With an always-on Linux machine**, for several machines, or for agents that keep going
+  while your Mac sleeps. Only the agents on the Linux machine do. That machine stores your
+  data, serves the page and runs your project manager. You'll open the page on your Mac and
+  give an agent there its first job. Start at [step 1](#1-prepare-both-machines).
+
+## On one Mac
+
+1. Use a Mac with Apple silicon. Install Git (the code view needs 2.45 or later), and
+   install and sign in to Claude Code or Codex. If switching from the old system, stop its
+   service and move its data directory aside as a backup first.
+2. Open [GitHub Releases](https://github.com/path-pass/workriver/releases) and paste the
+   whole install command from the release notes into a terminal. It ends with
+   `Installed. Start it with:`, two start commands and one that sets the password. To keep
+   the data somewhere other than `~/workriver-data`, add `--data /absolute/path` at the end.
+3. Run the two start commands in separate terminal windows and leave both open. The first
+   prints `serving on 127.0.0.1:47820`, the second prints nothing. After restarting the Mac,
+   run both again. With the default directory they look like this.
+
+   ```sh
+   ~/workriver/bin/workriver serve --data ~/workriver-data
+   ```
+
+   ```sh
+   ~/workriver/bin/workriver machine --data ~/workriver-data
+   ```
+
+4. In a third window, run the printed password command and enter a page password of at
+   least 15 characters twice. Open <http://127.0.0.1:47820/>, enter your Mac username and
+   that password, and click **Sign in**. You'll see **Add your first project**.
+5. If `command -v workriver` finds the old system's program, replace that with a link to
+   `~/workriver/bin/workriver` before you add a project. Agents could call the old one.
+
+**To update**, wait until agents are idle, because a restart discards any turn in progress.
+Run the new release's install command, with the same `--data` if you used one. Then press
+Ctrl+C in both windows and run both start commands again. Until then the old version keeps
+running.
+
+**To stop**, press Ctrl+C in the window of `workriver machine`, then in the other. Agents
+keep running and can still commit. They continue their conversations when you start both
+services again. To end them too, run this once both services have stopped. It ends the
+agents of every workriver that runs under your account on this Mac.
+
+```sh
+pkill -f 'workriver host --lock-fd'
+```
+
+**If `serve` prints `cannot be listened on`**, another program uses port 47820. Set
+`page_port` in the data directory's `workriver.json` to a free port, start `serve` again and
+use that port in the address.
 
 ## 1. Prepare both machines
 
@@ -66,12 +118,12 @@ and click **Sign in**. You'll see **Add your first project**.
 
 ## 5. Start your first job
 
-1. In **Machines**, open each card in turn. The Linux card says **this machine**.
-   On each, click **Add harness**, select the program you signed in to, check its path
-   and version, then click **Confirm**.
+1. In **Machines**, open each card in turn. The machine that stores the data says
+   **this machine**. On each, click **Add harness**, select the program you signed in to,
+   check its path and version, then click **Confirm**.
 2. Click **＋** beside **Projects** and enter a title. For **Manager** choose the program
-   on Linux. For **Teamlead** choose the one on the Mac. Click **Add**. The project opens
-   and its manager starts on Linux.
+   on **this machine**. For **Teamlead** choose the one on the Mac. Click **Add**. The
+   project opens and its manager starts.
 3. **Add a repository before assigning work.** Click **…** beside the project name on the
    left, then **Add** under **Repositories**. Enter a name such as `notes` and choose the source.
 
@@ -87,10 +139,14 @@ and click **Sign in**. You'll see **Add your first project**.
 4. Under **To-dos**, click **＋ to-do** and enter a title such as “Add a usage example to
    the README”. Click **Add**, then **Start** on that row. This opens a draft.
 5. Click **Delegate**, select the Mac and click **Delegate**. The teamlead starts on the
-   Mac. When an agent needs approval, an answer or a step only you can take, open
-   **Needs you** on the right and select the item.
+   Mac. For work that goes on with the Mac's lid closed, select the Linux machine instead,
+   with a repository added by its remote address. When an agent needs approval, an answer
+   or a step only you can take, open **Needs you** on the right and select the item.
 
 ## 6. Update, stop and troubleshoot
+
+With one Mac, update and stop as in [On one Mac](#on-one-mac). Run the password command
+below on the Mac, with the `--data` that you start `serve` with.
 
 **Wait until agents are idle before updating.** A restart discards any turn in progress.
 

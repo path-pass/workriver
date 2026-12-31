@@ -167,3 +167,28 @@ docker run --rm -i -u me -e HOME=/home/me --network "$id" "$id" bash -euc '
     ! ~/workriver/1/install.sh --data ~/other --ssh by-agent --join "$1" 2> /tmp/said
     grep "^  env SSH_ASKPASS=false " /tmp/said' - "$join" < "$tmp/1.tar.gz" >/dev/null || fail 'without systemd'
 ok 'without systemd it prints how to start, and joins with the ssh-agent of a login'
+
+# There no unit says where the data is. Data elsewhere: a run without --data, the next version's or
+# a join, does not begin other data in the default directory, not even beside old files there.
+docker run --rm -i -u me -e HOME=/home/me --network "$id" "$id" bash -euc '
+    mkdir ~/workriver && tar xz -C ~/workriver && ~/workriver/1/install.sh --data ~/disk && cp -r ~/workriver/1 ~/workriver/2
+    state() { ls -AR ~; readlink ~/workriver/bin; cat ~/disk/workriver.json; }
+    refused() {
+        before=$(state)
+        ! ~/workriver/2/install.sh "$@" 2> /tmp/said || { echo "not refused: $*"; exit 1; }
+        grep "its data is not in /home/me/workriver-data.*Nothing is changed" /tmp/said || { cat /tmp/said; exit 1; }
+        [ "$(state)" = "$before" ]
+    }
+    refused
+    refused --ssh always-on --join "$1"
+    mkdir ~/workriver-data && touch ~/workriver-data/old
+    refused
+    rm -r ~/workriver-data
+    settings=$(cat ~/disk/workriver.json)
+    ~/workriver/2/install.sh --data ~/disk
+    [ "$(readlink ~/workriver/bin) $(cat ~/disk/workriver.json)" = "$(echo ~/workriver/2/linux-*) $settings" ]
+    ~/workriver/2/install.sh --data ~/workriver-data
+    settings=$(cat ~/workriver-data/workriver.json)
+    ~/workriver/2/install.sh
+    [ "$(cat ~/workriver-data/workriver.json)" = "$settings" ]' - "$join" < "$tmp/1.tar.gz" >"$tmp/said" 2>&1 || fail "data elsewhere without systemd: $(cat "$tmp/said")"
+ok 'without systemd a run that does not say where the data is begins no other'

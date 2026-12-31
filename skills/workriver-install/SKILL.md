@@ -1,12 +1,17 @@
 ---
 name: workriver-install
-description: Use when a user asks to install workriver on an always-on Linux machine, to join another Linux machine or a Mac to it, or to upgrade it. Says what to check first, what only the user may do, and how to tell that it runs.
+description: Use when a user asks to install workriver on one Mac alone or on an always-on Linux machine, to join another Linux machine or a Mac to it, or to upgrade it. Says what to check first, what only the user may do, and how to tell that it runs.
 ---
 
 # Install, join or upgrade workriver
 
-An always-on Linux machine keeps the data and serves the page. It comes
-first. Other Linux machines and Macs join it over ssh.
+There are two ways. **For a first install ask the user which; do not choose
+for them.**
+
+- **One Mac alone** keeps the data, serves the page and runs the agents. They
+  stop while it sleeps.
+- **An always-on Linux machine** keeps the data and serves the page. It comes
+  first. Other Linux machines and Macs join it over ssh.
 
 Work on the machine concerned, as the account that runs workriver.
 Install no system software. **Never move or delete a data directory without
@@ -39,9 +44,13 @@ Say what is missing, and stop if:
 - `~/workriver-data` has other files. The user moves them, or names an empty
   directory for this first install: add `--data /its/path` after `install.sh`.
 
+If `command -v workriver` finds the old system's program, tell the user:
+before they add a project it must be a link to `~/workriver/bin/workriver`, or
+agents may call the old one. They replace it, or say yes to your doing it.
+
 A version takes about 100 MB. The code view needs Git 2.45 or later.
 
-## 2. The always-on machine
+## 2. The always-on machine, or the one Mac
 
 Read the latest release. On error 404 there is none: stop.
 
@@ -56,8 +65,23 @@ password:
 mkdir -p -m 700 ~/workriver && curl -fL https://github.com/path-pass/workriver/releases/download/vVERSION/workriver-VERSION.tar.gz | tar xz -C ~/workriver && ~/workriver/VERSION/install.sh </dev/null
 ```
 
-It must print `workriver-data: running` and `workriver-machine: running`.
-Give the user:
+**On the one Mac** it must print `Installed. Start it with:`, two start
+commands and an `account password` command. Give the user all three, for their
+own terminal:
+
+1. Each start command in a window of its own that stays open: yours would end
+   with you. `serve` prints `serving on 127.0.0.1:47820`, `machine` prints
+   nothing. After the Mac restarts they run both again.
+2. The password command in a third window. They sign in at
+   <http://127.0.0.1:47820/> with their Mac user name. **Machines** shows
+   **this machine**, **connected**.
+
+If `serve` prints `cannot be listened on`, another program has the port. The
+user ends it, or names a free port for `page_port` in the data directory's
+`workriver.json`.
+
+**On Linux** it must print `workriver-data: running` and
+`workriver-machine: running`. Give the user:
 
 1. The printed `account password` command, for their own terminal there.
 2. `ssh -N -L 127.0.0.1:47821:127.0.0.1:47820 NAME`, to leave open on their
@@ -91,10 +115,25 @@ The machine's card says **connected**.
 machine the user sees on the page that its agents are idle, or accepts the
 loss, and says yes. Only then answer the installer: the command's last part
 becomes `echo y | ~/workriver/VERSION/install.sh`, all its options kept,
-without `</dev/null`. Never add or change `--data`.
+without `</dev/null`. Never add or change `--data`, except on the one Mac.
 
 A machine is done when its card shows **Machine service** with the new
 version. If offline, only say so.
+
+**The one Mac.** Its installer does not know a data directory other than
+`~/workriver-data`. Read the directory in use, or ask the user if nothing
+runs:
+
+```sh
+ps -axo command | grep '[w]orkriver serve --data'
+```
+
+Run the command in 2 with the new version and, if it is another directory,
+`--data` with it. Do not use the card's upgrade command here. Then the user
+presses Ctrl+C in both windows and runs both start commands again. Until then
+the old version runs.
+
+**With an always-on machine:**
 
 1. The always-on machine first: the command in 2 with the new version.
 2. The same day, every machine not done. The user reloads the page and gives

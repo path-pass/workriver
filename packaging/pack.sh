@@ -33,7 +33,7 @@ else
     fi
 fi
 cat >"$out/notes.md" <<END
-On the always-on machine, to install it or to update it, paste this:
+To install or update, paste this on the machine that keeps the data: the always-on Linux machine, or your Mac if you use only that. On a Mac with the data elsewhere than ~/workriver-data, add the same \`--data DIR\` at its end every time.
 
 \`\`\`sh
 mkdir -p -m 700 ~/workriver && curl -fL https://github.com/$GH_REPO/releases/download/v$version/workriver-$version.tar.gz | tar xz -C ~/workriver && ~/workriver/$version/install.sh
