@@ -59,7 +59,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
 
 ## 2. The present page: kept, changed, dropped
 
-The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/design/ui/`).
+The present page is `frontend/web`. What this page keeps of its rules is in
+[DESIGN.md](../../../DESIGN.md) and `docs/design/ui/`.
 [code.md](code.md) section 4.4 gives N4's folders: `app/`, `api/`, `projects/`,
 `intents/`, `chat/`, `agents/`, `code/`, `attachments/`, `machines/`, `session/`,
 `content/`, `ui/`, `i18n/`.

@@ -1,14 +1,14 @@
-//! Where the old runtime's names may appear (docs/design/guards.md, "The ratchet's lists"): a
-//! ratchet over the whole repository's sources that has shrunk to nothing. `herdr` (any case)
-//! and `pane(s)` are named in no source: the runtime adapter that held them, and every file
-//! the ratchet still listed, went with the old system.
+//! What the sources may not name or do (docs/design/next/code.md section 4). First, the old
+//! runtime's names: a ratchet over the whole repository's sources that has shrunk to nothing.
+//! `herdr` (any case) and `pane(s)` are named in no source: the runtime adapter that held
+//! them, and every file the ratchet still listed, went with the old system.
 //!
 //! Not counted: i18n key names (a dictionary's keys, and a quoted string that is one of
 //! those keys, such as 'machines.noHerdr': keys stay as they are, their texts count; any
 //! other quoted name, such as a runtime method "pane.close", counts), and words used in
-//! workriver's own sense (`OWN_SENSE`). `tab` and `workspace` are not checked: workriver
-//! has workspaces of its own (an intent runs in one), and `tab` names nothing of the
-//! runtime's in the sources.
+//! workriver's own sense (`OWN_SENSE`). `tab` and `workspace` are not checked: the
+//! old page still names its workspaces, and `tab` names nothing of the runtime's in the
+//! sources.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
