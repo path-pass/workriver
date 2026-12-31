@@ -76,6 +76,12 @@ test('W18: order by Alt+↑ and by drag', async ({ page, d }) => {
   const dragged = [last, ...up.slice(0, -1)]
   await expect.poll(async () => (await open(d, p)).map(t => t.id)).toEqual(dragged)
   await expect.poll(() => shown(page)).toEqual(dragged)
+  // The same by its handle, a button, which is where the user takes it: the last again.
+  const handled = [dragged.at(-1)!, ...dragged.slice(0, -1)]
+  const handle = page.locator(`[data-todo="${handled[0]}"]`).getByRole('button', { name: /^Move / })
+  await handle.dragTo(page.locator(`[data-todo="${dragged[0]}"]`))
+  await expect.poll(async () => (await open(d, p)).map(t => t.id)).toEqual(handled)
+  await expect.poll(() => shown(page)).toEqual(handled)
 })
 
 // Dispatched for an input method's key, which Playwright cannot drive; pressed for the user's own.

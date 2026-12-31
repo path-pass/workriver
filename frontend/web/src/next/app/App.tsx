@@ -95,22 +95,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked])
 
-  // A file dragged over the page is never opened by the browser in the page's place, wherever
-  // it is let go; only what takes files (`data-takes-files`: a gate's form) offers to.
-  useEffect(() => {
-    const keep = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return
-      e.preventDefault()
-      if (e.type === 'dragover' && !(e.target instanceof Element && e.target.closest('[data-takes-files]'))) e.dataTransfer.dropEffect = 'none'
-    }
-    window.addEventListener('dragover', keep)
-    window.addEventListener('drop', keep)
-    return () => {
-      window.removeEventListener('dragover', keep)
-      window.removeEventListener('drop', keep)
-    }
-  }, [])
-
   // Outside the effect, which is made again at every drawing: one between G and the next key loses nothing.
   const pending = useRef<string | null>(null)
   useEffect(() => {

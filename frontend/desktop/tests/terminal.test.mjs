@@ -29,7 +29,7 @@ function pending() {
   return { p, ok, no }
 }
 
-function harness({ realParser = false, holdWrites = false, holdDraws = false, holdFrame = false, told = {}, absentHook = false, answers = {}, refused = {} } = {}) {
+function harness({ realParser = false, holdWrites = false, holdDraws = false, holdFrame = false, holdPane = false, told = {}, absentHook = false, answers = {}, refused = {} } = {}) {
   const nodes = new Map()
   const listeners = new Map()
   const calls = []
@@ -39,6 +39,9 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
   const draws = []
   const frames = []
   const timers = []
+  const panes = []
+  /** The states of the pane given so far: the client numbers them. */
+  let states = 0
   const element = id => {
     if (!nodes.has(id)) nodes.set(id, { clientHeight: 240, dataset: {}, addEventListener: (type, fn, capture) => listeners.set(`${id}.${type}${capture ? '.capture' : ''}`, fn) })
     return nodes.get(id)
@@ -61,9 +64,14 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
         writes.push(w)
         return w.p
       }
+      if (name === 'pane_set' && holdPane) {
+        const w = pending()
+        panes.push(w)
+        return w.p
+      }
       if (name in refused) return Promise.reject(refused[name])
       if (name in answers) return Promise.resolve(answers[name])
-      return Promise.resolve(name === 'pane_set' ? { pane: args.pane } : undefined)
+      return Promise.resolve(name === 'pane_set' ? { pane: args.pane, n: ++states } : undefined)
     },
   }
   let real = null
@@ -146,6 +154,7 @@ function harness({ realParser = false, holdWrites = false, holdDraws = false, ho
     draws,
     frames,
     timers,
+    panes,
     named,
     term: () => window.terminal,
     real: () => real,
@@ -569,11 +578,29 @@ test('the bar says what the client says of the page service, told before the scr
 })
 
 test('a pane the menu opened before the script ran opens its shell', async () => {
-  const h = harness({ told: { 'workriver-pane': { pane: 'open' } } })
+  const h = harness({ told: { 'workriver-pane': { pane: 'open', n: 1 } } })
   await turn()
   await turn()
   assert.equal(h.named('pty_open').length, 1)
 })
+
+// The bar's button and the client's menu item, a moment apart: what the client answers and what it
+// tells come by two ways, in either order. The client's number says which of them is the newer.
+for (const [answer, word, shown] of [[2, 3, 'open'], [3, 2, 'collapsed']]) {
+  test(`the bar shows the newest state of the pane, the ${answer < word ? "menu's" : "button's"}, though the answer comes last`, async () => {
+    const h = harness({ holdPane: true, told: { 'workriver-pane': { pane: 'open', n: 1 } } })
+    await turn()
+    h.click('toggle')
+    assert.deepEqual(h.named('pane_set').map(a => a.pane), ['collapsed'])
+    h.tell('workriver-pane', { pane: 'open', n: word })
+    h.panes[0].ok({ pane: 'collapsed', n: answer })
+    await turn()
+    assert.equal(h.node('toggle').ariaExpanded, String(shown === 'open'))
+    // The next press asks for the other of what is shown.
+    h.click('toggle')
+    assert.equal(h.named('pane_set').at(-1).pane, shown === 'open' ? 'collapsed' : 'open')
+  })
+}
 
 test('the bar says for a while where a file the page offered was saved, or that it was not', () => {
   const h = harness()

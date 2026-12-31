@@ -234,6 +234,18 @@ messages, names to ids for the input box. **Nothing in the data service's rules,
   its arguments or its output, and not in the agent's own text or its thinking. The output
   read therefore carries no map of names.
 
+### 3.5 What is dragged over the page
+
+A browser loads a file, a link or an address dragged as text that nothing takes: Chromium in a new
+tab, the system's WebKit, in the desktop client, in the page's place, with what the user was writing
+there. **On every page, the sign-in page too, what is let go where nothing takes it changes nothing**
+(`src/next/app/drops.ts`), however quickly it is let go. Taken are:
+
+- a row being ordered, by the rows of its list (W11, W18);
+- a file, by a form that takes files (5.1a), its text fields included;
+- a text or a link, by a text field the user can write in, as the system does it; not in a form that
+  takes files.
+
 ## 4. The left column (R1): two levels
 
 The user's input of 2026-12-02 on the third draft: «左侧边栏层级不清楚 现在的版本也不清楚，做成两层试试，

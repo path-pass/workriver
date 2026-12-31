@@ -17,6 +17,13 @@
 //! - `{"size": [<width>, <height>]}`: the window's inner size, in logical pixels.
 //! - `{"click": "<view>", "at": [<x>, <y>]}`: a click of the left button at that point of the
 //!   view's document (CSS pixels from its top left), as AppKit's own events.
+//! - `{"drag": "<view>", "from": [<x>, <y>], "to": [<x>, <y>]}`: the user's drag of what is at the
+//!   first point of the view's document to the second (`{"dragged": "<view>", "began": <whether the
+//!   page let it be dragged>, "over": <what would be done with it there, AppKit's bits, 0 nothing>,
+//!   "taken": <whether it was>}`; src/hooks/drag.rs).
+//! - `{"drop": "<view>", "by": [[<x>, <y>], …], "file": "<path>" | "link": "<url>" | "text": "<text>"}`:
+//!   what is dragged from another application is moved by these points and let go at the last
+//!   (`{"dropped": "<view>", "over": …, "taken": …}`).
 //! - `{"screen_time": "<view>"}`: whether WebKit installed its Screen Time controller in the
 //!   view (`{"screen_time": "<view>", "installed": true | false | null}`, null when WebKit does
 //!   not say).
@@ -31,6 +38,8 @@
 //!   the views (the client is never made the active application by a test).
 //! - `{"close": true}`: the window is closed, as by its close button.
 //! - `{"quit": true}`: the client quits as its menu's Quit does.
+
+pub mod drag;
 
 use std::io::{BufRead, Write};
 
@@ -95,6 +104,16 @@ pub fn listen(app: AppHandle) {
                     }
                     _ => tell(json!({"clicked": label, "error": "no such view or point"})),
                 }
+            } else if let Some(label) = asked["drag"].as_str().or(asked["drop"].as_str()) {
+                let at = |v: &Value| Some((v[0].as_f64()?, v[1].as_f64()?));
+                let by: Vec<_> = asked["by"].as_array().into_iter().flatten().filter_map(at).collect();
+                let (said, mut r) = match (app.get_webview(label), at(&asked["from"]), at(&asked["to"])) {
+                    (Some(v), Some(from), Some(to)) => ("dragged", drag::drag(&v, from, to)),
+                    (Some(v), _, _) if !by.is_empty() => ("dropped", drag::from_outside(&v, &by, &asked)),
+                    _ => ("error", json!({})),
+                };
+                r[said] = json!(label);
+                tell(r);
             } else if asked["frames"] == true {
                 let a = app.clone();
                 let _ = app.run_on_main_thread(move || frames(&a));
@@ -260,6 +279,7 @@ fn send(window: &NSWindow, kind: NSEventType, at: NSPoint) {
     let Some(view) = window.contentView().and_then(|v| v.hitTest(at)) else { return };
     match kind {
         NSEventType::LeftMouseDown => view.mouseDown(&e),
+        NSEventType::LeftMouseDragged => view.mouseDragged(&e),
         _ => view.mouseUp(&e),
     }
 }

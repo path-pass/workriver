@@ -18,6 +18,7 @@ mod webkit;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -81,6 +82,8 @@ struct Client {
     /// What the window was last made to show.
     shown: Mutex<Option<Shown>>,
     pane: Mutex<Pane>,
+    /// How many states of the pane its document was given ([`pane_state`]).
+    states: AtomicU64,
     /// The height the pane opens at: the last one it was set open at, as it was (clamped).
     height: Mutex<f64>,
     /// The terminal's shell.
@@ -147,9 +150,7 @@ fn menu_item(app: &AppHandle, id: &str) -> tauri::Result<()> {
                 }
             }
             settle(app)?;
-            // The user's act: they do not stay in a terminal that folded by itself.
-            let a = app.clone();
-            folded(app, move |has_keys| if has_keys { leave_terminal(&a) } else { Ok(()) })
+            leave_folded(app)
         }
         _ => Ok(()),
     }
@@ -173,7 +174,8 @@ fn show_page(app: &AppHandle) -> tauri::Result<()> {
     raise(app);
     uncover(app)?;
     lock(&client(app).place).leave();
-    settle(app)
+    settle(app)?;
+    leave_folded(app)
 }
 
 /// Puts the pane at `pane` without its document, which is told what the pane now is.
@@ -279,8 +281,15 @@ fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
     arrange(app)
 }
 
+/// The user's own act shows the view above the terminal (the settings' item chosen, a notification
+/// clicked): the keys do not stay in a terminal that folded by itself.
+fn leave_folded(app: &AppHandle) -> tauri::Result<()> {
+    let a = app.clone();
+    folded(app, move |has_keys| if has_keys { leave_terminal(&a) } else { Ok(()) })
+}
+
 /// The user's own act leaves the terminal, folded now: its menu item or its own button folded it, or
-/// the settings' item was chosen. The keys go to the view above it. Not when it folds by itself (its
+/// by [`leave_folded`]. The keys go to the view above it. Not when it folds by itself (its
 /// document loaded again), as the user may be typing a password.
 fn leave_terminal(app: &AppHandle) -> tauri::Result<()> {
     let above = if lock(&client(app).place).shows_settings() { SETTINGS } else { PAGE };
@@ -425,6 +434,8 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         b = b.with_webview_configuration(config);
     }
     let b = b
+        // What the user drags is the page's: Tauri would take every drag over a view for its own events.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| page_navigation(&nav, u))
         .on_new_window(|u, _| {
             leave(&u);
@@ -717,7 +728,9 @@ fn pane_set(webview: Webview, pane: String, height: Option<f64>) -> Result<Value
     Ok(pane_state(app))
 }
 
-/// The pane as it is: its kind and the terminal view's height.
+/// The pane as it is, for its document: its kind, the terminal view's height, and the number of this
+/// state. An answer and the client's own word reach the document in either order, and by the number
+/// the later is known; they are made on the main thread, one after another.
 fn pane_state(app: &AppHandle) -> Value {
     let c = client(app);
     let kind = match *lock(&c.pane) {
@@ -729,7 +742,7 @@ fn pane_state(app: &AppHandle) -> Value {
         let s = s.to_logical::<f64>(f);
         frames(s.width, s.height, *lock(&c.pane)).terminal.h
     });
-    json!({"pane": kind, "height": h})
+    json!({"pane": kind, "height": h, "n": c.states.fetch_add(1, Ordering::Relaxed) + 1})
 }
 
 /// The window: the terminal's pane, and above it what [`Place`] says.
@@ -840,7 +853,10 @@ fn instance_name() -> String {
 /// client ignores them.
 pub fn run() {
     #[cfg(feature = "test-hooks")]
-    hooks::never_active();
+    {
+        hooks::never_active();
+        hooks::drag::never_the_systems();
+    }
     let Some(home) = home() else {
         eprintln!("the account's home is not known");
         std::process::exit(1);
@@ -887,6 +903,7 @@ pub fn run() {
                 asked_anew: Condvar::new(),
                 shown: Mutex::new(None),
                 pane: Mutex::new(Pane::Collapsed),
+                states: AtomicU64::new(0),
                 height: Mutex::new(FIRST_HEIGHT),
                 ptys: pty::Ptys::default(),
             }));

@@ -750,6 +750,25 @@ fn an_http_address_of_another_computer_is_not_refused_by_the_system() {
     assert!(c.quit().success());
 }
 
+/// Where `js` says something of `view`'s document is, once it stays there: what comes above it later
+/// moves it.
+fn at_rest(c: &mut Client, view: &str, js: &str) -> Value {
+    let mut was = c.eval(view, js);
+    assert!(until(LONG, || {
+        c.during(Duration::from_millis(400));
+        let now = c.eval(view, js);
+        std::mem::replace(&mut was, now.clone()) == now
+    }), "it moves still: {js}");
+    was
+}
+
+/// Fills the real page's sign-in form with the test's account and sends it.
+fn sign_in(c: &mut Client) {
+    let (name, password) = ACCOUNT;
+    c.eval("page", &format!("(() => {{ const put = (q, v) => {{ const e = document.querySelector(q); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v); e.dispatchEvent(new Event('input', {{ bubbles: true }})); return e }}; put('input[autocomplete=username]', {}); put('input[autocomplete=current-password]', {}).form.requestSubmit(); return 1 }})()", json!(name), json!(password)));
+    assert!(until(LONG, || c.eval("page", "localStorage.getItem('workriver.session') !== null && !location.pathname.includes('sign-in')") == true), "signed in: {}", c.eval("page", "location.href + ' ' + document.body.innerText"));
+}
+
 /// Client.md 3, on the real page service: the client shows its sign-in form and does nothing of its
 /// own to sign in; the form signs the window in, and the page works.
 #[test]
@@ -761,13 +780,161 @@ fn the_real_pages_own_form_signs_the_window_in() {
     assert!(until(LONG, || c.eval("page", "document.querySelectorAll('input[autocomplete=username], input[autocomplete=current-password]').length") == 2), "the form");
     assert_eq!(c.eval("page", "localStorage.getItem('workriver.session')"), Value::Null, "nobody signed in before");
     c.shot("sign-in.png");
-    let (name, password) = ACCOUNT;
-    c.eval("page", &format!("(() => {{ const put = (q, v) => {{ const e = document.querySelector(q); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v); e.dispatchEvent(new Event('input', {{ bubbles: true }})); return e }}; put('input[autocomplete=username]', {}); put('input[autocomplete=current-password]', {}).form.requestSubmit(); return 1 }})()", json!(name), json!(password)));
-    assert!(until(LONG, || c.eval("page", "localStorage.getItem('workriver.session') !== null && !location.pathname.includes('sign-in')") == true), "signed in: {}", c.eval("page", "location.href + ' ' + document.body.innerText"));
+    sign_in(&mut c);
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(bar(&mut c), "");
     c.shot("page-signed-in.png");
     assert!(c.quit().success());
+}
+
+// ---- what is dragged
+
+/// The page's rows that are ordered by dragging them, as its to-dos and its intents are: each with a
+/// button under the pointer. What ends a drag is noted.
+const ROWS: &str = "<!doctype html><title>rows</title><style>body, ol { margin: 0; padding: 0 } li { height: 60px } button { width: 40px; height: 40px }</style>
+<ol><li id=a draggable=true><button>=</button> a</li><li id=b draggable=true><button>=</button> b</li><li id=c draggable=true><button>=</button> c</li></ol>
+<script>
+let dragged = null
+for (const li of document.querySelectorAll('li')) {
+  li.addEventListener('dragstart', e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', li.id); dragged = li })
+  li.addEventListener('dragover', e => { if (dragged) e.preventDefault() })
+  li.addEventListener('drop', e => { e.preventDefault(); window.__data = e.dataTransfer.getData('text/plain'); li.before(dragged) })
+  li.addEventListener('dragend', e => { dragged = null; window.__ended = e.dataTransfer.dropEffect })
+}
+</script>";
+
+/// The page's own drag and drop: what it lets be dragged is taken along by the user, by its button
+/// too, and dropped where the page takes it.
+#[test]
+fn a_row_of_the_page_is_dragged_to_its_place() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ROWS);
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    let order = |c: &mut Client| c.eval("page", "window.__ended ? [...document.querySelectorAll('li')].map(l => l.id).join('') + ' ' + window.__data + ' ' + window.__ended : null");
+    for (by, from, to, after) in [("its button", [20, 140], [100, 10], "cab c move"), ("its text", [100, 90], [100, 10], "acb a move")] {
+        c.eval("page", "window.__ended = null, 1");
+        c.send(json!({"drag": "page", "from": from, "to": to}));
+        let d = c.wait(|v| v["dragged"] == "page", LONG);
+        assert_eq!((&d["began"], &d["taken"]), (&json!(true), &json!(true)), "{by}: {d}");
+        assert!(until(SHORT, || order(&mut c) == after), "{by}: {}", order(&mut c));
+    }
+    assert!(c.quit().success());
+}
+
+/// The same on the real page: its to-dos, by the handle the user takes, and the order is the service's
+/// after it. What is let go where it takes nothing leaves it and what is being written there, on its
+/// sign-in page too.
+#[test]
+fn the_real_pages_to_dos_are_ordered_by_their_handles() {
+    let _one = one_at_a_time();
+    let service = RealService::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    assert!(until(LONG, || c.eval("page", "document.querySelectorAll('form input').length") == 2), "the sign-in form");
+    dropped_beside(&mut c, &home, "page", &service.url(), Some("input"), &PATHS);
+    sign_in(&mut c);
+    c.eval(
+        "page",
+        "(async () => {
+            const post = async (to, body) => (await fetch(to, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.getItem('workriver.session')}` }, body: JSON.stringify(body) })).json()
+            const made = await post('/api/projects', { title: 'harbor', manager: { harness: 'codex' }, lead: { harness: 'codex' } })
+            for (const title of ['one', 'two', 'three']) await post(`/api/projects/${made.project.id}/todos`, { title, text: '', size: null })
+            location.assign(`/p/${made.project.id}`)
+        })().catch(e => { window.__failed = String(e) }), 1",
+    );
+    let titles = "[...document.querySelectorAll('[data-open-todos] > li')].map(l => l.querySelector('b').textContent)";
+    assert!(until(LONG, || c.eval("page", titles) == json!(["one", "two", "three"])), "{}", c.eval("page", "[window.__failed, location.href, document.body.innerText]"));
+    let handles = at_rest(&mut c, "page", "[...document.querySelectorAll('[data-open-todos] > li')].map(l => { const r = l.querySelector('button').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })");
+    c.send(json!({"drag": "page", "from": handles[2], "to": handles[0]}));
+    let d = c.wait(|v| v["dragged"] == "page", LONG);
+    assert_eq!((&d["began"], &d["taken"]), (&json!(true), &json!(true)), "{d}");
+    assert!(until(SHORT, || c.eval("page", titles) == json!(["three", "one", "two"])), "{}", c.eval("page", titles));
+    c.shot("to-dos-dragged.png");
+    c.eval("page", "location.reload(), 1");
+    c.wait(|v| v["page_load"] == "Finished", LONG);
+    assert!(until(LONG, || c.eval("page", titles) == json!(["three", "one", "two"])), "kept");
+    dropped_beside(&mut c, &home, "page", &service.url(), Some("textarea"), &PATHS);
+    assert!(c.quit().success());
+}
+
+/// A file from another application is the page's where the page takes files, as a gate's form does.
+#[test]
+fn a_file_is_dropped_in_the_pages_form() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(
+        "<!doctype html><title>form</title><form style='position:fixed;inset:0'></form><script>
+const f = document.querySelector('form')
+f.addEventListener('dragover', e => e.preventDefault())
+f.addEventListener('drop', async e => { e.preventDefault(); const [x] = e.dataTransfer.files; window.__got = [x.name, await x.text()] })
+</script>",
+    );
+    let home = Home::with(&service.url());
+    let file = home.path().join("notes.txt");
+    std::fs::write(&file, "what is in it").unwrap();
+    let mut c = on_page(&home);
+    c.send(json!({"drop": "page", "by": vec![[200, 200]; 4], "file": file}));
+    let d = c.wait(|v| v["dropped"] == "page", LONG);
+    assert_eq!(d["taken"], true, "{d}");
+    assert!(until(SHORT, || c.eval("page", "window.__got ?? null") == json!(["notes.txt", "what is in it"])));
+    assert!(c.quit().success());
+}
+
+/// What is let go over the client's own documents changes nothing: not over the settings, for want of
+/// the page, nor over the terminal's bar; and nothing opens in the browser.
+#[test]
+fn what_is_dropped_on_the_clients_own_documents_changes_nothing() {
+    let _one = one_at_a_time();
+    let mut service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    service.stop();
+    c.send(json!({"end_process": "page"}));
+    c.until_shows("settings");
+    for view in ["settings", "terminal"] {
+        dropped_beside(&mut c, &home, view, &service.url(), None, &["settled", "at once"]);
+    }
+    assert!(c.quit().success());
+}
+
+/// The ways to the place where a thing is let go: over it for a while, or no longer than one event of
+/// the pointer, when AppKit has only what the view answered before; straight there, or from a field
+/// that takes a text or a link.
+const PATHS: [&str; 4] = ["settled", "at once", "from a field, settled", "from a field, at once"];
+
+/// A file, a link to another origin, one to the page's own and its address as a text are let go in
+/// `view` by each of `paths`, where nothing takes them: the document there stays with what was being
+/// written in `field` (the first of these in it), and nothing is loaded or opened.
+fn dropped_beside(c: &mut Client, home: &Home, view: &str, url: &str, field: Option<&str>, paths: &[&str]) {
+    let file = home.path().join("other.html");
+    std::fs::write(&file, "<title>another document</title>").unwrap();
+    let from = c.seen.len();
+    let written = field.map(|f| format!("document.querySelector({f:?})"));
+    let there = match view {
+        "terminal" => json!([400, 14]),
+        // A place with nothing of the document's own in it but its ground.
+        _ => at_rest(c, view, "(() => { for (let y = innerHeight - 6; y > 0; y -= 6) for (let x = 6; x < innerWidth; x += 6) { const e = document.elementFromPoint(x, y); if (e && !e.closest('form, li, button, a, input, textarea')) return [x, y] } })()"),
+    };
+    let on_field = written.as_ref().map(|f| at_rest(c, view, &format!("(() => {{ const r = {f}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})()")));
+    for path in paths {
+        let mut by = vec![on_field.clone().unwrap_or(json!(null)); if path.starts_with("from") { 3 } else { 0 }];
+        by.extend(vec![there.clone(); if path.ends_with("settled") { 4 } else { 1 }]);
+        for what in [json!({"file": file}), json!({"link": "https://example.org/x"}), json!({"link": format!("{url}other")}), json!({"text": format!("{url}other")})] {
+            // Written as by the user: the page's own drawing keeps what it heard of.
+            let write = written.as_ref().map_or(String::new(), |f| format!("const f = {f}; Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f), 'value').set.call(f, 'half written'); f.dispatchEvent(new Event('input', {{ bubbles: true }}));"));
+            c.eval(view, &format!("(() => {{ window.__wr_mark = 'the same document'; {write} return 1 }})()"));
+            let mut asked = what.clone();
+            asked["drop"] = json!(view);
+            asked["by"] = json!(by);
+            c.send(asked);
+            let d = c.wait(|v| v["dropped"] == view, LONG);
+            c.during(Duration::from_millis(300));
+            let left = c.eval(view, &format!("[window.__wr_mark ?? null, {}]", written.as_ref().map_or("null".into(), |f| format!("{f}?.value ?? null"))));
+            assert_eq!(left, json!(["the same document", field.map(|_| "half written")]), "{view}, {path}: {what}: {d}");
+        }
+    }
+    no_browser(&c.seen[from..]);
+    assert!(c.seen[from..].iter().all(|v| v.get("page_load").is_none()), "{view}: {:?}", &c.seen[from..]);
 }
 
 // ---- what the page may cause
@@ -1152,6 +1319,34 @@ fn a_clicked_notification_shows_the_page() {
     assert_eq!(keys(&mut c), "terminal");
     assert!(c.seen[from..].iter().all(|v| v.get("shell_ended").is_none()));
     assert!(c.quit().success());
+}
+
+/// The click is the user's act: what they type after it goes to the page, and not to a terminal that
+/// folded by itself with the keys, where nothing is seen; the settings opened over the page or not.
+#[test]
+fn a_clicked_notification_takes_the_keys_from_a_terminal_that_folded_by_itself() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    for settings in [false, true] {
+        let mut c = notifying(&home, "allowed");
+        assert!(until(SHORT, || c.eval("page", "Notification.permission") == "granted"));
+        let id = asked_of_macos_by(&mut c, "show('one', 'one', { tag: 'a' })")["id"].clone();
+        if settings {
+            c.send(json!({"menu": "settings"}));
+            c.until_shows("settings");
+        }
+        c.send(json!({"menu": "terminal"}));
+        c.wait(|v| v.get("pid").is_some(), LONG);
+        c.send(json!({"end_process": "terminal"}));
+        c.wait(|v| v["by"] == "reload", LONG);
+        c.during(Duration::from_millis(500));
+        assert_eq!(keys(&mut c), "terminal", "it folded by itself");
+        c.send(json!({"notify_click": id}));
+        assert!(until(SHORT, || c.eval("page", "window.__clicked") == json!(["one"])));
+        assert!(until(SHORT, || keys(&mut c) == "page"), "the settings open: {settings}");
+        assert!(c.quit().success());
+    }
 }
 
 /// Where the client cannot take part (another wry, another WebKit) the page is refused, as WebKit

@@ -45,10 +45,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 block2 = "0.6"
 # The page's notifications, shown by macOS (src/notify.rs). MIT, already in the lock file through wry.
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
-# The test build alone: a click sent to the client's own window through AppKit, the way a
-# user's click comes (one a script makes is no user's: src/action.rs).
+# The test build alone: a click or a drag given to the client's own window by AppKit's calls, the way
+# a user's comes (one a script makes is no user's: src/action.rs).
 # MIT, already in the lock file through Tauri.
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSDragging", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 portable-pty = "0.9"
 
 [features]
