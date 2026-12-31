@@ -4,15 +4,15 @@ import { afterEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { Refused } from '../api/client'
-import { editIntent, editProject, startTeamAgain } from '../api/calls'
+import { agent, editIntent, editProject, setLead, startTeamAgain } from '../api/calls'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
-import type { Harness, Machine, Model, Project } from '../api/wire'
+import type { Agent, Harness, Machine, Model, Project } from '../api/wire'
 import { ProjectSettings } from './ProjectSettings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), editProject: vi.fn(), editIntent: vi.fn(), startTeamAgain: vi.fn() }))
+vi.mock('../api/calls', () => ({ intent: async () => ({ team: { lead: 'l' } }), agent: vi.fn(async () => null), project: async () => ({ repositories: [] }), editProject: vi.fn(), editIntent: vi.fn(), setLead: vi.fn(), startTeamAgain: vi.fn() }))
 
 const harness = (name: string): Harness => ({
   harness: name, path: `/bin/${name}`, version: '1.0', models: null,
@@ -303,4 +303,73 @@ it.each(['here', 'gone'])('reopen on the original machine (%s) or choose another
   await act(async () => submit.click())
   expect(startTeamAgain).toHaveBeenLastCalledWith('i', { reopen: { machine: 'away' } })
   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The teamlead has not closed yet.')
+})
+
+// Its harness was changed since it last ran (W10): there is no conversation of it to go on with. The
+// channel's foot does not know what it ran, and reads it.
+it.each(['given', 'read'])('reopen on the original machine under another harness than it ran (%s) says so', async how => {
+  const { IntentAct, ReopenDialog } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state: 'done' as const, rank: 1, size: null,
+    machine: 'here', brief: null, lead: { harness: 'alpha', model: null }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  const draw = async (ran: string) => {
+    vi.mocked(agent).mockResolvedValue({ id: 'l', harness: ran } as Agent)
+    root = createRoot(document.createElement('div'))
+    await act(async () => root.render(
+      <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+        {how === 'given' ? <IntentAct act="reopen" intent={intent} machines={machines} ran={ran} onClose={() => {}} /> : <ReopenDialog intent={intent} machines={machines} onClose={() => {}} />}
+      </LiveContext.Provider>,
+    ))
+    const text = document.querySelector('[role="dialog"]')!.textContent!
+    return [text.includes('The teamlead continues its conversation'), text.includes('Another harness means a new conversation, without the earlier one.')]
+  }
+  expect(await draw('codex')).toEqual([false, true])
+  act(() => root.unmount())
+  expect(await draw('alpha')).toEqual([true, false])
+})
+
+// W10: what a teamlead that has ended goes on with at its next start, by what is picked. `ran`: the
+// harness its last start ran, whose session it is, whatever the intent's lead was changed to since.
+it.each([
+  { state: 'draft', machine: null, ran: undefined, offered: ['alpha', 'codex', 'remote'], codex: null, noModel: null, alpha: null },
+  { state: 'delegated', machine: 'here', ran: 'codex', offered: ['alpha', 'codex'], codex: 'same', noModel: 'model', alpha: 'other' },
+  { state: 'delegated', machine: 'here', ran: 'alpha', offered: ['alpha', 'codex'], codex: 'other', noModel: 'other', alpha: 'model' },
+  { state: 'done', machine: 'here', ran: 'codex', offered: ['alpha', 'codex'], codex: 'same', noModel: 'model', alpha: 'other' },
+  // Its machine removed, it can only be reopened on another, where no conversation of it is.
+  { state: 'done', machine: 'gone', ran: 'codex', offered: ['alpha', 'codex', 'remote'], codex: 'other', noModel: 'other', alpha: 'other' },
+  // Never started: there is no conversation to speak of.
+  { state: 'delegated', machine: 'here', ran: null, offered: ['alpha', 'codex'], codex: null, noModel: null, alpha: null },
+] as const)('W10 of a $state intent on $machine that ran $ran', async ({ state, machine, ran, offered, codex, noModel, alpha }) => {
+  const { IntentAct } = await import('./acts')
+  const intent = {
+    id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state, rank: 1, size: null,
+    machine, brief: null, lead: { harness: 'codex', model: 'one' }, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
+  }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<IntentAct act="lead" intent={intent} machines={machines} ran={ran} onClose={() => {}} />))
+  const dialog = document.querySelector('[role="dialog"]')!
+  const says = {
+    same: 'The next start continues the same conversation, with this model.',
+    model: 'The next start continues the same conversation, with the model it last used.',
+    other: 'The next start begins a new conversation, without the old one. The tasks and messages stay.',
+  }
+  const said = () => Object.entries(says).filter(([, text]) => dialog.textContent!.includes(text)).map(([k]) => k)
+  expect(said()).toEqual(codex ? [codex] : [])
+  const model = dialog.querySelector('input')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model, '')
+    model.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(said()).toEqual(noModel ? [noModel] : [])
+  // The empty field says the same as the sentence.
+  expect(model.placeholder).toBe(noModel === 'model' ? 'The model it last used' : 'The harness’s default')
+  const trigger = dialog.querySelector('[role="combobox"]')!
+  act(() => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const options = [...document.querySelectorAll('[role="option"]')]
+  expect(options.map(o => o.textContent)).toEqual(offered)
+  act(() => { options[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(said()).toEqual(alpha ? [alpha] : [])
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[type="submit"]')!.click())
+  expect(setLead).toHaveBeenLastCalledWith('i', { harness: 'alpha', model: null })
 })

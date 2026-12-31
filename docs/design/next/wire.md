@@ -293,7 +293,8 @@ out of the write into a function the write and the read both call: `open` and `d
 (there already), `delegated` (W13, W16 and W17), `restart` (W13) and `finishable`
 (W17). W13 needs a team neither finished nor stopped. Either it failed or the teamlead
 is closed or stopped or a close has arrived. Only the user may restart a teamlead the
-user closed. A lost teamlead on a working team with no close has no restart. `reopen` (W13 with `reopen` in its body) needs a finished team, and in the ended list is every
+user closed. A lost teamlead on a working team with no close has no restart. `lead` (W10) is a
+draft's, and an intent's whose teamlead has ended wherever `start_again` or `reopen` is offered. `reopen` (W13 with `reopen` in its body) needs a finished team, and in the ended list is every
 done intent's: an abandoned one has no act. W17 needs
 a finished team with a handoff, every agent closed and no approval pending. The last two
 checks run only for a finished team. An agent's `start_again` uses W13 for a teamlead

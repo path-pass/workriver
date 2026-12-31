@@ -249,6 +249,19 @@ fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
 }
 
+/// The user may ask the manager for it: the order, and what the next start keeps.
+#[test]
+fn a_teamleads_harness_and_model_are_changed_once_it_has_closed() {
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(manager.contains("To change a teamlead's harness or model, close it, wait until it has closed, set them with intent lead, then start it again. \
+        The same harness goes on with its conversation, another begins a new one."),"{manager}");
+    let help = run(&mut cli(&["intent","lead","--help"]),0);
+    for says in ["Set the teamlead's harness and model: for a draft, or once the teamlead has ended", "It starts nothing. The next start takes them",
+        "another harness begins a new conversation", "Without it, the harness's default, or, in a conversation that goes on, the model it last used"] {
+        assert!(help.split_whitespace().collect::<Vec<_>>().join(" ").contains(says),"{says}: {help}");
+    }
+}
+
 /// The examples of a guide, each the lines of one fence.
 fn fences(text: &str) -> Vec<Vec<&str>> {
     text.split("```").skip(1).step_by(2).map(|f| f.lines().skip(1).collect()).collect()

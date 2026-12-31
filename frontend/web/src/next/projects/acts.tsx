@@ -4,6 +4,7 @@
 // or split intent) goes to it.
 import { useState } from 'react'
 import { visible } from '@/content/visible'
+import { cn } from '@/lib/utils'
 import { useMachineOptions } from './machineOptions'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
@@ -12,6 +13,7 @@ import { FailedRead, Placeholder } from '../app/frames'
 import type { Intent, Machine, Model, Project, Size } from '../api/wire'
 import { go } from '../app/route'
 import { ActDialog, Choice, Field, ModelField, SizeField, harnessNames } from './forms'
+import { pickedIntent } from './sources'
 import { useProjectsText } from './text'
 import type { Act } from './words'
 
@@ -94,10 +96,16 @@ export function NewIntent({ open, onOpenChange, project, machines }: { open: boo
   )
 }
 
-/** W13 on a finished team. The rail already reads the machines; the channel needs them only here. */
-export function ReopenDialog({ intent, machines, onClose }: { intent: Intent; machines?: Machine[]; onClose: () => void }) {
+/**
+ * W13 on a finished team. The rail already reads the machines and what the teamlead `ran`; the
+ * channel needs them only here.
+ */
+export function ReopenDialog({ intent, machines, ran, onClose }: { intent: Intent; machines?: Machine[]; ran?: string | null; onClose: () => void }) {
   const { t } = useProjectsText()
   const read = useLive(machines ? null : 'reopen:machines', ['projects', 'agents'], () => calls.machines())
+  const lead = useLive(ran === undefined ? `reopen:lead:${intent.id}` : null, ['work', 'agents'], life => pickedIntent(intent.id, life))
+  const reading = ran === undefined && lead.data === undefined && lead.error === undefined
+  const goesOn = intent.lead.harness === (ran ?? lead.data?.harness ?? intent.lead.harness)
   const items = machines ?? read.data?.items
   const original = items?.find(m => m.id === intent.machine)
   const options = useMachineOptions(items ?? [], intent.lead.harness, intent.machine, true)
@@ -115,13 +123,13 @@ export function ReopenDialog({ intent, machines, onClose }: { intent: Intent; ma
       disabled={!picked || picked.disabled}
       onSubmit={() => calls.startTeamAgain(intent.id, { reopen: other ? { machine: picked.value } : {} })}
     >
-      {items === undefined ? (
+      {items === undefined || reading ? (
         read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder rows={2} />
       ) : (
         <>
           {original?.state === 'removed' && <p className="text-sm wrap-anywhere">{t('reopen.removed', { machine })}</p>}
           <Choice key={picked ? 'picked' : 'empty'} label={t('form.machine')} value={picked?.value ?? ''} onChange={setChoice} options={options} placeholder={t('form.pickMachine')} />
-          {picked && !other && <p className="text-sm wrap-anywhere">{t('reopen.same')}</p>}
+          {picked && !other && <p className={cn('text-sm wrap-anywhere', !goesOn && 'text-hold-ink')}>{t(goesOn ? 'reopen.same' : 'reopen.harness')}</p>}
           {other && (
             <div className="space-y-1 text-sm wrap-anywhere">
               <p className="text-hold-ink">{t('reopen.other')}</p>
@@ -134,8 +142,11 @@ export function ReopenDialog({ intent, machines, onClose }: { intent: Intent; ma
   )
 }
 
-/** One of a picked intent's actions (W9, W10, W12 to W17), as its dialog. */
-export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClose: () => void; intent: Intent; machines: Machine[] }) {
+/**
+ * One of a picked intent's actions (W9, W10, W12 to W17), as its dialog. `ran`: the harness its
+ * teamlead's last start ran, whose conversation it is; null when it never started.
+ */
+export function IntentAct({ act, onClose, intent, machines, ran }: { act: Act; onClose: () => void; intent: Intent; machines: Machine[]; ran?: string | null }) {
   const { t } = useProjectsText()
   const open = true
   const onOpenChange = (o: boolean) => {
@@ -172,12 +183,21 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
           <Choice label={t('form.decider')} value={form.findings} onChange={change('findings')} options={(['teamlead', 'user'] as const).map(d => ({ value: d, label: t(`form.deciders.${d}`) }))} />
         </ActDialog>
       )
-    case 'lead':
+    case 'lead': {
+      // Its machine's, once it has one; one removed is left at the reopening, for any other, and
+      // the conversation with it.
+      const own = machines.filter(m => m.id === intent.machine && m.state === 'active')
+      const started = intent.state !== 'draft' && ran !== null
+      const goesOn = started && own.length > 0 && lead.harness === (ran ?? intent.lead.harness)
       return (
         <ActDialog {...common} title={t('w10.title', { name })} submit={t('form.save')} disabled={!lead.harness} onSubmit={() => calls.setLead(intent.id, lead)}>
-          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={hs} />
+          <ModelField label={t('form.lead')} value={lead} onChange={setLead} harnesses={own.length > 0 ? harnessNames(own) : hs} noModel={goesOn ? t('w10.noModel') : undefined} />
+          {started && (
+            <p className={cn('text-sm wrap-anywhere', !goesOn && 'text-hold-ink')}>{t(!goesOn ? 'w10.other' : lead.model === null ? 'w10.sameModel' : 'w10.same')}</p>
+          )}
         </ActDialog>
       )
+    }
     case 'delegate': {
       const picked = options.find(o => o.value === machine && !o.disabled)
       return (
@@ -197,7 +217,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
       // W13 asks nothing: the row's own button (IntentRow), in place.
       return null
     case 'reopen':
-      return <ReopenDialog intent={intent} machines={machines} onClose={onClose} />
+      return <ReopenDialog intent={intent} machines={machines} ran={ran} onClose={onClose} />
     case 'abandon':
       return (
         <ActDialog {...common} title={t('w14.title', { name })} ask={t('w14.ask', { name })} submit={t('w14.submit')} danger onSubmit={() => calls.abandon(intent.id, note.trim() ? { note: note.trim() } : {})}>

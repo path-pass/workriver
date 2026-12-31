@@ -138,6 +138,65 @@ test("W10: a draft's teamlead", async ({ page, d }) => {
   expect(read.intent.lead.model).toBe('made-up-other')
 })
 
+test.describe('with a teamlead the user closed', () => {
+  const harbor = "(select id from project where title='harbor')"
+  const lead = `(select id from agent where role='teamlead' and intent_id=(select id from intent where no=14 and project_id=${harbor}))`
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `
+    update agent set state='closed',closed_generation=generation,close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where id=${lead};
+    update delivery set by='human', agent_id=${lead},generation=(select generation from agent where id=${lead}) where rowid=(select rowid from delivery where kind='close' and agent_id in (select id from agent where project_id=${harbor}) limit 1);`,
+      },
+    },
+  })
+
+  test('W10: another harness for it, by what is picked, and its next start takes it', async ({ page, d }) => {
+    const p = await project(d, 'harbor')
+    const intent = p.intent(14).id
+    await enter(page, d, 'harbor')
+    await pick(page, 'i14')
+    await act(page, 'i14', 'Teamlead’s harness and model')
+    const dialog = page.getByRole('dialog', { name: 'Teamlead of i14' })
+    await expect(dialog).toContainText('The next start continues the same conversation, with this model.')
+    await dialog.getByLabel('Model').fill('')
+    await expect(dialog).toContainText('The next start continues the same conversation, with the model it last used.')
+    await choose(dialog, page, 'Harness', 'claude')
+    await expect(dialog).toContainText('The next start begins a new conversation, without the old one. The tasks and messages stay.')
+    await dialog.getByLabel('Model').fill('made-up-other')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toBeHidden()
+    const read = await d.api.get(`/api/intents/${intent}`)
+    expect(read.intent.lead).toEqual({ harness: 'claude', model: 'made-up-other' })
+    const ran = async () => {
+      const { agent } = await d.api.get<{ agent: { harness: string; model: string; generation: number } }>(`/api/agents/${read.team.lead}`)
+      return [agent.harness, agent.model, agent.generation]
+    }
+    // It starts nothing by itself: the teamlead is as its last start ran it.
+    expect(await ran()).toEqual(['codex', 'made-up-lead', 1])
+    await act(page, 'i14', 'Start again')
+    await expect.poll(ran).toEqual(['claude', 'made-up-other', 2])
+  })
+
+  test('W10: offered on a done intent, and not while the teamlead runs', async ({ page, d }) => {
+    const lead = page.locator('[data-slot=popover-content]').getByRole('button', { name: 'Teamlead’s harness and model' })
+    const { intent } = await idleTeamlead(d)
+    const no = (await project(d, 'harbor')).intents.find(i => i.id === intent)!.no
+    await enter(page, d, 'harbor')
+    await pick(page, `i${no}`)
+    await row(page, `i${no}`).getByRole('button', { name: `Actions of i${no}` }).click()
+    await expect(page.locator('[data-slot=popover-content]').getByRole('button', { name: 'Edit' })).toBeVisible()
+    await expect(lead).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /ended/i }).click()
+    const done = page.locator('[data-ended] [data-intent="i1"]')
+    await done.locator('.row-main').click()
+    await done.getByRole('button', { name: 'Actions of i1' }).click()
+    await expect(lead).toBeVisible()
+  })
+})
+
 test('W11: rank an intent by keys, in one write', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   const names = () => page.locator('[data-level="two"] [data-intent]').evaluateAll(rs => rs.map(r => r.getAttribute('data-intent')))

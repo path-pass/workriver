@@ -194,7 +194,7 @@ function PickedLines({ intent, machines, button, line }: { line: (action?: React
       </div>
       {failed && <FailedRead error={live.error} retry={live.retry} dark />}
       {again.error !== null && <RefusalLine error={again.error} dark />}
-      {act && <IntentAct act={act} intent={intent} machines={machines} onClose={() => setAct(null)} />}
+      {act && <IntentAct act={act} intent={intent} machines={machines} ran={lead?.harness} onClose={() => setAct(null)} />}
     </div>
   )
 }

@@ -312,7 +312,7 @@ project with one repository is a list of one, with no special case. **[one-way]*
 | `size?` | `S` / `M` / `L`. From the to-do the intent was started from, or set on the intent (decision 130) |
 | `machine_id?` | The machine it is delegated to; changed only as section 2 says. An intent `delegated` or `done` has one: the table holds it |
 | `brief?` | The delegation note |
-| `lead_harness`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated |
+| `lead_harness`, `lead_model?` | The teamlead's; copied from the project when the intent is made; the manager or the user sets it when the intent is made or delegated, and once its teamlead has ended ([permissions.md](permissions.md) W10). Every start of the teamlead takes them from here; `agent.harness` and `agent.model` say what its last start took |
 | `supersedes?`, `split_from?` | |
 | `start_try` INTEGER | Raised by `intent start-again`, the user's or the manager's. `team.tried` is the request last taken up |
 | `findings` | Who decides its findings: `teamlead`, unless the user said `user` |

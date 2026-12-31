@@ -429,7 +429,8 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   derived there at each claim from that machine's data directory and the project (12.4), so
   a manager the user moved (W2a) works in the new machine's folder.
   After a move since the last claim, X10 takes the project's current harness and
-  model, as X12 does. Without a move, recovery keeps the previous start's settings.
+  model, as X12 does. Without a move, a manager's recovery keeps the previous start's settings.
+  A teamlead's takes its intent's harness and model, as X1 does (W10 may have changed them).
   Both check the assigned machine again in the claiming write. A request that won
   the race but is still unclaimed stands. A claim that won makes a move ineligible.
   Closing an already stopped start now assigned elsewhere accounts for the close
@@ -531,7 +532,7 @@ Kept from revision 2, with the review's narrowing (P2-7):
 | What | Where | Set by |
 |---|---|---|
 | The manager's harness and model | `project.manager_harness`, `manager_model` | The user |
-| An intent's teamlead harness and model | `intent.lead_harness`, `lead_model` | Default from the project; the manager or the user, when the intent is made or delegated |
+| An intent's teamlead harness and model | `intent.lead_harness`, `lead_model` | Default from the project; the manager or the user, when the intent is made or delegated, and once its teamlead has ended (W10) |
 | A worker's harness and model | `agent start --harness --model`; a blind review's worker: `task assign --new --harness --model` | **The teamlead's free choice among the harnesses registered on its machine** |
 
 - **There is no per-intent range of worker models and no refusal by range.**
