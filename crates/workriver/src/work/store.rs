@@ -540,6 +540,15 @@ pub struct WaitingGate {
     pub card: MessageId,
 }
 
+/// What an intent's gates say of its teamlead (runtime.md 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gates {
+    /// One of them waits for the user.
+    pub waits: bool,
+    /// When the last one that is over ended, answered or dropped.
+    pub ended: Option<SystemTime>,
+}
+
 /// `work`'s port: its reads and writes, in its own terms. Only `work` names it.
 ///
 /// Every read of one record that a unit then writes on carries the same need: read in a
@@ -667,6 +676,9 @@ pub trait Port: Backend {
     /// When the last gate that a task `agent` holds (`todo` or `doing`) comes after ended, answered or
     /// dropped: nothing writes a gate's row after that.
     fn gate_ended(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<SystemTime>, Fault>;
+
+    /// The gates of an intent.
+    fn gates_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Gates, Fault>;
 
     /// The implement tasks of an intent delivered with no check run.
     fn unchecked_in(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;

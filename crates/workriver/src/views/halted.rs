@@ -91,8 +91,14 @@ pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &
         .into_iter()
         .filter_map(|t| t.agent.as_ref().and_then(|a| agents.get(a)).map(|a| (t, a)))
         .collect();
-    let idle: Vec<(TaskId, SystemTime)> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, a)| (t.id.clone(), a.state_since)).collect();
-    let told: BTreeSet<TaskId> = agents::escalated(b, view, &idle)?.into_iter().collect();
+    let idle: Vec<TaskId> = held.iter().filter(|(_, a)| a.state == AgentState::Idle).map(|(t, _)| t.id.clone()).collect();
+    let mut told: BTreeSet<TaskId> = BTreeSet::new();
+    for id in agents::escalated(b, view, &idle)? {
+        // What the reminders ask too: a teamlead waits on any gate of its intent.
+        if let Some((_, a)) = held.iter().find(|(t, _)| t.id == id) && !agents::waits_on_user(b, view, a)? {
+            told.insert(id);
+        }
+    }
     let mut stopped: Vec<Stopped> = held
         .into_iter()
         .filter(|(t, a)| a.state != AgentState::Idle || told.contains(&t.id))

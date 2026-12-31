@@ -3456,7 +3456,7 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
   tasks and its team again and writes the `reminder` row and its message, or nothing.
 - After a restart of the data service every row is `lost` until its `hello`, so `state_since` and the
   idle period begin again then. A reminder can come up to one threshold late after a
-  restart, and never twice for one period.
+  restart, and what was said is not said again.
 
 ### 8.2 When the harness cannot be used now
 

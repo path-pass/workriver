@@ -595,8 +595,8 @@ R3 and the agents’ briefs list only harnesses with paths.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`. The subject is
 the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the
-agent for the others
-([runtime.md](runtime.md) section 6).
+agent for the others. A row stands until something new comes to the agent; one that is over
+has its `stage` negative ([runtime.md](runtime.md) section 6).
 
 **`attachment`** — `id`, `created_at`, `sha256`, `name`, `mime`, `size`, the record it
 was given with: `owner` (`message`, `evidence`, `finding` or `note`) and `owner_id`, both always there

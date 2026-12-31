@@ -257,41 +257,40 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 - Every reminder is an ordinary message with its one recipient; there is no other route.
   It is a system message, so its order number is 1000
   ([delivery.md](delivery.md) section 5).
-- **What a reminder looks at**: the agent's row is `idle`, and has been since `state_since`,
-  and carries no `unusable_reason`; the tasks that name the agent, by state; its team's
-  state. **For a worker there are two cases and no third** (the user's decision of 2026-12-02, «b 我觉得b逻辑上更简单»): it has a
-  task, assigned or being done, and is reminded in that task's thread; or it has none, and
-  the teamlead is told. A task assigned and not started is reminded exactly as one being
-  done.
+- **For a worker there are two cases and no third** (the user's decision of 2026-12-02,
+  «b 我觉得b逻辑上更简单»): it has a task, assigned or being done, and is reminded in that
+  task's thread; or it has none, and the teamlead is told.
 - **A blind worker** falls under the same two cases. With its review assigned or under way:
   the first row, in the review's thread. Otherwise the third row tells the teamlead in the
   intent's channel what the task records. Delivered: keep the worker for questions and
   close it when none remain. Dropped: its review was dropped; close the worker.
-- Not sent when the agent is waiting on the user (a gate of its task is waiting, an approval
-  of it is pending. **A gate is of its task** when a task assigned to the agent, `todo` or
-  `doing`, comes after that gate in its unit's graph; a gate that comes after a task the
-  agent delivered is not. This reading is the manager's, 2026-12-09, not the user's: the
-  user shelved the idle reminders until after main's cutover, and it is one function of
-  `work`, changed there if the user decides otherwise; the card of a denial by Codex's
-  automatic review counts for at most its 1 minute, [sidecar.md](sidecar.md) section 5.5),
-  nor while its `unusable_reason` is set;
-  **nor when a close of it was written, or its team is `stopped`**.
-- One row in `reminder` per reminder sent (`subject_id`, `kind`, `stage`, `idle_since`), so
-  none is sent twice for one idle period. The subject is the task for the first row of the
-  table and the agent for the other two.
+- **Said once, until something new comes** (the user, 2026-12-31: «提醒过一次后，如果没有新的事发生，
+  就不再提醒。», "once reminded, not again if nothing new has happened"). Each reminder sent is
+  a row in `reminder` (`subject_id`: the task for the first row of the table, the agent for the
+  others; `kind`, `stage`). While the row stands, that is not said again, whatever restarts
+  or reconnects. Something new ends the rows of an agent and of the tasks it holds (their
+  `stage` turns negative): a message written to it by anyone, in the same unit, unless that is
+  itself a reminder (its `message.said` says so); or the end of a gate, for its intent's teamlead
+  and whoever holds a task after it, told of it or not.
+- **When it is due**: the first, 10 minutes after `state_since`. The second, once the first's
+  row stands, 20 minutes after `state_since`: the answer to the first moved that, so it comes
+  about 30 minutes into the wait. A link that comes back, or an `unusable_reason` that is
+  cleared while the agent is `idle`, moves `state_since` to then. The time it waited on a gate
+  is not idle time: both count from the end (answered or dropped) of the last such gate when
+  that is later. The timer is a deadline, not a poll.
+- **Not sent** while a message waits for the agent, its `unusable_reason` is set, a close of it
+  is written, its team is `stopped`, or it waits on the user: an approval of it is pending (the
+  card of a denial by Codex's automatic review counts for at most its 1 minute,
+  [sidecar.md](sidecar.md) section 5.5), or a gate waits. For a worker that is a gate that its
+  task, `todo` or `doing`, comes after. **For a teamlead it is any gate of its intent** (the
+  user, 2026-12-31: «有关卡在等你时，不提醒 teamlead。», "while a gate waits for you, the teamlead
+  is not reminded"), and "needs you" does not list its task as stopped then. Only the reminders
+  of its own waiting are held back: those about an idle worker ask it for something it can do
+  now, and go out, once per wait.
 - All of it is checked again in the unit that writes the reminder and its message
-  (section 12.1 item 1): an agent that went to work, was closed or got a task meanwhile is
-  not reminded.
-- The timer is a deadline set when the agent becomes idle, not a poll. **An agent whose
-  `unusable_reason` is cleared while it is `idle`** (the manager's
-  rule): it did not just become idle, so the unit that clears the fact moves its
-  `state_since` to the clearing: its idle period counts from then, both thresholds and
-  the `reminder` row's `idle_since` with it (no reminder was sent while the fact stood).
-  One cleared while not `idle` gets its deadline when it next becomes idle, as any agent.
-- **The time it waited on a gate is not idle time.** Both thresholds count from the later of
-  `state_since` and the end (answered or dropped) of the last gate its tasks come after; the
-  `reminder` row's `idle_since` stays `state_since`. Otherwise an answer that comes after an
-  hour would bring both reminders at once.
+  (section 12.1 item 1).
+- Accepted: a turn the harness began by itself is not something new, and a task taken or handed
+  on in a reminder's turn may bring one reminder more, 10 minutes later.
 - **The present "merge" reminder is dropped.** It tells the manager that a unit has been
   ready to merge for 24 hours with no merge seen, or looks squash-merged, and asks it to
   record that. That is the merge workflow and its bookkeeping, not a resource. In the new

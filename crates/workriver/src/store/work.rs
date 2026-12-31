@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, json, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::work::store::{Copied, Decider, Dropped, Ended, Evidence, Finding, FindingState, GateResult, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Own, Port, By, Standing, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
+use crate::work::store::{Copied, Decider, Dropped, Ended, Evidence, Finding, FindingState, GateResult, Gates, Intent, IntentState, Phase, Kind, Level, Line, LineState, Note, Outcome, Output, Base, Own, Port, By, Standing, Task, TaskState, Team, TeamState, Times, Use, WaitingGate};
 use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId};
 use crate::projects::{Model, Size};
 
@@ -760,6 +760,10 @@ fn delegated_in_sql() -> String {
 const GATE_ENDED: &str = "SELECT max(g.updated_at) FROM task t JOIN task_dep d ON d.task_id = t.id JOIN task g ON g.id = d.after_id
      WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND t.state IN ('todo', 'doing') AND g.kind = 'gate' AND g.state IN ('answered', 'dropped')";
 
+/// Whether a gate of an intent waits, and when the last of them ended.
+const GATES_IN: &str = "SELECT ifnull(max(state = 'waiting'), 0), max(CASE WHEN state IN ('answered', 'dropped') THEN updated_at END)
+     FROM task WHERE intent_id = ?1 AND kind = 'gate'";
+
 /// The tasks of a list of ids.
 fn tasks_in_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
@@ -1144,6 +1148,11 @@ impl Port for Sqlite {
         at.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()
     }
 
+    fn gates_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Gates, Fault> {
+        let (waits, ended): (bool, Option<String>) = view.conn().query_row(GATES_IN, [intent.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(fault)?;
+        Ok(Gates { waits, ended: ended.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken("task", "a time"))).transpose()? })
+    }
+
     fn unchecked_in(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
         all(view, UNCHECKED_IN, [intent.as_str()], |r| r.get::<_, String>(0), |t| id("task", &t, TaskId::parse))
     }
@@ -1506,6 +1515,7 @@ mod tests {
             ("finding_sources", FINDING_SOURCES, vec![&one], false),
             ("commit_links", COMMIT_LINKS, vec![&"i"], true),
             ("asked_about", ASKED_ABOUT, vec![&"a"], false),
+            ("gates_in", GATES_IN, vec![&"i"], false),
             ("caused_by", CAUSED_BY, vec![&one], false),
             ("findings_of", FINDINGS_OF, vec![&one], false),
             ("findings_in", &findings_in, vec![&one, &one], false),
