@@ -63,6 +63,7 @@ its clones of remote repositories. Records are not deleted; they end by a state.
 | `frontend/web/src/next/` | The page. It shares `content/`, `ui/`, `lib/` and `i18n/` in `frontend/web/src/` with the old page, whose code is still in the other folders and will be removed |
 | `frontend/desktop/` | The desktop client (Tauri) |
 | `packaging/` | The installer, and the scripts that build a release |
+| `skills/` | Instructions for an agent you start by hand: `workriver-install` installs, joins and upgrades, `workriver-recover` is for recovery |
 
 The program depends on the other four crates. `workriver-chat` depends on `workriver-unit`.
 The remaining three depend on no other crate of this repository.

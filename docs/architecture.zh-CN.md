@@ -54,5 +54,6 @@ agent 通过 `workriver task deliver` 这样的命令工作。命令先到 agent
 | `frontend/web/src/next/` | 网页。它和旧网页共用 `frontend/web/src/` 下的 `content/`、`ui/`、`lib/`、`i18n/`。旧网页的代码还在其余文件夹里，以后会删除 |
 | `frontend/desktop/` | 桌面客户端（Tauri） |
 | `packaging/` | 安装脚本，以及构建发布包的脚本 |
+| `skills/` | 给你手动启动的 agent 看的说明：`workriver-install` 用来安装、加入机器和升级，`workriver-recover` 用来恢复 |
 
 程序依赖另外四个 crate。`workriver-chat` 依赖 `workriver-unit`。其余三个不依赖这个仓库里的任何 crate。
