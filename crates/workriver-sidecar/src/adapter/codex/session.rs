@@ -63,9 +63,6 @@ impl Codex {
     /// `thread/start`, the guide as its developer instructions (M10).
     fn start(&mut self, out: &mut Out) {
         let mut p = self.thread_params();
-        if let Some(m) = &self.launch.model {
-            p.insert("model".into(), json!(m));
-        }
         if let Some(g) = &self.launch.guide {
             p.insert("developerInstructions".into(), json!(g.text));
         }
@@ -73,17 +70,21 @@ impl Codex {
     }
 
     /// What both calls carry: the folder, the mode's three parameters (every agent runs under
-    /// `auto`, whatever its launch says: 5.1), and the tool shell's environment from the value
-    /// the adapter was made with (M19).
+    /// `auto`, whatever its launch says: 5.1), the tool shell's environment from the value the
+    /// adapter was made with (M19), and the model the launch names. Codex goes on with the
+    /// model a thread last ran when its resume names none (M23).
     fn thread_params(&self) -> Map<String, Value> {
         let set: Map<String, Value> = self.environment.vars().iter().map(|(n, v)| (n.clone(), json!(v))).collect();
-        let p = json!({
+        let mut p = json!({
             "cwd": self.launch.dir,
             "sandbox": "workspace-write",
             "approvalPolicy": "on-request",
             "approvalsReviewer": "auto_review",
             "config": {"shell_environment_policy.set": set},
         });
+        if let Some(m) = &self.launch.model {
+            p["model"] = json!(m);
+        }
         match p {
             Value::Object(m) => m,
             _ => unreachable!("an object literal"),

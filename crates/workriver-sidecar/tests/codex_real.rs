@@ -2414,6 +2414,70 @@ fn counter_m22() -> Vec<Counter> {
     out
 }
 
+// ---- M23 --------------------------------------------------------------------------------
+
+/// The models M23's thread is started and resumed with; the configuration names a third.
+const M23_FIRST: &str = "measured-model-one";
+const M23_SECOND: &str = "measured-model-two";
+
+/// M23. Given: a thread started with a model; a resume in a fresh app-server that names another;
+/// a resume that names none. Expected: the reply and the next model request name the resume's
+/// own. 0.179.0: as expected, and a resume that names none keeps the model the thread last ran,
+/// not the configuration's.
+fn m23_a_resume_with_another_model(case: &Case) {
+    let mut r = run(case, once(vec![]), Config::default());
+    let mut thread = None;
+    let mut seen = Vec::new();
+    for (n, model) in [Some(M23_FIRST), Some(M23_SECOND), None].into_iter().enumerate() {
+        if n > 0 {
+            r.codex.close();
+            r.codex = start(case, &r.home, true, &[]);
+        }
+        let mut p = thread_params(&r.home, "auto_review", model.map_or(json!({}), |m| json!({"model": m})));
+        let method = if let Some(t) = &thread {
+            p["threadId"] = json!(t);
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        let reply = r.codex.call(method, p).unwrap_or_else(|e| point::broken(e));
+        let t = thread.get_or_insert_with(|| str_at(&reply, "/thread/id").to_string()).clone();
+        let (before, m) = (r.stream.calls().len(), r.codex.mark());
+        let tid = turn(&mut r.codex, &t, "go on", &format!("act-m23-{n}"));
+        r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        let calls = r.stream.calls();
+        let call = calls.get(before).unwrap_or_else(|| point::broken("the turn's request did not reach the stream"));
+        seen.push((str_at(&reply, "/model").to_string(), str_at(call, "/model").to_string()));
+    }
+    r.codex.close();
+    for p in judge_m23(&seen) {
+        case.point(p);
+    }
+}
+
+const M23_NAMES: [&str; 3] = ["a start's model is the one that runs", "a resume that names another model runs that one", "a resume that names none runs what the thread last ran"];
+
+/// `seen`: of each start, the model its reply names and the one its turn's request names.
+fn judge_m23(seen: &[(String, String)]) -> Vec<Point> {
+    let one = |n: usize, model: &str| {
+        Point::new(M23_NAMES[n])
+            .part("the reply names it", Seen::eq(seen.get(n).map(|s| s.0.as_str()), model))
+            .part("the model request names it", Seen::eq(seen.get(n).map(|s| s.1.as_str()), model))
+    };
+    vec![one(0, M23_FIRST), one(1, M23_SECOND), one(2, M23_SECOND)]
+}
+
+fn counter_m23() -> Vec<Counter> {
+    let of = |models: [&str; 3]| judge_m23(&models.map(|m| (m.to_string(), m.to_string())));
+    let base = || of([M23_FIRST, M23_SECOND, M23_SECOND]);
+    let v = |n: usize, otherwise: &'static str, changed: [&str; 3]| row("m23", M23_NAMES[n], otherwise, verdict_of(&base(), M23_NAMES[n]), verdict_of(&of(changed), M23_NAMES[n]), NotFound);
+    vec![
+        v(0, "the configuration's model runs", ["configured", M23_SECOND, M23_SECOND]),
+        v(1, "the thread goes on with its first model", [M23_FIRST, M23_FIRST, M23_FIRST]),
+        v(2, "the configuration's model runs", [M23_FIRST, M23_SECOND, "configured"]),
+    ]
+}
+
 // ---- Q0 to Q4 ---------------------------------------------------------------------------
 
 /// The question feature, set at the thread's start as N2.0 set it.
@@ -3177,6 +3241,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("m20_retry_action", m20_retry_action),
         ("m21_review_timeout", m21_review_timeout),
         ("m22_a_message_into_a_running_turn", m22_a_message_into_a_running_turn),
+        ("m23_a_resume_with_another_model", m23_a_resume_with_another_model),
         ("compaction_at_the_automatic_limit", compaction_at_the_automatic_limit),
         ("q0_question_without_the_feature", q0_question_without_the_feature),
         ("q1_question_with_the_feature", q1_question_with_the_feature),
@@ -3331,7 +3396,7 @@ fn counter_d6() -> Vec<Counter> {
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_compaction(), counter_d6(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_compaction(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),

@@ -263,6 +263,23 @@ fn t1_a_resume_is_up_on_its_thread_with_no_guide() {
     assert!(l.calls("thread/start").is_empty());
 }
 
+/// T1 (Lines; M23). The launch's model is in the resume, and in the start a refused resume falls
+/// back to; a launch that names none names none in either. Red: the model at the start alone, so
+/// that a thread resumed with another goes on with the one before.
+#[test]
+fn t1_a_resume_names_the_model_of_its_launch() {
+    for model in [Some("gpt-other"), None] {
+        let mut asked = launch(Some("th-old"), None);
+        asked.model = model.map(str::to_owned);
+        let mut l = rig(asked);
+        l.hello(VERSION);
+        l.error("thread/resume", "no rollout found for thread id th-old");
+        for call in ["thread/resume", "thread/start"] {
+            assert_eq!(l.calls(call)[0]["params"].get("model").and_then(Value::as_str), model, "{call}");
+        }
+    }
+}
+
 /// T1 (Lines; the error's shape is the one F0 runs 6 and 7 saw, baseline only). An error reply
 /// to `thread/start` is the launch's failure, its reason Codex's message, whole, whatever it
 /// says. Red: a reason of workriver's own in the place of Codex's; a start not ended.

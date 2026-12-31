@@ -1275,11 +1275,14 @@ record, the turns, the situation and the notices.
   `availableDecisions`, come without it too: M1.) The reply has no protocol
   version (measured): **nothing can be checked at the handshake but that it answers.** The
   version is taken from `userAgent` when it parses, else not reported.
-- `resume` set: `thread/resume {threadId, cwd, excludeTurns: true}` (measured: the same
+- `resume` set: `thread/resume {threadId, cwd, model?, excludeTurns: true}` (measured: the same
   thread comes back with no turns in the reply; a thread of 128 turns resumed in about
   0.1 s). If it fails, or with no `resume`: `thread/start {cwd, model?, …}`. "Up" is the
   reply: `session` is the thread id, `runs_model` the model it names. A resume that fell
   back to a new thread is "up" with the new session and `resumed: false` in `launch`.
+  **A resume that names a model runs that one; one that names none goes on with the model
+  the thread last ran**, not the configuration's (M23, 0.179.0). Claude does the same with
+  `--resume` and `--model` (S15, 2.1.354).
 - **For every harness, a session created here is fresh until the file shows that
   the harness took input.** A `launch` naming it with `resumed: false` shows it
   was created here. The manager chose the same rule for every file. In any
@@ -5402,6 +5405,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M20 | A scripted reviewer denies a command; `thread/approveGuardianDeniedAction` with the assessment built as the terminal builds it; again; with the notice's body unchanged; for an unknown thread | Found, seven points: `{}` both times; the model's next input has one consent after one call and two after two; the unchanged body refused ("unknown variant `unifiedExec`"); an unknown thread refused | 5.5's card; D1 to D4, X5 |
 | M21 | A review that times out (its limit 1 s in the temporary configuration) | Found: `timedOut`, the command's item `failed`, no request, the turn `completed` | D5 |
 | M22 | A `turn/start` into a running turn: in the middle of what the model says, while it sleeps (`clock.sleep`), while a command runs. By name: `cargo test -p workriver-sidecar --test codex_real -- --ignored m22` | On 0.179.0. Found, five points: the message is in the model's next request and in none before; the echo comes after all the running request said and before the next one says anything; the rest of what the model was saying is dropped and the next request goes at once; the sleep ends for the message ("Sleep interrupted by new input."); a running command goes on to its end and the next request has its output and the message | 5.3; T13 |
+| M23 | A thread started with a model; a resume in a fresh app-server that names another; a resume that names none, the configuration naming a third. By name: `… --ignored m23` | On 0.179.0. Found, three points: the reply and the next model request name the resume's own; a resume that names none keeps the one the thread last ran | 5.1; T1 |
 | Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); 5.5 (choice 21 settled) |
 | Q1 | The feature set; a question with choices, one with none, a secret one, a blocking one | Found: with choices, the fields as the call gave them, `isOther` true, `isBlocking` false. No choices, and blocking: not triggered (baseline only). **Not found: `is_secret` carried** | Q5, R3; OPEN 23 |
 | Q2 | A question, with a command and a message to follow, left unanswered | **Unknown**: within the window no further request to the model and no end of the turn | Nothing is built on it. `holds: true` is a choice (rule C); Y7 |

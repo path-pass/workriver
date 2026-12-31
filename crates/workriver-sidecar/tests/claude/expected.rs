@@ -7,11 +7,12 @@ use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 pub type Entry = (&'static str, &'static str, Verdict);
 
 /// All three versions gave the same verdicts on the original 31 scripted cases on macOS.
-/// Automatic compaction and the session file at start were measured only on 2.1.354.
+/// Automatic compaction, the session file at start and a resume with another model were measured
+/// only on 2.1.354.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("2.1.340", &[V2_1_340]),
     ("2.1.346", &[V2_1_340]),
-    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE]),
+    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE, RESUMED_MODEL]),
 ];
 
 const SESSION_FILE: &[Entry] = &[
@@ -20,6 +21,14 @@ const SESSION_FILE: &[Entry] = &[
     ("f7_session_file_at_start", "the session file exists at the first model request", Found),
     ("f7_session_file_at_start", "every request: a key sent is the made-up one", Found),
     ("f7_session_file_at_start", "every request: no Authorization header", Found),
+];
+
+const RESUMED_MODEL: &[Entry] = &[
+    ("s15_a_resume_with_another_model", "S15 a start's model is the one that runs", Found),
+    ("s15_a_resume_with_another_model", "S15 a resume that names another model runs that one", Found),
+    ("s15_a_resume_with_another_model", "S15 a resume that names none runs what the session last ran", Found),
+    ("s15_a_resume_with_another_model", "every request: a key sent is the made-up one", Found),
+    ("s15_a_resume_with_another_model", "every request: no Authorization header", Found),
 ];
 
 const COMPACTION: &[Entry] = &[

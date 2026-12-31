@@ -6409,6 +6409,70 @@ fn counter_s14() -> Vec<Counter> {
     rows_of("s14", base, |b: &B| judge_s14(b), changes)
 }
 
+// ---- S15: a resume with another model ------------------------------------------------------
+
+/// The models S15's session is started and resumed with; the project's settings name a third,
+/// which must run in none of the three.
+const S15_FIRST: &str = "claude-sonnet-5-5";
+const S15_SECOND: &str = "claude-opus-5-5";
+const S15_SETTINGS: &str = "claude-haiku-5-5";
+
+/// S15. Given: a new session with `--model`; a resume whose `--model` names another; a resume
+/// without `--model`; one turn each. Expected: `system/init` and the model request name the
+/// resume's own. 2.1.354: as expected, and a resume without `--model` keeps the model the session last ran,
+/// not the settings'.
+fn s15_a_resume_with_another_model(case: &Case) {
+    let r = rig(case, &says_all(4));
+    r.home.project_settings(&json!({"model": S15_SETTINGS}));
+    let x = new_session();
+    let with = |line: Vec<String>, model: &str| [line, vec!["--model".into(), model.into()]].concat();
+    let mut seen = Vec::new();
+    for args in [with(product(&x), S15_FIRST), with(product_resume(&x), S15_SECOND), product_resume(&x)] {
+        let before = r.stream.main_calls().len();
+        let mut c = r.up(case, &args);
+        c.turn("Go on.");
+        c.close(Duration::from_secs(10));
+        let init = c.frames().iter().find(|f| ty(f) == "system" && sub(f) == "init").map(|f| s_at(f, "/model").to_string());
+        let asked = r.stream.main_calls().get(before).map(|c| s_at(&c.body, "/model").to_string());
+        seen.push((init, asked));
+    }
+    case.points(judge_s15(&seen));
+    common(case, &r.stream);
+}
+
+const S15: [&str; 3] = ["S15 a start's model is the one that runs", "S15 a resume that names another model runs that one", "S15 a resume that names none runs what the session last ran"];
+
+type S15Seen = Vec<(Option<String>, Option<String>)>;
+
+/// `seen`: of each start, the model `system/init` names and the one its turn's request names.
+fn judge_s15(seen: &S15Seen) -> Vec<Point> {
+    [S15_FIRST, S15_SECOND, S15_SECOND]
+        .iter()
+        .enumerate()
+        .map(|(n, model)| {
+            let (init, asked) = seen.get(n).cloned().unwrap_or_default();
+            Point::new(S15[n])
+                .part("system/init names it", Seen::eq(init.as_deref(), *model))
+                .part("the model request names it", Seen::eq(asked.as_deref(), *model))
+        })
+        .collect()
+}
+
+fn counter_s15() -> Vec<Counter> {
+    let both = |m: &str| (Some(m.to_string()), Some(m.to_string()));
+    let base = move || -> S15Seen { vec![both(S15_FIRST), both(S15_SECOND), both(S15_SECOND)] };
+    rows_of(
+        "s15",
+        base,
+        judge_s15,
+        vec![
+            ch(S15[0], "the settings' model runs", NotFound, move |b: &mut S15Seen| b[0] = both(S15_SETTINGS)),
+            ch(S15[1], "the session goes on with its first model", NotFound, move |b: &mut S15Seen| b[1] = both(S15_FIRST)),
+            ch(S15[2], "the settings' model runs", NotFound, move |b: &mut S15Seen| b[2] = both(S15_SETTINGS)),
+        ],
+    )
+}
+
 // ---- Automatic compaction ---------------------------------------------------------------
 
 /// With a delivery head even /compact is chat. Only the third reply reports 60,000 input
@@ -6570,6 +6634,7 @@ mod run {
         s13_compact,
         compaction_at_the_automatic_limit,
         s14_interrupt_meets_next,
+        s15_a_resume_with_another_model,
         f4_inherited,
         s12_mcp_form,
         p1_message,
@@ -7057,6 +7122,7 @@ fn counters() -> Vec<Counter> {
         counter_s13(),
         counter_compaction(),
         counter_s14(),
+        counter_s15(),
         counter_f4(),
         counter_s12(),
         counter_l0(),
