@@ -133,7 +133,7 @@ const zh: OneForm<typeof en> = {
     base: '基于 d{{doc}} v{{version}}',
     answer: '你对关卡 #{{no}} 的答复：{{title}}',
     picked: '所选项',
-    option: '所选项（文字由 teamlead 写）',
+    option: '所选项（文字由 agent 写）',
     words: '你的原话',
     noWords: '你没有另外写什么。',
   },

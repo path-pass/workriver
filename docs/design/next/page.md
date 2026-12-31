@@ -600,7 +600,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   opens a window**, the attachments' viewer's own (7.1), which reads the output whole (`GET /api/outputs/{id}`) with its files; one that cannot be
   read says so there, with "try again". Closed (its button, Escape, a press outside), it gives the focus back to the link; left by a chip in it, it
   does not; the attachments' viewer does the same. An answer to a gate is "d2 v1 Your answer to gate #6: …", on that gate, and comes in its
-  parts: the result, the option picked, said to be in the teamlead's words, and the user's own words, or that there are none; never what the
+  parts: the result, the option picked, said to be in an agent's words, and the user's own words, or that there are none; never what the
   teamlead was told to do next. Then each check run, ✓ or ✗ (with "Passed" or "Failed"
   for a screen reader), its command and its result as they were given; one whose agent did not say has neither mark; **their files** (pictures small,
   others as chips) under the note, at the end of the check's line, in the unfolded finding and under a finding that caused the
@@ -625,7 +625,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   each with a ✕, with the limits of a post (14.2); "Submit". The teamlead opens the files with
   `workriver output show`, as its own copies (machines.md section 6).
   - **A gate with options is a question** (the user, 2026-12-26: «关卡给几个选项让你点 需要»), the present page's form: "Answer", picked
-    at first, and "Problem"; under "Answer" the options as radio buttons, none picked, the teamlead's words as text, then
+    at first, and "Problem"; under "Answer" the options as radio buttons, none picked, an agent's words as text, then
     workriver's "Other"; "say why" or "say what to do instead" beside those that need a note; "Answer" off until one is
     picked. Its kind reads "Question". Answered: "Chose:" and the option's words. A pick answers; it is not a go.
   - **What is written is kept by task** while the page is open: closing the panel or picking

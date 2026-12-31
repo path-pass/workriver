@@ -128,7 +128,7 @@ fn a_gate_before_a_task() {
     let call = |args: &[&str],exit| run(&mut agent(port,&fx.worker,args),exit);
     call(&["task","start",&task],0);
     let add = ["task","add",i,"--kind","gate","--gate","test","--title","sign in","--text","Sign in to the registry.","--blocks",&task];
-    for more in [["--after",&task],["--line",fx.line.as_str()],["--option","a=A"],["--input",&task]] {
+    for more in [["--after",&task],["--line",fx.line.as_str()],["--revises",&task],["--cause",&task],["--reviews",&task],["--input",&task]] {
         assert!(call(&[&add[..],&more[..]].concat(),2).contains("cannot be used with"));
     }
     let gate = made(&call(&add,0),"task ");
@@ -140,6 +140,17 @@ fn a_gate_before_a_task() {
     ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"done","text":"signed in"})));
     assert!(!call(&["task","show",&task],0).contains("Waits for the user"));
     assert!(lead(&["task","show",&gate]).contains(&format!("task {gate} answered done")));
+
+    let choice = ["task","add",i,"--kind","gate","--gate","decide","--title","when","--text","Which release?","--blocks",&task,
+        "--option","now=This release","--option","later=Next release","--require-note","later"];
+    let question = made(&call(&choice,0),"task ");
+    task_until(&s,&user,&question,"question open",|t|t["state"]=="waiting");
+    let show = lead(&["task","show",&question]);
+    assert!(show.contains("later \"Next release\" (a note required)"),"{show}");
+    ok(post(s.port,&format!("/api/tasks/{question}/answer"),&user,&json!({"result":"answered","option":"later","text":"after testing"})));
+    let output = task_row(&s,&user,&question)["output"]["id"].as_str().unwrap().to_owned();
+    let shown = call(&["output","show",&output],0);
+    assert!(shown.contains("Option (an agent's words):\n  | Next release\nThe user's words:\n  | after testing"),"{shown}");
 
     // The teamlead's own drop of the task names the gate that is left; the worker drops its gate.
     let left = made(&call(&add,0),"task ");

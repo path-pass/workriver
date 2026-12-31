@@ -3822,11 +3822,26 @@ fn t5a_a_gate_is_put_before_a_task_by_its_agent_or_the_teamlead() {
         not_allowed(add(c, &before(&h.task)));
     }
     not_allowed(add(&bc, &before(&review)));
+    not_allowed(add(&bc, &NewTask { options: two_options(), subkind: Some("decide".into()), ..before(&review) }));
     not_allowed(add(&h.wc, &w.new_task(t, Kind::Gate, "with nothing it is put before")));
     let new = || before(&h.task);
     invalid(add(&h.wc, &NewTask { blocks: Some(h.task.clone()), ..new_task_on(None, Kind::Implement, "x") }), "only a gate");
-    invalid(add(&h.wc, &NewTask { options: two_options(), subkind: Some("decide".into()), ..new() }), "no options");
-    invalid(add(&h.wc, &NewTask { after: vec![h.task.clone()], ..new() }), "give it no line");
+    for subkind in ["test", "deploy"] {
+        invalid(add(&h.wc, &NewTask { options: two_options(), subkind: Some(subkind.into()), ..new() }), "options are for a decide gate");
+    }
+    let choice = || NewTask { options: two_options(), subkind: Some("decide".into()), ..new() };
+    invalid(add(&h.wc, &NewTask { options: vec![option("one", "One")], ..choice() }), "a choice has 2 to 8 options");
+    for misplaced in [
+        NewTask { after: vec![h.task.clone()], ..choice() },
+        NewTask { line: Some(h.of(&h.task).task.line), ..choice() },
+        NewTask { inputs: vec![h.of(&h.task).task.thread_root], ..choice() },
+        NewTask { revises: vec![h.of(&h.task).task.thread_root], ..choice() },
+        NewTask { reviews: Some(h.task.clone()), ..choice() },
+        NewTask { causes: vec![FindingId::new()], ..choice() },
+        NewTask { blind: true, ..choice() },
+    ] {
+        invalid(add(&h.wc, &misplaced), "give it no line");
+    }
     let theirs = w.task(&other_team, Kind::Implement, None);
     assert!(add(&t.tl, &before(&theirs)).is_err());
     assert_eq!((count(), w.n.posted("task_held").len()), (had, 0), "a refused one writes and tells nothing");
@@ -3847,10 +3862,9 @@ fn t5a_a_gate_is_put_before_a_task_by_its_agent_or_the_teamlead() {
     let seen = task_of(w, &bc, &review).unwrap();
     assert_eq!((seen.waits_for, h.of(&review).waits_for), (vec![], vec![on_blind]));
 
-    // `blocks` stays whatever happens to either, and options are refused later too.
+    // `blocks` stays whatever happens to either. A test gate cannot acquire options.
     w.work().edit_task(&t.tl, &one, &TaskEdit { title: Some("again".into()), ..TaskEdit::default() }).unwrap();
-    w.n.raw().execute("UPDATE task SET subkind = 'decide' WHERE id = ?1", [one.as_str()]).unwrap();
-    assert!(w.work().edit_task(&t.tl, &one, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }).is_err());
+    invalid(w.work().edit_task(&t.tl, &one, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), "options are for a decide gate");
     w.pass();
     h.answer(&one, Verdict::Done(None));
     w.work().drop_task(&t.tl, &two, "x").unwrap();
@@ -3947,6 +3961,30 @@ fn the_answer_goes_to_the_agent_that_waits_or_else_to_the_teamlead() {
             assert_eq!((with.contains("else go on with it"), with.contains("workriver task add")), (to_agent, !to_agent), "{case}: {with}");
             assert_eq!(with.contains("whose agent was not sent this answer"), !to_agent && case != "only after", "{case}: {with}");
         }
+    }
+}
+
+/// A blocking choice tells its recipient which option the user picked and where to read it.
+#[test]
+fn a_blocking_choice_tells_the_waiting_worker_or_the_teamlead_what_the_user_picked() {
+    for (life, recipient) in [("closed", "teamlead"), ("running", "agent")] {
+        let h = held();
+        let offered = two_options();
+        let new = NewTask { subkind: Some("decide".into()), options: offered.clone(), ..before(&h.task) };
+        let gate = h.w.work().add_task(&h.wc, &h.t.intent, &new).unwrap();
+        h.w.pass();
+        h.w.n.set_life(&h.worker.id, life, false);
+        let note = "Wait until the migration finishes.";
+        h.answer(&gate, Verdict::Answered { option: "hold".into(), note: Some(note.into()) });
+        assert_eq!(h.who("gate_answered"), [recipient]);
+        let messages = h.w.n.posted("gate_answered");
+        let [answer] = messages.as_slice() else { panic!("expected a single answer for {life}") };
+        let extra = h.w.n.b.read(|v| work::answered_with(h.w.n.b, v, &gate, &answer.id, recipient == "agent")).unwrap();
+        let text = format!("{}\n{extra}", answer.text);
+        assert!(text.contains("option `hold`") && text.contains(note) && text.contains(&format!("workriver task show {gate}")), "{text}");
+        assert!(offered.iter().all(|o| !text.contains(&o.label)), "{text}");
+        assert_eq!(text.contains("else go on with it. If you cannot, tell your teamlead why."), recipient == "agent", "{text}");
+        assert_eq!(text.contains("Nothing follows from the answer by itself."), recipient == "teamlead", "{text}");
     }
 }
 
@@ -4111,10 +4149,36 @@ fn the_gates_left_at_a_delivery_do_not_hang_on_the_clock() {
     assert_eq!(said(), first);
 }
 
-/// What a gate put before a task may not have when it is made it is not given later: before it
-/// waits, and also when the task it was put before is over.
 #[test]
-fn a_gate_put_before_a_task_is_edited_to_no_options_and_no_inputs() {
+fn t5a_a_decide_gate_put_before_a_task_accepts_a_pick_with_the_required_note() {
+    let h = held();
+    for (by, pick) in [(&h.wc, "hold"), (&h.t.tl, OTHER)] {
+        let gate = h.w.work().add_task(by, &h.t.intent, &NewTask { subkind: Some("decide".into()), options: two_options(), ..before(&h.task) }).unwrap();
+        assert_eq!(h.of(&gate).task.options, two_options());
+        assert!(h.of(&h.task).after.contains(&gate));
+        h.w.pass();
+        let edit = TaskEdit { options: Some(vec![]), ..TaskEdit::default() };
+        invalid(h.w.work().edit_task(&h.t.tl, &gate, &edit), "Waiting");
+        let answer = |note| Verdict::Answered { option: pick.into(), note };
+        invalid(h.w.n.b.write(|u| h.w.work().answer_gate(u, &gate, &answer(None), &InputId::new())), "needs a note");
+        h.answer(&gate, answer(Some("please wait".into())));
+        assert_eq!(h.of(&gate).task.picked.as_deref(), Some(pick));
+    }
+}
+
+#[test]
+fn t5a_another_follower_prevents_a_gate_put_before_a_task_from_offering_options() {
+    let h = held();
+    let gate = h.w.work().add_task(&h.t.tl, &h.t.intent, &NewTask { subkind: Some("decide".into()), ..before(&h.task) }).unwrap();
+    let next = NewTask { after: vec![gate.clone()], ..h.w.new_task(&h.t, Kind::Implement, "next") };
+    h.w.work().add_task(&h.t.tl, &h.t.intent, &next).unwrap();
+    invalid(h.w.work().edit_task(&h.t.tl, &gate, &TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), "follows it already");
+    assert!(h.of(&gate).task.options.is_empty());
+}
+
+/// A teamlead may change the choices before the gate waits, even after the held task ends.
+#[test]
+fn t5a_a_gate_put_before_a_task_is_edited_with_options_but_no_inputs() {
     for over in [false, true] {
         let h = held();
         let (w, t) = (&h.w, &h.t);
@@ -4128,10 +4192,11 @@ fn a_gate_put_before_a_task_is_edited_to_no_options_and_no_inputs() {
             w.work().drop_task(&t.tl, &h.task, "x").unwrap();
         }
         let edit = |e: TaskEdit| w.work().edit_task(&t.tl, &gate, &e);
-        invalid(edit(TaskEdit { options: Some(two_options()), ..TaskEdit::default() }), "no options and no input");
-        invalid(edit(TaskEdit { inputs: Some(vec![output]), ..TaskEdit::default() }), "no options and no input");
+        invalid(edit(TaskEdit { options: Some(vec![option("one", "One")]), ..TaskEdit::default() }), "a choice has 2 to 8 options");
+        edit(TaskEdit { options: Some(two_options()), ..TaskEdit::default() }).unwrap();
+        invalid(edit(TaskEdit { inputs: Some(vec![output]), ..TaskEdit::default() }), "has no input");
         let d = h.of(&gate);
-        assert_eq!((d.task.state, d.task.options.len(), d.given.len()), (TaskState::Todo, 0, 0), "over: {over}");
+        assert_eq!((d.task.state, d.task.options, d.given.len()), (TaskState::Todo, two_options(), 0), "over: {over}");
         edit(TaskEdit { title: Some("sign in".into()), options: Some(vec![]), inputs: Some(vec![]), ..TaskEdit::default() }).unwrap();
         assert_eq!(h.of(&gate).task.title, "sign in");
     }

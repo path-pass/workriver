@@ -136,7 +136,7 @@ const en = {
     base: 'based on d{{doc}} v{{version}}',
     answer: 'Your answer to gate #{{no}}: {{title}}',
     picked: 'Option picked',
-    option: 'Option picked (the teamlead’s words)',
+    option: 'Option picked (an agent’s words)',
     words: 'Your words',
     noWords: 'You wrote nothing with it.',
   },

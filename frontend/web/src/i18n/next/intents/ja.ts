@@ -133,7 +133,7 @@ const ja: OneForm<typeof en> = {
     base: 'd{{doc}} v{{version}} をもとに作成',
     answer: 'ゲート #{{no}} へのあなたの回答：{{title}}',
     picked: '選んだ項目',
-    option: '選んだ項目（文言は teamlead が書いたもの）',
+    option: '選んだ項目（エージェントの文言）',
     words: 'あなたの言葉',
     noWords: 'ほかには何も書いていません。',
   },

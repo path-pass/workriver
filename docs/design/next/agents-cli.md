@@ -133,7 +133,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | `line add INTENT --title T [--purpose P] --repository R --branch B --base BASE [--worktree W]`, `line edit LINE [--title T] [--purpose P] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE TEXT` (why) | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT --line L [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]… [--blocks TASK]` (options: a decide gate's, task-panel.md 2.5; blocks: the task a gate is put before, 2.15, with none of the options from line to require-note) | `POST /api/intents/{id}/tasks` | T5, T5a |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT (--line L\|--blocks TASK) [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (a decide gate may offer options in either form, task-panel.md 2.5. A gate put before a task with --blocks takes its line and accepts none of --after, --reviews, --input, --revises, --blind or --cause, 2.15) | `POST /api/intents/{id}/tasks` | T5, T5a |
 | `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
@@ -190,7 +190,7 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    An output reads `dN vN "TITLE" from task ID: output ID`, a gate's answer
    `dN vN the user's answer to gate ID "TITLE": output ID`, by document, then version; one made from another says `, based on dN vN` before its id. `output show`
    prints that line, then a delivery's whole text; of an answer its result, the words of the
-   option picked, said to be the teamlead's, and the user's own words; then `Files, your own copies:`, each file's
+   option picked, said to be an agent's, and the user's own words; then `Files, your own copies:`, each file's
    number, size, type and quoted name with the path of its copy under it, and under a picture to open it with one's own image
    tool. What could not be fetched is said last, on standard error (`Files not fetched; run the same command to try again:`), with the exit of its failure, below. `task show` names a task's
    output: `Output: dN vN[, based on dN vN], workriver output show ID`, and each other text of the same delivery so, with its beginning.

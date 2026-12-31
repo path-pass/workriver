@@ -17,8 +17,8 @@ use crate::inputs;
 
 pub struct Whole {
     pub output: Option<Output>,
-    /// Of an answer: its result, the option picked and that option's words, which the teamlead
-    /// wrote (none of `other`). The teamlead made the option's id too: a blind worker is given
+    /// Of an answer: its result, the option picked and that option's words, which an agent
+    /// wrote (none of `other`). The agent made the option's id too: a blind worker is given
     /// the words alone, and `other` as that.
     pub answer: Option<(GateResult, Option<String>, Option<String>)>,
     /// The delivery's text; of an answer the user's words alone, never the message that tells the

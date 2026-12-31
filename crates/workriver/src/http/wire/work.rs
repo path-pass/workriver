@@ -512,8 +512,8 @@ impl From<&work::Output> for OutputVersion {
     }
 }
 
-/// An answer apart from the user's words: `option` is the words of the option picked, which the
-/// teamlead wrote; none of `other`.
+/// An answer apart from the user's words: `option` is the words of the option picked, which an
+/// agent wrote; none of `other`.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts", optional_fields)]
 pub struct OutputAnswer {

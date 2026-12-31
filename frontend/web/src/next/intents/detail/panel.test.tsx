@@ -754,7 +754,7 @@ describe('its output', () => {
   })
 
   it.each([
-    ['an option picked, with words', { answer: { result: 'answered', picked: 'a', option: 'Use *the* keychain' }, text: 'Only on macOS' }, 'ResultAnswerOption picked (the teamlead’s words)Use *the* keychainYour wordsOnly on macOS'],
+    ['an option picked, with words', { answer: { result: 'answered', picked: 'a', option: 'Use *the* keychain' }, text: 'Only on macOS' }, 'ResultAnswerOption picked (an agent’s words)Use *the* keychainYour wordsOnly on macOS'],
     ['Other', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedOtherYour wordsNeither'],
     ['confirmed, no word', { answer: { result: 'done' } }, 'ResultOKYou wrote nothing with it.'],
     ['a problem', { answer: { result: 'problem' }, text: 'It broke' }, 'ResultNeeds changesYour wordsIt broke'],
