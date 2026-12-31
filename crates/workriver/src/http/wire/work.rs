@@ -304,6 +304,10 @@ pub struct TaskRow {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<TaskId>>")]
     pub finding_sources: Vec<TaskId>,
+    // In the flow only: the tasks that supplied the outputs this task works from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<TaskId>>")]
+    pub given_sources: Vec<TaskId>,
 }
 
 impl TaskRow {
@@ -326,6 +330,7 @@ impl TaskRow {
             linked: Vec::new(),
             review_of: None,
             finding_sources: Vec::new(),
+            given_sources: Vec::new(),
         }
     }
 }
@@ -335,6 +340,7 @@ impl From<&work::TaskRow> for TaskRow {
         TaskRow {
             review_of: r.review_of.clone(),
             finding_sources: r.finding_sources.clone(),
+            given_sources: r.given_sources.clone(),
             untested: r.untested,
             linked: r.linked.clone(),
             ..TaskRow::of(&r.task, &r.after)

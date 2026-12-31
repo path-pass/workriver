@@ -582,6 +582,8 @@ const VERSIONS_OF: &str = outputs_where!("(o.intent_id, o.doc) IN (SELECT n.inte
 const ASKED_ABOUT: &str = "SELECT EXISTS (SELECT 1 FROM task t JOIN task_output o ON o.task_id = t.id JOIN task_input i ON i.output_id = o.message_id AND i.ended_at IS NULL
      JOIN task g ON g.id = i.task_id WHERE t.agent_id = ?1 AND t.blind IN (0, 1) AND g.kind = 'gate' AND g.state IN ('todo', 'waiting'))";
 const GIVEN_TO: &str = "SELECT task_id, output_id, use FROM task_input WHERE task_id IN (SELECT value FROM json_each(?1)) AND ended_at IS NULL";
+const GIVEN_SOURCES: &str = "SELECT DISTINCT i.task_id, o.task_id FROM task_input i JOIN task_output o ON o.message_id = i.output_id
+    WHERE i.task_id IN (SELECT value FROM json_each(?1)) AND i.use IN ('input', 'revise') AND i.ended_at IS NULL ORDER BY i.task_id, o.task_id";
 const DOCUMENT_REVIEWS: &str = "SELECT i.task_id, o.task_id FROM task_input i JOIN task_output o ON o.message_id = i.output_id
     WHERE i.task_id IN (SELECT value FROM json_each(?1)) AND i.use = 'review' AND i.ended_at IS NULL";
 const FINDING_SOURCES: &str = "SELECT c.task_id, f.task_id FROM task_cause c JOIN finding f ON f.id = c.finding_id
@@ -1257,6 +1259,11 @@ impl Port for Sqlite {
         all(view, GIVEN_TO, [json(tasks)], row, |(task, output, used)| Ok((id(T, &task, TaskId::parse)?, id(T, &output, MessageId::parse)?, from_text(T, "a use", USES, &used)?)))
     }
 
+    fn given_sources(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault> {
+        let row = |r: &Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+        all(view, GIVEN_SOURCES, [json(tasks)], row, |(task, source)| Ok((id("task_input", &task, TaskId::parse)?, id("task_output", &source, TaskId::parse)?)))
+    }
+
     fn document_reviews(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault> {
         let row = |r: &Row<'_>| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
         all(view, DOCUMENT_REVIEWS, [json(tasks)], row, |(review, source)| Ok((id("task_input", &review, TaskId::parse)?, id("task_output", &source, TaskId::parse)?)))
@@ -1494,6 +1501,7 @@ mod tests {
             ("outputs_of", OUTPUTS_OF, vec![&one], false),
             ("versions_of", VERSIONS_OF, vec![&one], false),
             ("given_to", GIVEN_TO, vec![&one], false),
+            ("given_sources", GIVEN_SOURCES, vec![&one], false),
             ("document_reviews", DOCUMENT_REVIEWS, vec![&one], false),
             ("finding_sources", FINDING_SOURCES, vec![&one], false),
             ("commit_links", COMMIT_LINKS, vec![&"i"], true),

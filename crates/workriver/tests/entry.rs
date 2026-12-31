@@ -4155,6 +4155,49 @@ fn the_flow_names_each_task_that_found_a_cause_once() {
     assert!(mine[0].get("finding_sources").is_none());
 }
 
+#[test]
+fn the_flow_names_each_source_of_current_inputs_and_revisions_once() {
+    let (fx, s, user) = served();
+    let list = format!("/api/intents/{}/tasks", fx.team.intent);
+    let add = |kind: &str, fields: Value| {
+        let mut body = json!({"kind": kind, "title": "task", "text": "work", "line": fx.line});
+        body.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        ok(post(s.port, &list, &fx.teamlead, &body))["task"]["id"].as_str().unwrap().to_owned()
+    };
+    let edit = |id: &str, fields: Value| ok(post(s.port, &format!("/api/tasks/{id}/edit"), &fx.teamlead, &fields));
+    let design = add("design", json!({}));
+    ok(post(s.port, &format!("/api/tasks/{design}/start"), &fx.teamlead, &json!({})));
+    ok(post(s.port, &format!("/api/tasks/{design}/deliver"), &fx.teamlead,
+        &json!({"note":"detailed design","title":"design","more":[{"text":"requirements","title":"requirements"}]})));
+    let outputs = whole(&s, &format!("/api/intents/{}/outputs?task={design}", fx.team.intent), &user);
+    let (first, second) = (&outputs[0]["id"], &outputs[1]["id"]);
+    ok(post(s.port, &format!("/api/tasks/{}/answer", fx.gate), &user, &json!({"result":"done"})));
+    let answer = task_row(&s, &user, fx.gate.as_str())["output"]["id"].clone();
+    let target = add("design", json!({"inputs":[first, answer],"revises":[second]}));
+    let review = add("review", json!({"reviews":first}));
+    edit(fx.blind_task.as_str(), json!({"inputs":[first]}));
+
+    let rows = whole(&s, &list, &user);
+    let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
+    let sources = row(&target)["given_sources"].as_array().expect("the list names input and revision sources");
+    assert_eq!(sources.len(), 2);
+    assert!(sources.contains(&json!(design)) && sources.contains(&json!(fx.gate)), "{sources:?}");
+    assert_eq!(row(&target)["after"], json!([]));
+    assert!(row(&review).get("given_sources").is_none());
+    assert_eq!(row(&review)["review_of"], design);
+    assert_eq!(row(fx.blind_task.as_str())["given_sources"], json!([design]));
+    let mine = whole(&s, &list, &fx.blind);
+    assert_eq!(ids(&mine), [fx.blind_task.as_str()]);
+    assert!(mine[0].get("given_sources").is_none());
+    assert!(task_row(&s, &user, &target).get("given_sources").is_none());
+
+    edit(&target, json!({"inputs":[]}));
+    let target_row = || whole(&s, &list, &user).into_iter().find(|row| row["id"] == target).unwrap();
+    assert_eq!(target_row()["given_sources"], json!([design]), "only the revision remains");
+    edit(&target, json!({"revises":[]}));
+    assert!(target_row().get("given_sources").is_none());
+}
+
 /// `tasks/{id}` gives what the task's panel draws besides the row: when each note was added,
 /// the finding that caused it whole, and the names of the ids in its texts and of who wrote
 /// them, each by the reader's own rows.

@@ -1,4 +1,4 @@
-// An intent's flow (page.md 5.1): a node per task, edges for prerequisites, review subjects and finding sources.
+// An intent's flow (page.md 5.1): a node per task, edges for prerequisites, reviews, findings and given outputs.
 //
 // Only a change to the set of tasks or the pairs connected by edges needs a new layout.
 // A task's state, title, agent or line changes how its node is drawn, never where it is.
@@ -13,6 +13,8 @@ export const H = 64
 export interface Shape {
   ids: string[]
   edges: [string, string][]
+  /** Candidate given edges, reduced in the layout worker. */
+  given?: [string, string][]
 }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -26,17 +28,25 @@ export function shapeOf(tasks: readonly TaskRow[]): Shape {
   const ids = [...new Set(tasks.map(t => t.id))].sort(byText)
   const known = new Set(ids)
   const edges = new Map<string, [string, string]>()
-  for (const t of tasks) {
-    const sources = [...t.after, ...(t.finding_sources ?? [])]
-    if (t.review_of) sources.push(t.review_of)
-    for (const a of sources) if (known.has(a) && a !== t.id) edges.set(`${a}>${t.id}`, [a, t.id])
+  const given = new Map<string, [string, string]>()
+  function add(pairs: typeof edges, source: string, target: string) {
+    if (source !== target && known.has(source) && known.has(target)) pairs.set(`${source}>${target}`, [source, target])
   }
-  return { ids, edges: [...edges.keys()].sort(byText).map(k => edges.get(k)!) }
+  for (const t of tasks) {
+    for (const a of t.after) add(edges, a, t.id)
+    if (t.blocks) add(edges, t.id, t.blocks)
+    if (t.review_of) add(edges, t.review_of, t.id)
+    for (const a of t.finding_sources ?? []) add(edges, a, t.id)
+    for (const a of t.given_sources ?? []) add(given, a, t.id)
+  }
+  const sorted = (pairs: typeof edges) => [...pairs.keys()].sort(byText).map(k => pairs.get(k)!)
+  for (const key of given.keys()) if (edges.has(key)) given.delete(key)
+  return { ids, edges: sorted(edges), given: sorted(given) }
 }
 
-/** Equal for two shapes exactly when they lay out the same. */
+/** The same worker input has the same key, regardless of row order. */
 export function shapeKey(s: Shape): string {
-  return `${s.ids.join(',')}|${s.edges.map(([a, b]) => `${a}>${b}`).join(',')}`
+  return JSON.stringify([s.ids, s.edges, s.given ?? []])
 }
 
 /** Where each node's top left corner is, by task id. */

@@ -165,7 +165,7 @@ export function useLaidOut(shape: Shape): { picture: Picture | null; state: Layo
         placed => {
           if (left) return
           have.current = request.key
-          setPicture({ key: request.key, shape: request.shape, pos: new Map(placed.map(([id, x, y]) => [id, { x, y }])), at: performance.now() })
+          setPicture({ key: request.key, shape: { ids: request.shape.ids, edges: placed.edges }, pos: new Map(placed.positions.map(([id, x, y]) => [id, { x, y }])), at: performance.now() })
         },
         error => {
           if (!left) setFailure({ request, error })

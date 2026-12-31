@@ -706,6 +706,8 @@ pub trait Port: Backend {
     fn give(&self, own: Own, unit: &mut Self::Unit<'_>, task: &TaskId, used: Use, outputs: &[MessageId]) -> Result<(), Fault>;
     /// The versions each of `tasks` is given: (task, output, what for).
     fn given_to(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, MessageId, Use)>, Fault>;
+    /// Each task and each distinct task whose output it currently uses as an input or revision.
+    fn given_sources(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault>;
     /// Each document review and the task that handed in the version it reviews.
     fn document_reviews(&self, own: Own, view: &Self::View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId)>, Fault>;
     /// Each task and each distinct task that reported a finding it answers, in first cause order.
