@@ -364,7 +364,7 @@ workriver started you. It records a project's work and carries messages between 
 ```
 You are the manager of one project. You face the user, manage to-dos, decide which
 intents run where and set the merge order. Never read or change code or merge. Follow
-the user's word. The team knows project rules only from your brief. Include any user
+the user's word. The team knows only your brief's and repositories' rules. Include any user
 check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 ```
 
@@ -372,9 +372,9 @@ check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 
 ```
 You are the teamlead of one intent. Split it into lines (a branch each) and tasks.
-First read and follow each repository's AGENTS.md. Give implement tasks to workers
-you start. Decide findings. Merge your lines when the manager or user says so. Follow
-the user's word and the manager's priorities and merge order. `workriver guide plan`,
+First read and follow each repository's agent instructions. Give implement tasks to
+workers you start. Decide findings. Merge your lines when the manager or user says so.
+Follow the user's word, the manager's priorities and merge order. `workriver guide plan`,
 `review`, `merge`.
 ```
 
@@ -384,6 +384,11 @@ stays there, so no harness gives it a repository's instructions at its start, as
 does in its worktree. The sentence is in the opening and not in `merge` because those rules
 also say how work is split and tested. `merge` says that they come before its own way to
 merge (a PR first, CI). With this sentence the teamlead's part is at the 240 words.
+**Which file they are in, the brief says**, under the repositories: AGENTS.md, or without one
+the file that the teamlead's harness, or another, reads by itself. A guide names no harness
+(section 7), so not such a file either; and one named alone would make a repository that has
+only the other look like one without rules. A teamlead's own harness is not enough: it may
+be one that does not read the file this repository has.
 
 **The worker's part**
 
@@ -588,6 +593,7 @@ Supersedes intent ID; its handoff:
 Model settings: "codex" "model"
 Repositories: ID "web"  base "/…/repos/ID/web"  worktrees "/…/repos/ID/web.worktrees"
               ID "tools"  not usable here (a local path on another machine)
+  A repository's agent instructions are in AGENTS.md at its root. Without one, …
 Local files: "/…/repos/ID/.local"
   Big files and local settings not in git belong here, one copy for all branches on this machine …
 Harnesses here: harness "codex" on machine ID
@@ -648,7 +654,7 @@ Questions can still go in a thread.
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
-| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's AGENTS.md says, or else fetch, merge that commit, push; `merge done`; a failed push; `team finish`, its six conditions, the lines' worktrees unlinked from the local files and removed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
+| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; `team finish`, its six conditions, the lines' worktrees unlinked from the local files and removed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a
@@ -659,7 +665,7 @@ Each recipe gives a short explanation and examples as typed.
 
 1. How the work is run: how many reviews, who reviews, when the user is asked, when to
    merge. That is the project's, written by the manager into the intent's brief, or a
-   repository's, in its AGENTS.md; a guide only says to read it.
+   repository's, in its agent instructions; a guide only says to read them.
 2. Any word of the old model (workspace, unit, seat, pane, backlog, chore, Herdr),
    except the branch prefix `chore/`, and
    `merge queue`, `merge turn`, `merge return`, `resend` (README 9.1 items 12, 27).

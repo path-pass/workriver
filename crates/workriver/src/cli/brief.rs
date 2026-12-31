@@ -257,6 +257,10 @@ fn preview(mut row:String,label:&str,m:Option<Preview>) -> String {
     row
 }
 
+/// Which file the start guide's "agent instructions" are. The teamlead's harness may read another
+/// file than the repository has, so what any harness reads counts.
+const INSTRUCTIONS: &str = "A repository's agent instructions are in AGENTS.md at its root. Without one, they are in the file there that your harness, or another, reads by itself.";
+
 /// What the project's shared folder is for: only a teamlead is told its path, and makes the worktrees.
 const LOCAL_FILES: &str = "Big files and local settings not in git belong here, one copy for all branches on this machine \
     (one repository's own under its name). When you make a worktree, link in what its line needs, or name the path in the task: workers are not told it. \
@@ -277,13 +281,15 @@ fn lead(b: Lead,text: &mut String) {
         section(&format!("{from}; its handoff"),vec![source.write(String::new(),Some("workriver brief --handoff"))]);
     }
     section("Model settings",vec![model(b.model)]);
-    section("Repositories",b.repositories.lines(|r| {
+    let mut repositories: Vec<_> = b.repositories.lines(|r| {
         let places = match (r.base,r.worktrees) {
             (Some(base),Some(w)) => format!("base {}  worktrees {}",short(base),short(w)),
             _ => "not usable here (a local path on another machine)".to_owned(),
         };
         format!("{} {}  {places}",r.id,short(r.name))
-    }).collect());
+    }).collect();
+    if !repositories.is_empty() { repositories.push(INSTRUCTIONS.into()); }
+    section("Repositories",repositories);
     section("Local files",vec![short(b.local),LOCAL_FILES.into()]);
     section("Harnesses here",b.harnesses.lines(harness).collect());
     section("Team",vec![format!("{}  teamlead {}",b.team,b.state)]);

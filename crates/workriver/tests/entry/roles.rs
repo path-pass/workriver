@@ -63,6 +63,8 @@ fn brief_by_role() {
             assert!(text.contains(&format!("task {} todo review blind",fx.blind_task)));
             assert!(text.contains(&format!("harness \"codex\" on machine {}",fx.w.n.me)), "{text}");
             assert!(text.contains("not usable here") && text.contains("guide teamlead"));
+            // Where a repository's rules are, for the start guide names no file: once, after the last.
+            assert!(text.contains("\n  A repository's agent instructions are in AGENTS.md at its root. Without one, they are in the file there that your harness, or another, reads by itself.\nLocal files: "),"{text}");
             // What the shared folder is for, where its path is: no worker is told of it, and what a
             // worktree has of it goes, or stays, with the worktree.
             assert!(text.contains(&format!("/repos/{p}/.local\"\n  Big files and local settings not in git belong here, one copy for all branches on this machine \
@@ -72,7 +74,7 @@ fn brief_by_role() {
             assert_eq!(b["agents"]["items"].as_array().unwrap().len(),2);
         } else {
             check(&b,&text,&["Assigned to you."],&["my note","the goal of first",fx.gate.as_str(),"feat/x"]);
-            assert!(text.contains("guide worker") && !text.contains(".local"));
+            assert!(text.contains("guide worker") && !text.contains(".local") && !text.contains("agent instructions"));
             if token == &fx.worker {
                 check(&b,&text,&["do a task",p.as_str()],&[fx.implement.as_str(),"blind review"]);
             } else {

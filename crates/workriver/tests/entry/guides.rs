@@ -259,13 +259,16 @@ fn the_lines_worktrees_go_at_the_end_and_come_back_with_a_reopened_line() {
 }
 
 /// The teamlead starts above every repository, where no harness gives it their rules: it is told to
-/// read them before it plans, and that they come before the recipe's own way to merge.
+/// read them before it plans, and that they come before the recipe's own way to merge. A guide names
+/// no harness, so not the file either: the brief says which it is, beside the repositories.
 #[test]
 fn a_teamlead_follows_each_repositorys_own_rules() {
     let lead = run(&mut cli(&["guide","teamlead"]),0);
-    assert!(lead.contains("Split it into lines (a branch each) and tasks. First read and follow each repository's AGENTS.md."),"{lead}");
+    assert!(lead.contains("Split it into lines (a branch each) and tasks. First read and follow each repository's agent instructions."),"{lead}");
     let merge = run(&mut cli(&["guide","merge"]),0);
-    assert!(merge.contains("On “merge now”, do as the repository's AGENTS.md says (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
+    assert!(merge.contains("On “merge now”, do as the repository's agent instructions say (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
+    let manager = run(&mut cli(&["guide","manager"]),0);
+    assert!(manager.contains("The team knows only your brief's and repositories' rules."),"{manager}");
 }
 
 /// A manager closes no teamlead: what the user does, and where the manager may do it itself.
