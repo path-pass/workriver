@@ -633,14 +633,16 @@ an intent only for work that is on no to-do; `todo start` and `intent add` say s
 their help.
 In `manager-work` each of the two is an example of its own, with the delegation of the intent
 it made: an agent follows an example line by line.
-The teamlead removes its lines' worktrees when it finishes, never by force: git then refuses
-one with changed or new files that are not committed, and it stays. What git ignores goes with
-the folder, so shared files are in the project's `.local/` and the worktree has links, which
-the teamlead unlinks first ([data.md](data.md) 6.1; the brief says how, under the path, where it
-costs the guides no word). The branch stays, and the page reads nothing
-from the worktree: the code view and a task's commits come from the copy
-([machines.md](machines.md) 5). A line opened again needs its folder again: a worker started
-in a folder that is not there does not start.
+The teamlead removes its lines' worktrees when it finishes, **once it is told that its workers are
+closed**, not when it has asked: git removes a folder somebody still works in. The notice "Agent ID
+was closed." comes when the close is accounted for. It never forces git. What must be looked at
+and saved before is in the brief, under the path of `.local/` ([data.md](data.md) 6.1), where it costs the
+guides no word. A folder that git refuses to remove, or that the teamlead keeps, holds nothing up:
+`team finish` does not ask for it to be gone, and the handoff names it. The branch stays, and the
+page reads nothing from the worktree: the code view and a task's commits come from the copy
+([machines.md](machines.md) 5). A line opened again uses its folder if it is still there, for git
+makes none where one is, and has it made from its branch if not: a worker started in a folder that
+is not there does not start.
 If the user wants to check a candidate before merge, the manager puts that in the
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
@@ -654,7 +656,7 @@ Questions can still go in a thread.
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
-| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; `team finish`, its six conditions, the lines' worktrees unlinked from the local files and removed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
+| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a

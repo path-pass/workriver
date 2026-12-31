@@ -261,11 +261,16 @@ fn preview(mut row:String,label:&str,m:Option<Preview>) -> String {
 /// file than the repository has, so what any harness reads counts.
 const INSTRUCTIONS: &str = "A repository's agent instructions are in AGENTS.md at its root. Without one, they are in the file there that your harness, or another, reads by itself.";
 
-/// What the project's shared folder is for: only a teamlead is told its path, and makes the worktrees.
-const LOCAL_FILES: &str = "Big files and local settings not in git belong here, one copy for all branches on this machine \
-    (one repository's own under its name). When you make a worktree, link in what its line needs, or name the path in the task: workers are not told it. \
-    Look here for a missing file before you download it, and download it here, not into a worktree: removing that deletes what git ignores. \
-    Before git worktree remove, delete your links with unlink: rm -r can delete the files behind them.";
+/// What the project's shared folder is for: only a teamlead is told its path, and makes and removes the
+/// worktrees. A link left in one is always one git ignores, so removing the worktree takes the link alone.
+const LOCAL_FILES: [&str; 3] = [
+    "Big files and local settings not in git belong here, one copy for all branches on this machine (one repository's own under its name). \
+        Look here for a missing file before downloading it, and download here, not into a worktree.",
+    "Link what a line needs into its worktree. If git status shows the link, a commit would carry it: unlink it (never rm -r) and name the path in the task; \
+        workers are not told it.",
+    "Before git worktree remove, read git status --ignored: all it lists is deleted (of a link, only the link, but one may have become a file). \
+        Save here, under a new name, what is no build output and is nowhere else. In doubt, or if git refuses, the folder stays: name it in the handoff and go on.",
+];
 
 fn lead(b: Lead,text: &mut String) {
     let a = b.agent;
@@ -290,7 +295,7 @@ fn lead(b: Lead,text: &mut String) {
     }).collect();
     if !repositories.is_empty() { repositories.push(INSTRUCTIONS.into()); }
     section("Repositories",repositories);
-    section("Local files",vec![short(b.local),LOCAL_FILES.into()]);
+    section("Local files",std::iter::once(short(b.local)).chain(LOCAL_FILES.map(String::from)).collect());
     section("Harnesses here",b.harnesses.lines(harness).collect());
     section("Team",vec![format!("{}  teamlead {}",b.team,b.state)]);
     let (all_tasks,intent_show) = (format!("workriver task list {}",b.intent),format!("workriver intent show {}",b.intent));

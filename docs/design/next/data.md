@@ -305,11 +305,18 @@ project with one repository is a list of one, with no special case. **[one-way]*
   downloads here. A worker's brief does not name the path: the teamlead links the files for
   it, or names the path in the task. There is no mechanism behind it: workriver makes no
   link and reads nothing here.
-- **A worktree that is removed takes with it what git ignores in it**, with no word said; a link
-  goes, and the file behind it stays. Where the ignore rule ends in a slash (`models/`) it
-  does not cover a link of that name: `git worktree remove` refuses, and the teamlead,
-  which never forces it, deletes its links first. With `unlink`: `rm -rf models/`, with the
-  slash, deleted the shared files themselves (macOS).
+- **A link into it is one git ignores, or it is not left there.** A rule that ends in a slash
+  (`models/`) does not cover a link of that name: git shows it, and a commit would carry this
+  machine's path into the branch. So the teamlead looks at `git status` once it has linked, and
+  takes such a link away and names the path in the task instead. With `unlink`:
+  `rm -rf models/`, with the slash, deleted the shared files themselves (macOS).
+- **A worktree that is removed takes with it what git ignores in it**, with no word said. Of a link
+  that is the link alone, and the files behind it stay. But a program that saves a file by
+  writing a new one and renaming it puts a file in the link's place, and that one is the only copy
+  of the change. So the teamlead reads `git status --ignored` first, and saves in `.local/`,
+  under a new name and never over the shared copy, what is no build output and is nowhere
+  else. Where it is in doubt, or git refuses (work not committed, a submodule), the folder
+  stays and the handoff names it.
 
 **`intent`** `+u` — the project's half of an intent.
 

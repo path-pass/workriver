@@ -249,13 +249,17 @@ fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
     assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
 }
 
-/// A finished team leaves no folder behind, but one git will not remove: it has work that is not
-/// committed. A line opened again has its branch still, and no folder: a worker would not start there.
+/// The lines' folders go when the team finishes: once the workers are closed, for git removes a folder
+/// somebody still works in; never by force, and with what the brief says to save looked at first. One
+/// that stays holds nothing up, so a line opened again may have its folder still.
 #[test]
-fn the_lines_worktrees_go_at_the_end_and_come_back_with_a_reopened_line() {
+fn the_lines_worktrees_go_once_the_workers_are_closed_and_one_that_stays_is_named() {
     let merge = run(&mut cli(&["guide","merge"]),0);
-    assert!(merge.contains("close workers, unlink the local files you linked into the lines' worktrees, remove these with git worktree remove (never forced), resolve or withdraw merge requests"),"{merge}");
-    assert!(merge.contains("Make a reopened line's worktree again from its branch."),"{merge}");
+    for says in ["close workers and, once told they are closed, remove the lines' worktrees (git worktree remove, never forced; `workriver brief` says what to save first), resolve or withdraw merge requests",
+        "and provide a handoff naming any worktree left.",
+        "Reuse a reopened line's worktree, or remake it from its branch."] {
+        assert!(merge.contains(says),"{says}: {merge}");
+    }
 }
 
 /// The teamlead starts above every repository, where no harness gives it their rules: it is told to
