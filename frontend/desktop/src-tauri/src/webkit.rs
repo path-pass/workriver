@@ -1,8 +1,7 @@
 //! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, the keys
 //! that a document may not take ([`take_no_keys`]) and which view has them ([`has_keys`]), the
-//! page's want of a message handler ([`take_no_messages`]), its answer to what is dragged over it
-//! ([`answer_drags_as_webkit`]), the one question the client asks the page ([`ask_page`]), and a text
-//! the page chose ([`text`]).
+//! page's want of a message handler ([`take_no_messages`]), the one question the client asks the page
+//! ([`ask_page`]), and a text the page chose ([`text`]).
 //!
 //! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
 //! the system's extension service for its Screen Time controller synchronously, on the main thread,
@@ -13,17 +12,15 @@
 //! in its public headers: it is set only when WebKit answers to it; otherwise Screen Time stays as
 //! WebKit has it and the client says so on its standard error.
 
-use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::OnceLock;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
-use objc2_foundation::{NSArray, NSError, NSRange, NSString, NSUInteger};
-use objc2_web_kit::{WKPreferences, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use objc2_foundation::{NSArray, NSError, NSRange, NSString};
+use objc2_web_kit::{WKPreferences, WKWebViewConfiguration, WKWebsiteDataStore};
 
 /// The configuration for the page view, on the main thread (`None` elsewhere): its storage kept
 /// in memory when `in_memory` (as wry's incognito, which wry no longer applies to a
@@ -125,45 +122,6 @@ pub unsafe fn take_no_messages(controller: *mut c_void) {
     unsafe {
         let controller = &*(controller as *mut AnyObject);
         let _: () = msg_send![controller, removeAllScriptMessageHandlers];
-    }
-}
-
-thread_local! {
-    /// The page's view, by its address alone: it is compared and never read.
-    static PAGE: Cell<*const c_void> = const { Cell::new(std::ptr::null()) };
-}
-type UpdatedFn = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> NSUInteger;
-static UPDATED: OnceLock<Imp> = OnceLock::new();
-
-/// Has the page's view, `view`, answer what is dragged over it with WebKit's own word. wry says "copy"
-/// where WebKit says that nothing there takes it (wry 0.58, `dragging_updated`): AppKit then lets it go
-/// there all the same, and WebKit, which does not reckon with that, loads the link or the file in the
-/// page's place, with what the user was writing there. [`crate::page_navigation`] stops that for
-/// another origin, not for a link to the page's own.
-///
-/// # Safety
-///
-/// `view` is a live view of wry's, and this runs on the main thread.
-pub unsafe fn answer_drags_as_webkit(view: *mut c_void) {
-    unsafe extern "C-unwind" fn updated(this: *mut AnyObject, cmd: Sel, info: *mut AnyObject) -> NSUInteger {
-        // SAFETY: AppKit calls this with live objects on the main thread; the original is the method
-        // this replaced, of this signature, and WKWebView, the view's class above wry's, has its own.
-        unsafe {
-            if this.cast_const().cast() == PAGE.get() {
-                return msg_send![super(&*this, WKWebView::class()), draggingUpdated: info];
-            }
-            let original = std::mem::transmute::<Imp, UpdatedFn>(*UPDATED.get().expect("put in place before it is called"));
-            original(this, cmd, info)
-        }
-    }
-    PAGE.set(view);
-    // SAFETY: the caller's; the replacement takes and returns what the method it replaces does.
-    unsafe {
-        let class = (*(view as *mut AnyObject)).class();
-        let Some(m) = class.instance_method(sel!(draggingUpdated:)) else { return };
-        if UPDATED.set(m.implementation()).is_ok() {
-            m.set_implementation(std::mem::transmute::<UpdatedFn, Imp>(updated));
-        }
     }
 }
 

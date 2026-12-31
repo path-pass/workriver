@@ -14,10 +14,12 @@ import { browser, TOKEN_KEY } from './api/session'
 import { browserStream, connect } from './api/stream'
 import { LiveContext } from './api/useLive'
 import { App } from './app/App'
+import { refuseDrops } from './app/drops'
 import { SignInPage } from './app/SignInPage'
 import { Outboxes, OutboxesContext } from './chat/outbox'
 
 applyTheme(readTheme())
+refuseDrops(window)
 
 // absent-part: the page-load performance log, the first load's Resource Timing by route template (a route of the next daemon to post it to; perf.md 5, page.md 21.4's `api/http.ts` row)
 

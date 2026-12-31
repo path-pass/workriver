@@ -21,8 +21,9 @@
 //!   first point of the view's document to the second (`{"dragged": "<view>", "began": <whether the
 //!   page let it be dragged>, "over": <what would be done with it there, AppKit's bits, 0 nothing>,
 //!   "taken": <whether it was>}`; src/hooks/drag.rs).
-//! - `{"drop": "<view>", "at": [<x>, <y>], "file": "<path>" | "link": "<url>"}`: what is dragged from
-//!   another application is let go there (`{"dropped": "<view>", "over": …, "taken": …}`).
+//! - `{"drop": "<view>", "by": [[<x>, <y>], …], "file": "<path>" | "link": "<url>" | "text": "<text>"}`:
+//!   what is dragged from another application is moved by these points and let go at the last
+//!   (`{"dropped": "<view>", "over": …, "taken": …}`).
 //! - `{"screen_time": "<view>"}`: whether WebKit installed its Screen Time controller in the
 //!   view (`{"screen_time": "<view>", "installed": true | false | null}`, null when WebKit does
 //!   not say).
@@ -104,11 +105,11 @@ pub fn listen(app: AppHandle) {
                     _ => tell(json!({"clicked": label, "error": "no such view or point"})),
                 }
             } else if let Some(label) = asked["drag"].as_str().or(asked["drop"].as_str()) {
-                let at = |k: &str| Some((asked[k][0].as_f64()?, asked[k][1].as_f64()?));
-                let own = |k: &str| asked[k].as_str().map(str::to_string);
-                let (said, mut r) = match (app.get_webview(label), at("from"), at("to"), at("at")) {
-                    (Some(v), Some(from), Some(to), _) => ("dragged", drag::drag(&v, from, to)),
-                    (Some(v), _, _, Some(at)) => ("dropped", drag::from_outside(&v, at, own("file"), own("link"))),
+                let at = |v: &Value| Some((v[0].as_f64()?, v[1].as_f64()?));
+                let by: Vec<_> = asked["by"].as_array().into_iter().flatten().filter_map(at).collect();
+                let (said, mut r) = match (app.get_webview(label), at(&asked["from"]), at(&asked["to"])) {
+                    (Some(v), Some(from), Some(to)) => ("dragged", drag::drag(&v, from, to)),
+                    (Some(v), _, _) if !by.is_empty() => ("dropped", drag::from_outside(&v, &by, &asked)),
                     _ => ("error", json!({})),
                 };
                 r[said] = json!(label);

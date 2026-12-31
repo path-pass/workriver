@@ -454,10 +454,7 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         });
     let p = add(app, b, upper_frame(app)?)?;
     // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
-    p.with_webview(|w| unsafe {
-        webkit::take_no_messages(w.controller());
-        webkit::answer_drags_as_webkit(w.inner());
-    })?;
+    p.with_webview(|w| unsafe { webkit::take_no_messages(w.controller()) })?;
     if lock(&c.place).shows_settings() { p.hide() } else { focus_above(&p) }
 }
 
@@ -903,10 +900,10 @@ pub fn run() {
                 downloads: home.join("Downloads"),
                 saving: Mutex::default(),
                 place: Mutex::new(place),
-                states: AtomicU64::new(0),
                 asked_anew: Condvar::new(),
                 shown: Mutex::new(None),
                 pane: Mutex::new(Pane::Collapsed),
+                states: AtomicU64::new(0),
                 height: Mutex::new(FIRST_HEIGHT),
                 ptys: pty::Ptys::default(),
             }));

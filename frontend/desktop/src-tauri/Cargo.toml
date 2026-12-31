@@ -37,7 +37,7 @@ libc = "0.2"
 # whether a user's click started it; and the page view's configuration (src/webkit.rs). MIT,
 # already in the lock file through Tauri and wry.
 objc2 = "0.6"
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo", "WKPreferences", "WKSecurityOrigin", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "WKNavigationAction", "WKFrameInfo", "WKPreferences", "WKSecurityOrigin", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 # The system's languages, for the menu items' texts (the bundled documents pick theirs from the
 # web view's); the system's own loader, which asks the page service's address (src/reach.rs); and,
 # for the test build, a point in a window. MIT, already in the lock file through Tauri.

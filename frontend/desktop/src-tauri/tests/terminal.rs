@@ -622,7 +622,7 @@ fn what_is_dropped_on_the_terminal_reaches_no_shell() {
     opened(&mut c);
     let at = c.eval("terminal", "(() => { const f = document.querySelector('.xterm-helper-textarea'); f.addEventListener('input', e => { window.__came = e.inputType }); const r = f.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()");
     let before = screen(&mut c);
-    c.send(json!({"drop": "terminal", "at": at, "link": "https://example.org/dropped"}));
+    c.send(json!({"drop": "terminal", "by": vec![at.clone(); 4], "link": "https://example.org/dropped"}));
     c.wait(|v| v["dropped"] == "terminal", LONG);
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(c.eval("terminal", "window.__came ?? null"), Value::Null);

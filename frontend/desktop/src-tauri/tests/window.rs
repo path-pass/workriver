@@ -750,6 +750,18 @@ fn an_http_address_of_another_computer_is_not_refused_by_the_system() {
     assert!(c.quit().success());
 }
 
+/// Where `js` says something of `view`'s document is, once it stays there: what comes above it later
+/// moves it.
+fn at_rest(c: &mut Client, view: &str, js: &str) -> Value {
+    let mut was = c.eval(view, js);
+    assert!(until(LONG, || {
+        c.during(Duration::from_millis(400));
+        let now = c.eval(view, js);
+        std::mem::replace(&mut was, now.clone()) == now
+    }), "it moves still: {js}");
+    was
+}
+
 /// Fills the real page's sign-in form with the test's account and sends it.
 fn sign_in(c: &mut Client) {
     let (name, password) = ACCOUNT;
@@ -811,17 +823,16 @@ fn a_row_of_the_page_is_dragged_to_its_place() {
 }
 
 /// The same on the real page: its to-dos, by the handle the user takes, and the order is the service's
-/// after it. Its sign-in page, which says nothing of files, stays when one is let go on it.
+/// after it. What is let go where it takes nothing leaves it and what is being written there, on its
+/// sign-in page too.
 #[test]
 fn the_real_pages_to_dos_are_ordered_by_their_handles() {
     let _one = one_at_a_time();
     let service = RealService::start();
     let home = Home::with(&service.url());
-    let file = home.path().join("other.html");
-    std::fs::write(&file, "<title>another document</title>").unwrap();
     let mut c = on_page(&home);
     assert!(until(LONG, || c.eval("page", "document.querySelectorAll('form input').length") == 2), "the sign-in form");
-    dropped_beside(&mut c, "page", &file, &service.url());
+    dropped_beside(&mut c, &home, "page", &service.url(), Some("input"), &PATHS);
     sign_in(&mut c);
     c.eval(
         "page",
@@ -834,9 +845,8 @@ fn the_real_pages_to_dos_are_ordered_by_their_handles() {
     );
     let titles = "[...document.querySelectorAll('[data-open-todos] > li')].map(l => l.querySelector('b').textContent)";
     assert!(until(LONG, || c.eval("page", titles) == json!(["one", "two", "three"])), "{}", c.eval("page", "[window.__failed, location.href, document.body.innerText]"));
-    let at = |c: &mut Client, n: usize| c.eval("page", &format!("(() => {{ const r = document.querySelectorAll('[data-open-todos] > li button')[{n} * 3].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})()"));
-    let (from, to) = (at(&mut c, 2), at(&mut c, 0));
-    c.send(json!({"drag": "page", "from": from, "to": to}));
+    let handles = at_rest(&mut c, "page", "[...document.querySelectorAll('[data-open-todos] > li')].map(l => { const r = l.querySelector('button').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })");
+    c.send(json!({"drag": "page", "from": handles[2], "to": handles[0]}));
     let d = c.wait(|v| v["dragged"] == "page", LONG);
     assert_eq!((&d["began"], &d["taken"]), (&json!(true), &json!(true)), "{d}");
     assert!(until(SHORT, || c.eval("page", titles) == json!(["three", "one", "two"])), "{}", c.eval("page", titles));
@@ -844,6 +854,7 @@ fn the_real_pages_to_dos_are_ordered_by_their_handles() {
     c.eval("page", "location.reload(), 1");
     c.wait(|v| v["page_load"] == "Finished", LONG);
     assert!(until(LONG, || c.eval("page", titles) == json!(["three", "one", "two"])), "kept");
+    dropped_beside(&mut c, &home, "page", &service.url(), Some("textarea"), &PATHS);
     assert!(c.quit().success());
 }
 
@@ -862,54 +873,65 @@ f.addEventListener('drop', async e => { e.preventDefault(); const [x] = e.dataTr
     let file = home.path().join("notes.txt");
     std::fs::write(&file, "what is in it").unwrap();
     let mut c = on_page(&home);
-    c.send(json!({"drop": "page", "at": [200, 200], "file": file}));
+    c.send(json!({"drop": "page", "by": vec![[200, 200]; 4], "file": file}));
     let d = c.wait(|v| v["dropped"] == "page", LONG);
     assert_eq!(d["taken"], true, "{d}");
     assert!(until(SHORT, || c.eval("page", "window.__got ?? null") == json!(["notes.txt", "what is in it"])));
     assert!(c.quit().success());
 }
 
-/// What is let go where nothing takes it changes nothing: WebKit would load a file or a link in the
-/// page's place. Not in a page that refuses files itself, nor in one that says nothing of them (the
-/// sign-in page), nor in the client's own documents; and nothing opens in the browser.
+/// What is let go over the client's own documents changes nothing: not over the settings, for want of
+/// the page, nor over the terminal's bar; and nothing opens in the browser.
 #[test]
-fn what_is_dropped_where_nothing_takes_it_changes_nothing() {
+fn what_is_dropped_on_the_clients_own_documents_changes_nothing() {
     let _one = one_at_a_time();
-    let refuses = "<!doctype html><title>refuses</title><script>
-for (const n of ['dragover', 'drop']) window.addEventListener(n, e => { if (!e.dataTransfer.types.includes('Files')) return; e.preventDefault(); if (n === 'dragover') e.dataTransfer.dropEffect = 'none' })
-</script>";
-    let says_nothing = "<!doctype html><title>says nothing</title><form><input></form>";
-    for page in [refuses, says_nothing] {
-        let mut service = Service::with_page(page);
-        let home = Home::with(&service.url());
-        let file = home.path().join("other.html");
-        std::fs::write(&file, "<title>another document</title>").unwrap();
-        let mut c = on_page(&home);
-        dropped_beside(&mut c, "page", &file, &service.url());
-        // The settings, for want of the page.
-        service.stop();
-        c.send(json!({"end_process": "page"}));
-        c.until_shows("settings");
-        dropped_beside(&mut c, "settings", &file, &service.url());
-        dropped_beside(&mut c, "terminal", &file, &service.url());
-        assert!(c.quit().success());
+    let mut service = Service::start();
+    let home = Home::with(&service.url());
+    let mut c = on_page(&home);
+    service.stop();
+    c.send(json!({"end_process": "page"}));
+    c.until_shows("settings");
+    for view in ["settings", "terminal"] {
+        dropped_beside(&mut c, &home, view, &service.url(), None, &["settled", "at once"]);
     }
+    assert!(c.quit().success());
 }
 
-/// A file, a link to another origin and one to the page's own are let go in `view`, where nothing
-/// takes them: the document there stays, and nothing is loaded or opened.
-fn dropped_beside(c: &mut Client, view: &str, file: &std::path::Path, url: &str) {
+/// The ways to the place where a thing is let go: over it for a while, or no longer than one event of
+/// the pointer, when AppKit has only what the view answered before; straight there, or from a field
+/// that takes a text or a link.
+const PATHS: [&str; 4] = ["settled", "at once", "from a field, settled", "from a field, at once"];
+
+/// A file, a link to another origin, one to the page's own and its address as a text are let go in
+/// `view` by each of `paths`, where nothing takes them: the document there stays with what was being
+/// written in `field` (the first of these in it), and nothing is loaded or opened.
+fn dropped_beside(c: &mut Client, home: &Home, view: &str, url: &str, field: Option<&str>, paths: &[&str]) {
+    let file = home.path().join("other.html");
+    std::fs::write(&file, "<title>another document</title>").unwrap();
     let from = c.seen.len();
-    c.eval(view, "window.__wr_mark = 'the same document'");
-    let at = if view == "terminal" { [400, 14] } else { [400, 400] };
-    for what in [json!({"file": file}), json!({"link": "https://example.org/x"}), json!({"link": format!("{url}other")})] {
-        let mut asked = what.clone();
-        asked["drop"] = json!(view);
-        asked["at"] = json!(at);
-        c.send(asked);
-        let d = c.wait(|v| v["dropped"] == view, LONG);
-        c.during(Duration::from_secs(1));
-        assert_eq!(c.eval(view, "window.__wr_mark"), "the same document", "{view}: {what}: {d}");
+    let written = field.map(|f| format!("document.querySelector({f:?})"));
+    let there = match view {
+        "terminal" => json!([400, 14]),
+        // A place with nothing of the document's own in it but its ground.
+        _ => at_rest(c, view, "(() => { for (let y = innerHeight - 6; y > 0; y -= 6) for (let x = 6; x < innerWidth; x += 6) { const e = document.elementFromPoint(x, y); if (e && !e.closest('form, li, button, a, input, textarea')) return [x, y] } })()"),
+    };
+    let on_field = written.as_ref().map(|f| at_rest(c, view, &format!("(() => {{ const r = {f}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})()")));
+    for path in paths {
+        let mut by = vec![on_field.clone().unwrap_or(json!(null)); if path.starts_with("from") { 3 } else { 0 }];
+        by.extend(vec![there.clone(); if path.ends_with("settled") { 4 } else { 1 }]);
+        for what in [json!({"file": file}), json!({"link": "https://example.org/x"}), json!({"link": format!("{url}other")}), json!({"text": format!("{url}other")})] {
+            // Written as by the user: the page's own drawing keeps what it heard of.
+            let write = written.as_ref().map_or(String::new(), |f| format!("const f = {f}; Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f), 'value').set.call(f, 'half written'); f.dispatchEvent(new Event('input', {{ bubbles: true }}));"));
+            c.eval(view, &format!("(() => {{ window.__wr_mark = 'the same document'; {write} return 1 }})()"));
+            let mut asked = what.clone();
+            asked["drop"] = json!(view);
+            asked["by"] = json!(by);
+            c.send(asked);
+            let d = c.wait(|v| v["dropped"] == view, LONG);
+            c.during(Duration::from_millis(300));
+            let left = c.eval(view, &format!("[window.__wr_mark ?? null, {}]", written.as_ref().map_or("null".into(), |f| format!("{f}?.value ?? null"))));
+            assert_eq!(left, json!(["the same document", field.map(|_| "half written")]), "{view}, {path}: {what}: {d}");
+        }
     }
     no_browser(&c.seen[from..]);
     assert!(c.seen[from..].iter().all(|v| v.get("page_load").is_none()), "{view}: {:?}", &c.seen[from..]);

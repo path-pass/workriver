@@ -141,11 +141,12 @@ signed with no certificate (section 5).
   is told not to, and is told so for the view `page` alone. The bundled documents take nothing that is
   dropped, so Tauri's part stays on theirs: a text let go at the terminal's cursor would reach the
   shell without what a paste goes through (section 4, check 7).
-  - **What is let go where the page takes nothing changes nothing**: a file or a link neither comes in
-    the page's place nor opens in the browser, on the sign-in page too. The view answers a drag with
-    what WebKit says of it; wry answers "copy" where WebKit says that nothing takes it, and WebKit then
-    loads what is let go there, a link to the page's own origin too (`src-tauri/src/webkit.rs`). For
-    another origin the view's rule for links, below, holds besides.
+  - **What is let go where the page takes nothing changes nothing**, the page's own doing
+    ([page.md](page.md) 3.5), on the sign-in page too. The client adds nothing to it: wry answers
+    "copy" where WebKit says that nothing takes what is dragged, and WebKit then loads what is let go
+    there unless the page refuses it. A page service older than that rule has a link to the page's own
+    origin, let go beside a form, come in the page's place; a file and another origin are held back by
+    the view's rule for links, below.
 - **Settings chosen while the terminal has the whole window** gives the page's place back first,
   so that they are seen; the shell stays.
 - **A second start of the client** brings the running window forward and does nothing

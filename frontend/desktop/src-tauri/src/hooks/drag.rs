@@ -271,23 +271,27 @@ pub fn drag(v: &Webview, from: (f64, f64), to: (f64, f64)) -> Value {
     json!({"began": true, "over": over, "taken": taken})
 }
 
-/// What another application drags is let go at `at` of `v`'s document: the file `file`, or the link
-/// `link`. What became of it.
-pub fn from_outside(v: &Webview, at: (f64, f64), file: Option<String>, link: Option<String>) -> Value {
+/// What another application drags is taken over `v`'s document by the points `by`, one event of the
+/// pointer at each, and let go at the last: the file `file`, the link `link` or the text `text`. What
+/// became of it. One event at a point is a quick hand's: AppKit has only what the view answered of the
+/// point before.
+pub fn from_outside(v: &Webview, by: &[(f64, f64)], what: &Value) -> Value {
+    let own = |k: &str| what[k].as_str().map(str::to_string);
+    let (file, link, text) = (own("file"), own("link"), own("text"));
     turn(v, move |w| {
         let board = NSPasteboard::pasteboardWithName(&board_name());
         board.clearContents();
-        let url = match (file, link) {
-            (Some(f), _) => NSURL::fileURLWithPath(&NSString::from_str(&f)),
-            (None, l) => NSURL::URLWithString(&NSString::from_str(&l.unwrap_or_default())).expect("a link"),
+        let object: Retained<ProtocolObject<dyn NSPasteboardWriting>> = match (file, link, text) {
+            (Some(f), _, _) => ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(&f))),
+            (_, Some(l), _) => ProtocolObject::from_retained(NSURL::URLWithString(&NSString::from_str(&l)).expect("a link")),
+            (_, _, t) => ProtocolObject::from_retained(NSString::from_str(&t.unwrap_or_default())),
         };
-        let object: Retained<ProtocolObject<dyn NSPasteboardWriting>> = ProtocolObject::from_retained(url);
         assert!(board.writeObjects(&NSArray::from_retained_slice(&[object])), "on the pasteboard");
         // SAFETY: the live view and its window, on the main thread, where `with_webview` runs this.
         let (_, window, at) = unsafe { super::point(w, 0.0, 0.0) };
         begin(Facts { board, window, source: None, mask: NSDragOperation::Every, at: Cell::new(at), items: Cell::new(1) });
     });
-    let (over, taken) = move_and_let_go(v, &[at; 6]);
+    let (over, taken) = move_and_let_go(v, by);
     json!({"over": over, "taken": taken})
 }
 
