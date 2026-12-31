@@ -136,6 +136,16 @@ signed with no certificate (section 5).
   (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
   the switch. And a view the client makes (a page loaded again) does not bring it in front of
   another application.
+- **What the user drags over the page is the page's**: its own rows (the order of the to-dos and of
+  the intents) and the files its forms take. Tauri takes every drag over a view for itself unless it
+  is told not to, and is told so for the view `page` alone. The bundled documents take nothing that is
+  dropped, so Tauri's part stays on theirs: a text let go at the terminal's cursor would reach the
+  shell without what a paste goes through (section 4, check 7).
+  - **What is let go where the page takes nothing changes nothing**: a file or a link neither comes in
+    the page's place nor opens in the browser, on the sign-in page too. The view answers a drag with
+    what WebKit says of it; wry answers "copy" where WebKit says that nothing takes it, and WebKit then
+    loads what is let go there, a link to the page's own origin too (`src-tauri/src/webkit.rs`). For
+    another origin the view's rule for links, below, holds besides.
 - **Settings chosen while the terminal has the whole window** gives the page's place back first,
   so that they are seen; the shell stays.
 - **A second start of the client** brings the running window forward and does nothing
@@ -219,7 +229,8 @@ allowed call, which arrives once, and its refused calls, which arrive never:
    device's attributes, and only to the shell that asked. Copy and paste are the user's
    own; a paste is bracketed when the program asked, with its own marks taken out first, and
    bracketed or not it loses every control character but tab, newline and carriage return: a
-   Ctrl-C in it would leave the bracket, and what follows would run without Return.
+   Ctrl-C in it would leave the bracket, and what follows would run without Return. What is dropped on
+   the terminal goes nowhere.
 8. **The shell ends with the client and with the pane's close**: when the client is quit, its
    window closed, or the pane closed, hang-up to the foreground group, then, after 1.5 s, KILL;
    what is still there is said. Collapsing keeps the shell. What survives is only what the user
@@ -227,20 +238,21 @@ allowed call, which arrives once, and its refused calls, which arrive never:
    terminal closes, the system hangs up, the shell ends, and a program that handles the hang-up
    may outlive it, as in any terminal application.
 
-**How these are tested**: the client's test build (a feature no release has) evaluates a
-script in a named view and reports each handler entered; the handlers, capabilities and
-checks are the release's own. What would be asked of macOS for a notification, shown and taken
-away is reported and not done. Its window stands below every other, so that no click of the
-user's lands in it, and its package (`pnpm run app:test`) is a background application's
-(`LSUIElement`, which the release has not), so that the system does not bring it to the front as it
-starts. Window tests (`src-tauri/tests/window.rs` and `terminal.rs`) run
-that package (`WR_DESKTOP_EXE`), against a page service of their own; they need a
-session with a screen and are not in CI, so who changes the client runs them on a Mac.
+**How these are tested**: the client's test build (a feature no release has) evaluates a script in
+a named view and reports each handler entered; the handlers, capabilities and checks are the
+release's own. What would be asked of macOS for a notification, shown and taken away is reported
+and not done. A drag is given to the view by AppKit's own calls, with a pasteboard of the test's:
+the user's pointer, their drags and the system's pasteboards are not touched. Its window stands
+below every other, so that no click of the user's lands in it, and its package (`pnpm run
+app:test`) is a background application's (`LSUIElement`, which the release has not), so that the
+system does not bring it to the front as it starts. Window tests (`src-tauri/tests/window.rs` and
+`terminal.rs`) run that package (`WR_DESKTOP_EXE`), against a page service of their own; they need
+a session with a screen and are not in CI, so who changes the client runs them on a Mac.
 `src-tauri/tests/pty.rs`, `tests/commands.rs`, the unit tests and `frontend/desktop/tests/` run
-without a window, in CI ([code.md](code.md) section 6). A person checks the system's Copy and Paste
-keys with the real pasteboard, an input method's candidate window, a drag of the handle with the
-mouse, and macOS's part in a notification: its question, the banner, the click, and the permission
-after a restart.
+without a window, in CI ([code.md](code.md) section 6). A person checks the system's Copy and
+Paste keys with the real pasteboard, an input method's candidate window, a drag of the handle and
+of a to-do with the mouse, and macOS's part in a notification: its question, the banner, the
+click, and the permission after a restart.
 
 - **Libraries**: `@xterm/xterm` 6 with its fit and WebGL add-ons (MIT), `portable-pty` 0.9
   (MIT). Turned down: ghostty-web (80 MiB and 16.5 % of a core idle, against 35 MiB and

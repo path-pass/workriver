@@ -152,6 +152,15 @@ test('W11: rank an intent by keys, in one write', async ({ page, d }) => {
   expect(writes.filter(u => u.endsWith('/rank'))).toHaveLength(1)
 })
 
+test('W11: rank an intent by dragging it, its row a button', async ({ page, d }) => {
+  await enter(page, d, 'harbor')
+  const names = () => page.locator('[data-level="two"] [data-intent]').evaluateAll(rs => rs.map(r => r.getAttribute('data-intent')))
+  await expect.poll(names).toEqual(['i12', 'i13', 'i14', 'i15', 'i16'])
+  await row(page, 'i14').locator('.row-main').dragTo(row(page, 'i12'))
+  await expect.poll(names).toEqual(['i14', 'i12', 'i13', 'i15', 'i16'])
+  await expect.poll(async () => (await d.api.get<{ items: { no: number }[] }>(`/api/projects/${(await project(d, 'harbor')).id}/sidebar`)).items.map(i => i.no)).toEqual([14, 12, 13, 15, 16])
+})
+
 test('W12: delegate a draft to a machine', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await pick(page, 'i12')

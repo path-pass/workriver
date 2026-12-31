@@ -431,6 +431,8 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         b = b.with_webview_configuration(config);
     }
     let b = b
+        // What the user drags is the page's: Tauri would take every drag over a view for its own events.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| page_navigation(&nav, u))
         .on_new_window(|u, _| {
             leave(&u);
@@ -449,7 +451,10 @@ fn load_page(app: &AppHandle, n: u64) -> tauri::Result<()> {
         });
     let p = add(app, b, upper_frame(app)?)?;
     // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
-    p.with_webview(|w| unsafe { webkit::take_no_messages(w.controller()) })?;
+    p.with_webview(|w| unsafe {
+        webkit::take_no_messages(w.controller());
+        webkit::answer_drags_as_webkit(w.inner());
+    })?;
     if lock(&c.place).shows_settings() { p.hide() } else { focus_above(&p) }
 }
 
@@ -846,7 +851,10 @@ fn instance_name() -> String {
 /// client ignores them.
 pub fn run() {
     #[cfg(feature = "test-hooks")]
-    hooks::never_active();
+    {
+        hooks::never_active();
+        hooks::drag::never_the_systems();
+    }
     let Some(home) = home() else {
         eprintln!("the account's home is not known");
         std::process::exit(1);

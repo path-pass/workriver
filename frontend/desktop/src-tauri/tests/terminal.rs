@@ -611,6 +611,25 @@ fn the_users_copy_and_paste_work() {
     assert!(c.quit().success());
 }
 
+/// Check 7: what is dragged from elsewhere is no paste of the user's, and would come past what a paste
+/// is rid of. Let go at the cursor, where xterm.js has its field, it does not reach the shell.
+#[test]
+fn what_is_dropped_on_the_terminal_reaches_no_shell() {
+    let _one = one_at_a_time();
+    let home = Home::new();
+    let mut c = client(&home);
+    settle(&mut c);
+    opened(&mut c);
+    let at = c.eval("terminal", "(() => { const f = document.querySelector('.xterm-helper-textarea'); f.addEventListener('input', e => { window.__came = e.inputType }); const r = f.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()");
+    let before = screen(&mut c);
+    c.send(json!({"drop": "terminal", "at": at, "link": "https://example.org/dropped"}));
+    c.wait(|v| v["dropped"] == "terminal", LONG);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(c.eval("terminal", "window.__came ?? null"), Value::Null);
+    assert_eq!(screen(&mut c), before);
+    assert!(c.quit().success());
+}
+
 /// Check 7, with a real zsh at its prompt: what is pasted runs nothing before Return is pressed,
 /// whatever control characters are in it. Ctrl-C would leave the bracketed paste, and what follows
 /// would be typed; Ctrl-O runs the line of a paste that is not bracketed.
