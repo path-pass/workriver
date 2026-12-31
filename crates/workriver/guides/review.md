@@ -7,5 +7,5 @@ workriver task show "$REVIEW" --full
 workriver finding decide "$F" accept --text "$NOTE"
 workriver finding decide "$F" revise --file "$NOTE"
 workriver finding note "$F" --file "$NOTE"
-workriver task add "$I" --line "$L" --kind implement --cause "$F" --title "$TITLE" --file "$FIX"
+workriver task add "$I" --line "$L" --kind implement --after "$REVIEW" --cause "$F" --title "$TITLE" --file "$FIX"
 ```
