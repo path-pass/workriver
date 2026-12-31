@@ -1154,6 +1154,34 @@ fn a_clicked_notification_shows_the_page() {
     assert!(c.quit().success());
 }
 
+/// The click is the user's act: what they type after it goes to the page, and not to a terminal that
+/// folded by itself with the keys, where nothing is seen; the settings opened over the page or not.
+#[test]
+fn a_clicked_notification_takes_the_keys_from_a_terminal_that_folded_by_itself() {
+    let _one = one_at_a_time();
+    let service = Service::with_page(ASKS);
+    let home = Home::with(&service.url());
+    for settings in [false, true] {
+        let mut c = notifying(&home, "allowed");
+        assert!(until(SHORT, || c.eval("page", "Notification.permission") == "granted"));
+        let id = asked_of_macos_by(&mut c, "show('one', 'one', { tag: 'a' })")["id"].clone();
+        if settings {
+            c.send(json!({"menu": "settings"}));
+            c.until_shows("settings");
+        }
+        c.send(json!({"menu": "terminal"}));
+        c.wait(|v| v.get("pid").is_some(), LONG);
+        c.send(json!({"end_process": "terminal"}));
+        c.wait(|v| v["by"] == "reload", LONG);
+        c.during(Duration::from_millis(500));
+        assert_eq!(keys(&mut c), "terminal", "it folded by itself");
+        c.send(json!({"notify_click": id}));
+        assert!(until(SHORT, || c.eval("page", "window.__clicked") == json!(["one"])));
+        assert!(until(SHORT, || keys(&mut c) == "page"), "the settings open: {settings}");
+        assert!(c.quit().success());
+    }
+}
+
 /// Where the client cannot take part (another wry, another WebKit) the page is refused, as WebKit
 /// does by itself, and nothing is asked of macOS.
 #[test]

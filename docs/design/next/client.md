@@ -107,7 +107,8 @@ signed with no certificate (section 5).
   - **A click** brings the window forward with the page in it (the settings opened over the page are
     left; a terminal that has the whole window gives the page's place back, with its shell) and
     reaches the page's own `onclick`, which opens the row. It does not take the keys from an open
-    terminal: what it opened is then unread until the page has them (page.md 7.1). One that an
+    terminal: what it opened is then unread until the page has them (page.md 7.1). From one that
+    folded by itself with the keys it does. One that an
     earlier run of the client showed, or a document that is gone, only brings the window forward.
   - The functions are WebKit's own, not in its public headers. Each is looked up before any is used:
     where one is missing the page is refused, as WebKit does when no host takes part, and the client
@@ -128,7 +129,8 @@ signed with no certificate (section 5).
   may be half typed, they go only by the user's own click or key. Folding it by the menu item, its
   key or the pane's own buttons is such an act: the keys go to what is above it. Where it folds with
   no act of the user's (its document loaded again after its process ended), they stay where they are,
-  and a page or settings that come by themselves after that do not take them either.
+  and a page or settings that come by themselves after that do not take them either; the settings'
+  menu item and a click on a notification, which are the user's, do.
   WebKit would give them to a page whose script, or whose load, puts the focus in a field; the client
   switches that off
   (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to

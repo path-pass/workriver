@@ -147,9 +147,7 @@ fn menu_item(app: &AppHandle, id: &str) -> tauri::Result<()> {
                 }
             }
             settle(app)?;
-            // The user's act: they do not stay in a terminal that folded by itself.
-            let a = app.clone();
-            folded(app, move |has_keys| if has_keys { leave_terminal(&a) } else { Ok(()) })
+            leave_folded(app)
         }
         _ => Ok(()),
     }
@@ -173,7 +171,8 @@ fn show_page(app: &AppHandle) -> tauri::Result<()> {
     raise(app);
     uncover(app)?;
     lock(&client(app).place).leave();
-    settle(app)
+    settle(app)?;
+    leave_folded(app)
 }
 
 /// Puts the pane at `pane` without its document, which is told what the pane now is.
@@ -279,8 +278,15 @@ fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
     arrange(app)
 }
 
+/// The user's own act shows the view above the terminal (the settings' item chosen, a notification
+/// clicked): the keys do not stay in a terminal that folded by itself.
+fn leave_folded(app: &AppHandle) -> tauri::Result<()> {
+    let a = app.clone();
+    folded(app, move |has_keys| if has_keys { leave_terminal(&a) } else { Ok(()) })
+}
+
 /// The user's own act leaves the terminal, folded now: its menu item or its own button folded it, or
-/// the settings' item was chosen. The keys go to the view above it. Not when it folds by itself (its
+/// by [`leave_folded`]. The keys go to the view above it. Not when it folds by itself (its
 /// document loaded again), as the user may be typing a password.
 fn leave_terminal(app: &AppHandle) -> tauri::Result<()> {
     let above = if lock(&client(app).place).shows_settings() { SETTINGS } else { PAGE };
