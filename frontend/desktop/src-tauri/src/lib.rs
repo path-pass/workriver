@@ -146,7 +146,8 @@ fn menu_item(app: &AppHandle, id: &str) -> tauri::Result<()> {
                     p.settings();
                 }
             }
-            settle(app)
+            settle(app)?;
+            if *lock(&c.pane) == Pane::Collapsed { leave_terminal(app) } else { Ok(()) }
         }
         _ => Ok(()),
     }
@@ -210,10 +211,22 @@ fn focus(v: &Webview) -> tauri::Result<()> {
     v.set_focus()
 }
 
-/// Gives the keys to `v`, the page's view or the settings', while the terminal is folded: they are
-/// never taken from an open one, where the user may be typing a password.
+/// Gives the keys to `v`, the page's view or the settings', as it comes by itself: never from an open
+/// terminal, where the user may be typing a password, nor from one that folded by itself meanwhile
+/// and has them still.
 fn focus_above(v: &Webview) -> tauri::Result<()> {
-    if *lock(&client(v.app_handle()).pane) == Pane::Collapsed { focus(v) } else { Ok(()) }
+    let app = v.app_handle();
+    if *lock(&client(app).pane) != Pane::Collapsed {
+        return Ok(());
+    }
+    let Some(terminal) = app.get_webview(TERMINAL) else { return focus(v) };
+    let v = v.clone();
+    terminal.with_webview(move |t| {
+        // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+        if !unsafe { webkit::has_keys(t.inner()) } {
+            let _ = focus(&v);
+        }
+    })
 }
 
 /// Tells a bundled document something, which no other document hears: as an event of its window,
@@ -264,9 +277,9 @@ fn set_pane(app: &AppHandle, pane: Pane) -> tauri::Result<()> {
     arrange(app)
 }
 
-/// The user folded the terminal away, by its menu item or its own button: the keys go to the view
-/// above it. Not when it folds by itself (its document loaded again), as the user may be typing a
-/// password.
+/// The user's own act leaves the terminal, folded now: its menu item or its own button folded it, or
+/// the settings' item was chosen. The keys go to the view above it. Not when it folds by itself (its
+/// document loaded again), as the user may be typing a password.
 fn leave_terminal(app: &AppHandle) -> tauri::Result<()> {
     let above = if lock(&client(app).place).shows_settings() { SETTINGS } else { PAGE };
     app.get_webview(above).map_or(Ok(()), |v| focus(&v))

@@ -1,5 +1,5 @@
 //! What the client has of WebKit beyond wry (client.md 2): the page view's configuration, the keys
-//! that a document may not take ([`take_no_keys`]), the one question the client asks the page
+//! that a document may not take ([`take_no_keys`]) and which view has them ([`has_keys`]), the one question the client asks the page
 //! ([`ask_page`]), and a text the page chose ([`text`]).
 //!
 //! The configuration is what wry would make, with WebKit's Screen Time off. With it on, WebKit asks
@@ -104,6 +104,25 @@ pub unsafe fn ask_page(view: *mut c_void, answered: impl Fn(bool) + 'static) {
             _ => {}
         });
         let _: () = msg_send![view, _evaluateJavaScriptWithoutUserGesture: &*NSString::from_str(RUNS), completionHandler: &*done];
+    }
+}
+
+/// Whether the window's keys go to `view`: its first responder is the view, or one within it.
+///
+/// # Safety
+///
+/// `view` is a live WKWebView, and this runs on the main thread.
+pub unsafe fn has_keys(view: *mut c_void) -> bool {
+    // SAFETY: the caller's; a responder that is no view does not answer to the last selector, which
+    // is checked before it is sent.
+    unsafe {
+        let view = &*(view as *mut AnyObject);
+        let window: Option<Retained<AnyObject>> = msg_send![view, window];
+        let first: Option<Retained<AnyObject>> = window.and_then(|w| msg_send![&*w, firstResponder]);
+        first.is_some_and(|r| {
+            let is_view: bool = msg_send![&*r, respondsToSelector: sel!(isDescendantOf:)];
+            is_view && msg_send![&*r, isDescendantOf: view]
+        })
     }
 }
 

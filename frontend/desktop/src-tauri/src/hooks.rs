@@ -114,7 +114,8 @@ pub fn listen(app: AppHandle) {
             } else if asked["keys"] == true {
                 for (l, v) in app.webviews() {
                     let _ = v.with_webview(move |w| {
-                        if has_keys(&w) {
+                        // SAFETY: wry's live view, on the main thread, where `with_webview` runs this.
+                        if unsafe { crate::webkit::has_keys(w.inner()) } {
                             tell(json!({"keys": l}));
                         }
                     });
@@ -361,16 +362,6 @@ fn front(app: &AppHandle, on: bool) -> bool {
         objc2_foundation::NSNotificationCenter::defaultCenter().postNotificationName_object(name, Some(window));
     }
     true
-}
-
-/// Whether the window's keys go to `w`: its first responder is the view, or one within it.
-fn has_keys(w: &tauri::webview::PlatformWebview) -> bool {
-    // SAFETY: the live WKWebView and its window, on the main thread, where `with_webview` runs this.
-    unsafe {
-        let view: &NSView = &*w.inner().cast::<NSView>();
-        let first = view.window().and_then(|w| w.firstResponder());
-        first.and_then(|r| r.downcast::<NSView>().ok()).is_some_and(|r| r.isDescendantOf(view))
-    }
 }
 
 /// Whether WebKit installed its Screen Time controller in `w` (`_screenTimeWebpageController`,

@@ -682,7 +682,8 @@ fn folding_the_terminal_gives_the_keys_to_the_view_above() {
 }
 
 /// The terminal folded by no act of the user's leaves the keys where they are: its process ended
-/// and its document is loaded again, collapsed, while the user may be typing a password.
+/// and its document is loaded again, collapsed, while the user may be typing a password. So they
+/// stay as the page is loaded again after that; the user's own opening of the settings takes them.
 #[test]
 fn a_terminal_that_folds_by_itself_gives_the_keys_to_nobody() {
     let _one = one_at_a_time();
@@ -699,8 +700,19 @@ fn a_terminal_that_folds_by_itself_gives_the_keys_to_nobody() {
     c.wait(|v| v["by"] == "reload", LONG);
     c.during(Duration::from_millis(500));
     assert!(!c.seen[from..].iter().any(|v| v.get("focus").is_some()), "{:?}", &c.seen[from..]);
-    assert_ne!(keys(&mut c), "page");
+    assert_eq!(keys(&mut c), "terminal");
     assert_eq!(c.eval("page", "document.hasFocus()"), false);
+    c.send(json!({"end_process": "page"}));
+    c.wait(|v| v["process_ended"] == "page", LONG);
+    c.wait(|v| v["shown"] == "page", LONG);
+    c.during(Duration::from_millis(500));
+    assert!(!c.seen[from..].iter().any(|v| v.get("focus").is_some()), "{:?}", &c.seen[from..]);
+    assert_eq!(keys(&mut c), "terminal");
+    assert_eq!(c.eval("page", "document.hasFocus()"), false);
+    c.send(json!({"menu": "settings"}));
+    c.until_shows("settings");
+    assert!(until(SHORT, || keys(&mut c) == "settings"), "the user's own act");
+    c.send(json!({"menu": "settings"}));
     assert!(c.quit().success());
 }
 

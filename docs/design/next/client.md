@@ -127,7 +127,8 @@ signed with no certificate (section 5).
   the page or the settings only while the terminal is folded: from an open one, where a password
   may be half typed, they go only by the user's own click or key. Folding it by the menu item, its
   key or the pane's own buttons is such an act: the keys go to what is above it. Where it folds with
-  no act of the user's (its document loaded again after its process ended), they stay where they are.
+  no act of the user's (its document loaded again after its process ended), they stay where they are,
+  and a page or settings that come by themselves after that do not take them either.
   WebKit would give them to a page whose script, or whose load, puts the focus in a field; the client
   switches that off
   (`src-tauri/src/webkit.rs`), and says so on its standard error where WebKit does not answer to
