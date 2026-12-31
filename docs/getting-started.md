@@ -7,10 +7,10 @@ There are two ways to run workriver.
 - **On one Mac.** It stores your data, serves the page and runs every agent. Agents stop
   while it sleeps. Follow [On one Mac](#on-one-mac), then go to
   [step 5](#5-start-your-first-job).
-- **With an always-on Linux machine**, for agents that keep going while your Mac sleeps, or
-  for several machines. It stores your data, serves the page and runs your project manager.
-  You'll open the page on your Mac and give an agent there its first job. Start at
-  [step 1](#1-prepare-both-machines).
+- **With an always-on Linux machine**, for several machines, or for agents that keep going
+  while your Mac sleeps. Only the agents on the Linux machine do. That machine stores your
+  data, serves the page and runs your project manager. You'll open the page on your Mac and
+  give an agent there its first job. Start at [step 1](#1-prepare-both-machines).
 
 ## On one Mac
 
@@ -46,10 +46,11 @@ running.
 
 **To stop**, press Ctrl+C in the window of `workriver machine`, then in the other. Agents
 keep running and can still commit. They continue their conversations when you start both
-services again. To end them too, run this once both services have stopped.
+services again. To end them too, run this once both services have stopped. It ends the
+agents of every workriver that runs under your account on this Mac.
 
 ```sh
-pkill -f "$HOME/workriver/.* host --lock-fd"
+pkill -f 'workriver host --lock-fd'
 ```
 
 **If `serve` prints `cannot be listened on`**, another program uses port 47820. Set
@@ -138,13 +139,14 @@ and click **Sign in**. You'll see **Add your first project**.
 4. Under **To-dos**, click **＋ to-do** and enter a title such as “Add a usage example to
    the README”. Click **Add**, then **Start** on that row. This opens a draft.
 5. Click **Delegate**, select the Mac and click **Delegate**. The teamlead starts on the
-   Mac. When an agent needs approval, an answer or a step only you can take, open
-   **Needs you** on the right and select the item.
+   Mac. For work that goes on with the Mac's lid closed, select the Linux machine instead,
+   with a repository added by its remote address. When an agent needs approval, an answer
+   or a step only you can take, open **Needs you** on the right and select the item.
 
 ## 6. Update, stop and troubleshoot
 
 With one Mac, update and stop as in [On one Mac](#on-one-mac). Run the password command
-below on the Mac.
+below on the Mac, with the `--data` that you start `serve` with.
 
 **Wait until agents are idle before updating.** A restart discards any turn in progress.
 

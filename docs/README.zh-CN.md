@@ -19,7 +19,7 @@
 
 workriver 替你启动 Claude Code 和 Codex，在它们之间、在它们和你之间传递消息，并记下要求了什么、做了什么、发现了什么、决定了什么。
 
-- **一台机器保存数据、提供网页。** 只用你的 Mac 就行，但它睡眠时 agent 会停住。换成一台常开的 Linux 电脑，agent 就能一直工作，你在哪里都可以用浏览器打开网页。
+- **一台机器保存数据、提供网页。** 只用你的 Mac 就行，但它睡眠时 agent 会停住。换成一台常开的 Linux 电脑，在它上面运行的 agent 就能一直工作，你在哪里都可以用浏览器打开网页。
 - **agent 可以跑在一台或几台机器上。** 你的 Mac、一台服务器，或者都用。其他机器都通过你自己的 ssh 连到常开的那台。代码只通过 git 在机器之间传递。
 - **每个项目有一个 manager。** 你把想要的告诉这个 agent。它把要求变成 intent，和你商量先做哪个，并决定分支什么时候可以合并。它从不碰代码。
 - **每个 intent 有一个团队。** 一个 intent 是一件工作。它的 teamlead 把工作拆成任务，启动 worker 去实现和审查，处理审查的发现，然后合并。一个团队只在一台机器上。
@@ -29,7 +29,7 @@ workriver 替你启动 Claude Code 和 Codex，在它们之间、在它们和你
 
 ## 开始使用
 
-一台配备 Apple 芯片的 Mac 就够了。想让 agent 在 Mac 睡眠时也继续工作，或者要用几台机器，才需要一台常开的 Linux 机器，带 systemd；其他机器可以是 Linux（x86_64、ARM64），也可以是配备 Apple 芯片的 Mac。要运行 agent 的机器上，都要先安装并登录 Claude Code 或 Codex。
+一台配备 Apple 芯片的 Mac 就够了。要用几台机器，或者想让 agent 在 Mac 睡眠时也继续工作，才需要一台常开的 Linux 机器，带 systemd；能继续的只有在它上面运行的 agent。其他机器可以是 Linux（x86_64、ARM64），也可以是配备 Apple 芯片的 Mac。要运行 agent 的机器上，都要先安装并登录 Claude Code 或 Codex。
 
 - **自己动手：**[启动 workriver](getting-started.zh-CN.md) 从一台空的机器开始，直到在 Mac 上做完第一件事，两种装法都有。
 - **让 agent 来装：**对你正在用的 agent 说「照 https://github.com/path-pass/workriver/blob/main/skills/workriver-install/SKILL.md 安装 workriver」。

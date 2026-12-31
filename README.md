@@ -22,8 +22,8 @@ workriver starts Claude Code and Codex for you, passes messages between them and
 and keeps the record of what was asked, done, found and decided.
 
 - **One machine keeps the data and serves the page.** Your Mac can do it alone, and agents
-  then stop while it sleeps. A Linux computer that is always on keeps them going, and you
-  open the page in a browser from wherever you work.
+  then stop while it sleeps. With a Linux computer that is always on, the agents that run
+  there go on, and you open the page in a browser from wherever you work.
 - **Agents run on one machine or several.** Your Mac, a server, both. Every other machine
   connects to the always-on one through your own ssh. Code moves between them only by git.
 - **Every project has a manager.** You tell this agent what you want. It turns that into
@@ -43,10 +43,10 @@ it is back.
 
 ## Get started
 
-One Mac with Apple silicon is enough. To keep agents going while it sleeps, or to use
-several machines, you need a Linux machine that stays on, with systemd. The others can be
-Linux (x86_64, ARM64) or a Mac with Apple silicon. Claude Code or Codex must be installed
-and signed in wherever agents are to run.
+One Mac with Apple silicon is enough. To use several machines, or to run agents that go on
+while the Mac sleeps, you need a Linux machine that stays on, with systemd. Only the agents
+on that machine go on. The others can be Linux (x86_64, ARM64) or a Mac with Apple silicon.
+Claude Code or Codex must be installed and signed in wherever agents are to run.
 
 - **By hand:** [Getting started](docs/getting-started.md) goes from an empty machine to a
   first job on your Mac, for either setup.
