@@ -148,6 +148,7 @@ const zh: OneForm<typeof en> = {
       intent_abandoned: '未被接受：意图已放弃',
       no_target: '未被接受：它不在',
     },
+    teamNotTold: '团队没有收到这个回答。要阻止合并，请在对话里告诉团队。',
   },
   output: {
     newer: '已有 v{{version}}',

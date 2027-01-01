@@ -148,6 +148,7 @@ const ja: OneForm<typeof en> = {
       intent_abandoned: '受け付けられませんでした：インテントは放棄されました',
       no_target: '受け付けられませんでした：見つかりません',
     },
+    teamNotTold: 'チームはこの回答を受け取っていません。マージを止めるには、会話でチームに伝えてください。',
   },
   output: {
     newer: 'v{{version}} があります',

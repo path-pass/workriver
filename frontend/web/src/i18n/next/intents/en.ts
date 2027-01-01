@@ -153,6 +153,7 @@ const en = {
       intent_abandoned: 'not accepted: the intent is abandoned',
       no_target: 'not accepted: it is not there',
     },
+    teamNotTold: 'The team did not get this answer. To stop the merge, tell the team in the conversation.',
   },
   output: {
     newer: 'v{{version}} exists',

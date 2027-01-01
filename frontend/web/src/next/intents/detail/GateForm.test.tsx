@@ -720,3 +720,21 @@ describe('a gate that was answered', () => {
     expect(el.querySelector('[data-state]')!.previousElementSibling!.textContent).toBe(says)
   })
 })
+
+describe('a merge gate', () => {
+  const merge = (o: Partial<Task> = {}, answers: Answer[] = []) => {
+    const g = gateOf({ id: 'm1', its: { kind: 'gate', subkind: 'merge' }, ...o }, answers)
+    return { ...g, input: { ...g.input, sha: 'b'.repeat(40), merge: { branch: 'feat/a', base: 'main', repository: 'app', dropped: false, shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } } satisfies Task
+  }
+
+  it('beside an answer that came when it no longer waited: that the team did not get it, and what stops the merge', async () => {
+    const late = (refused: Answer['refused']): Answer[] => [{ id: 'a1', result: 'problem', note: 'do not merge', at: '2026-11-20T10:00:00Z', files: [], refused }]
+    const says = 'The team did not get this answer. To stop the merge, tell the team in the conversation.'
+    await open(merge({ state: 'dropped' }, late('not_waiting')))
+    expect(el.querySelector('[data-answer="not_accepted"]')!.textContent).toContain(says)
+    await open(merge({ state: 'done' }, late('already_answered')))
+    expect(el.textContent).not.toContain(says)
+    await open(gateOf({ state: 'dropped' }, late('not_waiting')))
+    expect(el.textContent).not.toContain(says)
+  })
+})

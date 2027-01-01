@@ -179,6 +179,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
       </div>
       {a.id !== undefined && !a.refused && gate.output.version && <div><OutputLink gate={gate.its} o={gate.output.version} /></div>}
+        {a.refused === 'not_waiting' && asksForMerge(gate.its) && <p className="text-ink">{t('gate.teamNotTold')}</p>}
       {a.picked !== undefined && <Chose choice={choice} value={a.picked} />}
       {a.note && <div><Prose text={a.note} /></div>}
       <Files list={a.files} />
