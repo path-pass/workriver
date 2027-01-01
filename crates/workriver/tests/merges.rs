@@ -11,7 +11,7 @@ use workriver::access::{Error, Role};
 use workriver::ids::{LineId, MergeRequestId, RepositoryId, TaskId};
 use workriver::merges::{self, *};
 use workriver::projects::{self, MergeYes};
-use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewTask, Verdict};
+use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewLine, NewTask, Verdict};
 use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
@@ -704,6 +704,26 @@ fn a_merge_gate_shows_what_a_request_for_its_commit_does_and_the_yes_before_it()
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
     let request = w.merges().request(&t.tl, &line, "feat/x", &one).unwrap();
     assert_eq!(asked(&w.user, &first).unwrap().shows, shows(shown(&w, &w.user, &request)));
+}
+
+/// What the user says yes to is in the gate's own read: the line's branch and base as they stood when it
+/// was made, for from then on they stay, and the repository by its name.
+#[test]
+fn a_merge_gate_says_by_itself_what_goes_into_what() {
+    let w = World::new();
+    let t = w.team("one");
+    let edited = |repository: &RepositoryId| {
+        let line = w.work().add_line(&t.tl, &t.intent, &NewLine { base: "staging".into(), ..new_line(repository, "feat/old") }).unwrap();
+        w.work().edit_line(&t.tl, &line, &LineEdit { branch: Some("feat/x".into()), base: Some("main".into()), ..LineEdit::default() }).unwrap();
+        line
+    };
+    for (repository, name) in [(&w.remote, "app"), (&w.local_here, "tools")] {
+        let gate = w.ask_to_merge(&t, &edited(repository), &sha("c1")).unwrap();
+        for c in [&w.user, &w.mc, &t.tl] {
+            let a = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, c, &gate)).unwrap().0.merge.unwrap();
+            assert_eq!((a.branch.as_str(), a.base.as_str(), a.repository.as_str()), ("feat/x", "main", name));
+        }
+    }
 }
 
 /// The yes is for what the user was shown: the line's branch and base stay while it has a merge gate.

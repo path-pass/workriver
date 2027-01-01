@@ -253,10 +253,15 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
-/// What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
-/// the line had before it, which is for another commit.
+/// What a merge gate shows beside what it asks: what would go into what, what a request for its commit
+/// shows, and the last yes the line had before it, which is for another commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
+    /// Of the line, which keeps both while it has a merge gate (T2).
+    pub branch: String,
+    pub base: String,
+    /// The repository's name.
+    pub repository: String,
     pub shows: Shows,
     pub before: Option<Agreed>,
 }
@@ -346,12 +351,17 @@ fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, of: &[(LineId, String)]) -> Re
 }
 
 /// R9 what a merge gate shows, for who reads the merge requests of its intent; none for any other task.
-pub fn asked<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, gate: &work::Task) -> Result<Option<Asked>, Error> {
+pub fn asked<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, gate: &work::Task) -> Result<Option<Asked>, Error> {
     let (work::Kind::Gate, Some(commit)) = (gate.kind, &gate.reviewed_sha) else { return Ok(None) };
     let intent = intent_of(b, view, &gate.intent)?;
     authorize(&c.principal(view)?, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
+    let line = found("line", &gate.line, work::line(b, view, &gate.line)?)?;
+    let repository = found("repository", &line.repository, projects::repository(b, view, &line.repository)?)?.name;
     let before = work::merge_gates(b, view, &gate.line)?.into_iter().rfind(|g| g.no < gate.no && g.result == Some(GateResult::Done));
     Ok(Some(Asked {
+        branch: line.branch,
+        base: line.base,
+        repository,
         shows: shows(b, view, &[(gate.line.clone(), commit.clone())])?.remove(0),
         before: before.and_then(|g| Some(Agreed { no: g.no, commit: g.reviewed_sha?, gate: g.id })),
     }))

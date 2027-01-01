@@ -5,7 +5,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Slot, slot } from '@/content/Chips'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
-import type { Line, MergeAsked, Ran } from '../../api/wire'
+import type { MergeAsked, Ran } from '../../api/wire'
 import { Redraw } from '../../app/Placed'
 import { go } from '../../app/route'
 import { changes, useKept } from '../../lib/kept'
@@ -16,10 +16,10 @@ import { inRoom } from '../LineKey'
 import { useIntentText } from '../text'
 import type { Unit } from './types'
 
-/** The gate's line, its repository's name once read, and its commits where they are known to be its own (commits.ts). */
-export interface Merging { line: Line; repository?: string; copy: ReturnType<typeof copyOf> }
+/** The gate's line, and its commits where they are known to be its own (commits.ts). */
+export interface Merging { line: string; copy: ReturnType<typeof copyOf> }
 
-export function MergeFacts({ unit, sha, shows, before, line, repository, copy, chip }: Merging & MergeAsked & { unit: Unit; sha: string; chip: (task: string) => ReactNode }) {
+export function MergeFacts({ unit, sha, branch, base, repository, shows, before, line, copy, chip }: Merging & MergeAsked & { unit: Unit; sha: string; chip: (task: string) => ReactNode }) {
   const { t } = useIntentText()
   const { t: merges } = useProjectsText()
   const items = copy?.items ?? []
@@ -27,7 +27,7 @@ export function MergeFacts({ unit, sha, shows, before, line, repository, copy, c
   // What comes while it is open moves nothing under it: the commits wait, and the sentence has the room of the longest.
   const { shown, again, ...lists } = useKept(at >= 0 && was > at ? items.slice(at, was).reverse() : [], c => c.hash)
   const commit = (hash: string, text = hash.slice(0, 8)) => items.some(c => c.hash === hash)
-    ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => go({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line: line.id, commit: hash })} data-commit-link="">{text}</button>
+    ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => go({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line, commit: hash })} data-commit-link="">{text}</button>
     : <span className="font-mono">{text}</span>
   const fact = (k: 'merge' | 'commit' | 'before' | 'reviewed' | 'findings', body: ReactNode) => (
     <>
@@ -44,8 +44,8 @@ export function MergeFacts({ unit, sha, shows, before, line, repository, copy, c
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs" data-merge-facts="">
       {fact('merge', <>
-        <Slot text={t('gate.into', { branch: slot(0), base: slot(1) })}>{[line.branch, line.base].map(b => <span key={b} className="font-mono">{visible(b)}</span>)}</Slot>
-        {repository && <span className="text-ink-2"> ({visible(repository)})</span>}
+        <Slot text={t('gate.into', { branch: slot(0), base: slot(1) })}>{[branch, base].map(b => <span key={b} className="font-mono">{visible(b)}</span>)}</Slot>
+        <span className="text-ink-2"> ({visible(repository)})</span>
       </>)}
       {fact('commit', <>
         {commit(sha, sha)}

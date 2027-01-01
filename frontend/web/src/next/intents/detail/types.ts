@@ -144,10 +144,9 @@ export interface Task {
     notes: Note[];
     /** A review: the task whose changes it looks at, and at which commit. */
     of?: string;
-    /** Or the commit a merge gate asks about; what workriver has of it, and the branch it would go into. */
+    /** Or the commit a merge gate asks about; what workriver has of it, and what it would go into. */
     sha?: string;
     merge?: MergeAsked;
-    into?: string;
     /** The versions the teamlead gave it; of a gate, what it asks about. */
     given: GivenOutput[];
     /** A gate: a task before it was dropped. */

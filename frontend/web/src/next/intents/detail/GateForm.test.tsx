@@ -239,7 +239,7 @@ describe('a merge gate', () => {
   it.each([['Yes', 'The user agreed to merge'], ['No', 'The user did not agree to merge']])('answered %s: on its way it says so, also in the copied message, and never that work is done or a problem', async (word, says) => {
     const copied: string[] = []
     vi.stubGlobal('navigator', { clipboard: { writeText: async (s: string) => void copied.push(s) } })
-    await open(gateOf({ its: { kind: 'gate', subkind: 'merge' }, input: { ...gate.input, sha: 'abc', into: 'main' } }))
+    await open(gateOf({ its: { kind: 'gate', subkind: 'merge' }, input: { ...gate.input, sha: 'abc', merge: { branch: 'feat/x', base: 'main', repository: 'app', shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } }))
     await act(async () => [...el.querySelectorAll<HTMLElement>('[role=radio]')].find(r => r.closest('label')!.textContent!.startsWith(word))!.click())
     typeText('after the release')
     await click(W.gate.submit)

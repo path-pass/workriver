@@ -82,7 +82,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
   const line = a.lines.find(l => l.id === t.line)
   const n: Task = {
     ...ofRow(t, a),
-    branch: line?.branch,
+    branch: t.merge?.branch ?? line?.branch,
     trace: traceOf(t, a.agents),
     times: { you: t.made_by === 'user', by: t.made_by === undefined ? undefined : agentName(t.made_by, a), made: t.made_at, started: t.started_at, delivered: t.delivered_at },
     dropped: t.dropped && { by: agentName(t.dropped.by, a), you: t.dropped.by === 'user', at: t.dropped.at, why: t.dropped.why },
@@ -93,7 +93,6 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       of: t.reviews ?? undefined,
       sha: t.reviewed_sha ?? undefined,
       merge: t.merge,
-      into: line?.base,
       predecessorDropped: t.predecessor_dropped || undefined,
       choice: t.options && choiceOf(t.options),
       given: t.given ?? [],

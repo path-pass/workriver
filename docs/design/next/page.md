@@ -656,7 +656,8 @@ the present page's panel: the same order, words and marks, on what the new recor
     node, its output or a card: two radio buttons, "Yes" picked at first, each with what follows from it; a no needs its
     note. Above, **from the records alone**, which no agent's text can change: the branch and its base, the repository, the
     whole commit, the yes given before to another commit of the line and the commits since it, the reviews and tests of
-    this commit, the line's findings. Under it, set apart as the teamlead's, the gate's text. That text, and what was
+    this commit, the line's findings. **What goes into what is in the gate's own read, beside the commit**, for these facts
+    and for the words of the yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the teamlead's, the gate's text. That text, and what was
     added to it, is **whole, never behind "Show more"** as another gate's is: a merge cannot be taken back, so whoever
     answers has had all of it before them, and the panel scrolls. **The gate claims only what it knows**: under the commit
     stands "the head of its branch, as last copied", "the head last copied is another: …", or "could not be verified

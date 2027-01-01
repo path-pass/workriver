@@ -33,7 +33,6 @@ vi.mock('../../api/calls', () => ({
     if (got.code instanceof Error) throw got.code
     return got.code
   },
-  project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', name: 'shop-server' }] }),
   linkCommit: got.link,
   unlinkCommit: got.unlink,
   task: async (id: string) => {
@@ -98,7 +97,7 @@ afterEach(() => {
   host.remove()
 })
 const settle = () => act(async () => await new Promise(r => setTimeout(r, 0)))
-async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = new Map([['l1', { items: [], more: false }]]) as Commits | undefined, on = line, unread = false } = {}) {
+async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = new Map([['l1', { items: [], more: false }]]) as Commits | undefined, on = line, lines = undefined as Line[] | undefined, unread = false } = {}) {
   got.task = answer
   const agents = { byId: read ? new Map([agent, ...(leads ? [leads] : [])].map(a => [a.id, a])) : undefined, error: undefined, retry: () => {} }
   const needs = { data: { approvals } as unknown as AllNeeds, error: undefined, retry: () => {} }
@@ -108,7 +107,7 @@ async function draw(answer: unknown, { agent = worker(), lead: leads = lead as A
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={[on]} rows={failed || unread ? undefined : list} commits={commits} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={lines ?? [on]} rows={failed || unread ? undefined : list} commits={commits} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -788,7 +787,7 @@ describe('a merge gate', () => {
   const commit = (hash: string, subject = `subject ${hash[0]}`): Commit => ({ hash, subject, author: 'a', date: '', task: null })
   const shows = (o: object = {}) => ({ implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 }, ...o })
   const gate = (merge: object = {}, o: object = {}) =>
-    whole({ kind: 'gate', subkind: 'merge', state: 'waiting', agent: null, text: 'I recommend: yes, because', reviewed_sha: asked, merge: { shows: shows(), ...merge }, ...o } as unknown as Partial<TaskDetail>)
+    whole({ kind: 'gate', subkind: 'merge', state: 'waiting', agent: null, text: 'I recommend: yes, because', reviewed_sha: asked, merge: { branch: 'feat/a', base: 'main', repository: 'shop-server', shows: shows(), ...merge }, ...o } as unknown as Partial<TaskDetail>)
   /** What the flow read of the line's copy: the newest first. */
   const copy = (items: Commit[], o: object = {}): Commits => new Map([['l1', { items, more: false, to: items[0]?.hash, pair: 'p1', ...o }]]) as Commits
   const held = (o: object = {}): LineCode => ({ line: 'l1', copy: { state: 'held', pair: 'p1', current: true }, machine: { id: 'm', name: 'nas', link: { state: 'connected' } }, ...o }) as LineCode
@@ -812,6 +811,22 @@ describe('a merge gate', () => {
     const lead = input().querySelector('[data-of-lead]')!
     expect(lead.textContent).toBe('The teamlead’sI recommend: yes, because')
     expect(facts().compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it.each<[string, Parameters<typeof draw>[1], unknown]>([
+    ['the intent was read before the line got its base', { on: { ...line, branch: 'feat/old', base: 'staging' } }, held()],
+    ['the intent was read before the line was made', { lines: [] }, held()],
+    ['the intent’s tasks are not read', { lines: [], unread: true }, held()],
+    ['the intent’s tasks could not be read', { lines: [], failed: { error: new Unreachable('lost'), retry: () => {} } }, held()],
+    ['the code could not be read', {}, new Unreachable('lost')],
+  ])('what the user says yes to is the gate’s own read: %s', async (_, o, code) => {
+    got.code = code
+    await draw(gate(), { commits: undefined, ...o })
+    await act(() => new Promise(r => setTimeout(r, 2050)))
+    expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
+    expect(fact('commit')!.textContent).toContain(asked)
+    expect(host.querySelector('[data-gate-form] label')!.textContent).toContain('exactly this commit into main,')
+    expect(host.textContent).not.toMatch(/staging|feat\/old/)
   })
 
   it('the teamlead’s text, and what was added to it, are whole: nothing to unfold before the yes; another gate’s is cut as before', async () => {

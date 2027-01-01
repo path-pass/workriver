@@ -143,7 +143,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
           {(['done', 'problem'] as const).map(r => (
             <label key={r} htmlFor={`${id}-${r}`} className="flex cursor-pointer items-start gap-2 text-sm has-disabled:cursor-default">
               <RadioGroupItem id={`${id}-${r}`} value={r} className="mt-0.5" />
-              <span className="min-w-0 wrap-anywhere"><b className="font-semibold">{gateResult(t, gate.its, r)}</b> <span className="text-ink-2">{t(`gate.follows.${r}`, { base: visible(gate.input.into ?? '') })}</span></span>
+              <span className="min-w-0 wrap-anywhere"><b className="font-semibold">{gateResult(t, gate.its, r)}</b> <span className="text-ink-2">{t(`gate.follows.${r}`, { base: visible(gate.input.merge?.base ?? '') })}</span></span>
             </label>
           ))}
         </RadioGroup>

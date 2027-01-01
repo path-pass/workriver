@@ -85,11 +85,15 @@ impl From<&merges::Shows> for Shows {
     }
 }
 
-/// What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
-/// the line had before it, which is for another commit.
+/// What a merge gate shows beside what it asks: what would go into what, by its line's branch and base and
+/// its repository's name; what a request for its commit shows; and the last yes the line had before it,
+/// which is for another commit.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct MergeAsked {
+    pub branch: String,
+    pub base: String,
+    pub repository: String,
     pub shows: Shows,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -107,7 +111,13 @@ pub struct MergeAgreed {
 
 impl From<&merges::Asked> for MergeAsked {
     fn from(a: &merges::Asked) -> MergeAsked {
-        MergeAsked { shows: Shows::from(&a.shows), before: a.before.as_ref().map(|b| MergeAgreed { gate: b.gate.clone(), no: b.no, commit: b.commit.clone() }) }
+        MergeAsked {
+            branch: a.branch.clone(),
+            base: a.base.clone(),
+            repository: a.repository.clone(),
+            shows: Shows::from(&a.shows),
+            before: a.before.as_ref().map(|b| MergeAgreed { gate: b.gate.clone(), no: b.no, commit: b.commit.clone() }),
+        }
     }
 }
 
