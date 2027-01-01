@@ -76,6 +76,9 @@ export function RulesTabs({ rules, at = 'everyone', drafts, ...around }: Around 
 /** Whether the suggestion drawn is the one that waits, against the text it is drawn against. */
 const stands = (drawn: Rules, now: Rules) => drawn.suggestion !== null && drawn.suggestion.id === now.suggestion?.id && drawn.version === now.version
 
+/** Whether a save was refused because another version is in force. */
+const older = (e: unknown) => e instanceof Refused && e.refusal.code === 'projects.rules_changed'
+
 function Text({ project, now, most, draft, write, wrote, who, onMessage }: Around & {
   now: Rules
   most: number
@@ -89,7 +92,8 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
   const written = draft()
   const text = written?.text ?? now.text
   const [drawn, setDrawn] = useState(now)
-  // The text in force that the user's own is shown against, once a save of it was refused.
+  // The text in force that the user's own is shown against, once a save of it was refused. A save
+  // takes its place while it is shown, and no longer: the draft keeps the version it was started from.
   const [beside, setBeside] = useState<Rules | null>(null)
   const [keeps, setKeeps] = useState(false)
   const answering = useAct()
@@ -128,35 +132,57 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
     if (!written) write({ on: drawn.version, text: drawn.suggestion!.text })
     field.current?.focus()
   }
-  const onText = (next: string) => {
-    const on = written?.on ?? now.version
-    write(on === now.version && next === now.text ? null : { on, text: next })
-  }
-  const drop = () => {
+  const none = () => {
     write(null)
     setBeside(null)
+  }
+  /** Keeps `d`, unless it is the text in force again. `over`: the version a save of it takes the place of. */
+  const keep = (d: RulesDraft, over: number, inForce: Rules | null) => (over === inForce?.version && d.text === inForce.text ? none() : write(d))
+  const onText = (next: string) => {
+    const last = draft()
+    const d = { on: last?.on ?? now.version, text: next, saving: last?.saving }
+    keep(d, beside?.version ?? d.on, d.saving ? null : now)
+  }
+  const drop = () => {
+    none()
     saving.clear()
   }
   const save = async () => {
-    const sent = draft()!
-    const done = await saving.run(() => calls.saveRules(project, { audience, on: sent.on, text: sent.text }))
-    if (!done) return
+    const d = draft()
+    // Saved already, by this window before it was closed: the page has not read it yet.
+    if (!d) return
+    const { on, text } = d
+    const sent = { on: beside?.version ?? on, text }
+    const done = await saving.run(() => {
+      write({ on, text, saving: sent })
+      return calls.saveRules(project, { audience, ...sent })
+    })
     const last = draft()
-    write(last && last.text !== sent.text ? { on: notRead(done.value) ? sent.on : mine(done.value).version, text: last.text } : null)
+    // Else the window was opened again meanwhile and has sent another, which judges what is written.
+    if (last?.saving === sent) {
+      if (!done) {
+        // Refused for another reason than its version, it left the text in force as it was.
+        keep({ on, text: last.text }, sent.on, saving.error instanceof Refused && !older(saving.error) ? now : null)
+      } else if (last.text === text) write(null)
+      else {
+        // Read back after the write, it can be a later one of another window, which was not shown here.
+        const after = notRead(done.value) ? null : mine(done.value)
+        const from = after?.text === text.trimEnd() ? after.version : on
+        keep({ on: from, text: last.text }, from, after)
+      }
+    }
+    if (!done) return
     setBeside(null)
     settle(done.value)
   }
   const compare = async () => {
     const done = await saving.run(() => calls.rules(project))
-    const last = draft()
-    if (!done || !last) return
+    if (!done || !draft()) return
     wrote(done.value)
     setBeside(mine(done.value))
-    write({ on: mine(done.value).version, text: last.text })
   }
 
   const left = most - new TextEncoder().encode(JSON.stringify(text)).length
-  const older = saving.error instanceof Refused && saving.error.refusal.code === 'projects.rules_changed'
   const version = { no: now.version, when: now.since === null ? '' : when(Date.parse(now.since)) }
   return (
     <div className="flex flex-col gap-3 pr-1 pb-1">
@@ -213,7 +239,7 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy || !written} onClick={() => void save()}>{t('form.save')}</Button>
         {written && <Button size="sm" variant="ghost" disabled={busy} onClick={drop}>{t('rules.discard')}</Button>}
-        {older && <Button size="sm" variant="outline" disabled={busy} onClick={() => void compare()}>{t('rules.compare')}</Button>}
+        {older(saving.error) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void compare()}>{t('rules.compare')}</Button>}
         {left < most / 10 && (
           <span className={left < 0 ? 'ml-auto text-xs text-hold-ink' : 'ml-auto text-xs text-ink-2'}>
             {left < 0 ? t('rules.over', { percent: Math.ceil((-left * 100) / most) }) : t('rules.room', { percent: Math.floor((left * 100) / most) })}

@@ -379,7 +379,9 @@ the menu "⋯" or from a suggestion's card (8.1).
   started from, and the text. The page keeps them while it is open, so neither another tab nor
   closing the window loses one. An emptied text is a draft too (`lib/text-drafts` would drop it, and
   holds no version); one that is again the text in force is none. "Discard my changes" takes one
-  away. What is typed while a save is on its way stays.
+  away. What is typed while a save is on its way stays, the text from before it too, also in a
+  window closed and opened again. It goes on from the version that was made only when the text read
+  back is the one sent, white space at its end aside: else another window can have written since.
 - **A suggestion stands above the field**: who suggested it, a link to its message, every line of
   both texts in the code view's colours, never folded or cut, and below its end Accept, Decline
   and Edit. Both sides are drawn by `visibleStrict`, as the command of an approval is: a rule can hold
@@ -396,7 +398,9 @@ the menu "⋯" or from a suggestion's card (8.1).
   double click answers nothing. What is read moves nothing in the window.
 - **A save from an older window is refused** (`projects.rules_changed`): the line says so, the
   user's text stays in the field, and "show the present text" draws the present text against it
-  by the same lines. The next save then takes the place of the version shown.
+  by the same lines. A save beside it takes the place of the version shown. That version goes with
+  the comparison, and the draft keeps the one it was started from: once the window was closed, a
+  save is refused and compared again. So no save takes the place of a text that was not shown.
 - The rules are read once for the window and the cards, and only while one of them is open
   (`RulesHome`).
 
@@ -1854,7 +1858,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
-| A suggested change of the project's rules (`rules`, by the manager, to you) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. "Needs you" has no kind of its own for it: it is a row there as any unread message to the user. How it ended is said in its thread, not on the card |
+| A suggested change of the project's rules (`rules`, by the manager, to you) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. "Needs you" has no kind of its own for it: it is a row there as any unread message to the user. The user's answer is said in its thread, not on the card; one that ended without an answer has no word there ([chat.md](chat.md) 7) |
 | A change of the rules, to the manager or a teamlead (`rules`, by workriver) | Its sentence (chat.md) |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |

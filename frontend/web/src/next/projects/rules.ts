@@ -5,7 +5,10 @@ import { createContext, useContext, useEffect } from 'react'
 import type { Audience, ProjectRules, RulesIn } from '../api/wire'
 
 /** `on`: the version it was started from. An emptied text is one too. */
-export type RulesDraft = Pick<RulesIn, 'on' | 'text'>
+export type RulesDraft = Pick<RulesIn, 'on' | 'text'> & {
+  /** What the save on its way has sent, also in a window opened again: until it ends, no edit is taken for none. */
+  saving?: object
+}
 
 /** By project and audience (`rulesKey`). */
 export type RulesDrafts = Map<string, RulesDraft>

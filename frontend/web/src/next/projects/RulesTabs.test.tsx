@@ -60,6 +60,13 @@ const type = (value: string) =>
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), value)
     field().dispatchEvent(new Event('input', { bubbles: true }))
   })
+/** The next call of `f` is answered when the test says so. */
+const later = (f: { mockReturnValueOnce: (p: Promise<unknown>) => unknown }) => {
+  let answer = (_: unknown) => {}
+  let refuse = answer
+  f.mockReturnValueOnce(new Promise((yes, no) => { [answer, refuse] = [yes, no] }))
+  return { answer, refuse }
+}
 const lines = () => [...panel().querySelectorAll('[data-line]')].map(l => l.textContent)
 
 describe('the tabs', () => {
@@ -188,6 +195,157 @@ describe('the save', () => {
     await press('Save')
     expect(acts.saveRules).toHaveBeenLastCalledWith('p', { audience: 'everyone', on: 4, text: 'one\nmine' })
     expect(lines()).toEqual([])
+  })
+
+  describe('takes the place of no version that was not shown', () => {
+    const THEIRS = rules({ everyone: { version: 4, text: 'one\ntheirs', since: SINCE } })
+    const refused = async () => {
+      await draw(rules({ everyone: IN_FORCE }))
+      await type('one\nmine')
+      acts.saveRules.mockRejectedValue(changed(4))
+      await press('Save')
+    }
+
+    it('the window closed before the present text came', async () => {
+      await refused()
+      const present = later(acts.rules)
+      await press('Show the present text')
+      close()
+      await act(async () => present.answer(THEIRS))
+      open()
+      await draw(THEIRS)
+      expect(lines()).toEqual([])
+      await press('Save')
+      expect(acts.saveRules).toHaveBeenLastCalledWith('p', { audience: 'everyone', on: 3, text: 'one\nmine' })
+    })
+
+    it('the comparison goes with the window, and what is written beside it does not', async () => {
+      await refused()
+      acts.rules.mockResolvedValue(THEIRS)
+      await press('Show the present text')
+      await type('one\nmine, too')
+      await press('Save')
+      expect(acts.saveRules).toHaveBeenLastCalledWith('p', { audience: 'everyone', on: 4, text: 'one\nmine, too' })
+      close()
+      open()
+      await draw(THEIRS)
+      expect(field().value).toBe('one\nmine, too')
+      await press('Save')
+      expect(acts.saveRules).toHaveBeenLastCalledWith('p', { audience: 'everyone', on: 3, text: 'one\nmine, too' })
+      expect(panel().textContent).toContain('version 4 is in force. Yours are not saved')
+    })
+
+    it('beside the comparison, the text shown is none of the user’s, and the one from before is', async () => {
+      await refused()
+      acts.rules.mockResolvedValue(THEIRS)
+      await press('Show the present text')
+      await type('one\ntwo')
+      expect(drafts.get('p/everyone')).toEqual({ on: 3, text: 'one\ntwo' })
+      await type('one\ntheirs')
+      expect(drafts.size).toBe(0)
+      // Written from the text shown in the field now, with no comparison left beside it.
+      await type('one\ntheirs, and mine')
+      expect(lines()).toEqual([])
+      expect(drafts.get('p/everyone')).toEqual({ on: 4, text: 'one\ntheirs, and mine' })
+    })
+
+    it('another window wrote before this save was read back', async () => {
+      await draw(rules({ everyone: IN_FORCE }))
+      await type('mine')
+      const saved = later(acts.saveRules)
+      await press('Save')
+      await type('mine and more')
+      await act(async () => saved.answer(rules({ everyone: { version: 5, text: 'theirs', since: SINCE } })))
+      expect(field().value).toBe('mine and more')
+      acts.saveRules.mockRejectedValue(changed(5))
+      await press('Save')
+      expect(acts.saveRules).toHaveBeenLastCalledWith('p', { audience: 'everyone', on: 3, text: 'mine and more' })
+    })
+  })
+
+  describe('loses nothing that is written while it is on its way', () => {
+    const FIRST = rules({ everyone: { version: 1, text: 'first', since: SINCE } })
+    const sending = async () => {
+      await draw(rules())
+      await type('first')
+      const saved = later(acts.saveRules)
+      await press('Save')
+      return saved
+    }
+
+    it('the text from before it', async () => {
+      const saved = await sending()
+      await type('')
+      await act(async () => saved.answer(FIRST))
+      expect(field().value).toBe('')
+      expect(drafts.get('p/everyone')).toEqual({ on: 1, text: '' })
+    })
+
+    it('in a window closed and opened again', async () => {
+      const saved = await sending()
+      close()
+      open()
+      await draw(rules())
+      await type('')
+      await act(async () => saved.answer(FIRST))
+      await draw(FIRST)
+      expect(field().value).toBe('')
+      expect(drafts.get('p/everyone')).toEqual({ on: 1, text: '' })
+    })
+
+    it('and a window opened again sends nothing once it is saved, before the page has read it', async () => {
+      const saved = await sending()
+      close()
+      open()
+      await draw(rules())
+      await act(async () => saved.answer(FIRST))
+      const lost = vi.fn()
+      process.once('unhandledRejection', lost)
+      await press('Save')
+      await new Promise(r => setTimeout(r))
+      process.off('unhandledRejection', lost)
+      expect(lost).not.toHaveBeenCalled()
+      expect(acts.saveRules).toHaveBeenCalledOnce()
+    })
+
+    it('while a second one is, from a window opened again', async () => {
+      const first = await sending()
+      close()
+      open()
+      await draw(rules())
+      await type('second')
+      const second = later(acts.saveRules)
+      await press('Save')
+      await act(async () => first.refuse(new Error('cut')))
+      await type('')
+      await act(async () => second.answer(rules({ everyone: { version: 1, text: 'second', since: SINCE } })))
+      expect(field().value).toBe('')
+      expect(drafts.get('p/everyone')).toEqual({ on: 1, text: '' })
+    })
+
+    it.each([
+      ['another version is in force', changed(1)],
+      // It may have been written all the same.
+      ['the answer was lost', new Error('cut')],
+    ])('the text from before it, and %s', async (_, why) => {
+      const saved = await sending()
+      await type('')
+      await act(async () => saved.refuse(why))
+      expect(drafts.get('p/everyone')).toEqual({ on: 0, text: '' })
+    })
+
+    it('the text in force, when it was refused or is what was saved, is none of the user’s', async () => {
+      const refused = await sending()
+      await type('')
+      await act(async () => refused.refuse(new Refused(422, { kind: 'invalid', code: 'projects.rules_too_long', params: { most: '1' }, message: '' })))
+      expect(drafts.size).toBe(0)
+      await type('first  ')
+      const saved = later(acts.saveRules)
+      await press('Save')
+      await type('first')
+      await act(async () => saved.answer(FIRST))
+      expect(drafts.size).toBe(0)
+    })
   })
 })
 
