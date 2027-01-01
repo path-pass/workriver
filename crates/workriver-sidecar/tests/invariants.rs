@@ -1713,7 +1713,8 @@ fn simultaneous_timers_vary_across_seeds_and_repeat_within_a_seed() {
 
 #[test]
 fn a_recorded_pipe_history_replays_every_core_input() {
-    let mut original = History::new(Trace::new(1, Some("batch".into())));
+    // Seed 2: its history comes to a close, which sets the fence. Not every seed's does.
+    let mut original = History::new(Trace::new(2, Some("batch".into())));
     exercise(&mut original);
     assert!(original.started_harness && original.fence.is_some());
     let file = tempfile::NamedTempFile::new().unwrap();

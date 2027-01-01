@@ -1414,12 +1414,12 @@ fn a_turn_that_failed_unusable_puts_its_message_back() {
     let unusable = r.sent.iter().position(|f| matches!(f, ToDaemon::Unusable { .. })).unwrap();
     let end = r.sent.iter().position(|f| matches!(f, ToDaemon::TurnEnded { .. })).unwrap();
     assert!(unusable < end);
-    assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::State { state: Live::Idle, .. })), "no idle while the note stands");
+    assert_eq!(last_state(&r), Some(Live::Idle), "idle, with the note beside it (4.5)");
     assert_eq!(minutes(&r), 1);
-    // `hello` says it while it stands.
+    // `hello` says both while it stands.
     r.step(Input::Disconnected);
     r.step(Input::Connected);
-    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.unusable.as_deref() == Some("quota")));
+    assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.unusable.as_deref() == Some("quota") && h.state == Some(Live::Idle)));
     r.give(vec![prompt(M1, 1, "quick")]);
     r.frame(FromDaemon::Events { after: 0 });
     // The same reason again while it stands is no news.
@@ -1449,6 +1449,27 @@ fn an_unusable_of_another_reason_while_the_note_stands_is_stated_again() {
     r.step(Input::Disconnected);
     r.step(Input::Connected);
     assert!(matches!(r.sent.last(), Some(ToDaemon::Hello(h)) if h.unusable.as_deref() == Some("sign_in")));
+}
+
+/// 4.5: the note is beside the state and holds none back. A request outside a turn blocks, its
+/// end leaves the agent idle, and the next one blocks again, with the note and without it.
+/// Red: no `blocked` for the second while the note stands.
+#[test]
+fn a_second_request_blocks_again_while_the_note_stands() {
+    for note in [false, true] {
+        let mut r = Rig::new(1);
+        r.up();
+        r.harness(json!({"t": "started", "turn": "h1"}));
+        asks(&mut r, 7, None);
+        if note {
+            r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
+        }
+        r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
+        r.harness(json!({"t": "resolved", "req": 7}));
+        asks(&mut r, 8, None);
+        let states: Vec<Live> = r.sent.iter().filter_map(|f| match f { ToDaemon::State { state, .. } => Some(*state), _ => None }).collect();
+        assert_eq!(states, [Live::Idle, Live::Working, Live::Blocked, Live::Idle, Live::Blocked], "the note: {note}");
+    }
 }
 
 /// 8.2: a try is made only when the agent is free but for the note. A message that arrives
@@ -1957,19 +1978,20 @@ fn a_change_that_finds_the_window_full_is_said_when_there_is_room() {
     assert!(matches!(heads(&r.sent[before..])[..], [(_, Some("make all"))]), "{:?}", &r.sent[before..]);
 }
 
-/// While the note "cannot be used now" stands no `idle` is stated (8.2), and so nothing runs in
-/// the background; the `idle` at its end comes with what runs then.
+/// The note "cannot be used now" holds nothing back (4.5): what runs in the background is said
+/// with the `idle` of the turn that failed, and not again with the one at the note's end.
 #[test]
-fn what_runs_in_the_background_waits_for_the_end_of_the_note() {
+fn what_runs_in_the_background_is_said_while_the_note_stands() {
     let mut r = in_a_turn();
     background(&mut r, "sleep 5");
     r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
     r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
+    assert!(matches!(heads(&r.sent)[..], [(_, Some("sleep 5"))]), "{:?}", r.sent);
     r.step(Input::Timer(Timer::Head));
-    assert!(heads(&r.sent).iter().all(|(_, b)| b.is_none()), "{:?}", r.sent);
     r.clear();
     r.harness(json!({"t": "usable"}));
-    assert!(matches!(heads(&r.sent)[..], [(_, Some("sleep 5"))]), "{:?}", r.sent);
+    assert_eq!(last_state(&r), Some(Live::Idle));
+    assert!(heads(&r.sent).is_empty(), "{:?}", r.sent);
 }
 
 #[test]

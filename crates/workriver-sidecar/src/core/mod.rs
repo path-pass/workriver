@@ -840,7 +840,7 @@ impl Core {
     }
 
     /// `blocked` while a request the harness waits on is open; else `working` while anything is under way; else
-    /// `idle`, which is not written while the note "cannot be used now" stands (4.5).
+    /// `idle`, also while the note "cannot be used now" stands: it is beside the state (4.5).
     fn update_state(&mut self) {
         if self.harness != Harness::Up {
             return;
@@ -852,9 +852,6 @@ impl Core {
         } else {
             Live::Idle
         };
-        if want == Live::Idle && self.unusable.is_some() {
-            return;
-        }
         if self.state != Some(want) {
             self.state = Some(want);
             self.row("state", json!({"state": want}));
