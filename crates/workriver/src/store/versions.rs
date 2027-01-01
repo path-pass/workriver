@@ -156,7 +156,8 @@ mod tests {
             execute(at, sql);
         };
         const META: &str = "CREATE TABLE meta(key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);";
-        let cases: [(&str, &dyn Fn(&Path)); 9] = [
+        type Put = dyn Fn(&Path);
+        let cases: [(&str, &Put); 9] = [
             ("of another program", &|at| execute(at, "CREATE TABLE theirs(id TEXT)")),
             ("without its version", &|at| of_one(at, "UPDATE meta SET key = 'other'")),
             ("of another shape", &|at| of_one(at, "ALTER TABLE one ADD COLUMN theirs TEXT")),
@@ -165,7 +166,7 @@ mod tests {
             ("another program's meta", &|at| execute(at, "CREATE TABLE meta(theirs TEXT)")),
             ("closed to this account", &|at| {
                 of_one(at, "");
-                fs::set_permissions(at, fs::Permissions::from_mode(0)).unwrap();
+                fs::set_permissions(at, fs::Permissions::from_mode(0o000)).unwrap();
             }),
             ("text", &|at| fs::write(at, "not a database, and longer than its header".repeat(9)).unwrap()),
             ("a directory", &|at| fs::create_dir(at).unwrap()),
