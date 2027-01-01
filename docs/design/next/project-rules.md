@@ -35,7 +35,7 @@ text; notes an agent writes would be another thing, with another owner.
 | What a running agent is told | One fixed sentence that says to read the brief, as for a changed goal | The whole text in the message: a second copy, which is old after the next change |
 | How long it may be | What the brief shows whole. Longer is refused when it is saved | A cut when it is read: a rule would be lost in silence |
 | Workers | Given the rules for everyone in their brief. A blind worker is given none | **The other two as well**: a worker that read "merge by pull request, ask the user first" might open one or ask itself |
-| After a compaction | One fixed sentence, in the turn that goes on, that says to run `workriver brief`: by each harness's own means (section 5) | **With the next message**: an automatic compaction comes in a turn, often a worker's only one, and that turn would go on without it. **A message of the service**: it waits for the turn's end too, and is a turn and a row in the channel for each compaction. **The rules themselves**: the process that holds the agent knows no records, and would have to keep a second copy. **A hook for Codex as for Claude**: Codex skips a hook the user has not trusted, also one given for one process |
+| After a compaction | One fixed sentence that says to run `workriver brief`, put into the turn that goes on by each harness's own means, as a reminder (section 5) | **With the next message**: an automatic compaction comes in a turn, often a worker's only one, and that turn would go on without it. **A message of the service**: it waits for the turn's end too, and is a turn and a row in the channel for each compaction. **The rules themselves**: the process that holds the agent knows no records, and would have to keep a second copy. **A hook for Codex as for Claude**: Codex skips a hook the user has not trusted, also one given for one process |
 | A copy of the database before its first change | None by the program | **A copy of the main file at the upgrade**: section 9 |
 
 What other tools do, and what was taken from it:
@@ -115,7 +115,7 @@ stored, edited and saved is the text without the marks.
 | W2b | Save one text: the project, the audience, `on` (the version the user started from), the text | user | Project open. `on` is that text's version in force, else `projects.rules_changed` and nothing is written. The same text as in force writes nothing, tells nobody and leaves an open suggestion open |
 | W2c | `rules propose`: the project, the audience, `after` (the newest number of that text the manager knows of, suggestions included), the text, why | the project's manager | Project open. `after` is the highest `no` of that text, 0 with no row, else `projects.rules_changed` with the highest one. Refused when the text is the one in force. An open suggestion for the same audience becomes `outdated` |
 | W2d | Answer a suggestion: accept or decline, by its id | user | Project open; the row `proposed`, else refused: answered or outdated |
-| R2b | A project's rules: of each of the three, the version in force, its text, since when; the open suggestion with its text, its agent, its message | user | |
+| R2b | A project's rules: of each of the three, the version in force, its text, since when; the open suggestion with its text, its agent, its message. Of a message that carries a suggestion, open or past: which text it is for | user | |
 | R18 | The brief | manager, teamlead, worker; a blind worker as before | Gains the caller's texts: three, two, one; a blind worker's gains nothing. To a manager also each suggestion that waits, by its message |
 
 Each write is one transaction: it resolves the project, authorizes, checks the state, then the
@@ -169,8 +169,9 @@ running the work" or "rules for the manager", and 5 the version.
 | The text for running the work comes in force, either way | The same teamleads | ``The user changed this project's rules for running the work: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Your workers do not see them: note on a task what changes for it.`` |
 | The manager's text comes in force | No teamlead | |
 
-- **When it arrives.** As any message: between turns. An agent in a turn goes on under the old
-  text until that turn ends. Who needs it sooner stops the turn, as today.
+- **When it arrives.** As any message: between turns. An agent in a turn goes on under the text it
+  read, unless it runs `workriver brief` by itself, which gives the newest at any time. Who needs
+  it sooner stops the turn, as today.
 - **An agent that is stopped**, or whose start failed, finds the message when it runs again, as
   with a changed goal. After two changes it finds two, and each says to read the newest.
 - **A delegation at the same moment** misses nothing: a change written first is in the brief the
@@ -202,7 +203,7 @@ teamlead passes on. An edit of the rules is rare; a team that works on by old on
 
 ```
 Project rules, written by the user:
-  workriver gives the first to every teamlead and worker, but a blind one, and the second to every teamlead, and tells the teamleads when they change: do not repeat them in an intent's brief. Only the user changes them. To suggest a change, hand in the whole new text of one: workriver rules propose PROJECT --for everyone|leads|manager --after NUMBER --file FILE --why TEXT
+  workriver gives the first to every teamlead and worker, but a blind one, and the second to every teamlead, and tells the teamleads when they change: do not repeat them in an intent's brief. Only the user changes them. To suggest a change, hand in the whole new text of one, with the words its line below gives: workriver rules propose PROJECT --for AUDIENCE --after NUMBER --file FILE --why TEXT
   For everyone, version 3 (--for everyone --after 4):
   | …
   For running the work, version 2 (--for leads --after 2):
@@ -267,8 +268,8 @@ drop a check that repository asks for.
   harness, as before.
 
 The texts are the first bodies in a manager's brief: its bound goes from 592 to 640 KiB. A
-worker's, the largest, goes from 60 bodies to 61, and the bound of a normal answer from 1,922 to
-1,938 KiB. The rules are never cut, so no command to read the rest is needed.
+worker's has at most 31 bodies then and a teamlead's 35, far within the 1,922 KiB that bound any
+answer. The rules are never cut, so no command to read the rest is needed.
 
 **After a compaction** a session goes on with a summary, and holds of its brief only what the
 summary does. So the process that holds the agent has this sentence put into the turn that goes
@@ -283,21 +284,30 @@ names no rules, so a blind worker learns nothing by it.
 
 | Harness | How | Measured, with the real harness and a scripted model |
 |---|---|---|
-| Claude Code 2.1.354 | A `SessionStart` hook for `compact` that prints the sentence, given as `--settings` at each start and resume. Claude's own document names this use of it | The text is in the next request of the same turn, for a compaction at the turn's start and for one between two tool calls. A hook of the project's own for the same event runs as well. Measured after a start, not yet after a resume |
-| Codex 0.179.0 | `turn/steer` with the sentence, naming the turn, when that turn's `contextCompaction` item completes | The same two cases: it is in a later request of the same turn. Once the turn has ended Codex refuses it («no active turn to steer»), so it starts no turn |
+| Claude Code 2.1.354 | A `SessionStart` hook for `compact` that prints the sentence, given as `--settings` at each start and resume. Claude's own document names this use of it | The text is in the next request of the same turn, for a compaction at the turn's start and for one between two tool calls, after a start and after a resume. A hook of the user's or the project's own for the same event runs as well |
+| Codex 0.179.0 | `turn/steer` with the sentence, naming the turn, when that turn's `contextCompaction` item completes | The same two cases: it is in a later request of the same turn, **not always in the first after the compaction**. That one may be under way when the sentence is written: with 50 to 250 ms of delay a command ran, or a short answer ended the turn, before the model saw it. Once the turn has ended Codex refuses it («no active turn to steer»), so it starts no turn |
 
-- In both, the start guide is in the requests after a compaction as before it.
-- It is no delivery: no row, no message in a channel, no turn of its own, nothing at the data
-  service. Codex's echo of it carries no id of ours and is passed over, as one without an id is
-  today. It is the second thing workriver puts into a running turn, after the answer an agent
-  asked for ([delivery.md](delivery.md) N3).
+- **It is a reminder and no more.** Codex's comes as soon as it can, and nothing is built on its
+  coming before the agent's next act. It is not written again into a later turn.
+- **The start guide** is in Codex's requests after a compaction as before it, and in those of a
+  Claude session that was started. In a resumed Claude session it is gone from them, with this
+  change and without it: the guide is an argument of the start alone, and what a resume keeps of
+  it is lost at the compaction. So **the guide is an argument of Claude's resume too**. Measured:
+  until the compaction the session goes on with the guide of its start, after it with the one the
+  resume gave. Before it, the guide of a newer program still goes before the next message
+  ([sidecar.md](sidecar.md) 5.1).
+- It is no delivery: no entry, no message in a channel, no turn of its own, no evidence of a
+  message's effect. Codex's echo of it carries no id of ours and is passed over, as one without an
+  id is today. What a harness says of it is recorded as all its output is: Claude's hook frames in
+  the agent's output, Codex's echo as a raw frame. It is the second thing workriver puts into a
+  running turn, after the answer an agent asked for ([delivery.md](delivery.md) N3).
 - Codex's other threads, those of sub-agents, get none: the thread must be the session's own.
 
 **Known limits**
 
-- No reminder comes when the user has switched hooks off (`disableAllHooks`), or when Codex
-  compacts with no turn running. The start guide still says to run `workriver brief` "whenever
-  you forget your work".
+- No reminder comes when hooks are switched off (`disableAllHooks`, or a managed setting), when
+  Codex compacts with no turn running, or when its turn ends before the sentence is written. The
+  start guide still says to run `workriver brief` "whenever you forget your work".
 - A scripted model shows that the sentence arrives, not that a model then runs the brief. The
   trial before the merge looks at that once with each harness.
 - A teamlead can forget to tell a worker at work, or to put in a task's text what a worker does
@@ -315,9 +325,11 @@ names no rules, so a blind worker learns nothing by it.
   who reads it and what belongs there; the version and since when; the text in a field; how much
   room is left once less than a tenth is; and Save, for that text alone. A tab whose suggestion is
   open has a mark, and the window opens on the tab it was asked for, else on the first.
-- Each tab has its own draft, and a tab with an unsaved one says so. Drafts are kept as the
-  page's others are (`lib/text-drafts`), each with the version it was started from, so neither
-  another tab nor closing the window loses one.
+- Each tab has its own draft, and a tab with an unsaved one says so. The page keeps them while it
+  is open, by project and audience, each the version it was started from and the text, as the
+  gate's form keeps its own. So neither another tab nor closing the window loses one. An emptied
+  text is a draft too, which is why `lib/text-drafts` does not serve: it drops an empty text and
+  holds no version.
 - **When a suggestion is open** it stands above its text's field: who suggested it, a link to its
   message, and the whole change line by line against the text in force, with Accept, Decline
   and Edit. Edit puts the suggested text into the field; saving that is the user's own save.
@@ -327,11 +339,13 @@ names no rules, so a blind worker learns nothing by it.
   in force, the drawn change stays where it is, a line says that it no longer stands, Accept and
   Decline are off, and a button opens the present one. So no press answers what the user has
   not read.
-- In the project's channel the manager's message has a card: "Suggests a change to the
-  project's rules for everyone" (or to one of the other two), and a button that opens the window
-  on that tab. The card says "waits for you" while the open suggestion of R2b for that text is
-  this one, and keeps no history: how it ended is said in its thread. There is no Accept in the
-  card, in "needs you" or in a notification: the user accepts where the whole change is shown.
+- In the project's channel the manager's message has a card: "Suggests a change to the project's
+  rules for everyone" (or to one of the other two), and a button that opens the window on that
+  tab. Which of the three it is comes with the user's read of the message, from the row itself, so
+  an old card says it too. The card says "waits for you" while the open suggestion of R2b for that
+  text is this one, and keeps no history: how it ended is said in its thread. There is no Accept
+  in the card, in "needs you" or in a notification: the user accepts where the whole change is
+  shown.
 - "Needs you" gets no new kind. The suggestion is a message to the user, and its row is there
   as for any unread message.
 - Saved from another window meanwhile: the save is refused, the line says so, the user's text
@@ -344,13 +358,14 @@ names no rules, so a blind worker learns nothing by it.
 ## 7. The command
 
 ```
-workriver rules propose PROJECT --for everyone|leads|manager --after NUMBER --file FILE --why TEXT
+workriver rules propose PROJECT --for AUDIENCE --after NUMBER --file FILE --why TEXT
 ```
 
-`--for` is required and names one text. `--file -` reads standard input; `--why` is required. It
-prints the message's id, or why it was refused. When the number is why, that names the text's
-newest one and says to run `workriver brief` first. There is no `rules show`: the brief has the
-texts whole. A teamlead that wants a change tells the manager or the user, a worker its teamlead.
+`--for` is required and names one text: `everyone`, `leads` or `manager`. `--file -` reads
+standard input; `--why` is required. It prints the message's id, or why it was refused. When the
+number is why, that names the text's newest one and says to run `workriver brief` first. There is
+no `rules show`: the brief has the texts whole. A teamlead that wants a change tells the manager
+or the user, a worker its teamlead.
 
 ## 8. The guides
 
@@ -408,21 +423,22 @@ moment, and putting it back, would be a feature of its own.
 | The page shows one text and the agents read another | One normal form before anything is stored (section 2) |
 | A text that imitates workriver's lines in a brief | It is printed as every body: each line behind `  \| ` |
 | A command kept on another machine arrives late and pushes aside a newer suggestion | Its `after` is not the newest number |
-| A text is read where it must not be | R2b is the user's. The brief gives each role its own texts, chosen in one place from the caller's role, never from the request: the project's own manager three, its teamleads two, their ordinary workers one. No read or message gives a worker the other two, a teamlead the manager's, or any of them a suggestion but the manager. A blind worker and another project's agents get none |
-| Someone learns that there are rules | The intent's ordinary workers can learn that those for running the work changed: the notice to their teamlead says so, with the version (section 4). A blind worker and another project's agents learn nothing: a refusal is the same with rules and without, and the sentence after a compaction names none |
+| A text is read where it must not be | R2b is the user's. The brief gives each role its own texts, chosen in one place from the caller's role, never from the request: the project's own manager three, its teamleads two, their ordinary workers one. No read, notice or refusal gives a worker the other two, a teamlead the manager's, a blind worker or another project's agents any, or anyone but the user and the manager a suggestion |
+| The user takes the audience for a secret | It says whom workriver hands a text to, and is no secrecy: a teamlead puts what bears on a task into its text, for a blind worker too, so a rule can reach any worker that way. The page says so beside the field |
+| Someone learns that there are rules | The intent's ordinary workers can learn that those for running the work changed: the notice to their teamlead says so, with the version (section 4). A blind worker learns of none but what its task says, another project's agents of none at all: a refusal is the same with rules and without, and the sentence after a compaction names none |
 | A manager's brief, a task or the rules are used to get around a repository's checks or the user's word | Section 5: none of these texts loosens another; only the user's own word does. This is an instruction to agents, not a lock: what a shell does in a repository workriver does not enforce |
 | A rule gives an agent a right it has not | The text gives no right: what an agent may do is decided by `authorize`, as before |
-| The manager floods the user | One suggestion waits at a time, but each new one is a message. That is the same as with any message of a manager's to the user, and no more is done about it |
-| The rules hold something private and an agent puts it in a public repository | The texts are for agents, those for everyone for every worker of every harness, and the page says so beside the field: no password or token |
-| An agent goes on without the rules after its context was compacted | The sentence in the same turn sends it to its brief (section 5) |
+| The manager floods the user | One suggestion for each text waits at a time, but each new one is a message. That is the same as with any message of a manager's to the user, and no more is done about it |
+| The rules hold something private and an agent puts it in a public repository | The texts are for agents and can reach any worker of any harness; the page says beside the field: no password or token |
+| An agent goes on without the rules after its context was compacted | The reminder sends it to its brief, if it comes in time; the start guide says the same (section 5). Neither is a lock |
 | The hook given to Claude runs something else | Its command prints one constant; nothing of a record, a path or a message goes into it. It adds to the user's and the project's hooks and changes none |
 
 ## 11. The tests
 
-- **Records, through the API**, for each of the three: save, save from an old version, the same text (an open
-  suggestion stays open), a text at the bound and one byte over, with quotes, escapes and
-  Chinese; suggest, accept, decline; a second suggestion and a save each outdate an open one; an
-  answer to an outdated one; an archived project.
+- **Records, through the API**, for each of the three: save, save from an old version, the same
+  text (an open suggestion stays open), a text at the bound and one byte over, with quotes,
+  escapes and Chinese; suggest, accept, decline; a second suggestion and a save each outdate an
+  open one; an answer to an outdated one; an archived project.
 - **The three are apart**: a save or a suggestion of one leaves the version, the numbers and the
   open suggestion of the other two; three suggestions wait at once; an `after` of one text is
   refused for another that has a different number.
@@ -454,22 +470,28 @@ moment, and putting it back, would be a feature of its own.
   changed the rules. A delegation and a change in both orders. When the last
   notice fails, neither the rules nor the earlier notices are written. An intent opened again
   says to read the brief.
-- **After a compaction**: Claude's arguments at a start and a resume hold the hook; the command,
-  run by a shell, prints the sentence and nothing else. Codex's adapter writes one `turn/steer`
-  for a compaction of its own thread, none for another thread's and one for the two forms of one
-  compaction; a refusal of it changes nothing; the echo ends no message and is no evidence.
-  `compaction_at_the_automatic_limit`, which runs each real harness with a scripted model, looks
-  for the sentence in the same turn, and for the guide after it. In the trial before the merge,
-  one session of each harness with a real model: it runs `workriver brief` after a compaction.
+- **After a compaction**: Claude's arguments at a start and at a resume hold the hook and the
+  guide; the command, run by a shell, prints the sentence and nothing else. Codex's adapter writes
+  one `turn/steer` for a compaction of its own thread, none for another thread's and one for the
+  two forms of one compaction; a refusal of it changes nothing and writes nothing again; the echo
+  ends no message and is no evidence, and its frame is kept.
+  With each real harness and a scripted model: Claude's first request after the compaction holds
+  the sentence and the guide, after a start and after a resume; Codex's turn holds the sentence,
+  with the first request after the compaction told apart from a later one and no order claimed;
+  and a Codex turn that ends first goes on to the next message as if nothing was written. In the
+  trial before the merge, one session of each harness with a real model: it runs `workriver brief`
+  after a compaction.
 - **The database**: a version 1 file made from the frozen SQL, filled, opened: every row as it
   was, the new table there. A step that fails leaves a version 1 file that opens, and the next
   start runs the step. A new directory runs both steps.
-- **The guides**: their counts, and every command in them and in the brief's line parses; the
-  goal and the brief of one example are two files.
-- **The page**: the window and the card in Vitest, with a suggestion replaced while it is read
-  and between the press and the answer, by pointer and by keyboard; an old card after a later
-  save and a reload. One browser case in Chromium and WebKit: write, suggest, read the change,
-  accept, a draft kept in another tab, and the save refused from a second window.
+- **The guides**: their counts; every command in them and in the brief's line parses, with each of
+  the three audiences (the number's field has a name of its own, for the check of the guides takes
+  `after` for a task); the goal and the brief of one example are two files.
+- **The page**: the window and the card in Vitest, with a suggestion replaced while it is read and
+  between the press and the answer, by pointer and by keyboard; an old card, not of the first tab,
+  after a later save and a reload. One browser case in Chromium and WebKit: write, suggest, read
+  the change, accept, a draft kept in another tab, an emptied text kept through closing and a save
+  elsewhere, and the save refused from a second window.
 - **The whole path** (`whole_path_dry`) gains a rule written before the delegation and changed
   once while the team works.
 
@@ -482,12 +504,12 @@ guides are in `main`:
 
 1. The store's version 2; the records and operations; the notices.
 2. The brief, the command, the guides.
-3. The sentence after a compaction.
+3. The sentence after a compaction, and Claude's guide at a resume.
 4. The page.
 
 Each is a commit that passes its tests. Before the merge this file's rules move to
 [data.md](data.md) 5 and 6.1, [permissions.md](permissions.md) 3 and 6,
 [agents-cli.md](agents-cli.md) 2, 5.2, 5.3, 6, 7, 10.1 and 10.2, [chat.md](chat.md) 7,
-[sidecar.md](sidecar.md) 5.1, 5.3 and 5A, [delivery.md](delivery.md) N3,
-[page.md](page.md) 4 and 8.1, [services.md](services.md) U19's row, `docs/security.md`, and
-the documents for people in both languages.
+[sidecar.md](sidecar.md) 5.1, 5.3, 5A and 5B.1, [runtime.md](runtime.md) 7 and 8,
+[delivery.md](delivery.md) N3, [page.md](page.md) 4 and 8.1, [services.md](services.md) U19's row,
+`docs/security.md`, and the documents for people in both languages.
