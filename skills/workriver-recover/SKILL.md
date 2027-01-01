@@ -99,18 +99,22 @@ later what is deleted. You delete nothing.
 `none`. If it does not, workriver started you, and the steps would end you
 halfway: stop. The user starts an agent in an ordinary terminal.
 
-Then look for the note of a going back that was cut, DATA written out in full:
-`ls -d 'DATA'-database-*/going-back`. DATA may be moved away just now. Its
-name is known all the same: from the user, on Linux from `--data` in
-`~/.config/systemd/user/workriver-machine.service`, on a Mac from the command
-that starts `serve`. `No such file or directory`, in zsh `no matches found`,
-is the answer that there is none.
+Then look for the note of a going back that was cut, DATA written out in full
+and without a slash at its end: `ls -d 'DATA'-database-*/going-back`. DATA may
+be moved away just now. Its name is known all the same: from the user, on
+Linux from `--data` in `~/.config/systemd/user/workriver-machine.service`, on a
+Mac from the command that starts `serve`. `No such file or directory`, in zsh
+`no matches found`, is the answer that there is none.
 
-**If there is one**, COPY is its folder, and it names the rest. Take all from
-it and go to the steps: what `~/workriver/bin` names, and which versions are
-there, can be different by now. If there are two, stop.
+Read each note. **It counts only if the DATA or the SPELLING in it is the
+directory meant.** Pass over any other: beside `data`, the note of a directory
+`data-database-team` is in the list too.
 
-**If there is none**, find these out:
+**If one counts**, COPY is its folder, and it names the rest. Take all from it
+and go to the steps: what `~/workriver/bin` names, and which versions are
+there, can be different by now. If two count, stop.
+
+**If none counts**, find these out:
 
 - COPY: the copy's folder. The user confirms it by the date of its
   `data/workriver.sqlite`.
