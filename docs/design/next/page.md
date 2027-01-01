@@ -371,18 +371,24 @@ the menu "⋯" or from a suggestion's card (8.1).
 - **Three tabs**: "Everyone", "Running the work", "The manager". Each has one line on who reads it
   and what belongs there; its version and since when, "none yet" when it was never in force; the
   text in a field; that it is not kept from any agent, and that no password or token belongs in
-  it; the room left once less than a tenth is, counted as the service counts it; and Save, for
-  that text alone. A tab says when a suggestion waits in it and when what is written in it is not
-  saved; the room of both words is kept beside it while they say nothing. The window opens on the
-  tab it was asked for, else on the first. Its top stays where it is and it grows downwards. So the
-  tabs do not move under the pointer. In a narrow window they take more lines, and none is hidden.
-- **A draft for each text** (`projects/rules.ts`), by project and audience: the version it was
-  started from, and the text. The page keeps them while it is open, so neither another tab nor
-  closing the window loses one. An emptied text is a draft too (`lib/text-drafts` would drop it, and
-  holds no version); one that is again the text in force is none. "Discard my changes" takes one
-  away. What is typed while a save is on its way stays, the text from before it too, also in a
-  window closed and opened again. It goes on from the version that was made only when the text read
-  back is the one sent, white space at its end aside: else another window can have written since.
+  it; the room left once less than a tenth is, counted as the service counts it, without the white
+  space at the end (the other characters that the service takes out still count, so it can say too
+  long for a text that just fits); and Save, for that text alone. A tab says when a suggestion waits
+  in it and when what is written in it is not saved; the room of both words is kept beside it while
+  they say nothing. The window opens on the tab it was asked for, else on the first. Its top stays
+  where it is and it grows downwards. So the tabs do not move under the pointer. In a narrow window
+  they take more lines, and none is hidden.
+- **What is written lives with the page, not with the window** (`projects/rules.ts`, held by
+  `RulesHome`): for each text, by project and audience, its draft and its save. A draft is the text
+  and the version it was started from, the one that was drawn. Neither another tab nor closing the
+  window loses one. An emptied text is a draft too (`lib/text-drafts` would drop it, and holds no
+  version); one that is again the text in force is none. "Discard my changes" takes one away.
+- **One save of a text at a time**, whichever window began it. A window opened again is in the save
+  that is on its way: Save and "Discard my changes" are off until it ends, typing goes on, and its
+  refusal is shown there. What follows when it ends is done once, by the page. What was typed
+  meanwhile stays, the text from before it too. It goes on from the version that was made only when
+  the text read back is the one sent, white space at its end aside: else another window can have
+  written since.
 - **A suggestion stands above the field**: who suggested it, a link to its message, every line of
   both texts in the code view's colours, never folded or cut, and below its end Accept, Decline
   and Edit. Both sides are drawn by `visibleStrict`, as the command of an approval is: a rule can hold

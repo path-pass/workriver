@@ -9,6 +9,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import type * as wire from '../api/wire'
+import { Refused } from '../api/client'
 import { shown } from '../api/messages'
 import { SharedAgents } from '../chat/agents'
 import { CardPlace } from '../chat/cards/Card'
@@ -21,7 +22,8 @@ import { SharedProjects } from './shared'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ rules: {} as Record<string, unknown>, reads: [] as string[], writes: [] as unknown[][], written: undefined as unknown, went: [] as string[] }))
+/** `held`: the answers of the next saves, given when the test says so. */
+const svc = vi.hoisted(() => ({ rules: {} as Record<string, unknown>, reads: [] as string[], writes: [] as unknown[][], written: undefined as unknown, held: [] as Promise<unknown>[], went: [] as string[] }))
 vi.mock('../api/calls', () => ({
   rules: async (project: string) => {
     svc.reads.push(project)
@@ -29,7 +31,7 @@ vi.mock('../api/calls', () => ({
   },
   saveRules: async (...w: unknown[]) => {
     svc.writes.push(['save', ...w])
-    return svc.written
+    return svc.held.shift() ?? svc.written
   },
   answerRules: async (...w: unknown[]) => {
     svc.writes.push(['answer', ...w])
@@ -64,7 +66,7 @@ let host: HTMLElement
 let root: Root
 let live: Live
 beforeEach(() => {
-  Object.assign(svc, { rules: { p: rules() }, reads: [], writes: [], written: undefined, went: [] })
+  Object.assign(svc, { rules: { p: rules() }, reads: [], writes: [], written: undefined, held: [], went: [] })
   live = new Live({ hidden: () => false }, () => 0)
   live.first()
   host = document.createElement('div')
@@ -113,6 +115,12 @@ const press = (name: string, within: ParentNode = document) =>
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
 const picked = () => dialog()!.querySelector('[role="tab"][aria-selected="true"]')!.textContent
 const field = () => dialog()!.querySelector('textarea')!
+const button = (name: string) => [...dialog()!.querySelectorAll('button')].find(b => b.textContent === name)
+const type = (value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), value)
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
 const noticed = () => act(async () => live.notice({ kinds: ['projects'] } as never))
 
 describe('the window', () => {
@@ -128,17 +136,64 @@ describe('the window', () => {
   it('what is written outlives it', async () => {
     await draw()
     await press('menu')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'mine')
-      field().dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => [...dialog()!.querySelectorAll('button')].find(b => b.textContent === 'Close')!.click())
+    await type('mine')
+    await press('Close')
     expect(dialog()).toBeNull()
     await press('menu')
     expect(field().value).toBe('mine')
     svc.written = rules({ everyone: { version: 1, text: 'mine', since: SINCE } })
     await press('Save')
     expect(svc.writes).toEqual([['save', 'p', { audience: 'everyone', on: 0, text: 'mine' }]])
+  })
+
+  describe('closed and opened again while a save is on its way, it is in that save', () => {
+    const OTHER = rules({ everyone: { version: 2, text: 'their restriction', since: SINCE } })
+    let answer: (r: unknown) => void, refuse: (e: unknown) => void
+    beforeEach(async () => {
+      svc.held = [new Promise((yes, no) => { [answer, refuse] = [yes, no] })]
+      await draw()
+      await press('menu')
+      await type('mine')
+      await press('Save')
+      await press('Close')
+    })
+
+    it('a later version is there when it ends: that one is shown, and the next key starts from it', async () => {
+      svc.rules.p = OTHER
+      await noticed()
+      await press('menu')
+      await vi.waitFor(() => expect(dialog()!.textContent).toContain('Version 2'))
+      expect(field().value).toBe('mine')
+      await act(async () => answer(rules({ everyone: { version: 1, text: 'mine', since: SINCE } })))
+      expect(field().value).toBe('their restriction')
+      await type('their restriction, and mine')
+      await press('Save')
+      expect(svc.writes.at(-1)).toEqual(['save', 'p', { audience: 'everyone', on: 2, text: 'their restriction, and mine' }])
+    })
+
+    it('no second one begins beside it, and what is written meanwhile stays', async () => {
+      await press('menu')
+      await type('')
+      expect(button('Save')!.disabled).toBe(true)
+      expect(button('Discard my changes')!.disabled).toBe(true)
+      await act(async () => answer(rules({ everyone: { version: 1, text: 'mine', since: SINCE } })))
+      expect(field().value).toBe('')
+      await press('Save')
+      expect(svc.writes.slice(1)).toEqual([['save', 'p', { audience: 'everyone', on: 1, text: '' }]])
+    })
+
+    it.each(['before', 'after'] as const)('it is refused %s that: the window says so', async when => {
+      const changed = new Refused(422, { kind: 'invalid', code: 'projects.rules_changed', params: { no: '2' }, message: '' })
+      if (when === 'before') await act(async () => refuse(changed))
+      await press('menu')
+      if (when === 'after') await act(async () => refuse(changed))
+      expect(dialog()!.textContent).toContain('version 2 is in force. Yours are not saved')
+      expect(field().value).toBe('mine')
+      expect(button('Save')!.disabled).toBe(false)
+      svc.rules.p = OTHER
+      await press('Show the present text')
+      expect(dialog()!.textContent).toContain('From version 2')
+    })
   })
 
   it('a notice reads again: another suggestion is not put in the place of the one being read', async () => {
