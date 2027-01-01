@@ -5423,6 +5423,68 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
     assert_eq!(row(), json!("harness_runs"), "the notice is the look's");
 }
 
+/// Every key `background` of `v`, at any depth.
+fn backgrounds(v: &Value) -> Vec<&Value> {
+    match v {
+        Value::Object(m) => m.iter().flat_map(|(k, v)| (k == "background").then_some(v).into_iter().chain(backgrounds(v))).collect(),
+        Value::Array(a) => a.iter().flat_map(backgrounds).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What an idle agent's harness runs in the background is the user's to read (R12), in each
+/// answer that carries the agent, and no other caller's; it is no part of the output (R13).
+#[test]
+fn an_idle_agents_background_commands_are_the_users_alone() {
+    use workriver::access::Who;
+    let (fx, s, user) = served_up();
+    let (p, i, lead) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    let until = Instant::now() + Duration::from_secs(60);
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "run it in the background"})));
+    while backgrounds(&agent_row(&s, &user, lead)).is_empty() {
+        assert!(Instant::now() < until, "never shown: {}", agent_row(&s, &user, lead));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let said = json!({"text": "Wait five seconds", "count": 1});
+    let carry = [format!("/api/agents/{lead}"), format!("/api/agents?project={p}&intent={i}&state=live"), format!("/api/agents?project={p}&state=live")];
+    for who in [Who::User, Who::Manager, Who::Teamlead, Who::Worker, Who::BlindWorker, Who::Sidecar, Who::Workriver] {
+        let token = match who {
+            Who::User => &user,
+            Who::Manager => &fx.manager,
+            Who::Teamlead => &fx.teamlead,
+            Who::Worker => &fx.worker,
+            Who::BlindWorker => &fx.blind,
+            // Neither asks the API: a sidecar speaks on its own connection, workriver calls no route.
+            Who::Sidecar | Who::Workriver => continue,
+        };
+        for path in &carry {
+            let a = get(s.port, path, token);
+            if who == Who::User {
+                assert_eq!(backgrounds(&ok(a)), [&said], "{path}");
+            } else if a.status == 200 {
+                assert!(backgrounds(&a.json()).is_empty(), "{who} {path}: {}", a.body);
+            }
+        }
+    }
+    assert_eq!(get(s.port, &carry[0], &fx.teamlead).status, 200, "its own row is the teamlead's to read");
+    // A command of the teamlead's that answers with the agent, and the output.
+    let started = ok(post(s.port, &format!("/api/intents/{i}/agents"), &fx.teamlead, &json!({"name": "second", "harness": "claude"})));
+    assert!(started["agent"].is_object() && backgrounds(&started).is_empty(), "{started}");
+    let output = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user));
+    assert!(!output["items"].as_array().unwrap().is_empty() && backgrounds(&output).is_empty(), "{output}");
+    // Out of quota, the line says that alone.
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "no quota"})));
+    loop {
+        let a = agent_row(&s, &user, lead);
+        if !a["unusable_reason"].is_null() && a["state"] == "idle" {
+            assert!(backgrounds(&a).is_empty(), "{a}");
+            break;
+        }
+        assert!(Instant::now() < until, "never out of quota: {a}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 // --- A4: what waits for an agent (R24 widened) ---
 
 /// The first team's setup messages were handled before its teamlead failed to restart.

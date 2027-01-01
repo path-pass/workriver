@@ -1,13 +1,16 @@
-//! What the agent's machine last showed of a start the consumer holds no binding for
-//! (sidecar.md 2.6; services.md 5.2: an observation is stored nowhere): the consumer notes
-//! it as it handles each look, at the loop's time, and the page's reads take it beside the
-//! agent's row (page.md 5.3 rows 1 to 3, 8 and 9). Kept for this process's life; after a
-//! restart the first look notes it again. A look that moves what the line reads says so, for
-//! the page to be told (page.md 14.3: no record changes, so no owner's `watch` does).
+//! What is known of an agent's start and stored nowhere, which the page's reads take beside
+//! the agent's row. With no binding of it, what its machine last showed (sidecar.md 2.6;
+//! services.md 5.2): the consumer notes it as it handles each look, at the loop's time
+//! (page.md 5.3 rows 1 to 3, 8 and 9). While it is bound, what its sidecar says its harness
+//! runs in the background (sidecar.md 3.3). Kept for this process's life; after a restart the
+//! first look, or the first `hello`, notes it again. What moves the line says so, for the
+//! page to be told (page.md 14.3: no record changes, so no owner's `watch` does).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+use workriver_sidecar::protocol::Background;
 
 use super::runtime::Unknown;
 use crate::ids::AgentId;
@@ -19,13 +22,15 @@ pub const SILENCE: Duration = Duration::from_secs(45);
 /// What a start showed since its binding ended: the last look that could not say it is dead,
 /// from when the first such look was made, when that last look was made, and whether its
 /// machine could not end its sidecar at the launch's deadline (services.md 6.2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub seen: Option<(Unknown, Instant)>,
     pub last: Option<Instant>,
     pub cannot_end: bool,
     /// The last hello offered an older copy of this start's file.
     pub file_older: bool,
+    /// What its harness runs in the background, as the sidecar bound now last said it.
+    pub background: Option<Background>,
 }
 
 /// What one look did to the line: whether it moved what the line reads, and, while the lock
@@ -83,15 +88,39 @@ impl Looks {
         self.with(agent, generation, |l| !std::mem::replace(&mut l.file_older, true))
     }
 
-    /// The agent's start bound, or is known dead: nothing of what was seen holds.
+    /// The sidecar of `generation` is bound, and says what its harness runs in the background:
+    /// nothing of what was seen before holds. Whether that moves the line.
+    pub fn bound(&self, agent: &AgentId, generation: u32, background: Option<Background>) -> bool {
+        let was = self.of(agent, generation).background;
+        let moved = self.forget(agent) || was != background;
+        self.background(agent, generation, background);
+        moved
+    }
+
+    /// The agent's start is bound, or known dead: nothing of what was seen holds.
     /// Say whether a file refusal went away, even if no row changed.
     pub fn forget(&self, agent: &AgentId) -> bool {
         self.map().remove(agent).is_some_and(|(_, l)| l.file_older)
     }
 
+    /// What the sidecar bound for `generation` says its harness runs in the background, or
+    /// `None` once it is bound no more: whether that is another than was held.
+    pub fn background(&self, agent: &AgentId, generation: u32, now: Option<Background>) -> bool {
+        self.with(agent, generation, |l| {
+            let moved = l.background != now;
+            l.background = now;
+            moved
+        })
+    }
+
+    /// Every binding ended at once.
+    pub fn no_background(&self) {
+        self.map().values_mut().for_each(|(_, l)| l.background = None);
+    }
+
     /// What `generation` of `agent` showed; nothing for another start.
     pub fn of(&self, agent: &AgentId, generation: u32) -> Look {
-        self.map().get(agent).filter(|(g, _)| *g == generation).map(|(_, l)| *l).unwrap_or_default()
+        self.map().get(agent).filter(|(g, _)| *g == generation).map(|(_, l)| l.clone()).unwrap_or_default()
     }
 
     fn with<R>(&self, agent: &AgentId, generation: u32, f: impl FnOnce(&mut Look) -> R) -> R {

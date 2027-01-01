@@ -175,6 +175,19 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stopped_on: Option<String>,
+    /// What runs in the background of an idle agent, for the user alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub background: Option<Background>,
+}
+
+/// An idle agent's background commands: the first one's text, as its harness gives it, and
+/// how many run.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Background {
+    pub text: String,
+    pub count: u32,
 }
 
 impl From<&AgentParts> for Agent {
@@ -192,6 +205,7 @@ impl From<&AgentParts> for Agent {
             leftovers: a.leftovers,
             waits: a.waits.as_ref().map(|w| Waits { held: w.held.as_ref().map(|t| Held { message: t.row.thing.to_string(), since: t.begun_at.clone() }), waiting: w.waiting }),
             orders: a.orders.as_ref().map(|o| o.iter().map(Order::from).collect()),
+            background: a.background.as_ref().map(|b| Background { text: b.text().to_owned(), count: b.count() }),
         }
     }
 }

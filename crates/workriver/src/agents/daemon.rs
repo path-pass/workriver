@@ -791,13 +791,17 @@ where
 /// runtime.md 12.7: a daemon restart without the process ending, after a consumer's panic as
 /// it began or as it handled an event. The queue and its timers go whole and every
 /// connection is hung up, bound or not (each sidecar says `hello` again to the next
-/// consumer, which gives it every delivery not ended); then the pause.
+/// consumer, which gives it every delivery not ended); what runs in the background is known
+/// of none of them until then, and the page is told, whatever the handling that panicked had
+/// emptied already; then the pause.
 fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: Duration)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     shared.drop_all();
     agents.runtime.hang_up_all();
+    agents.looks.no_background();
+    shared.notice("agents");
     rest(shared, pause);
 }
 
