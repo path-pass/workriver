@@ -740,8 +740,8 @@ merge gate.** A gate can be made, and counts, on or off; a dropped one is as non
 
 - **No merge gate is made while a request for this line and commit is outstanding**, neither
   withdrawn nor with a result, so that a no never stands beside a live request.
-- **Both commands compare records and guess nothing**, and read them and the switch in the
-  transaction that writes. A yes in another kind of gate or in the conversation does not count.
+- **Both commands compare records and guess nothing**, and read them in the transaction that writes;
+  `merge request` reads the switch there too. A yes in another kind of gate or in the conversation does not count.
 - **Turning the switch changes no other record and tells nobody.** A request already made goes on. A
   waiting gate blocks while it is there; the teamlead may drop it: then an earlier no holds, or else
   the switch. An answer is for one line: switched off, the same change on another is not checked.
