@@ -253,6 +253,22 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
+/// What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
+/// the line had before it, which is for another commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub shows: Shows,
+    pub before: Option<Agreed>,
+}
+
+/// A yes of the user's to merging a line's commit: the gate, its number, and the commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agreed {
+    pub gate: TaskId,
+    pub no: i64,
+    pub commit: String,
+}
+
 /// A merge request as R9 returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
@@ -272,11 +288,17 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
         return Ok(Vec::new());
     }
     let ids: Vec<MergeRequestId> = list.iter().map(|r| r.id.clone()).collect();
-    let results: HashMap<MergeRequestId, MergeResult> = b.results_of(O, view, &ids)?.into_iter().map(|r| (r.request.clone(), r)).collect();
-    let mut lines: Vec<LineId> = list.iter().map(|r| r.line.clone()).collect();
+    let mut results: HashMap<MergeRequestId, MergeResult> = b.results_of(O, view, &ids)?.into_iter().map(|r| (r.request.clone(), r)).collect();
+    let shows = shows(b, view, &list.iter().map(|r| (r.line.clone(), r.head_sha.clone())).collect::<Vec<_>>())?;
+    Ok(list.into_iter().zip(shows).map(|(request, shows)| MergeView { result: results.remove(&request.id), shows, request }).collect())
+}
+
+/// What each (line, commit) of `of` shows, in their order.
+fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, of: &[(LineId, String)]) -> Result<Vec<Shows>, Fault> {
+    let mut lines: Vec<LineId> = of.iter().map(|(line, _)| line.clone()).collect();
     lines.sort();
     lines.dedup();
-    let mut commits: Vec<(LineId, String)> = list.iter().map(|r| (r.line.clone(), r.head_sha.clone())).collect();
+    let mut commits = of.to_vec();
     commits.sort();
     commits.dedup();
     let reviews = work::reviews_of(b, view, &commits)?;
@@ -313,18 +335,26 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
             by_commit.entry((&t.line, sha)).or_default().push(ran(t));
         }
     }
-    Ok(list
-        .into_iter()
-        .map(|request| {
-            let result = results.get(&request.id).cloned();
-            let shows = Shows {
-                implementations: by_line.get(&request.line).cloned().unwrap_or_default(),
-                reviews: by_commit.get(&(&request.line, request.head_sha.as_str())).cloned().unwrap_or_default(),
-                findings: counts.get(&request.line).copied().unwrap_or_default(),
-            };
-            MergeView { shows, request, result }
+    Ok(of
+        .iter()
+        .map(|(line, commit)| Shows {
+            implementations: by_line.get(line).cloned().unwrap_or_default(),
+            reviews: by_commit.get(&(line, commit.as_str())).cloned().unwrap_or_default(),
+            findings: counts.get(line).copied().unwrap_or_default(),
         })
         .collect())
+}
+
+/// R9 what a merge gate shows, for who reads the merge requests of its intent; none for any other task.
+pub fn asked<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, gate: &work::Task) -> Result<Option<Asked>, Error> {
+    let (work::Kind::Gate, Some(commit)) = (gate.kind, &gate.reviewed_sha) else { return Ok(None) };
+    let intent = intent_of(b, view, &gate.intent)?;
+    authorize(&c.principal(view)?, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
+    let before = work::merge_gates(b, view, &gate.line)?.into_iter().rfind(|g| g.no < gate.no && g.result == Some(GateResult::Done));
+    Ok(Some(Asked {
+        shows: shows(b, view, &[(gate.line.clone(), commit.clone())])?.remove(0),
+        before: before.and_then(|g| Some(Agreed { no: g.no, commit: g.reviewed_sha?, gate: g.id })),
+    }))
 }
 
 /// R9 one merge request, with its result and what it shows: the

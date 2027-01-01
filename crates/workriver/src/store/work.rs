@@ -209,7 +209,7 @@ const INTENT_STATES: &[(IntentState, &str)] = &[(IntentState::Draft, "draft"), (
 const TEAM_STATES: &[(TeamState, &str)] =
     &[(TeamState::Starting, "starting"), (TeamState::Working, "working"), (TeamState::Finished, "finished"), (TeamState::Stopped, "stopped"), (TeamState::Failed, "failed")];
 const LINE_STATES: &[(LineState, &str)] = &[(LineState::Open, "open"), (LineState::Closed, "closed"), (LineState::Dropped, "dropped")];
-const STANDINGS_OF: &[(Standing, &str)] = &[(Standing::Working, "working"), (Standing::Waiting, "waiting"), (Standing::Ready, "ready")];
+const STANDINGS_OF: &[(Standing, &str)] = &[(Standing::Working, "working"), (Standing::Waiting, "waiting"), (Standing::Unreviewed, "unreviewed"), (Standing::Ready, "ready")];
 const KINDS: &[(Kind, &str)] = &[(Kind::Implement, "implement"), (Kind::Review, "review"), (Kind::Tests, "tests"), (Kind::Gate, "gate"), (Kind::Design, "design"), (Kind::Research, "research")];
 const TASK_STATES: &[(TaskState, &str)] = &[
     (TaskState::Todo, "todo"),
@@ -673,6 +673,7 @@ const STANDINGS: &str = "SELECT l.id, CASE
              AND NOT EXISTS (SELECT 1 FROM task_cause c JOIN task x ON x.id = c.task_id WHERE c.finding_id = f.id AND x.state <> 'dropped'))) THEN 'waiting'
         WHEN EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id AND t.state IN ('todo', 'doing'))
           OR NOT EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id) THEN 'working'
+        WHEN l.branch NOT GLOB 'spike/*' AND NOT EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id AND t.kind = 'review' AND t.state = 'delivered' AND t.reviewed_sha IS NOT NULL) THEN 'unreviewed'
         ELSE 'ready' END
      FROM line l WHERE l.intent_id = ?1 AND l.state = 'open'";
 

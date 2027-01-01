@@ -671,6 +671,40 @@ fn only_the_teamlead_makes_a_merge_gate() {
     assert_eq!(why(w.work().add_task(&wc, &t.intent, &before)), "T5a: a merge gate is not put before a task: give it --line");
 }
 
+/// A merge gate shows what a request for its commit shows, and the last yes the line had before it: that of
+/// another commit, never one that came after it, nor one that was no yes.
+#[test]
+fn a_merge_gate_shows_what_a_request_for_its_commit_does_and_the_yes_before_it() {
+    let w = world();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let (worker, wc) = w.worker(&t, &model("codex", Some("m1")));
+    let build = w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
+    let (one, two, three) = (sha("c1"), sha("c2"), sha("c3"));
+    let review = w.delivered(&t, Kind::Review, Some(&line), &worker.id, &wc, Some(&one));
+    let asked = |c: &Calling, gate: &TaskId| w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, c, gate)).unwrap().0.merge;
+    assert_eq!(asked(&w.user, &build), None, "no merge gate");
+    let first = w.ask_to_merge(&t, &line, &one).unwrap();
+    let a = asked(&w.user, &first).unwrap();
+    assert_eq!((a.shows.implementations.iter().map(|r| &r.task).collect::<Vec<_>>(), a.shows.reviews.iter().map(|r| &r.task).collect::<Vec<_>>(), a.before), (vec![&build], vec![&review], None));
+    w.answer(&first, Verdict::Done(None));
+    // A no to another commit is no yes; the yes is still the one before.
+    let no = w.ask_to_merge(&t, &line, &two).unwrap();
+    w.answer(&no, Verdict::Problem("not yet".into()));
+    let second = w.ask_to_merge(&t, &line, &three).unwrap();
+    let before = Some(Agreed { gate: first.clone(), no: w.n.b.read(|v| work::show_task(w.n.b, v, w.n.others, &w.user, &first)).unwrap().task.no, commit: one.clone() });
+    for (gate, before) in [(&first, None), (&no, before.clone()), (&second, before)] {
+        for who in [&w.user, &w.mc, &t.tl, &wc] {
+            let a = asked(who, gate).unwrap();
+            assert_eq!(a.before, before);
+            assert_eq!(a.shows.reviews.len(), usize::from(*gate == first), "the reviews of its own commit");
+        }
+    }
+    let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
+    let request = w.merges().request(&t.tl, &line, "feat/x", &one).unwrap();
+    assert_eq!(asked(&w.user, &first).unwrap().shows, shows(shown(&w, &w.user, &request)));
+}
+
 /// The yes is for what the user was shown: the line's branch and base stay while it has a merge gate.
 #[test]
 fn t2_a_line_with_a_merge_gate_keeps_its_branch_and_base() {

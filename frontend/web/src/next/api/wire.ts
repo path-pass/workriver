@@ -567,7 +567,11 @@ subkind?: string,
 /**
  * It offers options.
  */
-choice: boolean, title: string, intent: string, project: string, line: Line, since: string, card: string, };
+choice: boolean, 
+/**
+ * A merge gate's: the commit it asks about.
+ */
+commit?: string, title: string, intent: string, project: string, line: Line, since: string, card: string, };
 
 /**
  * One option: what is recorded of a pick, and the words the user reads, the asker's.
@@ -889,6 +893,17 @@ export type MarkIn = { place: string, root?: string | null, upto: number, };
  * A place marked read.
  */
 export type Marked = { read: boolean, };
+
+/**
+ * A yes of the user's to merging a commit: the gate, its number, and the commit.
+ */
+export type MergeAgreed = { gate: TaskId, no: number, commit: string, };
+
+/**
+ * What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
+ * the line had before it, which is for another commit.
+ */
+export type MergeAsked = { shows: Shows, before?: MergeAgreed, };
 
 /**
  * How a merge went in.
@@ -1417,7 +1432,7 @@ export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", p
 /**
  * Where an open line stands, worked out as it is read.
  */
-export type Standing = "working" | "waiting" | "ready";
+export type Standing = "working" | "waiting" | "unreviewed" | "ready";
 
 export type StartAgainIn = { 
 /**
@@ -1532,7 +1547,11 @@ waits_for?: Array<TaskId>,
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, delivery_long?: boolean, 
+answers?: Array<GateAnswer>, 
+/**
+ * A merge gate's: what its commit and its line show. In the task's own read.
+ */
+merge?: MergeAsked, delivery_long?: boolean, 
 /**
  * Its delivery, or the user's answer to it, as a numbered output; absent before it and for a
  * blind worker.

@@ -147,6 +147,9 @@ pub enum Standing {
     Working,
     /// A gate waits, or a finding is open, or accepted with no task for it.
     Waiting,
+    /// Everything on it is delivered and decided, but no review of a commit is among it. A spike's line
+    /// is never this: it is not to be merged.
+    Unreviewed,
     /// Everything on it is delivered and decided.
     Ready,
 }

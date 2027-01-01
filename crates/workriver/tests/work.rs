@@ -687,9 +687,9 @@ fn a_line_says_who_ended_it_when_and_why_until_it_is_opened_again() {
 }
 
 /// Where an open line stands (the present version's rule): what waits for someone comes before work
-/// going on; what is put off, rejected or dropped holds nothing up.
+/// going on; what is put off, rejected or dropped holds nothing up. Nothing is ready that no review looked at the commit of.
 #[test]
-fn an_open_line_is_in_progress_waiting_or_ready() {
+fn an_open_line_is_in_progress_waiting_not_reviewed_or_ready() {
     use Standing::*;
     let w = World::new();
     let t = w.team("one");
@@ -709,10 +709,10 @@ fn an_open_line_is_in_progress_waiting_or_ready() {
     w.work().start_task(&t.tl, &task).unwrap();
     is(Working, "a task under way");
     w.work().deliver(&t.tl, &task, &note("done")).unwrap();
-    is(Ready, "everything delivered");
+    is(Unreviewed, "everything delivered");
 
     let tests = made(new_task(Kind::Tests, "try"));
-    let f = done(&tests, Delivery { findings: ["a", "b", "c"].map(|x| finding(Level::P2, x)).to_vec(), ..note("ran them") });
+    let f = done(&tests, Delivery { findings: ["a", "b", "c"].map(|x| finding(Level::P2, x)).to_vec(), reviewed_sha: Some(sha("a")), ..note("ran them") });
     let going = made(new_task(Kind::Implement, "something else"));
     is(Waiting, "an open finding comes before work going on");
     w.work().decide(&t.tl, &f[0], FindingState::Rejected, Some("not so")).unwrap();
@@ -728,13 +728,36 @@ fn an_open_line_is_in_progress_waiting_or_ready() {
     let _ = done(&fix, note("fixed"));
     is(Working, "the other task is still to do");
     w.work().drop_task(&t.tl, &going, "not needed").unwrap();
-    is(Ready, "delivered, decided or dropped");
+    is(Unreviewed, "delivered, decided or dropped; tests of a commit are no review of it");
 
     let gate = made(new_task(Kind::Gate, "try it"));
     w.pass();
     is(Waiting, "a gate waits");
     w.n.b.write(|u| w.work().answer_gate(u, &gate, &Verdict::Done(None), &InputId::new())).unwrap().unwrap();
-    is(Ready, "the gate is answered");
+    is(Unreviewed, "the gate is answered");
+    let merge = w.ask_to_merge(&t, &line, &sha("a")).unwrap();
+    w.answer(&merge, Verdict::Done(None));
+    is(Unreviewed, "the user's yes to a merge is no review");
+
+    let design = made(new_task(Kind::Design, "design"));
+    let _ = done(&design, note("the design"));
+    let document = task_of(&w, &t.tl, &design).unwrap().task.delivery.unwrap();
+    let read = made(NewTask { reviews: Some(TaskId::parse(document.as_str()).unwrap()), ..new_task(Kind::Review, "read it") });
+    let _ = done(&read, note("read"));
+    is(Unreviewed, "a review of a document");
+    let review = |title: &str| made(NewTask { reviews: Some(task.clone()), ..new_task(Kind::Review, title) });
+    let dropped = review("look at the code");
+    is(Working, "a review to do");
+    w.work().drop_task(&t.tl, &dropped, "not now").unwrap();
+    is(Unreviewed, "a dropped review looked at nothing");
+    let _ = done(&review("look again"), Delivery { reviewed_sha: Some(sha("a")), ..note("good") });
+    is(Ready, "a review of a commit is delivered");
+
+    // A spike is never merged, so nobody is told that it was not reviewed.
+    let spike = w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "spike/try")).unwrap();
+    let tried = made(new_task_on(Some(spike.clone()), Kind::Implement, "try"));
+    let _ = done(&tried, note("tried"));
+    assert_eq!(stands().get(&spike), Some(&Ready));
     assert_eq!((stands().get(&other), stands().get(&closed)), (Some(&Working), None), "each line its own; one that ended stands nowhere");
 }
 
