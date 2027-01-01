@@ -1319,8 +1319,8 @@ is prepared and the rig does not provision the sqlite3 command used by
 `frontend/web/e2e/daemon.ts`. WebKit would also need the matching
 Playwright revision and its Ubuntu libraries. Before a merge CI
 runs the end-to-end tests on Chromium and WebKit on Linux and on WebKit alone on macOS, and the
-product path on both browsers on both systems; `next` has both browsers on both systems for all
-of them (`.github/workflows/suite.yml`).
+product path on both browsers on both systems; a push to `main` has both browsers on both systems
+for all of them (`.github/workflows/suite.yml`).
 
 **Both series.** Before a job leave more than its bound plus 420 seconds
 of lifetime, and more than 600 seconds for a fetch. These are job bounds.

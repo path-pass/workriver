@@ -27,7 +27,7 @@ The full glossary, one term per concept: `docs/design/next/README.md` section 2.
 
 - Rust, one Cargo workspace: axum, tokio, rusqlite (SQLite), clap, ts-rs.
 - The page: TypeScript, React, Vite, Tailwind, shadcn/ui (Radix), React Flow with
-  `@antv/layout`'s dagre, i18next; Vitest and Playwright. React Flow's attribution stays
+  `@dagrejs/dagre`, i18next; Vitest and Playwright. React Flow's attribution stays
   visible: its authors ask for it.
 - The desktop client: Tauri 2, a window that loads the page's URL.
 - Agents report through the `workriver` CLI from their shell. MCP is not used.
@@ -44,9 +44,8 @@ crates/workriver-chat/     channels, threads, messages
 crates/workriver-unit/     the unit of work and shared ids
 crates/workriver-sidecar/  the process that holds one agent, an adapter per harness
 crates/workriver-scan/     reads git
-frontend/web/src/next/     the page. src/content, ui, lib, i18n and index.css are shared
-                           with the old page (src's other folders), which is to go: add
-                           nothing to it
+frontend/web/src/next/     the page; its entry is next.html. src/content, ui, lib, i18n,
+                           agents, attention, theme.ts and index.css are what it is built on
 frontend/web/e2e, case     browser tests on made-up data; the product-path case
 frontend/desktop/          the desktop client, a Cargo workspace of its own
 packaging/                 the installer and what builds a release
@@ -116,10 +115,13 @@ keeps it green unedited.
 - Tests use temporary data, a temporary HOME and a free port, never `~/workriver-data` or
   47820. Test data files live in `__fixtures__/` beside their tests.
 - Run the tests of what you change. The whole suite runs only in CI, on pull requests to
-  `next` or `main` and pushes to either. Open yours as a draft, mark it ready when done.
-  Merge only when `whole-suite` is green in the last run of its newest commit. One
-  `gh run view <id>` at most every three minutes; no loop, no `gh run watch`, no rerun to
+  `main` or a `release/x.y` and pushes to either. Open yours as a draft, mark it ready when done.
+  Merge only when `whole-suite` is green in the last run of its newest commit, and that commit
+  as it is: take the target in again only for a conflict, and never `main` into a `release/x.y`.
+  One `gh run view <id>` at most every three minutes; no loop, no `gh run watch`, no rerun to
   get green (`code.md` section 6). Report a test that passed only when run again.
+- A pull request that changes the database raises the middle number of `version` in the root
+  `Cargo.toml`, unless that is done since the last release (`code.md` section 7).
 - A change in what agents must do goes into its guide and the guide's test.
 - A feature's design file lives on its branch; before the merge its rules move into the
   files below.
@@ -129,7 +131,7 @@ keeps it green unedited.
 In `docs/design/next/`, before you change:
 
 - anything, the first time: `README.md` (the model), `services.md` (the processes)
-- modules, crates, ports, CI, a release: `code.md`
+- modules, crates, ports, CI, branches, a release: `code.md`
 - tables, ids, transactions: `data.md`
 - who may do what: `permissions.md`
 - messages and channels: `chat.md`

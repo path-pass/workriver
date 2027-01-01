@@ -51,7 +51,7 @@ agent 通过 `workriver task deliver` 这样的命令工作。命令先到 agent
 | `crates/workriver-sidecar/` | Sidecar，Claude Code 和 Codex 各有一个适配器 |
 | `crates/workriver-scan/` | 读取 git，以及代码副本 |
 | `crates/workriver-unit/` | 各个 crate 共用的部分：工作单元（unit of work）和各种 id |
-| `frontend/web/src/next/` | 网页。它和旧网页共用 `frontend/web/src/` 下的 `content/`、`ui/`、`lib/`、`i18n/`。旧网页的代码还在其余文件夹里，以后会删除 |
+| `frontend/web/src/next/` | 网页。它用到的基础部分在旁边，同在 `frontend/web/src/` 下：`content/`、`ui/`、`lib/`、`i18n/` |
 | `frontend/desktop/` | 桌面客户端（Tauri） |
 | `packaging/` | 安装脚本，以及构建发布包的脚本 |
 | `skills/` | 给你手动启动的 agent 看的说明：`workriver-install` 用来安装、加入机器和升级，`workriver-recover` 用来恢复 |
