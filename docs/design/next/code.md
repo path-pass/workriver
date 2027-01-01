@@ -677,10 +677,12 @@ product-path case on it, on Linux in the image below (product-path.md section 7)
 
 `packaging/test/run.sh PROGRAM` installs that file as a user does, on two containers with systemd:
 the always-on machine, and one that joins it over ssh. It holds what the installer refuses, the
-restart of a machine and of a service, the upgrade, and an agent that is back after it and was
-sent no TERM (its control: a unit without `KillSignal=SIGKILL`). It needs docker and nothing else, so
-it also runs on a Mac with a program built for Linux. Its image has the Ubuntu of the job's
-`runs-on`.
+restart of a machine and of a service, the upgrade, and an agent that is back after it and was sent
+no TERM (its control: a unit without `KillSignal=SIGKILL`). It also holds the question before the
+format of the data changes, with the copy that the printed commands make, which commits
+`release.yml` builds (`commit.sh`), and the text a run ends with (`pack.sh`). It needs docker and
+nothing else, so it also runs on a Mac with a program built for Linux. Its image has the Ubuntu of
+the job's `runs-on`.
 
 On Linux the Playwright specs and the product-path case run in one image,
 `.github/e2e/Dockerfile`: Playwright's own image, pinned by version and
@@ -729,22 +731,21 @@ exchanged. `gh api repos/OWNER/REPO/immutable-releases` must say `"enabled":true
 
 A release is made only on the user's word. Its page, and the address in the command that installs
 it, are there only when the user presses Publish. The package itself can be had before: anyone
-signed in to GitHub can download a run's artifacts for the one day they are kept.
+signed in to GitHub can download a run's artifacts for the one day they are kept (a trial's: seven).
 
 1. Choose the commit: one of `main` whose own run has a green `whole-suite` (section 6) and whose
-   number has no tag. What is merged after it does not disturb the release. One that changes the
-   database is released only if its own installer asks before it does so.
+   number has no tag. What is merged after it does not disturb the release.
 2. Ask with a gate that names the commit, that run, the number, what is new, and whether the
    database or the sidecar's protocol changes. If one does, the gate and the release's text say that
    there is no way back once agents have worked on, and how to make a copy of the data before.
 3. After the yes, tag the commit and push the tag: `git tag v0.3.0 <commit>`,
-   `git push origin v0.3.0`. A tag that is not `v` and that version is refused.
-4. `.github/workflows/release.yml` builds the page and the three programs, checks them, and leaves
-   a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that installs it,
-   and whether the sidecar's protocol differs from that of the release published last.
-5. Until `release.yml` checks it, the teamlead looks by hand that the commit, its green run, the tag
-   and the draft belong together.
-6. The user reads the draft and presses Publish. Until then the command in it does not work.
+   `git push origin v0.3.0`.
+4. `.github/workflows/release.yml` refuses a tag that is not `v` and that version, a commit without
+   a green `whole-suite` of its own, and one whose installer does not ask before the format of the
+   data changes (`packaging/commit.sh`). It builds the page and the three programs, checks them, and
+   leaves a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that
+   installs it, and whether the sidecar's protocol differs from that of the release published last.
+5. The user reads the draft and presses Publish. Until then the command in it does not work.
 
 **A `release/x.y`** is made in two cases only:
 
@@ -762,7 +763,9 @@ next number of the schema is taken on `main`, and the same number with another c
 data for good. The branch is deleted after Publish and once its lines are closed, both.
 
 The first mend of 0.2.1 also brings the `suite.yml` of `main`: GitHub reads the workflow of the
-commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing would run.
+commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing would run. Its
+`release.yml` refuses no commit either: for a mend of 0.2.1 the teamlead looks by hand that the
+commit, its green run, the tag and the draft belong together.
 
 A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
 ready, and makes no release; the package is the artifact `package` of its run.
@@ -774,6 +777,26 @@ with a gate of its own: with `main`'s number if that has gone up by then, or on 
 run makes no draft when the tag is another commit by then, or has a draft or a release already. A
 published version is never used again.
 
-`packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
-package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not
-linked statically with musl: there the allocator was 15 to 20 times slower under four threads.
+**A trial** is a package made from a commit of `main`, to install and work with before there is a
+release. It makes no tag and no release. Like a release it is made only on the user's word.
+
+1. Find the newest candidate, and say which commit it is and what `main` has beyond it:
+   `gh run list --workflow suite.yml --branch main --event push --status success --limit 1 --json headSha`.
+   It asks for a run that is green as a whole, so it can miss a commit whose `whole-suite` is green.
+   The run of step 3 decides.
+2. Ask with a gate that names the commit, what is new, and whether the database or the sidecar's
+   protocol changes.
+3. After the yes: `gh workflow run release.yml --ref main -f commit=SHA`, with the full id. It
+   refuses what it refuses for a release, a commit that had no run of its own on `main`, and a
+   number that is tagged.
+4. The run's page prints the command that installs it. It needs `gh`, signed in.
+
+Its version is `0.3.0-main.12.g4512a80b`: the number of `main`, the run's number and the commit. A
+package that a pull request builds has `pr` in the place of `main`. Nothing removes old versions,
+about 100 MB each. Any folder in `~/workriver` may be deleted by hand but the one that
+`readlink ~/workriver/bin` names and the one to go back to.
+
+`packaging/build.sh VERSION` writes that version into `Cargo.toml` and `Cargo.lock` and builds the
+program for the machine it runs on, `packaging/pack.sh` makes the package. The Linux programs are
+linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not linked statically with musl: there
+the allocator was 15 to 20 times slower under four threads.
