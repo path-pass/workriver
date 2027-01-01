@@ -1,7 +1,7 @@
 // A project's rules (page.md 4): written, suggested by the manager, read and answered, in
 // real browsers. The manager is the made-up harness's: it suggests by the service's own route.
 import { project, signIn, type Daemon } from './daemon'
-import { enter, expect, idleManager, test } from './fixtures'
+import { enter, expect, idleManager, settled, test } from './fixtures'
 import type { Locator, Page } from '@playwright/test'
 import type { Audience, ProjectRules } from '../src/next/api/wire'
 
@@ -135,6 +135,41 @@ test('a present text that comes after the window was closed is not taken for see
   await expect(lines(page)).toHaveText(['-Theirs.', '+Mine.'])
   await button(page, 'Save').click()
   await expect(dialog(page)).toContainText('Version 2, in force since')
+})
+
+test('a save that ends after the window was opened again, with a later version in force, leaves that one shown', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await enter(page, d, 'harbor')
+  await open(page)
+  await field(page, 'Rules for everyone').fill('Mine.')
+
+  // It is made, and its answer is held.
+  let [release, made] = [() => {}, () => {}]
+  const held = new Promise<void>(r => { release = r })
+  const written = new Promise<void>(r => { made = r })
+  await page.route(`**/api/projects/${id}/rules`, async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    made()
+    await held
+    await route.fulfill({ response })
+  })
+  await button(page, 'Save').click()
+  await written
+  await close(page)
+  expect((await d.api.post(`/api/projects/${id}/rules`, { audience: 'everyone', on: 1, text: 'Theirs.' })).status).toBe(200)
+  await open(page)
+  await expect(dialog(page)).toContainText('Version 2, in force since')
+  await expect(field(page, 'Rules for everyone')).toHaveValue('Mine.')
+  // What the page reads from now on stays on its way, so that nothing but the answer draws the window again.
+  await settled(page)
+  await page.route('**/api/**', route => (route.request().method() === 'GET' ? undefined : route.fallback()))
+  release()
+
+  await expect(field(page, 'Rules for everyone')).toHaveValue('Theirs.')
+  await field(page, 'Rules for everyone').fill('Theirs, and mine.')
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toContainText('Version 3, in force since')
 })
 
 test('a mark that comes moves no tab', async ({ page, d }) => {

@@ -1,6 +1,6 @@
 // A project's rules over the page (page.md 4): one read of them for the cards and the
-// window, one window, opened from the left column's menu or a card, and the drafts, kept here
-// while the page is open.
+// window, one window, opened from the left column's menu or a card, and what is written, with its
+// save, kept here while the page is open.
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
@@ -10,7 +10,7 @@ import type { Audience, ProjectRules } from '../api/wire'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { useOpening, useOpenMessage } from '../app/openMessage'
 import { useAgents } from '../chat/agents'
-import { RulesContext, type RulesDrafts } from './rules'
+import { RulesContext, useWritings, type Writing } from './rules'
 import { RulesTabs } from './RulesTabs'
 import { useProjects } from './shared'
 import { useProjectsText } from './text'
@@ -18,7 +18,7 @@ import { useProjectsText } from './text'
 export function RulesHome({ children }: { children: ReactNode }) {
   const [at, setAt] = useState<{ project: string; audience?: Audience } | null>(null)
   const [asked, setAsked] = useState<readonly string[]>([])
-  const [drafts] = useState<RulesDrafts>(() => new Map())
+  const writing = useWritings()
   const project = at?.project ?? asked.at(-1) ?? null
   const live = useLive(project && `rules:${project}`, ['projects'], () => calls.rules(project!))
   const open = useCallback((p: string, audience?: Audience) => setAt({ project: p, audience }), [])
@@ -30,12 +30,12 @@ export function RulesHome({ children }: { children: ReactNode }) {
   return (
     <RulesContext.Provider value={place}>
       {children}
-      {at && <RulesWindow {...at} live={live} drafts={drafts} close={() => setAt(null)} />}
+      {at && <RulesWindow {...at} live={live} writing={writing} close={() => setAt(null)} />}
     </RulesContext.Provider>
   )
 }
 
-function RulesWindow({ project, audience, live, drafts, close }: { project: string; audience?: Audience; live: LiveRead<ProjectRules>; drafts: RulesDrafts; close: () => void }) {
+function RulesWindow({ project, audience, live, writing, close }: { project: string; audience?: Audience; live: LiveRead<ProjectRules>; writing: (project: string, audience: Audience) => Writing; close: () => void }) {
   const { t } = useProjectsText()
   const title = useProjects().data?.items.find(p => p.id === project)?.title
   const agents = useAgents(project)
@@ -59,7 +59,7 @@ function RulesWindow({ project, audience, live, drafts, close }: { project: stri
             project={project}
             rules={live.data}
             at={audience}
-            drafts={drafts}
+            writing={writing}
             who={id => agents.byId?.get(id)?.name}
             onMessage={message.open}
           />

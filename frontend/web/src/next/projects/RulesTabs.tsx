@@ -12,11 +12,11 @@ import { Button } from '@/ui/primitives/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/primitives/tabs'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import { notRead, Refused, type Receipt } from '../api/client'
+import { notRead, type Receipt } from '../api/client'
 import type { Audience, ProjectRules, Rules } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { Changes } from './Changes'
-import { rulesKey, type RulesDraft, type RulesDrafts } from './rules'
+import { older, type Writing } from './rules'
 import { useProjectsText } from './text'
 
 interface Around {
@@ -26,12 +26,11 @@ interface Around {
   onMessage: (message: string) => void
 }
 
-export function RulesTabs({ rules, at = 'everyone', drafts, ...around }: Around & { rules: ProjectRules; at?: Audience; drafts: RulesDrafts }) {
+export function RulesTabs({ rules, at = 'everyone', writing, ...around }: Around & { rules: ProjectRules; at?: Audience; writing: (project: string, audience: Audience) => Writing }) {
   const { t } = useProjectsText()
   const { project } = around
   const [tab, setTab] = useState(at)
   const [opened, setOpened] = useState<readonly Audience[]>([at])
-  const [, redraw] = useState(0)
   // What a write of this window answered holds until the page's next read.
   const [wrote, setWrote] = useState<{ over: ProjectRules; now: ProjectRules } | null>(null)
   const now = wrote?.over === rules ? wrote.now : rules
@@ -45,7 +44,7 @@ export function RulesTabs({ rules, at = 'everyone', drafts, ...around }: Around 
         {now.items.map(r => {
           const marks = [
             { key: 'suggested', on: r.suggestion !== null, ink: 'text-you-ink' },
-            { key: 'unsaved', on: drafts.has(rulesKey(project, r.audience)), ink: 'text-ink-2' },
+            { key: 'unsaved', on: writing(project, r.audience).draft !== null, ink: 'text-ink-2' },
           ] as const
           const say = (on: boolean) => marks.filter(m => m.on === on).map(m => <span key={m.key} className={cn('text-xs font-normal whitespace-nowrap', m.ink)}>· {t(`rules.${m.key}`)}</span>)
           return (
@@ -60,26 +59,12 @@ export function RulesTabs({ rules, at = 'everyone', drafts, ...around }: Around 
           )
         })}
       </TabsList>
-      {/* One that was opened stays, unseen: what is drawn in it, and a write on its way, are its own. */}
-      {now.items.filter(r => opened.includes(r.audience)).map(r => {
-        const key = rulesKey(project, r.audience)
-        return (
-          <TabsContent key={r.audience} value={r.audience} forceMount hidden={r.audience !== tab} className="min-h-0 overflow-y-auto">
-            <Text
-              now={r}
-              most={now.most}
-              draft={() => drafts.get(key)}
-              write={d => {
-                if (d) drafts.set(key, d)
-                else drafts.delete(key)
-                redraw(n => n + 1)
-              }}
-              wrote={n => setWrote({ over: rules, now: n })}
-              {...around}
-            />
-          </TabsContent>
-        )
-      })}
+      {/* One that was opened stays, unseen: what is drawn in it, and an answer on its way, are its own. */}
+      {now.items.filter(r => opened.includes(r.audience)).map(r => (
+        <TabsContent key={r.audience} value={r.audience} forceMount hidden={r.audience !== tab} className="min-h-0 overflow-y-auto">
+          <Text now={r} most={now.most} writing={writing(project, r.audience)} wrote={n => setWrote({ over: rules, now: n })} {...around} />
+        </TabsContent>
+      ))}
     </Tabs>
   )
 }
@@ -87,29 +72,22 @@ export function RulesTabs({ rules, at = 'everyone', drafts, ...around }: Around 
 /** Whether the suggestion drawn is the one that waits, against the text it is drawn against. */
 const stands = (drawn: Rules, now: Rules) => drawn.suggestion !== null && drawn.suggestion.id === now.suggestion?.id && drawn.version === now.version
 
-/** Whether a save was refused because another version is in force. */
-const older = (e: unknown) => e instanceof Refused && e.refusal.code === 'projects.rules_changed'
-
-function Text({ project, now, most, draft, write, wrote, who, onMessage }: Around & {
-  now: Rules
-  most: number
-  /** What is written now, also after the window closed. */
-  draft: () => RulesDraft | undefined
-  write: (d: RulesDraft | null) => void
-  wrote: (r: ProjectRules) => void
-}) {
+function Text({ project, now, most, writing, wrote, who, onMessage }: Around & { now: Rules; most: number; writing: Writing; wrote: (r: ProjectRules) => void }) {
   const { t, when } = useProjectsText()
   const { audience } = now
-  const written = draft()
+  const written = writing.draft
   const text = written?.text ?? now.text
   const [drawn, setDrawn] = useState(now)
   // The text in force that the user's own is shown against, once a save of it was refused. A save
   // takes its place while it is shown, and no longer: the draft keeps the version it was started from.
   const [beside, setBeside] = useState<Rules | null>(null)
+  if (beside && !written) setBeside(null)
+  // The version of the text that is drawn, and the one that a save takes the place of.
+  const on = written?.on ?? now.version
+  const over = beside?.version ?? on
   const [keeps, setKeeps] = useState(false)
   const answering = useAct()
-  const saving = useAct()
-  const busy = answering.busy || saving.busy
+  const busy = answering.busy || writing.busy
   const field = useRef<HTMLTextAreaElement>(null)
   const head = useRef<HTMLParagraphElement>(null)
   const asked = useRef(false)
@@ -139,56 +117,19 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
     if (done) settle(done.value)
   }
   const edit = () => {
-    setKeeps(written !== undefined)
-    if (!written) write({ on: drawn.version, text: drawn.suggestion!.text })
+    setKeeps(written !== null)
+    if (!written) writing.write({ on: drawn.version, text: drawn.suggestion!.text })
     field.current?.focus()
   }
-  const none = () => {
-    write(null)
-    setBeside(null)
-  }
-  /** Keeps `d`, unless it is the text in force again. `over`: the version a save of it takes the place of. */
-  const keep = (d: RulesDraft, over: number, inForce: Rules | null) => (over === inForce?.version && d.text === inForce.text ? none() : write(d))
-  const onText = (next: string) => {
-    const last = draft()
-    const d = { on: last?.on ?? now.version, text: next, saving: last?.saving }
-    keep(d, beside?.version ?? d.on, d.saving ? null : now)
-  }
-  const drop = () => {
-    none()
-    saving.clear()
-  }
   const save = async () => {
-    const d = draft()
-    // Saved already, by this window before it was closed: the page has not read it yet.
-    if (!d) return
-    const { on, text } = d
-    const sent = { on: beside?.version ?? on, text }
-    const done = await saving.run(() => {
-      write({ on, text, saving: sent })
-      return calls.saveRules(project, { audience, ...sent })
-    })
-    const last = draft()
-    // Else the window was opened again meanwhile and has sent another, which judges what is written.
-    if (last?.saving === sent) {
-      if (!done) {
-        // Refused for another reason than its version, it left the text in force as it was.
-        keep({ on, text: last.text }, sent.on, saving.error instanceof Refused && !older(saving.error) ? now : null)
-      } else if (last.text === text) write(null)
-      else {
-        // Read back after the write, it can be a later one of another window, which was not shown here.
-        const after = notRead(done.value) ? null : mine(done.value)
-        const from = after?.text === text.trimEnd() ? after.version : on
-        keep({ on: from, text: last.text }, from, after)
-      }
-    }
+    const done = await writing.save(project, over, now)
     if (!done) return
     setBeside(null)
-    settle(done.value)
+    settle(done)
   }
   const compare = async () => {
-    const done = await saving.run(() => calls.rules(project))
-    if (!done || !draft()) return
+    const done = await writing.run(() => calls.rules(project))
+    if (!done) return
     wrote(done.value)
     setBeside(mine(done.value))
   }
@@ -237,12 +178,12 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
         ref={field}
         aria-label={t(`rules.names.${audience}`)}
         value={text}
-        onChange={e => onText(e.target.value)}
+        onChange={e => writing.keep({ on, text: e.target.value }, over, now)}
         className="h-[min(30vh,260px)] resize-y rounded-sm border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs leading-5 outline-none focus-visible:border-ring"
       />
       <p className="text-xs text-ink-2">{t('rules.open')}</p>
-      {saving.error !== null && <RefusalLine error={saving.error} />}
-      {beside && written && (
+      {writing.error !== null && <RefusalLine error={writing.error} />}
+      {beside && (
         <div className="flex flex-col gap-2">
           <p>{t('rules.compared', { no: beside.version })}</p>
           <Changes from={beside.text} to={text} />
@@ -250,8 +191,8 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy || !written} onClick={() => void save()}>{t('form.save')}</Button>
-        {written && <Button size="sm" variant="ghost" disabled={busy} onClick={drop}>{t('rules.discard')}</Button>}
-        {older(saving.error) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void compare()}>{t('rules.compare')}</Button>}
+        {written && <Button size="sm" variant="ghost" disabled={busy} onClick={() => writing.write(null)}>{t('rules.discard')}</Button>}
+        {older(writing.error) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void compare()}>{t('rules.compare')}</Button>}
         {left < most / 10 && (
           <span className={left < 0 ? 'ml-auto text-xs text-hold-ink' : 'ml-auto text-xs text-ink-2'}>
             {left < 0 ? t('rules.over', { percent: Math.ceil((-left * 100) / most) }) : t('rules.room', { percent: Math.floor((left * 100) / most) })}
