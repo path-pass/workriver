@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 
 use super::Claude;
 use super::wire::Call;
-use crate::adapter::{Fact, Out};
+use crate::adapter::{COMPACTED, Fact, Out};
 use crate::launch::Launch;
 
-/// The flags of every start and resume, before the model, the guide and the session (5A.3
-/// row 1: the whole line is taken). Every agent runs under `auto` (the user's decision).
+/// The flags of every start and resume, before the settings, the model, the guide and the
+/// session (5A.3 row 1: the whole line is taken). Every agent runs under `auto` (the user's
+/// decision).
 const LINE: [&str; 12] = [
     "-p",
     "--input-format",
@@ -29,12 +30,16 @@ const LINE: [&str; 12] = [
 ];
 
 impl Claude {
-    /// The arguments: [`LINE`], the model, the guide, then for a resume `--resume <session>`, for
-    /// a start `--session-id <ours>` (never both: the CLI refuses `--session-id` with
-    /// `--resume`). A resumed session keeps its old guide until its next compaction and from then
-    /// on holds the one given at the resume, or none (5A.3 row 17).
+    /// The arguments: [`LINE`], the settings, the model, the guide, then for a resume `--resume
+    /// <session>`, for a start `--session-id <ours>` (never both: the CLI refuses `--session-id`
+    /// with `--resume`). The settings are one hook, which prints [`COMPACTED`] into the turn that
+    /// goes on after a compaction; the user's and the project's own hooks run beside it. A resumed
+    /// session keeps its old guide until its next compaction and from then on holds the one given
+    /// at the resume, or none (5A.3 row 17).
     pub(super) fn args(&self, launch: &Launch) -> Vec<OsString> {
         let mut a: Vec<OsString> = LINE.iter().map(Into::into).collect();
+        let hook = json!({"type": "command", "command": format!("echo '{COMPACTED}'")});
+        a.extend(["--settings".into(), json!({"hooks": {"SessionStart": [{"matcher": "compact", "hooks": [hook]}]}}).to_string().into()]);
         if let Some(m) = &launch.model {
             a.extend(["--model".into(), m.into()]);
         }

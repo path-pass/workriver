@@ -183,18 +183,23 @@ fn args(c: &Command) -> Vec<String> {
     c.args.iter().map(|a: &OsString| a.to_string_lossy().into_owned()).collect()
 }
 
+/// What the agent is told after a compaction, word for word (5.4).
+const REMINDER: &str = "Your context was compacted. Before you go on, run `workriver brief`: what it says holds now, not what the summary kept of it.";
+
+/// [`LINE`], the settings with the hook after a compaction, and `more`.
 fn line_with(more: &[&str]) -> Vec<String> {
-    LINE.iter().chain(more).map(|s| s.to_string()).collect()
+    let hook = json!({"hooks": {"SessionStart": [{"matcher": "compact", "hooks": [{"type": "command", "command": format!("echo '{REMINDER}'")}]}]}});
+    LINE.iter().chain(&["--settings", &hook.to_string()]).chain(more).map(|s| s.to_string()).collect()
 }
 
 // ---- the session ------------------------------------------------------------------------
 
-/// The command (5A.3 rows 1, 2, 17). The line, the model and the guide's text (a launch with no
-/// guide: no such argument), then at a start `--session-id` of a UUID the adapter made, at a
-/// resume `--resume` (`--session-id` with it is refused). Nothing is removed from the
-/// environment (f4). Red: a resume without the guide, which the session loses at its next
-/// compaction (s16), or with a session id; a session id that is no UUID; a mode other than
-/// `auto`.
+/// The command (5A.3 rows 1, 2, 17). The line, the hook after a compaction, the model and the
+/// guide's text (a launch with no guide: no such argument), then at a start `--session-id` of a
+/// UUID the adapter made, at a resume `--resume` (`--session-id` with it is refused). Nothing is
+/// removed from the environment (f4). Red: a resume without the guide, which the session loses
+/// at its next compaction (s16), or with a session id; a start or a resume without the hook, or
+/// with a hook for another event; a session id that is no UUID; a mode other than `auto`.
 #[test]
 fn the_command_at_a_start_and_at_a_resume() {
     let l = launch(None, Some("sonnet"), Some(guide("g1")));
@@ -213,6 +218,20 @@ fn the_command_at_a_start_and_at_a_resume() {
     assert_eq!(a, line_with(&["--session-id", a.last().unwrap()]));
     let l = launch(Some("s-old"), None, None);
     assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--resume", "s-old"]));
+}
+
+/// The hook's command, run by a shell, prints the sentence and nothing else. Red: a word of it
+/// the shell reads as its own (the backquotes run a command).
+#[test]
+fn the_hook_after_a_compaction_prints_the_sentence() {
+    let l = launch(None, None, None);
+    let a = args(&Claude::new(&l).command(&l));
+    let settings = a.iter().position(|x| x == "--settings").map(|i| &a[i + 1]).expect("settings given");
+    let settings: Value = serde_json::from_str(settings).unwrap();
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str().unwrap();
+    let out = std::process::Command::new("/bin/sh").args(["-c", command]).env_clear().output().unwrap();
+    assert!(out.status.success());
+    assert_eq!((String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap()), (format!("{REMINDER}\n"), String::new()));
 }
 
 /// Claude can resume the session once the first prompt produces model output.
@@ -1317,7 +1336,7 @@ fn the_table_has_claude() {
     a.begin(&mut out);
     let first: Value = serde_json::from_slice(&out.writes[0]).unwrap();
     assert_eq!((first["type"].as_str(), first["request"]["subtype"].as_str()), (Some("control_request"), Some("initialize")));
-    assert_eq!(args(&a.command(&l))[..LINE.len()], line_with(&[])[..]);
+    assert!(args(&a.command(&l)).starts_with(&line_with(&[])));
 }
 
 // ---- requests (5B.7) --------------------------------------------------------------------

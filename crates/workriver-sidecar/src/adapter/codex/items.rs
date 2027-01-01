@@ -6,8 +6,8 @@
 
 use serde_json::{Value, json};
 
-use super::{Codex, other, turns::Compaction};
-use crate::adapter::{Fact, row};
+use super::{Codex, other, turns::Compaction, wire::Call};
+use crate::adapter::{COMPACTED, Fact, Out, row};
 use crate::protocol::Background;
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
@@ -109,8 +109,10 @@ fn joined(v: Option<&Value>) -> String {
 
 impl Codex {
     /// `item/started` (`started`) or `item/completed` of `params.item`; `native`: the frame.
-    pub(super) fn item(&mut self, started: bool, params: &Value, native: &Value) -> Vec<Fact> {
+    pub(super) fn item(&mut self, started: bool, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
         let item = params.get("item").unwrap_or(&Value::Null);
+        // A sub-agent's items come here too, under its own thread.
+        let ours = self.session.given().is_some_and(|ours| params["threadId"] == ours);
         let turn = params.get("turnId").and_then(Value::as_str).unwrap_or_default().to_owned();
         let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
         if kind == "userMessage" {
@@ -126,7 +128,14 @@ impl Codex {
             row("tool", body)
         };
         let made = match (kind, started) {
-            ("contextCompaction", false) => self.turns.compacted(params, Compaction::Item),
+            ("contextCompaction", false) => {
+                if ours {
+                    // No id of ours: its echo is no message's (5.4).
+                    let sentence = json!({"threadId": params["threadId"], "expectedTurnId": turn, "input": [{"type": "text", "text": COMPACTED}]});
+                    self.calls.call("turn/steer", sentence, Call::Remind, out);
+                }
+                self.turns.compacted(params, Compaction::Item)
+            }
             ("agentMessage", false) => {
                 let mut body = json!({"item": id, "text": item.get("text"), "phase": item.get("phase")});
                 if item["delivery"] == "async" && let Some(questions) = item.get("questions") {
@@ -160,8 +169,7 @@ impl Codex {
         if started && MODEL.contains(&kind) {
             facts.push(Fact::ModelOutput { turn });
         }
-        // A sub-agent's items come here too, under its own thread.
-        if kind == "commandExecution" && self.session.given().is_some_and(|ours| params["threadId"] == ours) {
+        if kind == "commandExecution" && ours {
             facts.extend(self.commands.item(started, item));
         }
         facts

@@ -68,6 +68,8 @@ impl Codex {
             // Either reply proves the write and nothing more: a stop's result is given at its
             // write or at its turn's end, and a reply settles nothing (5.2).
             Some(Call::Interrupt) => Vec::new(),
+            // A reminder and no more: refused once its turn has ended, and never written again.
+            Some(Call::Remind) => Vec::new(),
             Some(Call::Limits) => self.limits_read(result),
             // Its frame row is what a revert's reply leaves, taken or refused (section 10).
             Some(Call::Revert { turn }) => self.reverted(turn, result, out),
@@ -85,7 +87,7 @@ impl Codex {
             return facts;
         }
         match method {
-            "item/started" | "item/completed" => self.item(method == "item/started", params, native),
+            "item/started" | "item/completed" => self.item(method == "item/started", params, native, out),
             "error" => self.error(params),
             "thread/compacted" => self.turns.compacted(params, turns::Compaction::Legacy).into_iter().collect(),
             "serverRequest/resolved" => self.resolved(params),
