@@ -194,6 +194,9 @@ reader may not read, is drawn as "不在这里"** (the id's first 8 characters i
 no title, no link): an id carries no right, and its name and title come only through the
 reader's scope, the one `access` builds for the reader ([permissions.md](permissions.md)
 rules 3 and 4; chat.md section 5).
+**A chip stays in its sentence**: its number never breaks, and a title is cut at 12 em with
+an ellipsis, whole on hover and on focus. Only a thread's head, which has the line to
+itself, has the title whole.
 
 **One rule for code** (the user, 2026-12-03, answering PROPOSED 21: «行，按你的»): **an id in
 a message's prose is drawn as its name; an id inside code (a fenced block or inline

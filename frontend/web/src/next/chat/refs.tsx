@@ -123,8 +123,11 @@ export function Unnamed({ id }: { id: string }) {
   return useLookup().agents === undefined ? <span className="font-mono" data-chip="not_read">{id.slice(0, 8)}</span> : <NotHere id={id} />
 }
 
-/** An id as its chip. */
-export function Chip({ id, n }: { id: string; n: Name }) {
+/**
+ * An id as its chip, never broken: a title is cut at 12 em, its whole text a hint on hover and on
+ * focus. `whole`: the title is not cut (a thread's head, which has the line to itself).
+ */
+export function Chip({ id, n, whole = false }: { id: string; n: Name; whole?: boolean }) {
   const { t } = useChatText()
   const l = useLookup()
   const show = useContext(ShowWork)
@@ -138,8 +141,8 @@ export function Chip({ id, n }: { id: string; n: Name }) {
       </>
     ) : (
       <>
-        <span className="font-mono">{n.name}</span> <span>{visible(n.title)}</span>
-        {n.earlier && <span className="text-ink-2"> · {t('chip.earlier')}</span>}
+        <span className="flex-none font-mono">{n.name}</span> <span className={cn('min-w-0', !whole && 'max-w-[12em] truncate')}>{visible(n.title)}</span>
+        {n.earlier && <span className="flex-none text-ink-2"> · {t('chip.earlier')}</span>}
       </>
     )
   const cls = 'ref-chip inline-flex max-w-full items-baseline gap-1 rounded-sm px-1 align-baseline'
@@ -148,13 +151,15 @@ export function Chip({ id, n }: { id: string; n: Name }) {
       {body}
     </span>
   ) : (
-    <button type="button" className={cn(cls, 'hover:underline')} data-chip={n.kind} data-id={id} onClick={() => {
-      if (n.kind === 'task') goToTask(n.project, { id, intent: n.intent })
-      else go(to)
-      show()
-    }}>
-      {body}
-    </button>
+    <Tip text={whole || n.kind === 'agent' ? null : label(n, t)}>
+      <button type="button" className={cn(cls, 'hover:underline')} data-chip={n.kind} data-id={id} onClick={() => {
+        if (n.kind === 'task') goToTask(n.project, { id, intent: n.intent })
+        else go(to)
+        show()
+      }}>
+        {body}
+      </button>
+    </Tip>
   )
 }
 

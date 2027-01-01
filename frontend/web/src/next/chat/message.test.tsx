@@ -107,6 +107,15 @@ describe("the page's drawing of an id (3.4)", () => {
     expect(gone.querySelector('a, button, [title]')).toBeNull()
   })
 
+  it("a task's and an intent's title, cut in the sentence, is whole on focus; an agent's name is never cut and has no hint", async () => {
+    await draw(message({ text: `${OLD} and <@agent:${A}>` }))
+    const focus = (kind: string) => act(async () => host.querySelector<HTMLElement>(`[data-chip="${kind}"]`)!.focus())
+    await focus('task')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('i9#2 old · earlier attempt')
+    await focus('agent')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  })
+
   it('an id inside code is shown as written, with what it names as its hint on hover and focus', async () => {
     await draw(message({ text: `run \`workriver task show ${T}\`\n\n\`\`\`\nx ${GONE}\n\`\`\`` }))
     const hints = [...host.querySelectorAll('.id-hint')]

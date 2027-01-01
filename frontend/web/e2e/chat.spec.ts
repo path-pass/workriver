@@ -1822,6 +1822,53 @@ test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lan
   await jumpInside(page, far)
 })
 
+test('references_stay_in_their_sentence_in_the_narrowest_column', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const intent = harbor.intents.find(i => i.state === 'delegated')!
+  const { items } = await d.api.get<{ items: { id: string; no: number; title: string }[] }>(`/api/intents/${intent.id}/tasks`)
+  const named = items.sort((a, b) => b.title.length - a.title.length).slice(0, 3)
+  const lead = (await d.api.get<{ items: { id: string; name: string; intent: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.intent === intent.id)!
+  const [one, two, three] = named.map(t => `<#task:${t.id}>`)
+  const id = await say(d, `intent:${intent.id}`, `First ${one} goes before ${two}, and ${three} waits for both. Ask <@agent:${lead.id}> or <@human>, or run \`workriver task show ${named[0]!.id}\`.`)
+  await signedIn(page, d)
+  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${intent.id}#m-${id}`)
+  const row = page.locator(`[data-message="${id}"]`)
+  const chips = row.locator('[data-chip="task"]')
+  await expect(chips).toHaveCount(3)
+  await settled(page)
+  // What breaks the rule: a chip of more than one line, a title wider than 12 em, and what is wider than the column.
+  const faults = () => row.evaluate(e => {
+    const box = (x: Element) => x.getBoundingClientRect()
+    const px = (x: Element, of: 'fontSize' | 'lineHeight') => parseFloat(getComputedStyle(x)[of])
+    const scroller = e.closest('[data-scroller]')!
+    return [
+      ...[...e.querySelectorAll('[data-chip="task"]')].filter(c => box(c).height > 1.5 * px(c, 'lineHeight') || box(c.children[1]!).width > 12.01 * px(c, 'fontSize')),
+      ...[...e.querySelectorAll('*')].filter(x => box(x).right > box(e).right + 0.5),
+      ...(scroller.scrollWidth > scroller.clientWidth ? [scroller] : []),
+    ].map(x => x.outerHTML.slice(0, 200))
+  })
+  await expect.poll(faults).toEqual([])
+  await expect(row.locator('.md p')).toHaveCount(1)
+  const tip = page.locator('[role="tooltip"]')
+  const whole = `i${intent.no}#${named[0]!.no} ${named[0]!.title}`
+  await chips.first().hover()
+  await expect(tip).toHaveText(whole)
+  await page.mouse.move(0, 0, { steps: 5 })
+  await expect(tip).toHaveCount(0)
+  await chips.first().focus()
+  await expect(tip).toHaveText(whole)
+  await expect(row.locator('[data-chip="agent"]')).toContainText(lead.name)
+  await expect(row.locator('[data-chip="human"]')).toHaveText('You')
+  const inCode = row.locator('code .id-hint')
+  await expect(inCode).toHaveText(named[0]!.id)
+  await inCode.focus()
+  await expect(tip).toHaveText(whole)
+  await chips.first().focus()
+  await inCode.hover()
+  await expect(tip).toHaveText(whole)
+})
+
 test.describe('a long message', () => {
   // A message of harbor's first intent a few rows above its newest, made over 4 KB: its list
   // shows its beginning and "show all".
