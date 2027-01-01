@@ -1,7 +1,7 @@
 # A project's rules
 
-Status: a design for the user to confirm. Nothing of it is built. When it is, its rules move
-into the files section 12 names and this file goes.
+Status: confirmed by the user, and being built. Before the merge its rules move into the files
+section 12 names and this file goes.
 
 A project gets three texts of standing rules: how the user wants its work run. The user writes
 them on the page. Each is for certain readers:
@@ -30,7 +30,7 @@ text; notes an agent writes would be another thing, with another owner.
 |---|---|---|
 | One text or several | Three, by who reads them | **One**: it was the first draft. Workers could not be given it, for much of it is for who runs the work; so a teamlead had to pass on what every coder must keep to, and could forget. **Any number, each with a description, of which an agent picks**: a wrong pick loses a rule in silence. A text for one repository or one intent has its place: the repository's agent instructions, the intent's goal and brief |
 | Where they are | The main database, a table of `projects` | **A `CLAUDE.md` or `AGENTS.md` that workriver writes** into the folders agents start in. A harness would load it by itself, and again after a compaction. But any agent can write that file, so it would not be the user's alone; the folder above the worktrees is read by one harness and not by the other; a blind reviewer would be given it; and it must be kept in step on every machine. **Columns on `project`**: a suggestion needs a second text and a state. The page shows the three as files are shown, one tab each |
-| How an agent gets it | The brief, read at each start and whenever a message says so | **The start guide in the system prompt**: it is given when the process starts, so it cannot follow an edit of the rules, and a resumed Claude session goes on with its old one until a compaction (section 5) |
+| How an agent gets it | The brief, read at each start and whenever a message says so | **The start guide in the system prompt**: it is given when the process starts, so it cannot follow an edit of the rules, and a resumed session goes on with its old one until a compaction ([sidecar.md](sidecar.md) 5.1) |
 | Who passes them to a team | The service, from the record | The manager, in the brief of each intent: that is what fails today |
 | What a running agent is told | One fixed sentence that says to read the brief, as for a changed goal | The whole text in the message: a second copy, which is old after the next change |
 | How long it may be | What the brief shows whole. Longer is refused when it is saved | A cut when it is read: a rule would be lost in silence |
@@ -289,14 +289,8 @@ names no rules, so a blind worker learns nothing by it.
 
 - **It is a reminder and no more.** Codex's comes as soon as it can, and nothing is built on its
   coming before the agent's next act. It is not written again into a later turn.
-- **The start guide** is in Codex's requests after a compaction as before it, and in those of a
-  Claude session that was started. In a resumed Claude session it is gone from them as long
-  as the guide is an argument of the start alone, as today, with the hook and without it: what a
-  resume keeps of it is lost at the compaction. So **the guide is an argument of Claude's resume
-  too**. Measured:
-  until the compaction the session goes on with the guide of its start, after it with the one the
-  resume gave. Before it, the guide of a newer program still goes before the next message
-  ([sidecar.md](sidecar.md) 5.1).
+- **The start guide** is in the requests after a compaction as before it, on both harnesses, since
+  it is given at a resume as at a start ([sidecar.md](sidecar.md) 5.1, 5B.1).
 - It is no delivery: no entry, no message in a channel, no turn of its own, no evidence of a
   message's effect. Codex's echo of it carries no id of ours and is passed over, as one without an
   id is today. What a harness says of it is recorded as all its output is: Claude's hook frames in
@@ -370,7 +364,7 @@ or the user, a worker its teamlead.
 
 ## 8. The guides
 
-With the change to the guides now in review they hold 2,700 words of 2,700, `manager-work`
+The guides hold 2,700 words of 2,700, `manager-work`
 398 of 400, and `manager` with the common start 240 of 240. So how to suggest a change is in
 the manager's brief, where it costs the guides nothing, and the guides change in four places:
 
@@ -400,7 +394,7 @@ the file at version 1, and the next start runs it again.
 
 **There is no way back by the program.** An older program refuses a newer file
 (`SchemaTooNew`). workriver makes no backup («备份先不做»), and data.md says to ask the user
-again at the first change. **Proposed: still none.** A copy of the main file, made by the
+again at the first change. **The user's decision: still none.** A copy of the main file, made by the
 program before the change, was looked at and turned down. It could be put back only until the
 first work after the upgrade: once a machine has started an agent or taken a command, an older
 main file is behind what that machine has recorded, and the service pauses work or refuses
@@ -471,8 +465,8 @@ moment, and putting it back, would be a feature of its own.
   changed the rules. A delegation and a change in both orders. When the last
   notice fails, neither the rules nor the earlier notices are written. An intent opened again
   says to read the brief.
-- **After a compaction**: Claude's arguments at a start and at a resume hold the hook and the
-  guide; the command, run by a shell, prints the sentence and nothing else. Codex's adapter writes
+- **After a compaction**: Claude's arguments at a start and at a resume hold the hook;
+  the command, run by a shell, prints the sentence and nothing else. Codex's adapter writes
   one `turn/steer` for a compaction of its own thread, none for another thread's and one for the
   two forms of one compaction; a refusal of it changes nothing and writes nothing again; the echo
   ends no message and is no evidence, and its frame is kept.
@@ -500,13 +494,19 @@ An estimate, nothing counted: 550 lines of Rust, 350 of the page, 1,100 of tests
 
 ## 12. Order of work, and where the rules go
 
-One branch and one pull request, after the three now under way that change the page and the
-guides are in `main`:
+One branch and one pull request:
 
 1. The store's version 2; the records and operations; the notices.
 2. The brief, the command, the guides.
-3. The sentence after a compaction, and Claude's guide at a resume.
+3. The sentence after a compaction.
 4. The page.
+
+Two things of the sidecar go with it, each a commit of its own. The real case X3 fails for a
+fault in its helper: `Whole::up` takes the first `state` of an earlier start for the present
+one's. And [sidecar.md](sidecar.md) 10.2 is to say what an ACP adapter owes: the guide at every
+load and resume, for ACP asks a client to send the same system prompt then; and for an agent
+without a system prompt the guide is an ordinary message, which a compaction can lose even
+without a restart, so that agent needs the sentence after a compaction, where it reports one.
 
 Each is a commit that passes its tests. Before the merge this file's rules move to
 [data.md](data.md) 5 and 6.1, [permissions.md](permissions.md) 3 and 6,
