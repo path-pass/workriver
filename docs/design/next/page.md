@@ -1966,7 +1966,7 @@ is the message's heading (7.1) and is not said again in the card; asked in a thr
   each question its title as a quote, an empty line, the answer. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft: a card
   has one answer. A change of mind is written in the box.
-- **Answered**: "answered · You · <when>", the message sent with its state line (section 9),
+- **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
   is in (delivery.md section 5), so it takes effect while the agent works on.
 - **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,

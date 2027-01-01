@@ -49,7 +49,7 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   }
   const form = { questions: q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.map(label => ({ label })), multi: false, other: true })) }
   const send = (given: Record<string, string[]>) => {
-    const text = q.questions.map((x, k) => `> ${x.title.replaceAll('\n', '\n> ')}\n\n${given[k]!.join(', ')}`).join('\n\n')
+    const text = q.questions.map((x, k) => quote(x) + given[k]!.join(', ')).join('\n\n')
     const recipient = `agent:${agent}` as const
     outbox.add({
       draft: m.id,
@@ -78,11 +78,14 @@ function Answered({ m, q, answer }: { m: Carded; q: wire.QuestionCard; answer: M
         </button>
       </div>
       {open && <Choices m={m} q={q} />}
-      <MessageText m={answer} />
+      <MessageText m={answer} said={headed(m, 0) ? quote(q.questions[0]!) : undefined} />
       <StateLine m={answer} />
     </>
   )
 }
+
+/** A question over its answer, in the message that is sent. */
+const quote = (x: wire.QuestionCard['questions'][number]) => `> ${x.title.replaceAll('\n', '\n> ')}\n\n`
 
 /** Its first question is the message's heading (Message.tsx), and not said again. */
 const headed = (m: Message, k: number) => k === 0 && m.place.root === null

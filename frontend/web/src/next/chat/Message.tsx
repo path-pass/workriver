@@ -98,7 +98,7 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   return (
     <div ref={watch} className={cn('relative px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state} data-talk-block={block ? '' : undefined}>
       <span className="absolute inset-x-0 top-0 h-0" data-top="" aria-hidden />
-      {asked !== undefined && <p className="md-first whitespace-pre-wrap">{visible(asked)}</p>}
+      {asked !== undefined && <p className="md-first wrap-anywhere whitespace-pre-wrap">{visible(asked)}</p>}
       <div data-topic={topic ? '' : undefined}>
         <Head m={m} />
         {m.kind === 'system' && m.record !== null ? <Card m={m as Carded} /> : <MessageText m={m} topic={topic} />}
@@ -187,8 +187,11 @@ function relative(lang: string, ms: number): string {
   return Math.abs(minutes) < 60 ? f.format(minutes, 'minute') : f.format(Math.round(minutes / 60), 'hour')
 }
 
-/** The text, as Markdown with its chips; a long one's beginning and "show all". `topic`: its first sentence is its heading. */
-export function MessageText({ m, topic = false }: { m: Message; topic?: boolean }) {
+/**
+ * The text, as Markdown with its chips; a long one's beginning and "show all". `topic`: its first
+ * sentence is its heading. `said`: what stands over it already, left out where it begins with it.
+ */
+export function MessageText({ m, topic = false, said = '' }: { m: Message; topic?: boolean; said?: string }) {
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
   // Kept outside the row: a row dropped with its page and read again shows it whole still.
@@ -206,7 +209,8 @@ export function MessageText({ m, topic = false }: { m: Message; topic?: boolean 
     }
   }, [m.id, setWhole])
   const shown = whole !== null && 'text' in whole ? whole : null
-  const text = shown?.text ?? m.text
+  const all = shown?.text ?? m.text
+  const text = all.startsWith(said) ? all.slice(said.length) : said.startsWith(all) ? '' : all
   const names = shown?.names === undefined ? lookup.names : { ...lookup.names, ...shown.names }
   return (
     <div className={cn('min-w-0 break-words', m.author.kind === 'system' ? 'text-xs' : 'text-sm')} data-text="">

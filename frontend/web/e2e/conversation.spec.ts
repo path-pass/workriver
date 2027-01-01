@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, settled, test } from './fixtures'
+import { atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -252,6 +252,8 @@ test('a question the agent does not wait for is answered on its card, once, whil
   await expect(card.locator('[data-answered]')).toContainText('answered · You · ')
   await expect(card.locator('[data-text]')).toContainText('What should it say?')
   await expect(card.locator('[data-text]')).toContainText('Save')
+  // The first is the heading still, and not said again.
+  await expect(card.locator('[data-text]')).not.toContainText('Which colour')
   await expect(send).toHaveCount(0)
   // The turn it asked in runs until stopped: the answer goes into it.
   await expect(card.locator('[data-state="took_effect"]')).toBeVisible()
@@ -260,8 +262,15 @@ test('a question the agent does not wait for is answered on its card, once, whil
   const answers = (await newest(d, `intent:${b.intent}`, id)).filter(m => m.id !== id)
   // once: the card shows the answer, so it is written: one message of the user's to that agent, in the card's thread.
   expect(answers.map(m => [m.author.kind, m.recipient, m.draft, m.text])).toEqual([['user', `agent:${b.lead}`, id, '> Which colour should the button be?\n\nblue\n\n> What should it say?\n\nSave']])
+  // Asked in one long word, in the narrowest column: it breaks, and nothing is wider than the column.
+  const word = 'unbroken'.repeat(20)
+  await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question && (m.record.question.questions[0]!.title = word))))
+  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
   await page.reload()
   await expect(card.locator('[data-answered]')).toBeVisible()
+  await expect(asked.locator('.md-first')).toHaveText(word)
+  await expect.poll(() => page.locator('[data-conversation-list] [data-scroller]').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {
