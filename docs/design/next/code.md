@@ -267,16 +267,17 @@ the page service, and the machine service on every machine. Every module below b
 
 `app/`, `api/`, `projects/` (the sidebar), `intents/` (the workflow, a task's detail),
 `chat/`, `agents/` (output, state, leftovers), `code/`, `attachments/`, `machines/`,
-`session/`, `content/`, `ui/`, `i18n/`. `app/` → domains → `content/`, `ui/`, `lib/`; only
+`attention/`, `content/`, `ui/`, `i18n/`. `app/` → domains → `content/`, `ui/`, `lib/`; only
 `api/` talks. Each view reads its own calls: a list with a natural bound whole, a channel
 or a thread and an agent's output in pages ([services.md](services.md) U8). A change
 notice says the kind of what changed, and each view that cares about that kind reads again
 (U21).
 
-**Until the cutover the new page is `frontend/web/src/next/`**, in the same package as the
-old one, with an entry of its own; what both use (`ui/`, `content/`, `lib/`, `i18n/`,
-`attachments/`, `session/`) is one copy. At the cutover the old folders go and `src/next/*`
-moves up one level ([page.md](page.md) 21.4).
+**The page is `frontend/web/src/next/`**, with the entry `next.html`. What it is built on
+(`ui/`, `content/`, `lib/`, `i18n/`, `theme.ts`, `index.css`, the mark in `agents/`, the
+sound and the notification in `attention/`) is beside it in `frontend/web/src/`. The old
+page, which stood in the other folders, is removed; moving `src/next/*` up one level was not
+made with the removal ([page.md](page.md) 21.4).
 
 **`frontend/desktop/`** is the client ([client.md](client.md)): a window given the page
 service's URL in its settings, which runs no workriver command (U20). It has its own Cargo

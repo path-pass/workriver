@@ -27,7 +27,7 @@ The full glossary, one term per concept: `docs/design/next/README.md` section 2.
 
 - Rust, one Cargo workspace: axum, tokio, rusqlite (SQLite), clap, ts-rs.
 - The page: TypeScript, React, Vite, Tailwind, shadcn/ui (Radix), React Flow with
-  `@antv/layout`'s dagre, i18next; Vitest and Playwright. React Flow's attribution stays
+  `@dagrejs/dagre`, i18next; Vitest and Playwright. React Flow's attribution stays
   visible: its authors ask for it.
 - The desktop client: Tauri 2, a window that loads the page's URL.
 - Agents report through the `workriver` CLI from their shell. MCP is not used.
@@ -44,9 +44,8 @@ crates/workriver-chat/     channels, threads, messages
 crates/workriver-unit/     the unit of work and shared ids
 crates/workriver-sidecar/  the process that holds one agent, an adapter per harness
 crates/workriver-scan/     reads git
-frontend/web/src/next/     the page. src/content, ui, lib, i18n and index.css are shared
-                           with the old page (src's other folders), which is to go: add
-                           nothing to it
+frontend/web/src/next/     the page; its entry is next.html. src/content, ui, lib, i18n,
+                           agents, attention, theme.ts and index.css are what it is built on
 frontend/web/e2e, case     browser tests on made-up data; the product-path case
 frontend/desktop/          the desktop client, a Cargo workspace of its own
 packaging/                 the installer and what builds a release
