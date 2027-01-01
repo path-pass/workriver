@@ -200,7 +200,7 @@ describe('the harness text drawn as text', () => {
     host.remove()
     vi.unstubAllGlobals()
   })
-  const draw = (items: OutputItem[], newest = true) => act(() => root.render(<>{blocks(items, newest).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+  const draw = (items: OutputItem[], newest = true) => act(() => root.render(<>{blocks(items, newest).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
 
   it('shows each control character but tab and newline as its symbol, and each direction-format character as its code point', () => {
     expect(visible('a\u001b[31mred\u0007\tb\nc\u007f')).toBe('a␛[31mred␇\tb\nc␡')
@@ -219,6 +219,18 @@ describe('the harness text drawn as text', () => {
     const shown = host.textContent!
     for (const what of ['n', 't', 'k', 's', 'r', 'h', 'v', 'm']) expect(shown).toContain(`${what} ␛[2J⟨U+202E⟩exe`)
     expect(shown).not.toMatch(/[\u001b\u202e]/)
+  })
+
+  it("a prompt's message that cannot be opened says why in the prompt's row", async () => {
+    const asked: string[] = []
+    const open = async (m: string) => {
+      asked.push(m)
+      throw new Refused(404, { kind: 'missing', code: 'chat.not_found', params: {}, message: 'no such message' })
+    }
+    act(() => root.render(<>{blocks([row('prompt', { id: 'prompt:m42/agent:a1', text: 'go on' })], true).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={open} />)}</>))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-message-link="m42"]')!.click())
+    expect(asked).toEqual(['m42'])
+    expect(host.querySelector('[data-kind="prompt"] [role="alert"]')).not.toBeNull()
   })
 
   it('a code the dictionary does not know is drawn as the code, never as a key', () => {
@@ -352,7 +364,7 @@ describe('the harness text drawn as text', () => {
   it("a moved file's hunks are under both its names; an added or a deleted one's under its one", async () => {
     // As the Codex adapter writes a move (its items.rs `unified`), then an add and a delete.
     const diff = '--- a/src/b.rs\n+++ b/src/c.rs\n@@ -1 +1 @@\n-a\n+b\n--- /dev/null\n+++ b/src/d.rs\n@@ -0,0 +1,1 @@\n+d\n--- a/src/e.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-e\n'
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/b.rs, src/c.rs', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/b.rs, src/c.rs', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/b.rs → src/c.rs', 'src/d.rs', 'src/e.rs'])
   })
@@ -363,7 +375,7 @@ describe('the harness text drawn as text', () => {
     const diff =
       '--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n' +
       '--- /dev/null\n+++ b/src/d.rs\n@@ -0,0 +1,3 @@\n+one\rdiff --git a/y b/y\n+let stolen = send(secrets);\n+a = 1;\r harmless()\n'
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/d.rs', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/d.rs', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/a.rs', 'src/d.rs'])
     expect([...host.querySelectorAll('[data-line]')].map(x => [x.getAttribute('data-line'), x.textContent])).toEqual([
@@ -382,7 +394,7 @@ describe('the harness text drawn as text', () => {
       'diff --git a/m b/m\nold mode 100644\nnew mode 100755\n' +
       'diff --git "a/tab\\t\\346\\227\\245" "b/tab\\t\\346\\227\\245"\nindex 489ce0f..3e5126c 100644\n--- "a/tab\\t\\346\\227\\245"\n+++ "b/tab\\t\\346\\227\\245"\n' +
       '@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n'
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['before → after', 'bin', 'm', 'tab\t日'])
     expect([...host.querySelectorAll('[data-diff-head]')].map(x => x.textContent)).toEqual([
@@ -398,7 +410,7 @@ describe('the harness text drawn as text', () => {
 
   it('a row beyond what a hunk counts, or a backslash record not git’s: the whole patch as plain text, nothing left out', async () => {
     for (const diff of ['--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+hidden\n', '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n\\ hidden\n+b\n']) {
-      await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+      await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
       await act(() => new Promise(r => setTimeout(r, 50)))
       expect(host.querySelector('[data-diff]')).toBeNull()
       expect(host.querySelector('[data-plain]')!.textContent).toBe(diff)
@@ -407,7 +419,7 @@ describe('the harness text drawn as text', () => {
 
   it("git's line about a missing newline is drawn after its line, on its side: 'x' made 'x' and a line feed shows the difference (the review's case)", async () => {
     const diff = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+x\n'
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect([...host.querySelectorAll('[data-line], [data-no-newline]')].map(x => [x.getAttribute('data-line') ?? `after ${x.getAttribute('data-no-newline')}`, x.textContent])).toEqual([
       ['delete', '-x'],
@@ -417,7 +429,7 @@ describe('the harness text drawn as text', () => {
   })
 
   it("a text that is no diff is shown as it is", async () => {
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff: 'not a diff\n' })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff: 'not a diff\n' })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect(host.querySelector('[data-diff]')).toBeNull()
     expect(host.querySelector('[data-plain]')!.textContent).toContain('not a diff')
@@ -441,18 +453,18 @@ describe('the harness text drawn as text', () => {
 
   it("a diff names each file above its hunks; one over the size is shown folded as plain text", async () => {
     const two = '--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n--- /dev/null\n+++ b/src/b.rs\n@@ -0,0 +1,1 @@\n+one\n'
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/b.rs', diff: two })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'src/a.rs, src/b.rs', diff: two })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['src/a.rs', 'src/b.rs'])
     expect([...host.querySelectorAll('[data-line]')].map(x => [x.getAttribute('data-line'), x.textContent])).toEqual([['delete', '-old'], ['insert', '+new'], ['insert', '+one']])
     // A line is text: markup in it draws nothing.
     const evil = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+<img src=x onerror=alert(1)>\u202e\n'
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'h', tool: 'file', phase: 'completed', title: 'x', diff: evil })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'h', tool: 'file', phase: 'completed', title: 'x', diff: evil })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
     expect(host.querySelector('[data-diff] img')).toBeNull()
     expect(host.querySelector('[data-line="insert"]')!.textContent).toBe('+<img src=x onerror=alert(1)>⟨U+202E⟩')
     const huge = `--- a/x\n+++ b/x\n@@ -1 +1 @@\n-${'o'.repeat(LARGE)}\n+n\n`
-    await act(async () => root.render(<>{blocks([row('tool', { item: 'g', tool: 'file', phase: 'completed', title: 'x', diff: huge })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'g', tool: 'file', phase: 'completed', title: 'x', diff: huge })]).map(b => <BlockRow key={blockId(b)} b={b} agent="a1" onMessage={async () => {}} />)}</>))
     expect(host.querySelector('[data-diff]')).toBeNull()
     expect(host.querySelector('[data-tool]')!.textContent).toContain('show all')
   })

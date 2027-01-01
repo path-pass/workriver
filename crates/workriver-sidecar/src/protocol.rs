@@ -14,7 +14,7 @@
 //! frame refused. An entry's `reason` ([`Entry`]) and `unusable`'s `reason` are text to the
 //! data service. This is the one forward compatibility of the frames.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 /// The protocol version this sidecar speaks, sent in `hello`. 3 has `recorded` (3.2).
@@ -156,6 +156,52 @@ pub enum Offer {
     Form(Value),
 }
 
+/// What an idle agent's harness still runs in the background (3.3): the first command's text
+/// and how many there are. A snapshot for the page alone: it is written nowhere.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Background {
+    text: String,
+    count: u32,
+}
+
+/// The characters kept of a background command's text.
+const TEXT: usize = 200;
+
+impl Background {
+    /// None when there is nothing to show: no command, or no text of one.
+    pub fn new(text: &str, count: u32) -> Option<Background> {
+        Background::line(text).filter(|_| count > 0).map(|text| Background { text, count })
+    }
+
+    /// What is kept of a command's text: its first line that is not blank, cut at [`TEXT`].
+    pub fn line(text: &str) -> Option<String> {
+        let mut chars = text.lines().map(str::trim).find(|l| !l.is_empty())?.chars();
+        let mut kept: String = chars.by_ref().take(TEXT).collect();
+        if chars.next().is_some() {
+            kept.push('…');
+        }
+        Some(kept)
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+}
+
+/// A frame's `background`, held to [`Background::new`] whatever was sent.
+fn background<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Background>, D::Error> {
+    #[derive(Deserialize)]
+    struct Sent {
+        text: String,
+        count: u32,
+    }
+    Ok(Option::<Sent>::deserialize(d)?.and_then(|s| Background::new(&s.text, s.count)))
+}
+
 /// The first frame of every connection (3.3). `agent` and `generation` decide nothing: the
 /// token does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +229,9 @@ pub struct Hello {
     /// `hello` states of it is what holds (8.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unusable: Option<String>,
+    /// What runs in the background while `state` is `idle`; absent: nothing.
+    #[serde(default, deserialize_with = "background", skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
 }
 
 /// `pending_added`'s params: the event's `seq` and the request.
@@ -302,8 +351,13 @@ pub enum ToDaemon {
     PendingSettled { seq: u64, request: u64, how: Settled },
     Notice { seq: u64, text: String, level: String },
     Compacted { seq: u64 },
-    /// "The output grew". Not an event, never replayed.
-    Head { head: u64 },
+    /// "The output grew", and what runs in the background now, as in [`Hello`]. Not an event,
+    /// never replayed.
+    Head {
+        head: u64,
+        #[serde(default, deserialize_with = "background", skip_serializing_if = "Option::is_none")]
+        background: Option<Background>,
+    },
     Closed { seq: u64, outcome: CloseOutcome },
     /// One entry as it is after its commit. Not an event, never replayed.
     Entry(Entry),

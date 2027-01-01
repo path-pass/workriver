@@ -335,6 +335,14 @@ The product records and shows:
   a replaced login without a restart against the Linux fixture. This has not been
   checked with the user's authentication ([sidecar.md](sidecar.md) 5B.4).
 
+**Commands that run on in the background** are a second fact beside the state, and no state.
+An agent whose turn ended while its harness still runs commands is `idle`: its reminders, "needs
+you", the counts and what it is given are those of any idle agent, also during a turn that Claude
+begins by itself when such a command ends ([sidecar.md](sidecar.md) 5B.1). The sidecar says them
+(sidecar.md 3.3); the data service holds the last word in memory while that connection is bound
+(12.1), and gives it to the user alone ([permissions.md](permissions.md) R12), for a row that reads
+`idle` ([page.md](page.md) 5.3) and has no `unusable_reason`. The page is told when it is another.
+
 ## 7. Recovery (direction, N2)
 
 1. A new start asks the harness to resume `agent.session` unless it is fresh
@@ -345,9 +353,8 @@ The product records and shows:
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
 
-How the guide reaches a resumed session is sidecar.md 5.1, for Codex. For Claude it is
-N3's: ahead of N3, in three resumes the answers did not follow a guide given with the
-resume (sidecar.md 10.1, row 8).
+How the guide reaches a resumed session is sidecar.md 5.1. It is also given in the resume
+itself, which holds from the session's next compaction on (sidecar.md 5.1, 5B.1).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
 Leftovers are found by workriver's marker, or by the `harness.json` record (section 5).
@@ -484,9 +491,10 @@ Kept from revision 2, with the review's narrowing (P2-7):
 
 - The command (sidecar.md 5B.1): `claude -p --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --replay-user-messages
-  --permission-prompt-tool stdio --permission-mode auto [--model …]`, then at a start
-  `[--append-system-prompt <guide>] --session-id <a UUID of the adapter's>`, at a resume
-  `--resume <session>` alone; the user's own `claude` and login. The mode is `auto` always.
+  --permission-prompt-tool stdio --permission-mode auto [--model …]
+  [--append-system-prompt <guide>]`, then at a start `--session-id <a UUID of the
+  adapter's>`, at a resume `--resume <session>`; the user's own `claude` and login. The
+  mode is `auto` always.
 - **What the handshake can check** (sidecar.md 5B.1): `initialize` succeeds, before any
   input. Its answer gives the version and a list that resolves a model named by the
   launch. With none named, "up" gives the session and version alone. With an input,
@@ -805,7 +813,8 @@ between them.
    agent's sidecar is on is a map in the consumer's memory, written only by the consumer
    when it handles a `hello` or a connection's end; if it is wrong or empty a send fails
    and nothing else happens: the sidecar's next `hello` binds again and its `give` brings
-   everything. Two connections for one agent at once: the later `hello` takes the
+   everything. **With a binding ends what its sidecar said runs in the background** (section 6),
+   whatever ended it: the connection, a failed unit, a panic (12.7). Two connections for one agent at once: the later `hello` takes the
    binding, the earlier connection is ended and nothing more is sent on it. Tokens are per
    start, so a connection of another start never binds. On a binding, that `give` is the
    first thing written. Item 22 of [perf.md](perf.md) measures a close from its commit to the
@@ -987,7 +996,7 @@ sidecar states each entry again. Then, per kind:
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn`, and `runs_model` when reported. A model alone leaves `state_since` as it was | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch unless the notice carries `no_session: true` and no close is owed. In that case the same unit claims a fresh start ([sidecar.md](sidecar.md) 5B.2) | |
 | S2 | `unusable`, `usable` | `unusable`: `unusable_reason` and `unusable_since`, kept when already set with that reason; for `quota`, `machine_harness.quota_seen_at` and one message (X9), when the fact is set. `usable`: both emptied on this agent, and its `state_since` moved to then if it is `idle`, so its reminders count from then (section 6) | The row is `idle`, `working` or `blocked` | Changes `state` |
-| S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent` | | |
+| S2, S8 | `compacted`, `notice`, `head` | Nothing of `agent`. What a `head` says of the background (section 6) is held in memory, as what `hello` said of it | | |
 | S3, S4 | `pending` | Nothing of `agent`: `approval`, by X19 ([inputs.md](inputs.md) section 2.3) | | |
 | S5 | `entry` | Nothing of `agent`: an entry changes no column of the agent's row. A begun message's entry carries its start and turn ([sidecar.md](sidecar.md) 4.2), and they are written into that message's `delivery` row; the agent's `turn` and `working` come from the `state` frame alone (S2). The delivery it names (X7), looked up by the connection's agent and the id: a row that is not ended takes what is stated ([delivery.md](delivery.md) R6); an id of the form the data service gives that finds no row of that agent changes nothing, and one that is of no such form is a fault that ends the connection (R6) | — | Changes an ended row |
 | S6 | `turn_ended` | `turn`, upward only. `state` to `idle`, only when that turn is not below the row's and the row is `working` or `blocked`. Nothing of `unusable_reason` (its own `usable` empties that, S2) and nothing of any delivery | — | Changes the row for a turn below the row's |
@@ -1124,7 +1133,7 @@ every `hello` brings a `give` with all that is not ended.
 | The harness, while its sidecar lives | The file, the connection and the lock | The sidecar settles what was tied to that process and states it, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | The agent's file | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
 | The sidecar, between beginning a close and reporting `closed` | The close not ended; the instance lock free | On `dead` the pass reads a close that is not ended of a dead start and orders the marker sweep under the close's id, again at every connection while owed. Its `Swept` ends the close and accounts for it by 12.2, in one unit |
-| The consumer, by a panic while it handles an event or while the local machine carries out an order | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. If the same event repeatedly causes a failure, keep running and show one fixed line in "needs you" pointing to the log (the user, 2026-12-13; page.md 7.2). Neither skip the event nor repair it automatically. The loop that catches the panic counts, in memory alone (`agents/failing.rs`): a panic and a handling that reports a failure alike, by the event, whatever connection brings it (a frame by its agent and its `seq`, a pass as one, a machine's link opening by its machine, all orders to machines as one, since a panic of one is not told apart); three in a row and the line stands; the event handled, or 60 seconds without it (twice the longest pause), and it leaves. While access is paused only a panic counts: what a pause puts back on purpose is no failure, and what truly fails then is counted once the pause is over. On a repeated panic the consumer begins again after a growing pause (N2 sets it), waited out whatever comes into the queue meanwhile. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`): judged at the panic, so the sidecars' `hello`s handled after each restart do not shorten it |
+| The consumer, by a panic while it handles an event or while the local machine carries out an order | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3); what runs in the background is forgotten for every agent and the page is told, before the pause; and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. If the same event repeatedly causes a failure, keep running and show one fixed line in "needs you" pointing to the log (the user, 2026-12-13; page.md 7.2). Neither skip the event nor repair it automatically. The loop that catches the panic counts, in memory alone (`agents/failing.rs`): a panic and a handling that reports a failure alike, by the event, whatever connection brings it (a frame by its agent and its `seq`, a pass as one, a machine's link opening by its machine, all orders to machines as one, since a panic of one is not told apart); three in a row and the line stands; the event handled, or 60 seconds without it (twice the longest pause), and it leaves. While access is paused only a panic counts: what a pause puts back on purpose is no failure, and what truly fails then is counted once the pause is over. On a repeated panic the consumer begins again after a growing pause (N2 sets it), waited out whatever comes into the queue meanwhile. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`): judged at the panic, so the sidecars' `hello`s handled after each restart do not shorten it |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3) and gets its `give`; meanwhile the sidecar goes on with what its file has |
 | A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order (L3), output from its position (L2, 5.3) |
 

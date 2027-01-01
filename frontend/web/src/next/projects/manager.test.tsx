@@ -34,7 +34,7 @@ vi.mock('../api/calls', () => ({
   machines: async () => ({ items: machines }),
 }))
 vi.mock('../agents/output/Output', () => ({ Output: () => null }))
-vi.mock('../app/route', () => ({ go: () => {} }))
+vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: () => {} }))
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
@@ -75,6 +75,13 @@ it("the line where the manager is referred to draws its name as text", async () 
   const line = host.querySelector('[data-manager-line]')!
   expect(line.textContent).toContain('mgr ⟨U+202E⟩one')
   expect(line.textContent).not.toContain(RLO)
+})
+
+it('the line where the manager is referred to says what it runs in the background, and its hint has the sentence whole', async () => {
+  await draw(<ManagerLine project="p" manager={{ ...manager, background: { text: `build ${RLO}x`, count: 2 } }} />)
+  const says = host.querySelector('[data-manager-line] span.truncate')!
+  expect(says.textContent).toMatch(/^idle since .* · 2 background commands running, first: “\u2068build ⟨U\+202E⟩x\u2069”$/)
+  expect(says.getAttribute('title')).toBe(says.textContent)
 })
 
 it('a closed manager with processes left keeps its restart button on the reference line', async () => {

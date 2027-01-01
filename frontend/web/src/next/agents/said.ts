@@ -9,7 +9,7 @@ import { TONE } from '../app/roles'
 import type { Agent, Machine, Order, TaskRow } from '../api/wire'
 import { useMinute } from '../lib/clock'
 import type { Acted } from './acted'
-import { cutOff, held, line, orderWords, outcome, STUCK_AFTER_MS, unreached, unusable, waitingCount, written, type NameOf, type Words } from './line'
+import { cutOff, held, idle, line, orderWords, outcome, STUCK_AFTER_MS, unreached, unusable, waitingCount, written, type NameOf, type Words } from './line'
 import { useAgentsText, useCause, useSince } from './text'
 
 /** What the words of an agent are made of. */
@@ -42,7 +42,7 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
   // "held … for 6 min" is counted on the page: the one clock, only while it is drawn.
   useMinute(h !== null)
   const stuck = useStuck(h?.since ?? null)
-  const say = (w: Words) => visible(t(w.key as never, written(w.values, lang, cause)))
+  const say = (w: Words) => t(w.key as never, written(w.values, lang, cause))
   const ordered = (o: Order) => {
     const w = orderWords(a, o)
     return t((w.reason && hasText('agents', w.reason) ? w.reason : w.word) as never)
@@ -79,6 +79,8 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
   const ended = failed !== null ? { id: 'not_done', text: t('notDoneWhy', { why: failed }), tone: TONE.hold } : last && { id: 'turn_ended', text: order(last.order), tone: 'text-ink' }
   const waiting = waitingCount(a)
   const whole = [state, ended, stuck && { id: 'stuck', text: t('stuckWhole'), tone: TONE.hold }, ...facts.filter(f => f.id !== 'why'), waiting > 0 && { id: 'waiting', text: t('waiting', { count: waiting }), tone: QUIET }].filter(f => !!f)
+  // A command's text alone is no news: what is told has how many run.
+  const told = whole.map(f => (f.id === 'state' && a.situation.row === 'idle' ? { ...f, text: say(idle(a, false)) } : f))
   return {
     acts: l.acts,
     state,
@@ -88,7 +90,7 @@ export function useSaid({ agent: a, machines, intentNo, tasks, nameOf, acted }: 
     /** Everything, in the order it is read. */
     whole,
     /** What is told when it appears. `facts` changes when any of `all` does, not when only a counted time moves on. */
-    news: { ended: ended?.text ?? null, stuck, facts: whole.map(f => (f.id === 'held' ? h!.message : f.text)).join('\n'), all: whole.map(f => f.text).join('\n') },
+    news: { ended: ended?.text ?? null, stuck, facts: told.map(f => (f.id === 'held' ? h!.message : f.text)).join('\n'), all: told.map(f => f.text).join('\n') },
     held: h,
     waiting,
   }

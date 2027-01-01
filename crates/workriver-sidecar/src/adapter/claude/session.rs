@@ -29,23 +29,21 @@ const LINE: [&str; 12] = [
 ];
 
 impl Claude {
-    /// The arguments: [`LINE`], the model, then for a resume `--resume <session>` alone (a
-    /// guide given with a resume is sent nowhere, and a resumed session keeps its own: 5A.3 row
-    /// 17), for a start the guide and `--session-id <ours>` (never both: the CLI refuses
-    /// `--session-id` with `--resume`).
+    /// The arguments: [`LINE`], the model, the guide, then for a resume `--resume <session>`, for
+    /// a start `--session-id <ours>` (never both: the CLI refuses `--session-id` with
+    /// `--resume`). A resumed session keeps its old guide until its next compaction and from then
+    /// on holds the one given at the resume, or none (5A.3 row 17).
     pub(super) fn args(&self, launch: &Launch) -> Vec<OsString> {
         let mut a: Vec<OsString> = LINE.iter().map(Into::into).collect();
         if let Some(m) = &launch.model {
             a.extend(["--model".into(), m.into()]);
         }
+        if let Some(g) = &launch.guide {
+            a.extend(["--append-system-prompt".into(), g.text.clone().into()]);
+        }
         match &launch.resume {
             Some(session) => a.extend(["--resume".into(), session.into()]),
-            None => {
-                if let Some(g) = &launch.guide {
-                    a.extend(["--append-system-prompt".into(), g.text.clone().into()]);
-                }
-                a.extend(["--session-id".into(), self.session.clone().into()]);
-            }
+            None => a.extend(["--session-id".into(), self.session.clone().into()]),
         }
         a
     }

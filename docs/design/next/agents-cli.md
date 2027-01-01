@@ -491,8 +491,10 @@ minute). The `merge` recipe names it: try again at the next prompt (the idle rem
 ### 5.3 After a restart, a compaction, an upgrade
 
 A restarted agent is told by the restart message (decision 90); an upgraded binary's
-guide goes before the next prompt (sidecar.md 5.1). **Whether a session still follows its
-start guide after a compaction is not measured** (sidecar.md 5A.5).
+guide goes before the next prompt (sidecar.md 5.1). A resumed session, Claude's or Codex's,
+is given the guide again at the resume: without it no guide is sent after its next
+compaction (sidecar.md 5A.3, row 17; 5.1). **Whether a session still follows its start
+guide after a compaction is not measured** (sidecar.md 5A.5).
 `workriver guide manager|teamlead|worker` prints the file the start gave.
 
 ## 6. The brief
@@ -647,16 +649,25 @@ If the user wants to check a candidate before merge, the manager puts that in th
 brief and the teamlead makes a gate for the user. When there is a review, the gate
 comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
 Questions can still go in a thread.
+What is still to be waited for or checked after a merge (a deployment, the live site) is a
+task, or the chart does not show it (the user). The teamlead adds it as `tests`,
+after the last gate of what was merged, or its last task when there was no gate: the intent's
+last gate may be another change's. The teamlead starts it with nobody assigned (T8), which makes it its
+own, and delivers it. The line may be closed already. `team finish` is refused while the task is
+todo or doing (T1); a check that is not to be made any more is dropped with its reason (T7),
+and that settles it too. A step of seconds, such as a push or opening a PR, gets no task.
+A gate without `--after` is not refused: one at the start of an intent comes after nothing, and
+one put before a task with `--blocks` takes no `--after` (T5a).
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | New topics in the channel, replies in the original thread; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show` | 250 |
-| `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding; a blind review | 385 |
+| `chat` | All | New topics in the channel, replies in the original thread; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show`; where a blind reviewer writes | 250 |
+| `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding | 385 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
-| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
+| `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, a gate too; gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
-| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
+| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; what is checked after the merge, as a task; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a
@@ -754,7 +765,8 @@ harness, with tokens issued through the real entry for the four kinds of agent.
   the fake harness. From a to-do it starts an intent and a team, follows a worker's
   question and answer in the task thread, delivery, review, decisions and a gate
   answered by the test as the user. It checks the merge request, the manager's
-  reply and the result against Git in a temporary repository. The team finishes,
+  reply and the result against Git in a temporary repository. The teamlead's check after
+  the merge holds the finish back while it is todo or doing. The team finishes,
   the manager receives the close notice and marks the intent done.
 
 ### 9.3 One whole path per harness
@@ -787,7 +799,6 @@ that ran and returned an error adds only to the number issued.
 | Whether Claude Code's safety check allows `brief` and `chat post` under a subscription sign-in | Open. The user chose an API key for 9.3 |
 | Whether a session follows its start guide after a compaction | Open. The user dropped the compaction prompt |
 | How often Codex's automatic review denies a workriver command | Record both counts in 9.3. One rehearsal describes that run alone |
-| How a changed guide reaches a resumed Claude session (sidecar.md 10.1, row 8) | Before the first upgrade with running agents |
 | An agent whose shell start-up file replaces `PATH` or a `WORKRIVER_` name | The behaviour test (W34), after the cutover |
 | Whether a model keeps 36-character ids straight across a long session | Open. Section 9.3 covers a single short task |
 

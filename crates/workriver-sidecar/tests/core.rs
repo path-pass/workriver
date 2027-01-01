@@ -1790,6 +1790,188 @@ fn head_is_sent_at_most_once_per_period_after_the_file_grew() {
     assert!(r.sent.is_empty());
 }
 
+/// The harness says what runs in the background now; "" is nothing.
+fn background(r: &mut Rig, text: &str) -> Vec<Effect> {
+    r.harness(json!({"t": "background", "text": text}))
+}
+
+/// Each `head` sent, and the text of what it says runs in the background.
+fn heads(frames: &[ToDaemon]) -> Vec<(u64, Option<&str>)> {
+    frames.iter().filter_map(|f| match f { ToDaemon::Head { head, background } => Some((*head, background.as_ref().map(|b| b.text()))), _ => None }).collect()
+}
+
+fn hellos(r: &Rig) -> Vec<Option<&str>> {
+    r.sent.iter().filter_map(|f| match f { ToDaemon::Hello(h) => Some(h.background.as_ref().map(|b| b.text())), _ => None }).collect()
+}
+
+/// An agent in turn `h1`, its output said.
+fn in_a_turn() -> Rig {
+    let mut r = Rig::new(1);
+    r.up();
+    r.harness(json!({"t": "started", "turn": "h1"}));
+    r.step(Input::Timer(Timer::Head));
+    r.clear();
+    r
+}
+
+/// 3.3: what runs in the background is said only while the agent is idle, and then just before
+/// the `idle` row, in the same step: no reader sees "idle" without it, and none sees a
+/// turn's own command as one in the background.
+#[test]
+fn what_runs_in_the_background_goes_just_before_idle_and_not_in_a_turn() {
+    let mut r = in_a_turn();
+    background(&mut r, "sleep 5");
+    r.step(Input::Timer(Timer::Flush));
+    r.step(Input::Timer(Timer::Head));
+    assert!(matches!(heads(&r.sent)[..], [(_, None)]), "in a turn: {:?}", r.sent);
+    r.clear();
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    let head = r.sent.iter().position(|f| matches!(f, ToDaemon::Head { background: Some(b), .. } if b.text() == "sleep 5")).unwrap_or_else(|| panic!("not said: {:?}", r.sent));
+    let idle = r.sent.iter().position(|f| matches!(f, ToDaemon::State { state: Live::Idle, .. })).unwrap();
+    assert!(head < idle, "{:?}", r.sent);
+    assert_eq!(heads(&r.sent).len(), 1);
+    // The next turn: the next `head` takes it back, and its end brings it again.
+    r.clear();
+    r.harness(json!({"t": "started", "turn": "h2"}));
+    assert!(heads(&r.sent).is_empty(), "the `working` row is enough: {:?}", r.sent);
+    r.step(Input::Timer(Timer::Head));
+    assert!(matches!(heads(&r.sent)[..], [(_, None)]), "{:?}", r.sent);
+}
+
+/// A turn so short that no `head` came in it: what ended in it is taken back before its `idle`.
+#[test]
+fn an_idle_row_never_stands_beside_an_old_background() {
+    let mut r = in_a_turn();
+    background(&mut r, "sleep 5");
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    r.clear();
+    r.harness(json!({"t": "started", "turn": "h2"}));
+    background(&mut r, "");
+    r.harness(json!({"t": "ended", "turn": "h2", "how": "completed"}));
+    assert!(matches!(heads(&r.sent)[..], [(_, None)]), "{:?}", r.sent);
+    let at = |f: fn(&ToDaemon) -> bool| r.sent.iter().position(f).unwrap();
+    assert!(at(|f| matches!(f, ToDaemon::Head { .. })) < at(|f| matches!(f, ToDaemon::State { state: Live::Idle, .. })), "{:?}", r.sent);
+}
+
+/// A turn that leaves what was said as it was sends no `head` of its own: the output's comes at
+/// its time, as ever.
+#[test]
+fn an_idle_row_with_nothing_new_to_say_brings_no_head() {
+    let mut r = in_a_turn();
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    assert!(heads(&r.sent).is_empty(), "{:?}", r.sent);
+}
+
+/// While the agent is idle a change goes with the output's next `head`, and that may be before
+/// its own row is committed: the number stays the last committed one, and moves with the row.
+#[test]
+fn a_change_while_idle_goes_with_the_next_head_at_the_committed_number() {
+    let mut r = in_a_turn();
+    background(&mut r, "sleep 5");
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    let said = heads(&r.sent)[0].0;
+    r.clear();
+    background(&mut r, "");
+    assert!(r.sent.is_empty(), "{:?}", r.sent);
+    r.step(Input::Timer(Timer::Head));
+    assert_eq!(heads(&r.sent), [(said, None)], "before its row is committed");
+    r.clear();
+    r.step(Input::Timer(Timer::Flush));
+    r.step(Input::Timer(Timer::Head));
+    assert!(matches!(heads(&r.sent)[..], [(n, None)] if n > said), "{:?}", r.sent);
+    r.clear();
+    r.step(Input::Timer(Timer::Head));
+    assert!(r.sent.is_empty(), "said once: {:?}", r.sent);
+}
+
+/// The display adds no row: what the harness said is the one row it always was (4.1).
+#[test]
+fn what_runs_in_the_background_writes_no_row_of_its_own() {
+    let mut r = in_a_turn();
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    r.step(Input::Timer(Timer::Flush));
+    let before = rows_of(&r, false).len();
+    background(&mut r, "sleep 5");
+    r.step(Input::Timer(Timer::Flush));
+    r.step(Input::Timer(Timer::Head));
+    let rows = rows_of(&r, false);
+    assert_eq!(rows[before..].iter().map(|x| x.kind.as_str()).collect::<Vec<_>>(), ["other"]);
+}
+
+/// A `hello` says what holds as it is made; a change that comes before `events`, when nothing
+/// can be sent, is said at `events` (3.5), with what the first `give` began.
+#[test]
+fn hello_says_what_runs_in_the_background_and_events_what_changed_since() {
+    let idle = |text: &str| {
+        let mut r = in_a_turn();
+        background(&mut r, text);
+        r.harness(json!({"t": "ended", "turn": "h1", "how": "completed"}));
+        r.step(Input::Timer(Timer::Head));
+        r.step(Input::Disconnected);
+        r.clear();
+        r.step(Input::Connected);
+        r
+    };
+    let mut r = idle("sleep 5");
+    assert_eq!(hellos(&r), [Some("sleep 5")]);
+    background(&mut r, "");
+    r.step(Input::Timer(Timer::Flush));
+    r.step(Input::Timer(Timer::Head));
+    r.give(vec![]);
+    assert!(heads(&r.sent).is_empty(), "before `events`: {:?}", r.sent);
+    r.frame(FromDaemon::Events { after: 0 });
+    assert!(matches!(heads(&r.sent)[..], [(_, None)]), "{:?}", r.sent);
+
+    // The first `give` begins a turn: no longer idle at `events`.
+    let mut r = idle("sleep 5");
+    r.give(vec![prompt(M1, 1, "go")]);
+    r.frame(FromDaemon::Events { after: 0 });
+    assert!(matches!(heads(&r.sent)[..], [(_, None)]), "{:?}", r.sent);
+
+    // Nothing changed: `events` brings no `head`.
+    let mut r = idle("sleep 5");
+    r.give(vec![]);
+    r.frame(FromDaemon::Events { after: 0 });
+    assert!(heads(&r.sent).is_empty(), "{:?}", r.sent);
+
+    // In a turn, `hello` says none.
+    let mut r = in_a_turn();
+    background(&mut r, "sleep 5");
+    r.step(Input::Disconnected);
+    r.step(Input::Connected);
+    assert_eq!(hellos(&r), [None]);
+}
+
+/// A change that finds the window full stays owed until it is handed over, as it is then, and
+/// goes before the rows that waited.
+#[test]
+fn a_change_that_finds_the_window_full_is_said_when_there_is_room() {
+    let mut r = replay_of(300);
+    background(&mut r, "sleep 5");
+    r.step(Input::Timer(Timer::Flush));
+    r.step(Input::Timer(Timer::Head));
+    background(&mut r, "make all");
+    assert!(heads(&r.sent).is_empty(), "{:?}", r.sent.len());
+    let before = r.sent.len();
+    r.step(Input::Drained { taken: 1 });
+    assert!(matches!(heads(&r.sent[before..])[..], [(_, Some("make all"))]), "{:?}", &r.sent[before..]);
+}
+
+/// While the note "cannot be used now" stands no `idle` is stated (8.2), and so nothing runs in
+/// the background; the `idle` at its end comes with what runs then.
+#[test]
+fn what_runs_in_the_background_waits_for_the_end_of_the_note() {
+    let mut r = in_a_turn();
+    background(&mut r, "sleep 5");
+    r.harness(json!({"t": "unusable", "reason": "quota", "turn": "h1"}));
+    r.harness(json!({"t": "ended", "turn": "h1", "how": "failed"}));
+    r.step(Input::Timer(Timer::Head));
+    assert!(heads(&r.sent).iter().all(|(_, b)| b.is_none()), "{:?}", r.sent);
+    r.clear();
+    r.harness(json!({"t": "usable"}));
+    assert!(matches!(heads(&r.sent)[..], [(_, Some("sleep 5"))]), "{:?}", r.sent);
+}
+
 #[test]
 fn the_head_said_is_the_files_whatever_order_a_line_gives_its_rows() {
     let mut r = Rig::new(1);
@@ -2353,7 +2535,7 @@ fn head_timer_after_a_limit_reports_the_settlement() {
     r.later(Duration::from_secs(60));
     let effects = r.step(Input::Timer(Timer::Head));
     let settled = rows_of(&r, false).into_iter().find(|x| x.kind == "settled" && x.body["request"] == seq).expect("settled at the limit").seq;
-    assert!(effects.iter().any(|e| matches!(e, Effect::Send(ToDaemon::Head { head }) if *head == settled)));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Send(ToDaemon::Head { head, .. }) if *head == settled)));
 }
 
 #[test]

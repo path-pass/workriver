@@ -369,7 +369,7 @@ impl Handle {
     /// Return after the consumer handled this head and published its notices.
     #[cfg(feature = "stand-in")]
     pub async fn head_handled(&self, conn: Conn, head: u64) -> bool {
-        self.settling(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head } }).await == Ok(true)
+        self.settling(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head, background: None } }).await == Ok(true)
     }
 
     /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the
@@ -791,13 +791,17 @@ where
 /// runtime.md 12.7: a daemon restart without the process ending, after a consumer's panic as
 /// it began or as it handled an event. The queue and its timers go whole and every
 /// connection is hung up, bound or not (each sidecar says `hello` again to the next
-/// consumer, which gives it every delivery not ended); then the pause.
+/// consumer, which gives it every delivery not ended); what runs in the background is known
+/// of none of them until then, and the page is told, whatever the handling that panicked had
+/// emptied already; then the pause.
 fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: Duration)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     shared.drop_all();
     agents.runtime.hang_up_all();
+    agents.looks.no_background();
+    shared.notice("agents");
     rest(shared, pause);
 }
 

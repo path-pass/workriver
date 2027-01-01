@@ -60,19 +60,17 @@ impl Codex {
         Vec::new()
     }
 
-    /// `thread/start`, the guide as its developer instructions (M10).
     fn start(&mut self, out: &mut Out) {
-        let mut p = self.thread_params();
-        if let Some(g) = &self.launch.guide {
-            p.insert("developerInstructions".into(), json!(g.text));
-        }
+        let p = self.thread_params();
         self.calls.call("thread/start", Value::Object(p), Call::Start, out);
     }
 
     /// What both calls carry: the folder, the mode's three parameters (every agent runs under
     /// `auto`, whatever its launch says: 5.1), the tool shell's environment from the value the
-    /// adapter was made with (M19), and the model the launch names. Codex goes on with the
-    /// model a thread last ran when its resume names none (M23).
+    /// adapter was made with (M19), the model the launch names, and the guide as developer
+    /// instructions (M10). Codex goes on with the model a thread last ran when its resume names
+    /// none (M23). A resumed thread keeps its old guide until its next compaction and from then
+    /// on has the one given at the resume, or none (M24).
     fn thread_params(&self) -> Map<String, Value> {
         let set: Map<String, Value> = self.environment.vars().iter().map(|(n, v)| (n.clone(), json!(v))).collect();
         let mut p = json!({
@@ -84,6 +82,9 @@ impl Codex {
         });
         if let Some(m) = &self.launch.model {
             p["model"] = json!(m);
+        }
+        if let Some(g) = &self.launch.guide {
+            p["developerInstructions"] = json!(g.text);
         }
         match p {
             Value::Object(m) => m,

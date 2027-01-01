@@ -310,6 +310,9 @@ impl Consumer {
                     if let Some(seq) = up {
                         ag.runtime.publish(conn, FromDaemon::Recorded { seq });
                     }
+                    if let ToDaemon::Head { background, .. } = frame {
+                        out.agents |= ag.looks.background(&agent, b.generation, background);
+                    }
                 });
                 self.failed(ag, &agent, r, &mut out);
             }
@@ -317,8 +320,8 @@ impl Consumer {
             Event::LinkLost { conn } | Event::Disconnected { conn } => {
                 let lost = matches!(event, Event::LinkLost { .. });
                 let Some(agent) = self.conns.remove(&conn) else { return out };
-                let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
-                let bound = e.bound.take().unwrap();
+                if self.agents.get(&agent).and_then(|e| e.bound.as_ref()).is_none_or(|b| b.conn != conn) { return out }
+                let bound = self.unbind(ag, &agent, &mut out).unwrap();
                 let r = if lost || pause.is_some() { ag.lost(&agent, bound.generation) } else { self.observe(ag, &agent, now, &mut out) };
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
@@ -462,6 +465,13 @@ impl Consumer {
         self.first_read.remove(id);
     }
 
+    /// The binding of `agent` ends, and with it what its sidecar said runs in the background.
+    fn unbind<B: ChatStore>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, out: &mut Handled) -> Option<Binding> {
+        let b = self.entry(agent).bound.take()?;
+        out.agents |= ag.looks.background(agent, b.generation, None);
+        Some(b)
+    }
+
     /// A unit of `agent` failed: logged; its binding ended; its deadline set.
     fn failed<B>(&mut self, ag: &Agents<'_, B>, agent: &AgentId, r: Result<(), Error>, out: &mut Handled)
     where
@@ -470,7 +480,7 @@ impl Consumer {
         let Err(e) = r else { return };
         tracing::warn!(agent = %agent, error = %e, "an event of the agent failed; its binding is ended and it is observed again");
         out.failures.push(format!("{agent}: {e}"));
-        if let Some(b) = self.entry(agent).bound.take() {
+        if let Some(b) = self.unbind(ag, agent, out) {
             self.conns.remove(&b.conn);
             ag.runtime.hang_up(b.conn);
         }
@@ -570,7 +580,7 @@ impl Consumer {
         }
         let binding = Binding { conn, generation, file: hello.file.clone(), waiting: hello.state.is_none() };
         self.entry(id).bound = Some(binding.clone());
-        out.agents |= ag.looks.forget(id);
+        out.agents |= ag.looks.bound(id, generation, hello.background.clone());
         self.conns.insert(conn, id.clone());
         self.batch(ag, id, &binding, false, out)
     }

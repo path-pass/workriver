@@ -74,6 +74,29 @@ test('a new project: "no intents started yet"; the first launch makes its folder
   await expect(page.locator('[data-no-intents]')).toHaveCount(0)
 })
 
+test("a message that waits for the manager in a task's thread opens there, with that task's panel", async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  await idleManager(d, harbor.id)
+  const post = async (body: object) => {
+    const r = await d.api.post<{ message: { id: string } }>('/api/chat/post', { to: 'manager', ...body })
+    expect(r.status).toBe(200)
+    return r.body.message.id
+  }
+  // A turn that runs until stopped: the next message waits.
+  await post({ place: `project:${harbor.id}`, text: 'hold' })
+  const intent = harbor.intent(13).id
+  const { items } = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/intents/${intent}/tasks`)
+  const task = items.find(t => t.no === 2)!.id
+  const root = (await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${task}`)).task.thread_root
+  const m = await post({ place: `intent:${intent}`, root, text: 'in the thread of a task' })
+  await signIn(page, d)
+  await page.goto(`${d.origin}/p/${harbor.id}?view=manager`)
+  await page.locator('[data-manager] [data-act="waiting"]').click()
+  await page.locator(`[data-wait-of="${m}"] button`).first().click()
+  await expect(page.locator(`aside [data-message="${m}"][data-at]`)).toBeVisible()
+  await expect(page).toHaveURL(`${d.origin}/p/${harbor.id}/i/${intent}?task=${task}#m-${m}`)
+})
+
 test.describe('a failed first launch', () => {
   test.use({ seeded: { profile: 'empty', options: {} } })
 

@@ -82,7 +82,7 @@ fn replaced(release: Release) {
 
     // One frame with no sender holds the real report reader ahead of the
     // reservation's end. It never goes on the wire.
-    m.queue.put(Event::Frame { conn: Conn(0), frame: ToDaemon::Head { head: 0 } });
+    m.queue.put(Event::Frame { conn: Conn(0), frame: ToDaemon::Head { head: 0, background: None } });
     let read = reading.recv_timeout(SILENCE).unwrap();
     assert!(m.queue.machine_empty());
     let connect = || { install.send(()).unwrap(); online(); };

@@ -39,6 +39,7 @@ pub struct Codex {
     calls: wire::Calls,
     session: session::Session,
     turns: turns::Turns,
+    commands: items::Commands,
     /// The requests reported, by the adapter's number (14.1.3, rule E).
     requests: Requests<requests::Kind>,
 }
@@ -52,6 +53,7 @@ impl Codex {
             calls: wire::Calls::default(),
             session: session::Session::default(),
             turns: turns::Turns::default(),
+            commands: items::Commands::default(),
             requests: Requests::default(),
         }
     }

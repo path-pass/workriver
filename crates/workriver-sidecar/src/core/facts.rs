@@ -71,6 +71,7 @@ impl Core {
             Fact::Output(e) => self.batch(&e.kind, e.body),
             Fact::Unusable { reason, text, of } => self.unusable(reason, text, of),
             Fact::Usable => self.usable(),
+            Fact::Background(b) => self.background = b,
             Fact::Notice { text, level, show } => {
                 self.row("notice", json!({"text": text, "level": level, "show": show}));
             }

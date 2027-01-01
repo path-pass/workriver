@@ -3658,9 +3658,17 @@ fn frame_panic_ends_the_connection() {
 /// A sidecar's frame that does not decode is a program error (sidecar.md 3.2): the entry logs
 /// one line and closes the connection, and nothing of it, nor of what came after it, is
 /// applied: the binding ends as any connection's end does (the row lost), the `stopped` sent
-/// behind it is not read, and the position does not move.
+/// behind it is not read, and the position does not move. What the frame held is not logged: a
+/// background command's text is an agent's.
 fn a_frame_that_does_not_decode_ends_the_connection() {
     let fixture = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../workriver-sidecar/tests/__fixtures__/frames/undecodable/to_daemon_unknown_state.json")).unwrap();
+    not_decoded(fixture);
+    let held = "a-command-no-log-holds";
+    not_decoded(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2, "background": {"text": held, "count": held}}}).to_string());
+    assert!(!connection_log().contains(held), "{}", connection_log());
+}
+
+fn not_decoded(frame: String) {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
@@ -3672,7 +3680,7 @@ fn a_frame_that_does_not_decode_ends_the_connection() {
     let line = "a sidecar's frame does not decode: its connection is closed";
     let logged = connection_log().matches(line).count();
     let by = Instant::now() + sidecars::WRITE_OUT + READ_BACK;
-    assert!(w.send(fixture));
+    assert!(w.send(frame));
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "stopped", "params": {"seq": 82, "reason": "after it"}}).to_string()));
     connection_ended(&c, &x, &mut w, by);
     c.holds("the frame after it not read", || c.state(&x) == AgentState::Lost);

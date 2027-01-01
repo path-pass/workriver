@@ -160,7 +160,6 @@ const ja: OneForm<typeof en> = {
     noHarness: 'ハーネス不明',
     noModel: 'モデル未申告',
     asked: '{{model}} で開始',
-    idle: '{{since}} から待機中',
     notAssigned: '未割り当て',
     made: '{{by}} が作成 · {{when}}',
     started: '開始 {{when}}',

@@ -189,11 +189,12 @@ fn line_with(more: &[&str]) -> Vec<String> {
 
 // ---- the session ------------------------------------------------------------------------
 
-/// The command (5A.3 rows 1, 2, 17). A start: the line, the model, the guide's text, and
-/// `--session-id` of a UUID the adapter made; a resume: the line, the model and `--resume`
-/// alone (a guide given with a resume is sent nowhere; `--session-id` with `--resume` is
-/// refused). Nothing is removed from the environment (f4). Red: a resume given the guide or a
-/// session id; a session id that is no UUID; a mode other than `auto`.
+/// The command (5A.3 rows 1, 2, 17). The line, the model and the guide's text (a launch with no
+/// guide: no such argument), then at a start `--session-id` of a UUID the adapter made, at a
+/// resume `--resume` (`--session-id` with it is refused). Nothing is removed from the
+/// environment (f4). Red: a resume without the guide, which the session loses at its next
+/// compaction (s16), or with a session id; a session id that is no UUID; a mode other than
+/// `auto`.
 #[test]
 fn the_command_at_a_start_and_at_a_resume() {
     let l = launch(None, Some("sonnet"), Some(guide("g1")));
@@ -206,6 +207,11 @@ fn the_command_at_a_start_and_at_a_resume() {
     assert_eq!(a, line_with(&["--model", "sonnet", "--append-system-prompt", "GUIDE g1", "--session-id", &id]));
     assert_ne!(args(&Claude::new(&l).command(&l)).last(), Some(&id), "each adapter its own session");
     let l = launch(Some("s-old"), None, Some(guide("g1")));
+    assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--append-system-prompt", "GUIDE g1", "--resume", "s-old"]));
+    let l = launch(None, None, None);
+    let a = args(&Claude::new(&l).command(&l));
+    assert_eq!(a, line_with(&["--session-id", a.last().unwrap()]));
+    let l = launch(Some("s-old"), None, None);
     assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--resume", "s-old"]));
 }
 
@@ -249,8 +255,9 @@ fn claude_resumes_after_model_output_and_starts_fresh_after_queued_or_started() 
 /// "Up" at the handshake's answer, before any input (5A.3 row 2): the session given on the
 /// command line, the version, the model the launch names resolved by the handshake's `models`
 /// (none named: unknown; one no entry names: as given), the guide's hash for a new session;
-/// a resume is up on its session with no guide. Red: up taken from `system/init`; a model
-/// guessed for an unknown name; a resumed session given a guide.
+/// a resume is up on its session with no guide, though its command gives one: until a compaction
+/// the session holds its old one (s16). Red: up taken from `system/init`; a model guessed for an
+/// unknown name; a guide reported of a resumed session.
 #[test]
 fn up_at_the_handshake_with_the_session_the_version_and_the_model() {
     for (model, runs) in [(None, None), (Some("sonnet"), Some("claude-sonnet-5-5")), (Some("claude-sonnet-5-5[1m]"), Some("claude-sonnet-5-5[1m]"))] {
@@ -425,6 +432,81 @@ fn what_the_adapter_does_not_know_is_an_other_row() {
     let frames = x.frames();
     assert!(quiet.iter().all(|f| frames.contains(f)), "{frames:?}");
     assert!(x.rows("turn").is_empty(), "a lifecycle not ours begins nothing");
+}
+
+// ---- what runs in the background --------------------------------------------------------
+
+/// A frame of the list, as 2.1.354 sends it at each change: whole, each time.
+fn list(tasks: Value) -> Value {
+    json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks, "uuid": "u", "session_id": "s"})
+}
+
+fn shell(description: &str) -> Value {
+    json!({"task_id": "b1", "run_id": "r1", "task_type": "local_bash", "description": description, "start_time": 1})
+}
+
+/// Each list replaces the one before it, and its frame stays the one row it was. Red: the list
+/// added to the one before; a list with no command that leaves the last one; the row lost.
+#[test]
+fn the_list_of_background_tasks_says_what_runs_now() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    for (tasks, want) in [
+        (json!([shell("Wait five seconds")]), Some(("Wait five seconds", 1))),
+        (json!([shell("Wait five seconds"), shell("Build it")]), Some(("Wait five seconds", 2))),
+        (json!([shell("Build it")]), Some(("Build it", 1))),
+        (json!([]), None),
+    ] {
+        x.line(list(tasks.clone()));
+        assert_eq!(x.r.in_background(), want.map(|(t, n)| (t.to_owned(), n)), "{tasks}");
+    }
+    assert_eq!(x.rows("other").len(), 4);
+}
+
+/// Only shell commands count, and none the harness runs for itself (`ambient`); not a
+/// sub-agent, nor a workflow. Red: any entry counted.
+#[test]
+fn only_shell_commands_of_the_list_count() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let of = |kind: &str| json!({"task_id": "a1", "task_type": kind, "description": "not a command"});
+    let mut ambient = shell("the harness's own");
+    ambient["ambient"] = json!(true);
+    x.line(list(json!([of("local_agent"), ambient.clone(), of("local_workflow"), shell("Build it"), json!("no entry"), shell("Test it")])));
+    assert_eq!(x.r.in_background(), Some(("Build it".into(), 2)));
+    x.line(list(json!([of("local_agent"), ambient])));
+    assert_eq!(x.r.in_background(), None);
+}
+
+/// The text is the first that an entry has. Measured of 2.1.354: a command the model gave no
+/// description has the whole command as its `description`. Entries with no text count; when
+/// none has one, nothing is shown. Red: the first entry's text taken though blank.
+#[test]
+fn the_first_text_of_the_list_is_shown_and_every_command_counted() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let mut nameless = shell("");
+    nameless.as_object_mut().unwrap().remove("description");
+    x.line(list(json!([shell("  \n "), nameless.clone(), shell("sleep 5; echo done")])));
+    assert_eq!(x.r.in_background(), Some(("sleep 5; echo done".into(), 3)));
+    x.line(list(json!([shell(" "), nameless])));
+    assert_eq!(x.r.in_background(), None);
+}
+
+/// A list that cannot be read is not an empty one: the log says so, with nothing of the frame,
+/// and what runs is not known. Red: no word of it; the frame's words in the log.
+#[test]
+fn an_unreadable_list_of_background_tasks_is_logged_and_shows_nothing() {
+    let logs = |effects: &[Effect]| effects.iter().filter_map(|e| match e { Effect::Log(t) => Some(t.clone()), _ => None }).collect::<Vec<_>>();
+    for bad in [json!("marker-7f3a"), json!({"marker-7f3a": 1}), Value::Null] {
+        let mut x = rig(launch(None, None, None));
+        x.up();
+        assert!(logs(&x.line(list(json!([shell("Build it")])))).is_empty());
+        assert!(x.r.in_background().is_some());
+        let said = logs(&x.line(list(bad.clone())));
+        assert!(matches!(&said[..], [t] if t.contains("background") && !t.contains("marker-7f3a")), "{said:?}");
+        assert_eq!(x.r.in_background(), None, "{bad}");
+    }
 }
 
 // ---- turns ------------------------------------------------------------------------------

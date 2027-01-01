@@ -160,7 +160,7 @@ function PickedLines({ intent, machines, button, line }: { line: (action?: React
         </button>
       ))}
       {/* Where "start again" would be: why its machine's removal rules it out, and the way out. */}
-      {note && <p className="text-xs text-rail-ink-2" data-note="">{visible(say(note.key as never, written(note.values, lang, cause)))}</p>}
+      {note && <p className="text-xs text-rail-ink-2" data-note="">{say(note.key as never, written(note.values, lang, cause))}</p>}
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-rail-ink-2">
         {lead && (
           <button

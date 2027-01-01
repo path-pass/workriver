@@ -15,7 +15,7 @@ export interface Around {
   intentNo: number
   /** A line's branch, by its id; null while the line is not read yet. */
   branchOf: (line: string) => string | null
-  /** The intent's live agents, by id: a node with one carries its mark. */
+  /** The intent's live agents, by id: a node with one carries its mark until its task ends. */
   agents: ReadonlyMap<string, Agent>
   picked: string | null
   pickedLine: string | null
@@ -25,7 +25,9 @@ export interface Around {
 
 /** `asking`: the ids of the gates that wait for the user. */
 export function factsOf(t: TaskRow, a: Around, asking: ReadonlySet<string>): NodeFacts {
-  const agent = t.agent ? a.agents.get(t.agent) : undefined
+  const l = look(t.state)
+  // Ended work has no agent's mark, and only the task under way is what a working agent is at.
+  const agent = t.agent && l !== 'done' && l !== 'dropped' ? a.agents.get(t.agent) : undefined
   return {
     name: taskName(a.intentNo, t),
     title: t.title,
@@ -33,10 +35,10 @@ export function factsOf(t: TaskRow, a: Around, asking: ReadonlySet<string>): Nod
     subkind: t.subkind,
     choice: t.choice,
     untested: t.untested === true,
-    look: look(t.state),
+    look: l,
     waits: t.state === 'doing' && t.after.some(x => asking.has(x)),
     branch: a.branchOf(t.line),
-    agent: agent ? { name: agent.name, working: agent.state === 'working' } : null,
+    agent: agent ? { name: agent.name, working: l === 'doing' && agent.state === 'working' } : null,
     blind: t.blind,
     picked: a.picked === t.id,
     mark: lineMark(t, a.pickedLine),

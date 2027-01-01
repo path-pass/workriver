@@ -87,7 +87,7 @@ const show = (listed: Agent[]) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
-        <Picked id="a1" listed={listed} acted={new Acted(() => {})} tasks={[]} intentNo={1} nameOf={x => x} waiting={false} onWaiting={() => {}} onMessage={() => {}} />
+        <Picked id="a1" listed={listed} acted={new Acted(() => {})} tasks={[]} intentNo={1} nameOf={x => x} waiting={false} onWaiting={() => {}} onMessage={async () => {}} />
       </LiveContext.Provider>,
     ),
   )
@@ -664,6 +664,39 @@ describe("the picked agent's line", () => {
     expect(host.querySelector('li [data-whole]')!.textContent).not.toBe(line)
     expect(told()).toBe(before)
     vi.useRealTimers()
+  })
+
+  it('commands an idle agent runs in the background: the line and its details say the first by its text, and the live region only how many', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const read = async (background?: Agent['background']) => {
+      svc.live = [{ ...a1, background }]
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      await act(async () => live.notice({ kinds: ['agents'] }))
+    }
+    const part = (name: string) => host.querySelector(`li [data-${name}]`)!.textContent
+    const told = () => host.querySelector('[data-announce]')!.textContent
+    svc.live = [a1]
+    await view()
+    await read({ text: 'Wait five seconds', count: 1 })
+    expect(part('says')).toMatch(/^idle since .* · background command running: “\u2068Wait five seconds\u2069”$/)
+    expect(part('whole')).toBe(part('says'))
+    expect(told()).toMatch(/^worker-3: idle since .* · background command running$/)
+    // Another text alone is no news; another number is.
+    const region = host.querySelector('[data-announce] span')
+    await read({ text: 'Build the page', count: 1 })
+    expect(part('says')).toContain('Build the page')
+    expect(host.querySelector('[data-announce] span'), 'nothing more was said').toBe(region)
+    await read({ text: 'Build the page', count: 2 })
+    expect(told()).toMatch(/^worker-3: idle since .* · 2 background commands running$/)
+    await read()
+    expect(told()).toMatch(/^worker-3: idle since [^·]*$/)
+    vi.useRealTimers()
+  })
+
+  it('a reason with a direction control is still shown with it, in the line and its details', async () => {
+    svc.live = [{ ...a1, state: 'stopped', situation: { row: 'stopped' }, start_error: { kind: 'reported', text: 'exit \u202e1' } }]
+    await view()
+    for (const part of ['says', 'whole']) expect(host.querySelector(`li [data-${part}]`)!.textContent).toContain('stopped: the program reported: exit ⟨U+202E⟩1')
   })
 
   it('a name that puts the agents in another order says so without a number', async () => {

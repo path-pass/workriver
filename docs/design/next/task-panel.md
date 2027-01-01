@@ -119,7 +119,8 @@ test · Waiting for you"; the kind's words: section 8), and "blind" with its mar
 
 The second line starts as the present one: harness · model, what the agent reported it ran,
 or what it was started with when it reported none; both when they differ; "idle since <time>" while its
-agent is idle on a task under way. After it, new: the
+agent is idle on a task under way, with the background commands that run then, in the words of
+the agent's line (page.md 5.3). After it, new: the
 task's number and title, the line's **branch** (from the intent read; today's thread head
 prints the line's id), the tasks it comes after, as chips.
 
