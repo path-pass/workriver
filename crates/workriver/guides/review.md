@@ -3,7 +3,6 @@ Name what is under review with --reviews: for code, the task; for a document, it
 ```sh
 workriver task add "$I" --line "$L" --kind review --reviewer security-review --reviews "$T" --blind --title "$TITLE" --file "$JOB"
 workriver task assign "$REVIEW" --new "$NAME" --harness "$HARNESS_NAME" --dir "$DIR"
-workriver task show "$REVIEW" --full
 workriver finding decide "$F" accept --text "$NOTE"
 workriver finding decide "$F" revise --file "$NOTE"
 workriver finding note "$F" --file "$NOTE"
