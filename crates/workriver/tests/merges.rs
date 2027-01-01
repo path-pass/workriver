@@ -723,7 +723,8 @@ fn a_merge_gate_shows_what_a_request_for_its_commit_does_and_the_yes_before_it()
 }
 
 /// The yes before a gate is the last one the user gave before they answered it, or up to now while it has no
-/// answer, whichever gate was made first.
+/// answer, whichever gate was made first, and whatever the answers' ids are: one is made before its answer is
+/// recorded, and a clock can step back.
 #[test]
 fn the_yes_before_a_gate_goes_by_when_it_was_given() {
     let w = World::new();
@@ -758,6 +759,11 @@ fn that_no_yes_is_needed_is_said_only_while_the_gate_has_no_answer() {
         assert!(!hint(&gate), "{verdict:?}");
     }
 }
+    let last = "ffffffff-ffff-7fff-bfff-ffffffffffff";
+    for sql in ["UPDATE gate_answer SET id = ?1 WHERE id = (SELECT answer_id FROM task WHERE id = ?2)", "UPDATE task SET answer_id = ?1 WHERE id = ?2"] {
+        assert_eq!(w.n.raw().execute(sql, [last, two.as_str()]).unwrap(), 1);
+    }
+    assert_eq!([&one, &two, &open].map(before), [Some(two.clone()), None, Some(one.clone())], "the first answer has the last id");
 
 /// What the user says yes to is in the gate's own read: the line's branch and base as they stood when it
 /// was made, for from then on they stay, and the repository by its name.

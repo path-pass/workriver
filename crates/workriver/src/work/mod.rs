@@ -3402,6 +3402,15 @@ pub(crate) fn merge_gates<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId
     b.merge_gates(O, view, line)
 }
 
+/// Those of `gates`, all of one intent, that have an answer, in the order the answers were recorded: by the
+/// number each was given as an output then. An answer's id gives no order (data.md 3).
+pub(crate) fn answered_gates<B: WorkStore>(b: &B, view: &B::View<'_>, mut gates: Vec<Task>) -> Result<Vec<Task>, Fault> {
+    let order: Vec<TaskId> = b.outputs_of(O, view, &gates.iter().map(|g| g.id.clone()).collect::<Vec<_>>())?.into_iter().map(|o| o.task).collect();
+    gates.retain(|g| order.contains(&g.id));
+    gates.sort_by_key(|g| order.iter().position(|id| *id == g.id));
+    Ok(gates)
+}
+
 /// Which of a line's merge gates ([`merge_gates`]) says how the user stands on merging `commit`: the last
 /// that asks about it, for none is made after one without an answer or with a yes (T5).
 pub(crate) fn asked_to_merge<'a>(gates: &'a [Task], commit: &str) -> Option<&'a Task> {
