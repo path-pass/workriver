@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitive
 import { Switch } from '@/ui/primitives/switch'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
+import type { ProjectReceipt } from '../api/calls'
 import { notRead } from '../api/client'
 import type { Agent, Machine, Model, Project, Repository, Source } from '../api/wire'
 import { useLive } from '../api/useLive'
@@ -90,16 +91,13 @@ function MergeYes({ project, yes, onSaved }: { project: string; yes: Project['me
   const w = useAct()
   const on = yes === 'user'
   // Not by the question that sent it, which may be closed by the time it is answered.
-  const save = async (merge_yes: Project['merge_yes']) => {
-    const now = await calls.editProject(project, { merge_yes })
-    // Written, and not read back: it is what was sent.
-    onSaved(notRead(now) ? merge_yes : now.project.merge_yes)
-  }
+  // Written, and not read back: it is what was sent.
+  const answered = (sent: Project['merge_yes'], now: ProjectReceipt) => onSaved(notRead(now) ? sent : now.project.merge_yes)
   return (
     <div className="flex flex-col gap-1">
       <label className="flex items-center justify-between gap-3 text-sm">
         <span>{t('settings.mergeYes.label')}</span>
-        <Switch checked={on} disabled={w.busy} onCheckedChange={yes => (yes ? void w.run(() => save('user')) : setAsking(true))} />
+        <Switch checked={on} disabled={w.busy} onCheckedChange={yes => (yes ? void w.run(async () => answered('user', await calls.editProject(project, { merge_yes: 'user' }))) : setAsking(true))} />
       </label>
       <p className="text-xs text-ink-2">{t(on ? 'settings.mergeYes.on' : 'settings.mergeYes.off')}</p>
       {w.error !== null && <RefusalLine error={w.error} />}
@@ -110,7 +108,7 @@ function MergeYes({ project, yes, onSaved }: { project: string; yes: Project['me
           title={t('settings.mergeYes.title')}
           ask={t('settings.mergeYes.off')}
           submit={t('settings.mergeYes.submit')}
-          onSubmit={() => save('none')}
+          onSubmit={async () => answered('none', await calls.editProject(project, { merge_yes: 'none' }))}
         />
       )}
     </div>
