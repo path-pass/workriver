@@ -71,7 +71,8 @@ this page keeps of its rules is in [DESIGN.md](../../../DESIGN.md) and `docs/des
   log was not carried over ([perf.md](perf.md) section 5).
 - `@antv/layout`: the flow is laid out by `@dagrejs/dagre`.
 - The chips of a task and an agent in `content/Chips`: they are `src/next/chat/refs.tsx`.
-- The parts of `ui/` and `content/` that only the old page used.
+- The parts of `ui/` and `content/` that only the old page used, but for
+  `ui/primitives/tabs.tsx`: a window of this page that is being built takes it up.
 
 | Present | In N4 | Why |
 |---|---|---|
@@ -2914,9 +2915,9 @@ then says which of this table it had.
 `attention/`), with the entry `next.html`, which `http` serves at `/`. What it is built on
 is beside it in `frontend/web/src/`, one copy ([code.md](code.md) 4.4). Until the cutover the
 old page stood in the same package, with the entry `index.html`, and used that copy too; its
-entry, its folders and what only it used are removed. **Moving `src/next/*` up one level, which
-this section put at the cutover, was not made with the removal**: the folder, `next.html` and
-the paths in these files stand. Turned down at the time: a new directory `frontend/next/` (the kept half would be copied
+entry, its folders and what only it used are removed (section 2 names the one part that
+stays). **Moving `src/next/*` up one level, which this section put at the cutover, was not made
+with the removal**: the folder, `next.html` and the paths in these files stand. Turned down at the time: a new directory `frontend/next/` (the kept half would be copied
 and drift for weeks); rewriting in place (the old page's tests and the old binary's page would
 break on `next` before the cutover removes them).
 
