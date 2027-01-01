@@ -653,23 +653,28 @@ the present page's panel: the same order, words and marks, on what the new recor
     workriver's "Other"; "say why" or "say what to do instead" beside those that need a note; "Answer" off until one is
     picked. Its kind reads "Question". Answered: "Chose:" and the option's words. A pick answers; it is not a go.
   - **A merge gate is a yes or a no** to the merge of one commit, never "done" or "problem", neither here nor in its
-    node, its output or a card: two radio buttons, "Yes" picked at first, each with what follows from it; a no needs its
-    note. Above, **from the records alone**, which no agent's text can change: the branch and its base, the
-    repository, the whole commit, the yes the user gave last before this answer, to another commit of the line, and
-    the commits since it, the reviews and tests of this commit, the line's findings. A task is named there by its kind
-    and number alone, its title a press away: a title is an agent's words. **What goes into what is in the gate's own
-    read, beside the commit**, for these facts and for the words of the yes: an intent's list read before the base
-    changed, or not read, changes none of it. Under it, set apart as the teamlead's, the gate's text. That text, and
-    what was added to it, is **whole, never behind "Show more"** as another gate's is: a merge cannot be taken back,
-    so whoever answers has had all of it before them, and the panel scrolls. **The gate claims only what it knows**:
-    under the commit stands "the head of its branch, as last copied", "the head last copied is another: …", or "could
-    not be verified in the copy" for everything else (nothing copied, a copy that cannot be read, one of a branch or
-    base the line had before, another than the commits were read from). A commit is a link to the code view, and the
-    commits between two are named, only where that copy lists them; else "The commits between them cannot be shown."
-    The sentence keeps the room of the longest, and commits that arrive later wait behind "list changed" (section 10).
-    They belong to one comparison: another end is another list, drawn at once, and when the copy lists the two no more
-    they go and leave their room, so that the answer does not move. **On a line that was dropped** the gate can still
-    be answered, and both answers say that nothing of the line will be merged.
+    node, its output or a card: two radio buttons, each with what follows from it, **neither picked at first**: until
+    one is, "Submit" cannot be pressed and nothing else sends the form, and a note or a file put in before is kept
+    (the user's decision of 2027-01-01). A no needs its note. Above, **from the records alone**, which no agent's text
+    can change: the branch and its base, the repository, the whole commit, the yes the user gave last before this
+    answer, to another commit of the line, and the commits since it, the reviews and tests of this commit, the line's
+    findings. A task is named there by its kind and number alone, its title a press away: a title is an agent's words.
+    **What goes into what is in the gate's own read, beside the commit**, for these facts and for the words of the
+    yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the
+    teamlead's, the gate's text and its checks, which an agent writes too. That text, the checks and what was added
+    are **whole, never behind "Show more"** as another gate's text is: a merge cannot be taken back, so whoever
+    answers has had all of it before them, and the panel scrolls; a check that comes while it is open waits with the
+    additions. **The gate claims only what it knows**: under the commit stands "the head of its branch, as last
+    copied", "the head last copied is another: …", or "could not be verified in the copy" for everything else (nothing
+    copied, a copy that cannot be read, one of a branch or base the line had before, another than the commits were
+    read from). A commit is a link to the code view, and the commits between two are named, only where that copy lists
+    them; else "The commits between them cannot be shown." The sentence keeps the room of the longest, and commits
+    that arrive later wait behind "list changed" (section 10). They belong to one comparison: another end is another
+    list, drawn at once, and when the copy lists the two no more they go and leave their room, so that the answer does
+    not move. **On a line that was dropped** the gate can still be answered, and both answers say that nothing of the
+    line will be merged. **An answer that came when the gate no longer waited** (`not_waiting`) says beside that that
+    the team did not get it, and that to stop the merge the user tells the team in the conversation. While it waits,
+    "No longer needed" is not offered: a gate dropped is as none (README 5.6), and a no is there for it.
   - **What is written is kept by task** while the page is open: closing the panel or picking
     another task loses neither the option, the note nor the files, until the service has accepted the answer
     or the gate no longer waits.
@@ -727,7 +732,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
   behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
-- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks" and "No longer needed".
+- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks" and "No longer needed",
+  the second not on a merge gate that waits (above).
   A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
   foot, which stays, in one line of text: nothing moves. Each is offered while its rule takes it, by the task's state, the
   intent's and its team's (an addition to a finding always; in an abandoned intent no gate is answered). What the user
@@ -2153,7 +2159,7 @@ all the same and refused in place.
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate, or pick one of its options | Its panel (5.1a) | "Needs changes", "Problem", "No", "Other" and options that ask for it require a note. "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
-| W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
+| W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done and no merge gate that waits | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
 | W40 | Link a commit to a task, or let it go | The panel of a commit of no task: the choice of the task; the task's Output: "Unlink" beside a commit linked by hand (5.1b) | — | In place: drawn once the tasks are read again; a refusal under it |
 | W41 | End a line, with why | The strip of a picked line (5.1): "End this line", a dialog that says its branch is not merged and the teamlead is told why | "End", with a reason | The line's entry says "dropped", the strip who, when and why; a line that ended meanwhile, or a team that stopped, is said in the dialog, the reason kept |
