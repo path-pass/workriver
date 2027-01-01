@@ -165,12 +165,12 @@ const zhCN: OneForm<typeof en> = {
   rules: {
     menu: '项目规矩',
     title: '{{project}} 的规矩',
-    tabs: { everyone: '所有人', leads: '安排工作', manager: 'manager' },
-    names: { everyone: '给所有人的规矩', leads: '安排工作的规矩', manager: '给 manager 的规矩' },
+    tabs: { everyone: '全员', leads: '带队', manager: 'manager' },
+    names: { everyone: '全员规矩', leads: '带队规矩', manager: 'manager 的工作方式' },
     reads: {
-      everyone: 'manager、teamlead 和 worker 都会读到，盲审 worker 除外。写动手的人都要守的：什么不能进公开仓库，怎么编译，测试能碰什么。',
-      leads: 'manager 和 teamlead 会读到。写分支、审查、合并，以及什么时候要问你。',
-      manager: '只有 manager 会读到。写什么优先，哪些它可以自己定，怎么汇报。',
+      everyone: 'manager、teamlead 和 worker 都会读到，盲审 worker 除外。适合写人人要守的事：什么不能进公开仓库、怎么编译、测试能碰什么。',
+      leads: 'manager 和 teamlead 会读到。适合写怎么开分支、怎么审查和合并、什么时候要问你。',
+      manager: '只有 manager 会读到。适合写先做什么、哪些它可以自己定、怎么汇报。',
     },
     never: '还没有写过',
     since: '第 {{no}} 版，{{when}} 起生效',

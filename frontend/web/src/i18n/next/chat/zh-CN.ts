@@ -181,9 +181,9 @@ const zhCN: OneForm<typeof en> = {
       see: '看这个发现',
     },
     rules: {
-      everyone: '建议修改项目给所有人的规矩',
-      leads: '建议修改项目安排工作的规矩',
-      manager: '建议修改项目给 manager 的规矩',
+      everyone: '建议修改「全员规矩」',
+      leads: '建议修改「带队规矩」',
+      manager: '建议修改「manager 的工作方式」',
       waits: '等你答复',
       open: '打开规矩',
     },
