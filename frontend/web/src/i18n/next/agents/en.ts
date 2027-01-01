@@ -34,6 +34,10 @@ const en = {
     blocked: 'waiting for you',
     workingTurn: 'working, turn {{turn}}',
     idle: 'idle since {{since}}',
+    idleOne: 'idle since {{since}} · background command running',
+    idleOneNamed: 'idle since {{since}} · background command running: “{{command}}”',
+    idleMany: 'idle since {{since}} · {{count}} background commands running',
+    idleManyNamed: 'idle since {{since}} · {{count}} background commands running, first: “{{command}}”',
   },
   note: {
     staysClosed: 'it stays closed',

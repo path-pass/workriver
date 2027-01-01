@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::launch::{Guide, Launch};
-use crate::protocol::Choice;
+use crate::protocol::{Background, Choice};
 
 /// The harness's program, its arguments and the variables to remove from its environment.
 /// No secret and no MCP configuration in the arguments.
@@ -184,6 +184,9 @@ pub enum Fact {
     Unusable { reason: String, text: Option<String>, of: UnusableOf },
     /// The harness can be used again: the note ends (8.2).
     Usable,
+    /// The commands the harness has running now, as it last said them; none: no command, or it
+    /// is not known. In a turn they may be that turn's own (3.3).
+    Background(Option<Background>),
     /// A notice event; `show`: the user must see it (a `notice` frame).
     Notice { text: String, level: String, show: bool },
     Compacted,

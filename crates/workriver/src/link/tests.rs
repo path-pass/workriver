@@ -36,6 +36,17 @@ fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
     assert_eq!(serde_json::to_value(new).unwrap(), frame);
 }
 
+/// The error of a frame that does not decode quotes none of it: a background command's text is
+/// an agent's.
+#[test]
+fn the_error_of_a_sidecars_frame_that_does_not_decode_quotes_nothing_of_it() {
+    let held = "a-command-no-error-holds";
+    let frame = |count: serde_json::Value| wire::Frame::encode(&serde_json::json!({"Frame": {"conn": 1, "frame": {"jsonrpc": "2.0", "method": "head", "params": {"head": 2, "background": {"text": held, "count": count}}}}})).unwrap();
+    assert!(frame(1.into()).up().is_ok(), "the frame, whole");
+    let error = frame(held.into()).up().err().map(|e| format!("{e:?}")).unwrap();
+    assert!(!error.contains(held), "{error}");
+}
+
 #[test]
 fn data_dir_refuses_a_link_without_creating_anything() {
     let root = tempfile::tempdir().unwrap();

@@ -34,6 +34,10 @@ const ja: OneForm<typeof en> = {
     blocked: 'あなたを待っています',
     workingTurn: '作業中、ターン {{turn}}',
     idle: '{{since}} から待機中',
+    idleOne: '{{since}} から待機中 · バックグラウンドコマンド実行中',
+    idleOneNamed: '{{since}} から待機中 · バックグラウンドコマンド実行中：「{{command}}」',
+    idleMany: '{{since}} から待機中 · {{count}} 件のバックグラウンドコマンド実行中',
+    idleManyNamed: '{{since}} から待機中 · {{count}} 件のバックグラウンドコマンド実行中、最初：「{{command}}」',
   },
   note: {
     staysClosed: '終了したままになります',

@@ -263,7 +263,7 @@ mod tests {
         let nothing = Look::default();
         let ran = outcome(1, 1);
         let none_left = outcome(0, 0);
-        let starting_held = Look { cannot_end: true, ..held };
+        let starting_held = Look { cannot_end: true, ..held.clone() };
         let accounted = Closes { arrived: Some(By::Human), accounted: true };
         let cases: Vec<(&str, Agent, &Closes, Option<&CloseOutcome>, &Look, S)> = vec![
             ("1: owed, held for the bound", row(AgentState::Lost), &owed, None, &held, S::CloseUnanswered),

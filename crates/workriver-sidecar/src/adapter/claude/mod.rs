@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use super::{Adapter, Command, Fact, HarnessRequest, Out, Requests, Span, other};
 use crate::launch::{Guide, Launch};
+use crate::protocol::Background;
 use wire::Call;
 
 /// The Claude adapter of one generation.
@@ -92,11 +93,25 @@ impl Claude {
                 Some(model) if !model.is_empty() => vec![Fact::Model(model.to_owned())],
                 _ => Vec::new(),
             },
+            Some("background_tasks_changed") => [vec![other(frame.clone())], background(&frame["tasks"])].concat(),
             // Read for nothing: the frame row keeps them (4.1).
             Some("status" | "api_retry") => Vec::new(),
             _ => vec![other(frame.clone())],
         }
     }
+}
+
+/// The whole list of what runs in the background, which the CLI sends at each change, also in a
+/// turn it began itself (5B.3): its shell commands, but for the CLI's own (`ambient`). A list
+/// that cannot be read says nothing of what runs, and is no empty one.
+fn background(tasks: &Value) -> Vec<Fact> {
+    let Some(tasks) = tasks.as_array() else {
+        return vec![Fact::Log("a list of Claude's background tasks could not be read".into()), Fact::Background(None)];
+    };
+    let commands = || tasks.iter().filter(|t| t["task_type"] == "local_bash" && t["ambient"] != true);
+    // The CLI puts the whole command there when the model gave no description.
+    let text = commands().filter_map(|t| t["description"].as_str()).find(|d| !d.trim().is_empty()).unwrap_or_default();
+    vec![Fact::Background(Background::new(text, commands().count() as u32))]
 }
 
 impl Adapter for Claude {

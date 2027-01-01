@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use serde_json::Value;
-use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, FromDaemon, Given, ToDaemon};
+use workriver_sidecar::protocol::{Background, Entry, EntryResult, EntryState, FromDaemon, Given, ToDaemon};
 
 fn dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/__fixtures__/frames").join(name)
@@ -148,5 +148,52 @@ fn every_frame_of_both_directions_reads_back_as_it_was_written() {
     let fixed: Vec<String> = fixtures("to_daemon").iter().chain(fixtures("from_daemon").iter()).map(|(_, t)| method(t)).collect();
     for m in reports.iter().map(ToDaemon::encode).chain(orders.iter().map(FromDaemon::encode)).map(|t| method(&t)) {
         assert!(fixed.contains(&m), "{m} has no fixture");
+    }
+}
+
+/// The background a `hello` and a `head` carry when `value` is sent as theirs; both read it the
+/// same way.
+fn background(value: Value) -> Option<Background> {
+    let [hello, head] = ["hello_background", "head_background"].map(|name| {
+        let mut f: Value = serde_json::from_str(&fixture("to_daemon", name)).unwrap();
+        f["params"]["background"] = value.clone();
+        match ToDaemon::decode(&f.to_string()).unwrap() {
+            ToDaemon::Hello(h) => h.background,
+            ToDaemon::Head { background, .. } => background,
+            f => panic!("{f:?}"),
+        }
+    });
+    assert_eq!(hello, head);
+    head
+}
+
+/// What is read of a background command is its first line with text, at most 200 characters of
+/// it, whatever was sent (sidecar.md 3.3); reading it again changes nothing.
+#[test]
+fn a_background_command_s_text_is_one_bounded_line() {
+    let read = |text: &str| background(serde_json::json!({"text": text, "count": 3})).map(|b| (b.text().to_owned(), b.count()));
+    assert_eq!(read("sleep 5"), Some(("sleep 5".into(), 3)));
+    assert_eq!(read("\n \t\r\n  make all  \nsecond"), Some(("make all".into(), 3)));
+    let (whole, longer) = ("界".repeat(200), "界".repeat(201));
+    let cut = format!("{whole}…");
+    assert_eq!(read(&whole), Some((whole.clone(), 3)));
+    assert_eq!(read(&longer), Some((cut.clone(), 3)));
+    assert_eq!(read(&cut), Some((cut.clone(), 3)), "cut once");
+    assert_eq!(Background::new(&longer, 3).unwrap().text(), cut, "where it is made, as where it is read");
+}
+
+/// Nothing to show is none: no command, or no text of one; and so is a frame without the field,
+/// as an older sidecar sends it.
+#[test]
+fn a_background_with_no_command_or_no_text_is_none() {
+    for none in [serde_json::json!({"text": "sleep 5", "count": 0}), serde_json::json!({"text": " \n\t ", "count": 2}), serde_json::json!({"text": "", "count": 1}), Value::Null] {
+        assert_eq!(background(none.clone()), None, "{none}");
+    }
+    for name in ["hello", "head"] {
+        match ToDaemon::decode(&fixture("to_daemon", name)).unwrap() {
+            ToDaemon::Hello(h) => assert_eq!(h.background, None),
+            ToDaemon::Head { background, .. } => assert_eq!(background, None),
+            f => panic!("{f:?}"),
+        }
     }
 }

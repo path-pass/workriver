@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::adapter::{Adapter, Command, Offer, Out};
 use crate::file::{Entry as Kept, FRAME, Loaded, Row, Tx};
 use crate::launch::Launch;
-use crate::protocol::{self, CloseOutcome, FromDaemon, Hello, Live, PROTOCOL, Pending, ToDaemon, TurnHow};
+use crate::protocol::{self, Background, CloseOutcome, FromDaemon, Hello, Live, PROTOCOL, Pending, ToDaemon, TurnHow};
 
 use crate::notice::{notice_of, pending_of};
 
@@ -339,6 +339,10 @@ pub struct Core {
     statements: Statements,
     /// `head` is due when there is room.
     head_due: bool,
+    /// The commands the harness has running now ([`Core::in_background`] is what is said of
+    /// them), and what this connection was last told.
+    background: Option<Background>,
+    background_said: Option<Background>,
     /// The connection was made: its `hello` goes at the end of the step.
     hello_due: bool,
 
@@ -424,6 +428,8 @@ impl Core {
             taken: 0,
             statements: Statements::default(),
             head_due: false,
+            background: None,
+            background_said: None,
             hello_due: false,
             entries: HashMap::new(),
             live: BTreeSet::new(),
@@ -663,9 +669,10 @@ impl Core {
     // ---- the connection -----------------------------------------------------------------
 
     /// Hands the connection what its window has room for: every frame counts, whatever it is.
-    /// First the statements, then `head`, then, in `seq` order, the notices of committed rows
-    /// above the cursor. [`Input::Drained`] makes room again. Before `events` nothing but
-    /// `hello` and the statements is sent (3.5).
+    /// First the statements, then `head` (so what it says of the background is there before an
+    /// `idle` row is), then, in `seq` order, the notices of committed rows above the cursor.
+    /// [`Input::Drained`] makes room again. Before `events` nothing but `hello` and the
+    /// statements is sent (3.5).
     fn pump(&mut self) {
         let Link::Bound { cursor } = self.link else { return };
         let mut room = WINDOW.saturating_sub(self.unacked());
@@ -679,11 +686,13 @@ impl Core {
         let Some(cursor) = cursor else { return };
         if room > 0 && self.head_due {
             self.head_due = false;
-            if self.committed > self.head_sent {
+            let background = self.in_background();
+            if self.committed > self.head_sent || background != self.background_said {
                 self.head_sent = self.committed;
+                self.background_said = background.clone();
                 room -= 1;
                 self.handed += 1;
-                self.effects.push(Effect::Send(ToDaemon::Head { head: self.committed }));
+                self.effects.push(Effect::Send(ToDaemon::Head { head: self.committed, background }));
             }
         }
         let from = self.notices.partition_point(|(s, _)| *s <= cursor);
@@ -727,6 +736,7 @@ impl Core {
             return;
         }
         let up = self.harness == Harness::Up;
+        self.background_said = self.in_background();
         let hello = Hello {
             protocol: PROTOCOL,
             agent: self.launch.agent.clone(),
@@ -740,6 +750,7 @@ impl Core {
             head: self.committed,
             file: self.file.clone(),
             unusable: self.unusable.clone(),
+            background: self.background_said.clone(),
         };
         self.effects.push(Effect::Send(ToDaemon::Hello(hello)));
     }
@@ -795,6 +806,8 @@ impl Core {
             return self.log("events on a connection not bound: nothing is sent".into());
         }
         self.link = Link::Bound { cursor: Some(cursor) };
+        // A change since `hello` whose time for a `head` passed unsaid.
+        self.head_due |= self.in_background() != self.background_said;
     }
 
     /// This agent runs in the data service's record, which holds its rows up to `seq`. The one
@@ -845,7 +858,14 @@ impl Core {
         if self.state != Some(want) {
             self.state = Some(want);
             self.row("state", json!({"state": want}));
+            self.head_due |= want == Live::Idle && self.in_background() != self.background_said;
         }
+    }
+
+    /// What is said to run in the background: nothing but while the state is `idle`, since in a
+    /// turn a command may be the turn's own (3.3).
+    fn in_background(&self) -> Option<Background> {
+        self.background.clone().filter(|_| self.harness == Harness::Up && self.state == Some(Live::Idle))
     }
 
     /// After anything that may leave nothing under way: the span's end, the state.

@@ -2582,6 +2582,75 @@ fn counter_m24() -> Vec<Counter> {
     ]
 }
 
+// ---- M25 --------------------------------------------------------------------------------
+
+/// M25. Given: a command that runs longer than the model waits for it, in a turn that then ends,
+/// and in one the user interrupts. Expected: what the line of an idle agent stands on (sidecar.md
+/// 5.2): the command's item starts in our thread with one action that gives its words, is still
+/// open at the turn's end, and completes, by the same id, when the command ends. 0.179.0: as
+/// expected, and an interrupt does not end the command.
+fn m25_a_command_past_its_turn(case: &Case) {
+    for stop in [false, true] {
+        let q = stream::Queue::new();
+        q.push(stream::items("resp_bg", vec![stream::function("call_bg", "exec_command", json!({"cmd": M25_COMMAND, "login": false, "yield_time_ms": 250}))]));
+        let gate = stream::Gate::new();
+        let last = vec![stream::message("msg_bg", "it runs on")];
+        q.push(if stop { stream::held("resp_last", gate.clone(), last) } else { stream::items("resp_last", last) });
+        let (mut r, t, id, m) = asked(case, &q, Config::default(), json!({}));
+        if stop {
+            if !gate.wait_held(STEP) {
+                point::broken("the turn's second request did not reach the stream");
+            }
+            r.codex.call("turn/interrupt", json!({"threadId": t, "turnId": id})).unwrap_or_else(|e| point::broken(e));
+        }
+        r.codex.turn_end(m, Some(&id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        item_completed(&r.codex, m, "call_bg", STEP);
+        gate.release();
+        case.point(judge_m25(stop, &r.codex.close(), &t, &id));
+    }
+}
+
+const M25_COMMAND: &str = "sleep 4; echo m25";
+
+fn judge_m25(stop: bool, frames: &[Value], thread: &str, turn_id: &str) -> Point {
+    let f = Frames(frames);
+    let stage = |m: &str| f.find(0, |x| method(x) == m && str_at(x, "/params/item/type") == "commandExecution" && str_at(x, "/params/item/id") == "call_bg");
+    let (start, end, done) = (stage("item/started"), stage("item/completed"), f.turn_end(turn_id));
+    let (how, status) = if stop { ("a turn interrupted", "interrupted") } else { ("a turn that ends", "completed") };
+    let words = start.map(|(_, x)| x.pointer("/params/item/commandActions").and_then(Value::as_array).map(|a| a.iter().map(|a| str_at(a, "/command").to_owned()).collect::<Vec<_>>()));
+    Point::new(format!("{how}: its command's item completes later, by the same id and thread"))
+        .part("the turn", Seen::eq(done.map(|d| d.1), status))
+        .part("the item's one action", Seen::eq(words, Some(vec![M25_COMMAND.to_owned()])))
+        .part("its thread at the start", Seen::eq(start.map(|(_, x)| str_at(x, "/params/threadId")), thread))
+        .part("its thread at the end", Seen::eq(end.map(|(_, x)| str_at(x, "/params/threadId")), thread))
+        .part("started before the turn's end", Seen::before(start.map(|s| s.0), done.map(|d| d.0)))
+        .part("completed after the turn's end", Seen::before(done.map(|d| d.0), end.map(|e| e.0)))
+}
+
+fn counter_m25() -> Vec<Counter> {
+    let item = |m: &str| nf(m, json!({"threadId": "th", "turnId": "u1", "item": {"type": "commandExecution", "id": "call_bg", "commandActions": [{"type": "unknown", "command": M25_COMMAND}]}}));
+    let mut rows = Vec::new();
+    for (stop, status) in [(false, "completed"), (true, "interrupted")] {
+        let base = vec![item("item/started"), turn_done("u1", status), item("item/completed")];
+        let judge = |frames: &[Value]| judge_m25(stop, frames, "th", "u1");
+        let point = judge(&base);
+        let mut change = |why: &str, edit: fn(&mut Vec<Value>), becomes| {
+            let mut frames = base.clone();
+            edit(&mut frames);
+            rows.push(row("m25", &point.name, why, point.verdict(), judge(&frames).verdict(), becomes));
+        };
+        change("the command ends with its turn", |v| v.swap(1, 2), NotFound);
+        change("the item never completes", |v| drop(v.pop()), Unknown);
+        change("it completes under another id", |v| v[2]["params"]["item"]["id"] = json!("other"), Unknown);
+        change("it completes in another thread", |v| v[2]["params"]["threadId"] = json!("other"), NotFound);
+        change("another thread's item", |v| v[0]["params"]["threadId"] = json!("other"), NotFound);
+        change("two actions", |v| v[0]["params"]["item"]["commandActions"] = json!([{"command": "sleep 4"}, {"command": "echo m25"}]), NotFound);
+        change("no actions", |v| v[0]["params"]["item"]["commandActions"] = Value::Null, NotFound);
+        change("the turn failed", |v| v[1] = turn_done("u1", "failed"), NotFound);
+    }
+    rows
+}
+
 // ---- Q0 to Q4 ---------------------------------------------------------------------------
 
 /// The question feature, set at the thread's start as N2.0 set it.
@@ -3347,6 +3416,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("m22_a_message_into_a_running_turn", m22_a_message_into_a_running_turn),
         ("m23_a_resume_with_another_model", m23_a_resume_with_another_model),
         ("m24_the_guide_after_a_resume_and_a_compaction", m24_the_guide_after_a_resume_and_a_compaction),
+        ("m25_a_command_past_its_turn", m25_a_command_past_its_turn),
         ("compaction_at_the_automatic_limit", compaction_at_the_automatic_limit),
         ("q0_question_without_the_feature", q0_question_without_the_feature),
         ("q1_question_with_the_feature", q1_question_with_the_feature),
@@ -3501,7 +3571,7 @@ fn counter_d6() -> Vec<Counter> {
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_m24(), counter_compaction(), counter_d6(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_m24(), counter_m25(), counter_compaction(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),

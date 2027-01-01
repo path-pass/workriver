@@ -609,7 +609,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   read from "needs you"'s own read and only for a request **of this task**: its agent's, with
   its card in this task's thread (an agent is blocked as a whole, and may wait on another
   task's); without one, **the gates it waits on** ("waiting for you: i14#8", each opens that
-  gate's panel): what it comes after that waits for the user; without either, since when its agent is idle on it. A task that was under way when it
+  gate's panel): what it comes after that waits for the user; without either, since when its agent is idle on it, in the words of its line (5.3). A task that was under way when it
   was opened keeps that line's place, and the height of its facts, when it ends. The first row
   is one line: a long agent's name is cut, whole on hover and on focus, never the controls.
   Only a gate that waits for the user has the violet ground and frame. When the panel is low
@@ -910,7 +910,7 @@ so its output stays open.
 | 12a | Its harness cannot be used, the sign-in expired: `idle`, with `unusable_reason` `sign_in` (the state word is `idle`, and the fact is shown beside it) | "idle since 14:05; its sign-in expired, since 14:02"; while a try's turn runs, as row 12 | violet | close |
 | 13 | `blocked` | "waiting for you" (an approval or question is open) | violet | stop turn; close |
 | 14 | `working` | "working, turn 7" | amber | stop turn; close |
-| 15 | `idle` | "idle since 14:02" | neutral | close |
+| 15 | `idle` | "idle since 14:02"; while its harness still runs commands, "idle since 14:02 · background command running: “Wait five seconds”" (below) | neutral | close |
 
 Rows 1 to 3 and 8 and 9 come from the observations the agent's machine service sends
 ([services.md](services.md) 5.2), on every machine alike. **Under any row, while the
@@ -925,6 +925,24 @@ output view opens, and they are ended there (below). "Start again" on
 rows 6 and 11 is refused for a project or an intent whose machine is removed: the line shows
 the way out in the button's place (section 10). An agent closed by the removal says "its
 machine was removed" (row 6).
+
+**What an idle agent runs in the background** ([sidecar.md](sidecar.md) 3.3; `background`,
+14.1). Row 15's words then say how many commands its harness runs, and the first one's text: with
+several, "idle since 14:02 · 3 background commands running, first: “Wait five seconds”". It is
+display only ([runtime.md](runtime.md) section 6), and does not say that the agent waits for them.
+The same words stand where the left column refers to the manager and in the task's panel
+([task-panel.md](task-panel.md) 2.2), each in the one line it has, whole in that line's hint.
+
+- **The number stands before the text**, so that it stays in view: at the list's narrowest width,
+  beside a dated time and "2 more", up to two digits are drawn whole. A longer one may be cut, the
+  ellipsis right behind it.
+- The text is another's: made visible as a command is, and kept between its quotation marks
+  whatever its direction.
+- **A change while the agent is idle is on the page after about half a second**: the sidecar says
+  it within 300 ms, and the page then reads, at most once per 0.2 s (14.3). It takes longer while
+  the service is busy. No faster way is made for it.
+- When it is not known, the line says plain "idle since": its sidecar's connection has ended or the
+  data service has just begun, until the sidecar says it again.
 
 **What could not be checked at close** ([sidecar.md](sidecar.md) 6.3 and 9).
 Only when `closed_generation` equals `generation` and `close_outcome.incomplete`
@@ -964,7 +982,8 @@ the facts, in their order.
 
 One quiet live region says, with the agent's name, a "not done" with its reason, a "turn 7 ended"
 and a "may be stuck" when they appear; and for the agent whose output is open its whole text when
-a fact changes, not when only a counted time moves on.
+a fact changes, not when only a counted time moves on. Of an idle agent's background commands it
+says how many run without the first one's text, and another text alone is no change.
 
 The two groups, live and closed, **keep their agents and order while the view is open**, each
 agent with its state as it is now: one that closes stays among the live, one that starts waits
@@ -2310,7 +2329,7 @@ not designs of this file.
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval (its `cwd` with it: where it runs, as the harness said it, null when it did not), its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the complete `request` row in the data service's copy for this agent, start and seq; none there is `inputs.request_not_here` (404). **A file request (P6)**: also `item`, the latest `tool` row of the item it names in that file and start, whole, by R13 (absent for a caller R13 refuses), null while the file holds none (8.3) | One | The data service's output file ([services.md](services.md) 6.4) |
-| `GET /api/agents?project=&intent=&state=live\|closed` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when, a closed one too (`cut_off_ms`); **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome. **As built (A4; by name since W1b, wire.md 2 item 5)**: `situation` is `{"row": name}` by 5.3's table, the row's name (`close_unanswered` 1, `close_harness_runs` 2, `close_not_up` 3, `closing` 4, `closed_running` 5, `closed` 6, `starting` 7, `unanswered` 8, `harness_runs` 9, `lost` 10, `stopped` 11, `blocked` 13, `working` 14, `idle` 15), `closed_running` with `running` and `closed` with `by` (null for a start never made); rows 1 to 3, 8 and 9 come from what the agent's machine last observed (in memory, 45 s); `file_refusal` beside the situation when this start offered an older file (machines.md 7.3); `waits` and `leftovers` only where R24 and R19 allow, else absent; each of `orders` (the user's stops and closes, R24) with its state, its reason and section 9's `word`, the service's (P5) | Whole, live and closed apart | `agents`; orders: the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s index of what is not ended (`delivery_open`, data.md 6.1) |
+| `GET /api/agents?project=&intent=&state=live\|closed` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when, a closed one too (`cut_off_ms`); **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome. **As built (A4; by name since W1b, wire.md 2 item 5)**: `situation` is `{"row": name}` by 5.3's table, the row's name (`close_unanswered` 1, `close_harness_runs` 2, `close_not_up` 3, `closing` 4, `closed_running` 5, `closed` 6, `starting` 7, `unanswered` 8, `harness_runs` 9, `lost` 10, `stopped` 11, `blocked` 13, `working` 14, `idle` 15), `closed_running` with `running` and `closed` with `by` (null for a start never made); rows 1 to 3, 8 and 9 come from what the agent's machine last observed (in memory, 45 s); `file_refusal` beside the situation when this start offered an older file (machines.md 7.3); `waits` and `leftovers` only where R24 and R19 allow, else absent; each of `orders` (the user's stops and closes, R24) with its state, its reason and section 9's `word`, the service's (P5); `background` (`{text, count}`), what an idle agent runs in the background, as its sidecar last said it (in memory; 5.3), only for the user, in row 15 and while its harness can be used | Whole, live and closed apart | `agents`; orders: the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s index of what is not ended (`delivery_open`, data.md 6.1) |
 | `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, wait, a link to the thing (no place: 5.3) | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
 | `GET /api/agents/{id}/output?before=\|after=&limit=&raw=`, `…?row=<seq>&file=<file>&generation=<start>` | R13 | Rule 4. Read the last rows with no position, then back from `older` or forward from `newer` or `upto`. Only `upto` is always present. Rows carry their file, generation and sequence. `large` carries the header and sizes alone and `unreadable` the row's place. On a `raw=1` page only, an unreadable start number is omitted. `row=` checks all three values against the original and refuses a row whose start cannot be verified. A missing original is `output.unavailable`. An old request with only the sequence needs a unique verifiable source (`output.specify_source` if ambiguous, `output.no_row` if no row). `raw=1` pages through the specified file, by default the file of the latest start with output. Only this single-file read can report `file_changed`. The same byte bound applies to a body with its frame, even for one row. Pages include `stopped` only while there is a reason (5.3) | 500 rows or 4 MiB | Ordinary pages and approvals read the data service's copy even when the machine is offline. Only `raw=1` and `row=` open the regular file on the owning machine ([services.md](services.md) 8.1) |
