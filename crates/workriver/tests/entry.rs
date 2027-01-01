@@ -4735,9 +4735,17 @@ fn a_gate_of_an_abandoned_intent_needs_nobody() {
         let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["under_way"].as_u64().unwrap();
         (row, ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user))["ended"].as_u64().unwrap())
     };
+    let noticed = || walk(&s, "/api/unread", &user, 200).iter().any(|m| m["record"]["kind"] == json!("delivery_failed"));
     assert_eq!((gates(), number()), (1, json!(unread() + 1)));
+    assert!(!noticed());
     let (under_way, ended) = counted();
+    let mut stream = Stream::open(s.port, &user).unwrap();
+    stream.next();
     ok(post(s.port, &format!("/api/intents/{}/abandon", fx.team.intent.as_str()), &user, &json!({})));
+    // The teamlead is told, and here it gives no output: the user gets a notice of that, one unread
+    // more. The number and the list are two requests, so both are read once it is there.
+    println!("waiting for the notice that the teamlead gave no output");
+    while !noticed() { stream.change("chat"); }
     assert_eq!((gates(), number()), (0, json!(unread())), "the gate needs nobody now");
     // The intent is counted as ended now, not as under way.
     assert_eq!(counted(), (under_way - 1, ended + 1));
