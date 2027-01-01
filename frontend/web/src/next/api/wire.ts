@@ -1148,7 +1148,11 @@ export type Program = { harness: string, path?: string | null, };
 
 export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
-export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, };
+export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, 
+/**
+ * Whose yes a new merge request needs, `user` or `none`.
+ */
+merge_yes?: string | null, };
 
 export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
 

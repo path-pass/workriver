@@ -195,7 +195,7 @@ Agents here are managers.
 | # | Operation | Action · canonical target | Allowed | Scope | State required |
 |---|---|---|---|---|---|
 | W1 | `project add` | project.make · the new project | user | — | —. The same unit makes its manager's agent row, `closed` with start number 0 ([data.md](data.md) 6.1) |
-| W2 | `project edit` (title, models) | project.edit · the project | user | — | not archived |
+| W2 | `project edit` (title, models, `merge_yes`: whether a merge needs the user's yes) | project.edit · the project | user | — | not archived |
 | W2a | Move the project's manager | agent.machine · the project's manager | user | — | Open project, manager stopped with no close owed or closed through, different active machine connected with the manager's configured harness. In one write, set its destination, clear its session, end its credentials and record the boundary ([data.md](data.md) section 2). No start is requested or claimed. |
 | W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open |
 | W5 | `project archive` | project.archive · the project | user | — | open |

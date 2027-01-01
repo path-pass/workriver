@@ -37,6 +37,18 @@ pub struct Project {
     pub lead: Model,
     /// Raised when the user starts the manager again.
     pub start_try: i64,
+    /// Whose yes a new merge request needs.
+    pub merge_yes: MergeYes,
+}
+
+/// Whose yes a merge needs in a project: set by the user alone. It decides one thing, whether a
+/// new merge request is taken when its line and commit have no merge gate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeYes {
+    #[default]
+    User,
+    None,
 }
 
 /// A repository's own code source.

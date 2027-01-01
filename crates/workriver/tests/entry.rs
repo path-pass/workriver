@@ -799,6 +799,24 @@ fn the_subscription_is_registered_before_the_first_event() {
     assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string()]), "a notice carries the kinds alone");
 }
 
+/// W2: whether a merge needs the user's yes is changed by a page's session alone, to one of two words.
+#[test]
+fn the_user_alone_turns_whether_a_merge_needs_their_yes() {
+    let (fx, s, user) = served();
+    let path = format!("/api/projects/{}/edit", fx.w.project.as_str());
+    let stored = || -> String {
+        let c = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        c.query_row("SELECT merge_yes FROM project WHERE id = ?1", [fx.w.project.as_str()], |r| r.get(0)).unwrap()
+    };
+    refused_but(&fx, &s, &user, &path, &json!({"merge_yes": "none"}), &["the user"], "W2");
+    assert_eq!(stored(), "user");
+    refused_in_state(post(s.port, &path, &user, &json!({"merge_yes": "teamlead"})), "one of user, none");
+    for to in ["none", "user"] {
+        ok(post(s.port, &path, &user, &json!({"merge_yes": to})));
+        assert_eq!(stored(), to);
+    }
+}
+
 /// Every event until none comes for `quiet`.
 fn drain(stream: &mut Stream, quiet: Duration) -> Vec<Value> {
     let mut got = Vec::new();

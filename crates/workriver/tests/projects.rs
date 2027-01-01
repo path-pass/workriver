@@ -145,6 +145,25 @@ fn w2_edits_a_project_that_is_not_archived() {
     assert!(matches!(projects::edit_project(w.n.b, &w.user, &ProjectId::new(), &edit), Err(Error::Missing(_))));
 }
 
+/// It is on in a new project, a change of anything else leaves it, and no agent may turn it.
+#[test]
+fn w2_the_user_alone_says_whether_a_merge_needs_their_yes() {
+    let w = world();
+    let now = |of: &ProjectId| rd::show_project(&w.n, &w.user, of).unwrap().merge_yes;
+    let set = |to: MergeYes| ProjectEdit { merge_yes: Some(to), ..ProjectEdit::default() };
+    assert_eq!(now(&w.project), MergeYes::User);
+    for p in w.others() {
+        not_allowed(projects::edit_project(w.n.b, &p, &w.project, &set(MergeYes::None)));
+    }
+    assert_eq!(now(&w.project), MergeYes::User);
+    projects::edit_project(w.n.b, &w.user, &w.project, &set(MergeYes::None)).unwrap();
+    assert_eq!((now(&w.project), now(&w.other)), (MergeYes::None, MergeYes::User));
+    projects::edit_project(w.n.b, &w.user, &w.project, &ProjectEdit { title: Some("renamed".into()), ..ProjectEdit::default() }).unwrap();
+    assert_eq!(now(&w.project), MergeYes::None);
+    projects::edit_project(w.n.b, &w.user, &w.project, &set(MergeYes::User)).unwrap();
+    assert_eq!(now(&w.project), MergeYes::User);
+}
+
 #[test]
 fn w5_archives_an_open_project_once() {
     let w = world();

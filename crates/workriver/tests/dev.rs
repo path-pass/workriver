@@ -905,6 +905,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task", "options"), ("task", "picked"), ("task", "blocks"),
     // Which of what a task comes after is its main one.
     ("task_dep", "main"),
+    // Whether a merge needs the user's yes.
+    ("project", "merge_yes"),
 ];
 /// The columns gone since, empty in every row pinned: (table, column, the one it followed).
 const GONE_COLUMNS: &[(&str, &str, &str)] = &[("task", "cause", "reviewed_sha"), ("finding", "fix_task_id", "decided_note")];

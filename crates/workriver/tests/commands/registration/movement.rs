@@ -278,7 +278,7 @@ fn move_manager_recovers_with_the_present_programme() {
             agents::remove_harness(r.w.n.b, &r.w.user, &mid(B), "claude").unwrap();
         }
         let model = projects::Model { harness: "codex".into(), model: Some("new".into()) };
-        projects::edit_project(r.w.n.b, &r.w.user, &r.w.project, &projects::ProjectEdit { title: None, manager: Some(model), lead: None })
+        projects::edit_project(r.w.n.b, &r.w.user, &r.w.project, &projects::ProjectEdit { manager: Some(model), ..Default::default() })
             .unwrap();
         pair.to(B);
         r.pass(B);
@@ -580,7 +580,7 @@ fn move_manager_rechecks_the_saved_programme() {
     let pair = Pair::new();
     let r = &pair.r;
     r.life("closed", true);
-    let edit = projects::ProjectEdit { title: None, manager: Some(projects::Model { harness: "codex".into(), model: None }), lead: None };
+    let edit = projects::ProjectEdit { manager: Some(projects::Model { harness: "codex".into(), model: None }), ..Default::default() };
     projects::edit_project(r.w.n.b, &r.w.user, &r.w.project, &edit).unwrap();
     r.refuse_move(B, "projects.manager_missing");
     let (_, reason) = r.change(B);

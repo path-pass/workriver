@@ -1,4 +1,4 @@
-//! The data service's main file at schema version 1 (data.md 6.1). The projects
+//! The data service's main file (data.md 6.1), version by version. The projects
 //! adapter registers the last command on the machine row here. The machine
 //! service opens its own unversioned record separately (data.md 6.3).
 
@@ -28,9 +28,20 @@ pub fn v1(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     MODULES.iter().try_for_each(|(_, step)| step(conn))
 }
 
-/// The owners' schema.
+/// The tables of `before`, with `now` in the place of the one of its name.
+fn with(before: Vec<Table>, now: Table) -> Vec<Table> {
+    before.into_iter().map(|t| if t.name == now.name { now } else { t }).collect()
+}
+
+/// The owners' schema: each change is the next version, and none is edited once released.
 pub fn schema() -> Schema {
-    Schema::new(vec![Version { tables: tables(), step: v1 }]).expect("the owners' schema is well formed")
+    let first = tables();
+    let merge_yes = with(first.clone(), super::projects::PROJECT);
+    Schema::new(vec![
+        Version { tables: first, step: v1 },
+        Version { tables: merge_yes, step: super::projects::merge_yes },
+    ])
+    .expect("the owners' schema is well formed")
 }
 
 #[test]
@@ -57,7 +68,8 @@ fn account_and_sessions_are_registered() {
 }
 
 /// Freeze what SQLite actually created, including constraints and indexes that
-/// the store does not check at open (data.md section 5).
+/// the store does not check at open (data.md section 5): the first of each file, and each
+/// version of the main one since.
 #[test]
 fn first_schema_is_kept() {
     use std::{fs, path::Path};
@@ -66,6 +78,8 @@ fn first_schema_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
     fs::create_dir(data.join("agents")).unwrap();
+    let first = Schema::new(vec![Version { tables: tables(), step: v1 }]).unwrap();
+    drop(super::Sqlite::open(&data.join("first.sqlite"), &first).unwrap());
     drop(super::Sqlite::open_main(data).unwrap());
     drop(super::output::Output::open(data).unwrap());
     drop(super::machine::Record::open(data).unwrap());
@@ -77,10 +91,11 @@ fn first_schema_is_kept() {
         fs::create_dir_all(&fixtures).unwrap();
     }
     for (name, file) in [
-        ("main", "workriver.sqlite"),
-        ("output", "output.sqlite"),
-        ("machine", "agents/machine.sqlite"),
-        ("sidecar", "sidecar.sqlite"),
+        ("main-schema-1", "first.sqlite"),
+        ("main-schema-2", "workriver.sqlite"),
+        ("output-schema-1", "output.sqlite"),
+        ("machine-schema-1", "agents/machine.sqlite"),
+        ("sidecar-schema-1", "sidecar.sqlite"),
     ] {
         let conn = Connection::open_with_flags(data.join(file), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         // Implicit indexes have no SQL of their own. Their constraints are in the table SQL.
@@ -92,7 +107,7 @@ fn first_schema_is_kept() {
             actual.push_str(&sql.unwrap());
             actual.push_str(";\n");
         }
-        let path = fixtures.join(format!("{name}-schema-1.sql"));
+        let path = fixtures.join(format!("{name}.sql"));
         if save {
             fs::write(&path, &actual).unwrap();
             continue;
@@ -106,5 +121,5 @@ fn first_schema_is_kept() {
             panic!("{} differs at line {}. {hint}", path.display(), same + 1);
         }
     }
-    assert!(!save, "Saved all four schema snapshots. Unset WORKRIVER_SAVE_SCHEMA_1 and rerun the test.");
+    assert!(!save, "Saved the schema snapshots. Unset WORKRIVER_SAVE_SCHEMA_1 and rerun the test.");
 }
