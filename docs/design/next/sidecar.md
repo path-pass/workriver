@@ -4039,7 +4039,7 @@ was run. "Base" is in the base protocol, "capability" behind one the agent may o
 | Of the seam | ACP | So |
 |---|---|---|
 | `command`, `begin`, `Up`, `Failed`; `prompt` as text; `read` of deltas, thoughts, tool calls and their diffs; `Request` for a permission and its options; `answer` as the reply to that request; a turn's start and end for a prompt of ours; `Refused`; a frame kept whole | Base | General |
-| A resumed session; the guide at system priority; a question's form; a sub-agent's source; `Notice`; `Compacted`; `leave` as the session's close | Capability | Used when offered. Without resume: a load whose replay is no evidence, else a new session, `resumed: false`. Without the system prompt: the guide rides in the prompt, as it does for a guide that changed. Without close: the process is ended as every harness is (6.1) |
+| A resumed session; the guide at system priority; a question's form; a sub-agent's source; `Notice`; `Compacted`; `leave` as the session's close | Capability | Used when offered. Without resume: a load whose replay is no evidence, else a new session, `resumed: false`. With the system prompt: the guide at each load and resume too. Without it: the guide rides in the prompt, as it does for a guide that changed, and a compaction can lose it (below). Without close: the process is ended as every harness is (6.1) |
 | `Fact::Echo` (the harness names a prompt's turn by the prompt's id), `Fact::Accepted` (its answer to the write names it) | Extension | **`Echo`: Codex's and Claude's; `Accepted`: Codex's.** They end nothing. What ends a message is base: `ModelOutput` (`effect`), or the end of the turn it started with none (`no_output`; for ACP the reply to `session/prompt`, with any stop reason), so every written prompt has an end |
 | A prompt that meets a turn the harness started by itself joins it (5.3) | Extension | **Codex's.** What another harness does with it is its adapter's to say; "free" is the sidecar's own and general ([delivery.md](delivery.md) section 5) |
 | `stop`, "only for a turn the harness has named"; its reply | Base, as a notification with no reply | The turn a stop names is **what the adapter can address a stop with**: Codex's own turn id, read from its frames; for ACP the session, from the prompt's write on. That it has to wait for a naming (decision 137) is Codex's. A stop's end needs no reply (4.5), so the two facts of a reply to an interrupt are gone from the seam |
@@ -4050,6 +4050,19 @@ was run. "Base" is in the base protocol, "capability" behind one the agent may o
 | The approval mode and the sandbox as parameters of a start (5.1) | Extension | **Codex's.** "`auto` only" is what workriver sets on the harnesses it can set. **On an ACP agent workriver neither forces nor chooses a session mode** (the user's decision of 2026-12-06): it sends no `session/set_mode`, the agent is started whatever its mode is, and the mode the agent itself reports (at the session's start, and at each change it announces) is recorded and shown on the agent's row. The requests that come are shown as any other |
 | The tool shell's environment set by the harness's own configuration (5.1) | Extension | **Codex's.** Otherwise the agent's process has the values and its shells inherit what the agent passes on, unchecked |
 | Process ids, the process tree, the marker read from a process, leftovers (section 6) | Not in ACP | None of it is the adapter's: the host reads the system for a process it started itself, whatever the harness. A tool's process id is mapped for no harness |
+
+**What an ACP adapter owes for the guide.** Read in the protocol's documents, not measured:
+
+- **With the system prompt** (`sessionCapabilities.systemPrompt`): the guide at every load and
+  resume, the same as at the start. The protocol asks a client for it: "on `session/load` and
+  `session/resume`, Clients SHOULD send the same `systemPrompt` they used when the session was
+  created" ([session setup](https://agentclientprotocol.com/protocol/v1/session-setup#system-prompt)).
+- **Without it** the guide is an ordinary message, which a compaction can lose even without a
+  restart. So that agent needs the sentence after a compaction (5.4), where it reports one. An
+  agent may, by a `compaction_update` that ends `completed`, to a client that advertised
+  `session.compaction`
+  ([prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn#session-compaction)).
+  How the sentence gets into the turn that goes on is the ACP adapter's design to say.
 
 **Shaped after Codex only, and to be said in the adapter's terms where the text still
 says Codex's**: the naming of a turn before a stop can be begun; a message joining a
