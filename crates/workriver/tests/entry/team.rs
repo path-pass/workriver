@@ -318,7 +318,7 @@ fn a_merge_gate_names_its_commit_and_says_where_no_yes_is_needed() {
     let needs_you = ok(get(s.port,"/api/needs",&user))["gates"].take();
     assert_eq!(needs_you.as_array().unwrap().iter().map(|g| (g["task"].as_str().unwrap(),g.get("commit"))).collect::<std::collections::BTreeMap<_,_>>(),
         [(fx.gate.as_str(),None),(gate.as_str(),Some(&json!(one)))].into());
-    assert_eq!(row["task"]["merge"],json!({"shows":{"implementations":[{"task":fx.implement,"no":1,"kind":"implement","asked":null,"ran_model":null}],"reviews":[],
+    assert_eq!(row["task"]["merge"],json!({"branch":"feat/x","base":"main","repository":"app","dropped":false,"shows":{"implementations":[{"task":fx.implement,"no":1,"kind":"implement","asked":null,"ran_model":null}],"reviews":[],
         "findings":{"open":0,"accepted":0,"rejected":0,"deferred":0,"unhandled":0}}}));
     ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"problem","text":"not yet"})));
     let out = add(&["merge","--commit",&one],0);
