@@ -1274,8 +1274,9 @@ fn a_failure_after_output_sets_no_mark_yet() {
     }
 }
 
-/// Red if the minute polls Claude, lets a later message pass the first, or
-/// clears the mark on the echo instead of the model's first block.
+/// Red if the minute polls Claude, lets a later message pass the first,
+/// clears the mark on the echo instead of the model's first block, or
+/// leaves the turn that works shown as idle (4.5).
 #[test]
 fn only_unanswered_work_waits() {
     for name in ["api401_then_refused", "limit_xyz_week"] {
@@ -1291,6 +1292,9 @@ fn only_unanswered_work_waits() {
         x.message_start("m");
         x.text_block("m", 0, "recovered");
         assert_eq!(x.rows("usable").len(), 1);
+        let mut states: Vec<Value> = x.rows("state").into_iter().map(|r| r.body["state"].clone()).collect();
+        states.dedup(); // The model is said in a row of its own.
+        assert_eq!(states, ["idle", "working", "idle", "working"], "{name}");
         x.line(result("success", false, json!([])));
         assert_eq!(x.r.states("p1"), ["begun", "todo", "begun", "effect"]);
         assert_eq!(x.prompts()[2]["message"]["content"], "second");

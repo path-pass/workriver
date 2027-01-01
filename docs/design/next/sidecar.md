@@ -1428,11 +1428,21 @@ word and stays one here: nothing below it may be built on.
 The adapter keeps each `commandExecution` item of its own thread from `item/started` until
 `item/completed` of the same id, in the order they started. The item completes when the
 command ends, in whatever turn or in none, and an interrupt does not end the command (M25). A
-sub-agent's items come over the same connection under its own `threadId` and are not taken.
+sub-agent's commands are not taken (below).
 The text is `commandActions[0].command` when there is exactly one action, else `command`. An
 id that is no string of at most 128 bytes is not kept (the longest measured has 41), and of
 more than 256 open commands the oldest is dropped (Codex runs 64 at most). Had an item no end,
 its command would be shown until the agent's next start; every end measured completes it.
+
+**A sub-agent's frames are not our turn's.** The frames of a sub-agent the model opened come
+over the same connection, each under the sub-agent's own `threadId` (M26). The adapter looks
+at it once, as a frame comes in. A frame of another thread than ours starts, ends and names no
+turn of ours, and nothing in it is said of ours: no usage, diff, error, compaction, echo, model
+output or background command. Its items and deltas are rows like ours. A request of it opens,
+blocks and is answered like ours, since Codex waits for it, but it names no harness turn (4.5):
+the end of the sub-agent's turn is not read. So the agent is idle at its own turn's end while a
+sub-agent works on, and a stop ends our turn and not the sub-agent's (M26). A frame that names
+no thread, or comes before "up", is read as ours.
 
 ### 5.3 One effect, and which prompt goes into a running turn
 
@@ -3598,7 +3608,8 @@ section 5). Claude's evidence and lack of a read are in 5B.4. What is Codex's of
   stops acting, and the message ends `no_output` once, as it would without the rule. One
   use case on the real binary per Codex version (decision 167) shows it at an update: an
   expired refresh token gives `Unusable {sign_in}`.
-- **The sidecar notes it** and is not free while the note stands (4.4). It writes and
+- **The sidecar notes it** and is not free while the note stands (4.4). The state goes on
+  beside the note (4.5): `idle` after the failed turn, `working` in a try. It writes and
   reports `unusable {reason, text?}` first and `turn_ended` (`why: failed`) after it
   (3.3), and `hello` carries the reason while the note stands (`hello.unusable`). **What
   a `hello` states is what holds**: with the reason, the fact stays, so a restart of the
@@ -5506,7 +5517,7 @@ Codex, and the cases that hold the product.
 
 **The use cases, and what 0.174.0 gave** (commit 4, merged; all on the real binary, no
 adapter; `tests/codex_real.rs` has each case's doc and `tests/codex/expected.rs` each
-point's verdict). M22 to M25 came later and ran on 0.179.0 alone, as their rows
+point's verdict). M22 to M26 came later and ran on 0.179.0 alone, as their rows
 say. The second column is what the case is given; the third is the
 verdicts, in the list's words; the fourth is what in this file rests on them. A use
 case tests no code of the product, so it has no change that turns it red: its guard is
@@ -5538,6 +5549,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M23 | A thread started with a model; a resume in a fresh app-server that names another; a resume that names none, the configuration naming a third. By name: `… --ignored m23` | On 0.179.0. Found, three points: the reply and the next model request name the resume's own; a resume that names none keeps the one the thread last ran | 5.1; T1 |
 | M24 | Two threads started with developer instructions; a resume of one with others, of the other with none; then an automatic compaction. By name: `… --ignored m24` | On 0.179.0. Found, four points: until the compaction every request has the start's alone; after it, in its turn and the next, every request has the resume's alone, or none when none were given | 5.1; T1 |
 | M25 | A command that runs longer than the model waits for it, in a turn that then ends and in one the user interrupts. By name: `… --ignored m25` | On 0.179.0. Found, both: the item starts in our thread with one action that gives its words, is open at the turn's end, and completes by the same id when the command ends | 5.2; 3.3 |
+| M26 | The model opens a sub-agent (`collaboration/spawn_agent`), the product reading the frames: the sub-agent ends first, a second message waiting; a stop beside its turn and after it; the agent ends first, and the sub-agent asks for an approval and ends after it. And a command sent to the automatic review, with no sub-agent. By name: `… --ignored m26` | On 0.179.0. Found, eight points: each of the sub-agent's frames names its own thread and turn; the waiting message is written at our own turn's end; the stop names our turn, which ends `interrupted`, and the sub-agent's goes on to its end; idle at our own end; the approval comes under the sub-agent's thread and turn, and its command runs at our answer; no turn of ours starts at the sub-agent's end; the review sends nothing of a thread of its own | 5.2; 4.5 |
 | Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); 5.5 (choice 21 settled) |
 | Q1 | The feature set; a question with choices, one with none, a secret one, a blocking one | Found: with choices, the fields as the call gave them, `isOther` true, `isBlocking` false. No choices, and blocking: not triggered (baseline only). **Not found: `is_secret` carried** | Q5, R3; OPEN 23 |
 | Q2 | A question, with a command and a message to follow, left unanswered | **Unknown**: within the window no further request to the model and no end of the turn | Nothing is built on it. `holds: true` is a choice (rule C); Y7 |
@@ -5621,7 +5633,7 @@ before the commit is delivered, and the case seen red.
 | N4 | Core | **Nothing to do, nothing asked.** The note stands and no message is to do; the minute, twice. Then a `give` with a message, between two minutes. Then a `give` that repeats that message (a reconnect), between two minutes | No `ask` and no write at the minutes. The message is asked (N2's adapter) or tried (N3's) in the step that read the `give`, not at the next minute. The repeated one is no arrival: its entry is stated again and nothing is asked or tried | A read or a prompt with no message to do; a message that waits for the minute; a read or a try at a delivery the file already had |
 | N5 | Core | **A stop, an answer and a close while the note stands** ([delivery.md](delivery.md) N5). A request the harness waits on is open from the failed turn; an answer to it; a stop that names the failed turn; a close | The answer is begun and written, and settled by rule E; the stop ends `not_done`, `turn_ended`; the close is begun at once, and the to-do message stays to do across it | Any of the three held back because the agent is not free |
 | N6 | Core | **The failure after the model's output.** A message is begun; `ModelOutput`; then `Unusable` and `TurnEnded` failed. Then the minute | The entry ended `effect` at `ModelOutput` and stays so; the note is set and `unusable` stated; nothing is to do again, so the minute asks nothing (N4) | An ended entry put back to do; a read made for a message that took effect |
-| N7 | Core | **`hello` says it.** The note stands; the connection is lost and made again, once before the `unusable` row was acknowledged and once after. Then the note ends while the connection is down. **Then a new start** of an agent whose row carries the fact (its sidecar died, or it was closed and resumed) | `hello.unusable` is the reason both times; the `unusable` event is sent once (by the position, 3.5), so nothing is told twice. After the note ended: `hello` has no `unusable`, and `usable` is replayed by the position. The new start has no note: its `hello` has no `unusable`, and the data service empties the fact from that `hello` alone and tells nobody (what a `hello` states holds, runtime.md 12.3, S1) | The note forgotten at a reconnect; `unusable` sent again for a note that stands; the fact left on the row after a `hello` without it; a note read by a new start from the start before |
+| N7 | Core | **`hello` says it.** The note stands; the connection is lost and made again, once before the `unusable` row was acknowledged and once after. Then the note ends while the connection is down. **Then a new start** of an agent whose row carries the fact (its sidecar died, or it was closed and resumed) | `hello.unusable` is the reason and `hello.state` is `idle` both times; the `unusable` event is sent once (by the position, 3.5), so nothing is told twice. After the note ended: `hello` has no `unusable`, and `usable` is replayed by the position. The new start has no note: its `hello` has no `unusable`, and the data service empties the fact from that `hello` alone and tells nobody (what a `hello` states holds, runtime.md 12.3, S1) | The note forgotten at a reconnect; `unusable` sent again for a note that stands; the fact left on the row after a `hello` without it; a note read by a new start from the start before |
 | N8 | Core | **A turn that ends with no output.** A message is begun; `Echo`; `TurnEnded`, once `finished` and once interrupted, with no `ModelOutput` and no `Unusable` | `not_done`, `no_output`, with the turn; the next message is begun when the agent is free | The message `effect` at its turn's end, or left begun |
 | N9 | Core | **The echo alone ends nothing.** A message is begun; `Echo`; then the harness dies. And: `Echo`; nothing for longer than any bound of the test's clock; then `ModelOutput` | First: `unknown` at the death; the entry's turn is the one the echo named. Second: begun the whole time, with no timer asked for it; `effect` at `ModelOutput` | `effect` at the echo or at the write's end; a time limit on a begun message |
 | V1 | Live | The handshake, `model/list`, `account/rateLimits/read` | As 5.1, 5.8, 8.2, for the account | — |
