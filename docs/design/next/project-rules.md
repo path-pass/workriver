@@ -25,7 +25,7 @@ it waits for, its next step).
 | What a running agent is told | One fixed sentence that says to read the brief, as for a changed goal | The whole text in the message: a second copy, which is old after the next change |
 | How long it may be | What the brief shows whole. Longer is refused when it is saved | A cut when it is read: a rule would be lost in silence |
 | Workers | Not given it. The teamlead puts what bears on a task in its text | Section 5 |
-| A way back after the upgrade | The user's own copy of the whole data directory, made before it | **A copy of the main file made by the program**: section 9 |
+| A copy of the database before its first change | None by the program | **A copy of the main file at the upgrade**: section 9 |
 
 Kiro Crew and Devin let an agent suggest a change that the person applies; Crew refuses to
 apply one when the text it replaces has changed meanwhile. Orca tells a running conversation
@@ -80,8 +80,10 @@ So the stored text, the one the user reads on the page and the one a brief print
 Such a character is removed and not refused: it comes with a text pasted from elsewhere, and
 nobody can look for what does not show. The user reads the result: in the suggested change
 before accepting, in the field after saving. What that function leaves, the joiners that emoji
-and some scripts need and a few rare ones, the page marks wherever it stands outside an emoji
-(`visible`).
+and some scripts need and a few rare ones, the page marks. The suggested change is drawn by
+`visibleStrict`, which marks every one, inside an emoji too, as for the command in an approval:
+a rule can hold a path or a command, and two that differ must not look the same. What is
+stored, edited and saved is the text without the marks.
 
 ## 3. The operations
 
@@ -105,6 +107,12 @@ is asked for more than the user is: the newest suggestion as well. A command kep
 the manager has since left would otherwise arrive late and push aside what was suggested
 since; and a manager that repeats a command whose answer it lost would suggest twice.
 
+**What the number does not hold off.** It says that no text exists which the sender has not
+seen. An answer of the user's makes no new text. So a corrected text handed in after
+suggestion 5 is taken also when the user accepted or declined 5 before it arrived. It waits as
+any suggestion, its whole change drawn against the text now in force, and nothing holds until
+the user accepts it. The manager would hand in the same after reading the answer.
+
 **A newer suggestion replaces the open one**, with no Decline first: the user answers a
 suggestion with "change the third line" in the conversation, and the manager hands in the
 corrected text.
@@ -119,8 +127,8 @@ posts nothing itself.
 
 W2b and W2d have routes on the page's service alone. An agent's credential is refused by
 `authorize`, as for the other rows of the user. W2c joins the writes a machine service passes
-on, and is kept while the machine is cut off as any command is: if the rules or the suggestion
-changed before it arrives, its `after` refuses it, and the manager is told as of any kept
+on, and is kept while the machine is cut off as any command is: if a newer text was saved or
+suggested before it arrives, its `after` refuses it, and the manager is told as of any kept
 command that was refused.
 
 ## 4. Who is told
@@ -131,7 +139,7 @@ command that was refused.
 | A text comes in force by the user's save | The manager, in the project's channel | ``The user changed this project's rules: they are version 5 now. Run `workriver brief` to read them. The teamleads at work are told too.`` If a suggestion was open, also: `Your suggestion was not answered and no longer stands.` |
 | The user accepts | The manager, in the suggestion's thread | ``The user accepted your change: the project's rules are version 5 now. Run `workriver brief` to read them. The teamleads at work are told too.`` |
 | The user declines | The manager, in the suggestion's thread | `The user declined your change. The project's rules stay as they were.` |
-| A text comes in force, either way | Every teamlead whose intent takes work (`takes_work`: delegated, its team not finished or stopped for good), in the intent's channel | ``The user changed this project's rules: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Tell your workers, by a note on the task, what changes for work under way.`` |
+| A text comes in force, either way | Every teamlead whose intent takes work (`takes_work`: delegated, its team not finished or stopped for good) on a machine that is not removed, in the intent's channel | ``The user changed this project's rules: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Tell your workers, by a note on the task, what changes for work under way.`` |
 
 - **When it arrives.** As any message: between turns. An agent in a turn goes on under the old
   text until that turn ends. Who needs it sooner stops the turn, as today.
@@ -143,6 +151,8 @@ command that was refused.
 - **A team that finished** is told nothing. If its intent is opened again, that message now
   always says to run `workriver brief` first, because the goal and the rules may have changed
   (today it says so only to one that does not remember).
+- **A team on a removed machine** is told nothing: it can never start again there. The intent
+  that supersedes it reads the newest rules in its brief.
 - **A draft** needs nothing: its teamlead reads the brief when it starts.
 - **Finished work is not done again** because of a change. The user says so in the channel
   when it should be.
@@ -255,7 +265,7 @@ are never cut, so no command to read the rest is needed.
   stays in the field, and "show the present text" puts the two side by side by the same
   line-by-line view.
 - The lines are compared by `diff`, a dependency the page has; the colours are those of the
-  code view. All text goes through `visible`, as everywhere.
+  code view. Both sides of a change are drawn by `visibleStrict` (section 2).
 - Every string is in English, Chinese and Japanese.
 
 ## 7. The command
@@ -280,10 +290,11 @@ the manager's brief, where it costs the guides nothing, and the guides change in
 | `manager` | The team knows only your brief's and repositories' rules. | Teams know project, intent and repository rules only. | −1 |
 | `manager-work` | Give the team its rules in the intent's brief. | The intent's brief holds what only this intent needs. | 0 |
 | `manager-work` | A gate is a task the user answers on the page, and workriver gives the answer to the teamlead. | The user answers a gate on the page, and workriver tells the teamlead. | −6 |
-| `manager-work` | `--brief-file "$RULES"`, twice | `--brief-file "$FILE"`, a placeholder the guide test knows | 0 |
+| `manager-work` | `--brief-file "$RULES"`, twice | `--brief-file "$BRIEF"` | 0 |
 
 That is 2,693 words, `manager` 239 and `manager-work` 392. They are counted again when the
-change is made, and the sentence `tests/entry/guides.rs` looks for changes with its guide.
+change is made. `tests/entry/guides.rs` changes with them: the sentence it looks for, and
+`BRIEF` among the placeholders it knows.
 
 Two decisions change with it. "Where long-term rules are kept" is no longer among what a
 guide must not say, and the answer to question 2 in [agents-cli.md](agents-cli.md) 10.2
@@ -301,19 +312,18 @@ the file at version 1, and the next start runs it again.
 **There is no way back by the program.** An older program refuses a newer file
 (`SchemaTooNew`). workriver makes no backup («备份先不做»), and data.md says to ask the user
 again at the first change. **Proposed: still none.** A copy of the main file, made by the
-program before the change, was looked at and turned down:
+program before the change, was looked at and turned down. It could be put back only until the
+first work after the upgrade: once a machine has started an agent or taken a command, an older
+main file is behind what that machine has recorded, and the service pauses work or refuses
+that machine's commands ([machines.md](machines.md) 7.3). So it would promise more than it
+holds, for a change that touches no existing row.
 
-- It could be put back only until the first work after the upgrade. Once a machine has started
-  an agent or taken a command, an older main file is behind what that machine has recorded, and
-  the service pauses work or refuses that machine's commands ([machines.md](machines.md) 7.3).
-- So it would promise more than it holds, for a change that touches no existing row.
-
-What does work is what the documents for people already say: the user backs up the data
-directory. Stop workriver and its agents, copy the whole directory (and the database's own
-place, where one was set), upgrade. Put back whole, with the older program, it is as it was
-then, and what was recorded since is lost; another machine that went on meanwhile is ahead of
-it (the same section). The release's text says this, with the steps. A backup made by the
-program, of every file at one moment, would be a feature of its own.
+**What the release's text says.** Who wants a way back stops workriver and its agents and
+copies the data directory before upgrading. That copy serves to go back at once, before
+anything works under the new program. Later it does not: the other machines and the harnesses'
+own sessions are ahead of it, and putting it over the directory would take away work that was
+not pushed. For that there is no procedure, as decided before. A backup of everything at one
+moment, and putting it back, would be a feature of its own.
 
 ## 10. Security
 
@@ -342,10 +352,12 @@ program, of every file at one moment, would be a feature of its own.
   is refused; both briefs say the earlier ones ended.
 - **Numbers**: a suggestion kept on a first machine arrives after the manager moved to a second
   and suggested again: it is refused and the newer one stands. A command repeated after a lost
-  answer makes no second suggestion.
+  answer makes no second suggestion. One that crosses an acceptance, and one that crosses a
+  refusal, arrives and waits, its change against the text then in force.
 - **One text**: a text with each line end and separator, a control character, a direction mark,
-  a zero width space and an emoji with a joiner, saved and suggested: the row, the page's view
-  and both printed briefs hold the same.
+  a zero width space and an emoji with a joiner, saved and suggested: the row, the field and
+  both printed briefs hold the same. In the suggested change a joiner between two pictographs
+  that make no emoji shows its mark, and Edit puts none into the field.
 - **Who**: each row of section 3 in `tests/inventory.rs` and the command's table, allowed and
   refused, the teamlead, the worker, the blind worker and another project's manager among the
   refused; each refusal compared with and without rules, also of a kept command. The channel and
@@ -356,14 +368,16 @@ program, of every file at one moment, would be a feature of its own.
   whole; a text with lines like a section's and a message's head; no worker's answer holds the
   text; an answer with no such field prints no section.
 - **Notices**: in one project a team at work, one stopped, one whose start failed, one
-  delegated and not started, one finished and a draft: all but the last two are told, once each,
-  in the write that changed the rules. A delegation and a change in both orders. When the last
+  delegated and not started, one on a machine that is cut off; and one on a removed machine, one
+  finished and a draft. The last three are not told, the others once each, in the write that
+  changed the rules. A delegation and a change in both orders. When the last
   notice fails, neither the rules nor the earlier notices are written. An intent opened again
   says to read the brief.
 - **The database**: a version 1 file made from the frozen SQL, filled, opened: every row as it
   was, the new table there. A step that fails leaves a version 1 file that opens, and the next
   start runs the step. A new directory runs both steps.
-- **The guides**: their counts, and every command in them and in the brief's line parses.
+- **The guides**: their counts, and every command in them and in the brief's line parses; the
+  goal and the brief of one example are two files.
 - **The page**: the window and the card in Vitest, with a suggestion replaced while it is read
   and between the press and the answer, by pointer and by keyboard; an old card after a later
   save and a reload. One browser case in Chromium and WebKit: write, suggest, read the change,
