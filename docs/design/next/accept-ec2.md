@@ -1439,7 +1439,7 @@ configuration. They cannot prove cloud provisioning or guest startup.
 
 Before starting the clock, check these five items.
 
-1. Build the page, then use `packaging/build.sh` on Linux arm64
+1. Build the page, then use `packaging/build.sh VERSION` on Linux arm64
    (glibc 2.28) for each release. Run both with `--version` in
    `amazonlinux:2023`. The Ubuntu rehearsal builds require GLIBC_2.39.
 2. Allow at least three hours on the AWS login. Test StartSession

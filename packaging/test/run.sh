@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The installer with the program itself, on machines of its own: `hub`, the always-on machine, and
 # `work`, which joins it over ssh, are two containers with systemd on a network without a way out.
-# The commands are those a user pastes. Needs docker; everything it makes is removed at its end.
+# The commands are those a user pastes. Needs docker and jq; everything it makes is removed at its end.
 # usage: packaging/test/run.sh PROGRAM   (the release build for Linux, of docker's processor)
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -37,9 +37,13 @@ within() { # SECONDS WHAT COMMAND...
 }
 on() { docker exec -i -u me "$id-hub" ssh "$@"; } # [-tt] MACHINE COMMAND, as its user logs in
 
-# The package, twice: the same program as versions 1 and 2.
+# What a run of release.yml builds, and what it says at its end.
+"$here/commit.sh"
 cp "$here/../../crates/workriver/tests/entry/__fixtures__/claude.cjs" "$here/Dockerfile" "$tmp"
 docker build -q -t "$id" "$tmp" >/dev/null
+docker run --rm -u me -e HOME=/home/me --network none -v "$here/../..:/repo:ro" "$id" /repo/packaging/test/pack.sh
+
+# The package, twice: the same program as versions 1 and 2.
 case $(docker run --rm "$id" uname -m) in x86_64) build=linux-x86_64 ;; *) build=linux-arm64 ;; esac
 for v in 1 2; do
     mkdir -p "$tmp/$v/$build"
