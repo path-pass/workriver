@@ -205,7 +205,7 @@ const en = {
     dropConfirm: 'Mark no longer needed',
     dropping: 'No longer needed',
     dropLost: 'No answer came back: it may be recorded. If this task does not show it, mark it again.',
-    late: { done: 'The task is done', dropped: 'The task is no longer needed', intent: 'The intent has ended', team: 'The team is not working' },
+    late: { done: 'The task is done', dropped: 'The task is no longer needed', intent: 'The intent has ended', team: 'The team is not working', merge: 'It waits for your yes or no' },
     cannotSend: '{{why}}: this cannot be sent',
     copyText: 'Copy the text',
     discard: 'Discard',

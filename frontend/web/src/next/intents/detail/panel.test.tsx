@@ -866,6 +866,21 @@ describe('a merge gate', () => {
     expect([input().querySelector('.check'), output().querySelectorAll('.check').length]).toEqual([null, 1])
   })
 
+  it('while it waits the user is not offered to call it no longer needed: a no is there for it', async () => {
+    const drop = () => [...host.querySelectorAll('[data-foot] button')].map(b => b.textContent).includes('No longer needed')
+    for (const [o, offered] of [[{}, false], [{ state: 'todo' }, true], [{ subkind: 'test', merge: undefined }, true]] as const) {
+      await draw(gate({}, o as Partial<TaskDetail>), { commits: copy([commit(asked)]) })
+      expect(drop(), JSON.stringify(o)).toBe(offered)
+      act(() => root.render(null))
+    }
+    // What was begun before it waited is there, and is not sent.
+    await draw(gate({}, { state: 'todo' }), { commits: copy([commit(asked)]) })
+    await press([...host.querySelectorAll('[data-foot] button')].find(b => b.textContent === 'No longer needed')!)
+    await again(gate())
+    expect(host.querySelector('[data-foot] [data-late="merge"]')!.textContent).toBe('It waits for your yes or no: this cannot be sent')
+    expect(host.querySelector<HTMLInputElement>('[data-foot] input:not([type=file])')!.readOnly).toBe(true)
+  })
+
   const cut = { machine: { id: 'm', name: 'nas', link: { state: 'cut_off', since_ms: 0 } } }
   const failed = { failed: { kind: 'timed_out', machine: 'nas' } }
   it.each<[string, Commits | undefined, unknown, string, boolean]>([

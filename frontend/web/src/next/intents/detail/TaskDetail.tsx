@@ -299,6 +299,8 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
   }
   // Violet marks where the user is to act (page.md 2).
   const yours = (n.kind === 'gate' && n.state === 'waiting') || undefined
+  // A merge gate that waits has a no for this; dropped, it would be as none, and the merge need not stop.
+  const lateDrop = late.drop ?? (yours && asksForMerge(n.its) ? 'merge' : undefined)
   return (
     <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-md border border-line bg-surface data-you:border-you" data-you={yours} data-task-panel={n.id} data-kind={n.kind}>
       <div className="flex flex-none items-center gap-1.5 px-3 py-2 text-sm font-semibold [--who-ground:transparent] data-you:bg-you-bg data-you:text-you-ink" data-panel-head="" data-you={yours}>
@@ -329,7 +331,7 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
       {foot && (
         <div className="group/foot flex max-h-1/2 min-h-9 shrink flex-wrap items-center gap-2 overflow-y-auto border-t border-line px-2 py-1" data-foot="">
           <Add on="task" id={n.id} late={late.add} onAdded={id => own(id, 'comes')} />
-          <DropTask task={n.id} intent={unit.id} late={late.drop} said={n.dropped && had && <Dropped {...n.dropped} line />} />
+          <DropTask task={n.id} intent={unit.id} late={lateDrop} said={n.dropped && had && <Dropped {...n.dropped} line />} />
         </div>
       )}
     </div>

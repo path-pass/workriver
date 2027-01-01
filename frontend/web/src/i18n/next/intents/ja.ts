@@ -200,7 +200,7 @@ const ja: OneForm<typeof en> = {
     dropConfirm: '不要にする',
     dropping: '不要',
     dropLost: '返答がありませんでした。記録されている可能性があります。このタスクに表示されていなければ、もう一度操作してください。',
-    late: { done: 'タスクが完了した', dropped: 'タスクが不要になった', intent: 'インテントが終了した', team: 'チームが作業していない' },
+    late: { done: 'タスクが完了した', dropped: 'タスクが不要になった', intent: 'インテントが終了した', team: 'チームが作業していない', merge: '同意するかどうかのあなたの回答を待っている' },
     cannotSend: '{{why}}ため、これは送信できません',
     copyText: 'テキストをコピー',
     discard: '破棄',

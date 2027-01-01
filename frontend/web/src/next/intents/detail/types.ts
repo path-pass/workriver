@@ -112,7 +112,7 @@ export interface Unit {
 }
 
 /** Done or dropped, the intent over, or its team not at work. */
-export type Late = 'done' | 'dropped' | 'intent' | 'team';
+export type Late = 'done' | 'dropped' | 'intent' | 'team' | 'merge';
 
 /** One piece of work handed to one agent (implement, review) or to the user (gate). */
 export interface Task {

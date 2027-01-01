@@ -200,7 +200,7 @@ const zh: OneForm<typeof en> = {
     dropConfirm: '标记为不再需要',
     dropping: '不再需要',
     dropLost: '没有收到回复：可能已经记录。如果这个任务没有显示，请再标记一次。',
-    late: { done: '任务已完成', dropped: '任务已不再需要', intent: '意图已结束', team: '团队没有在工作' },
+    late: { done: '任务已完成', dropped: '任务已不再需要', intent: '意图已结束', team: '团队没有在工作', merge: '它在等你回答同意还是不同意' },
     cannotSend: '{{why}}，这段不能发送了',
     copyText: '复制文字',
     discard: '丢弃',
