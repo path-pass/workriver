@@ -7,44 +7,120 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-workriver-core.workspace = true
-workriver-data.workspace = true
 workriver-scan.workspace = true
+# The next model (src/lib.rs): the unit of work its ports name.
+workriver-unit = { workspace = true, features = ["serde"] }
+# The store (services.md U6). The update hook notes what each write changed.
+# fallible_uint checks the sidecar's u64 row numbers against SQLite's signed integers.
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks", "fallible_uint"] }
+# The read connections kept from one read to the next (store/read.rs): r2d2 0.8.10 (MIT or
+# Apache-2.0), synchronous as the reads are. It brings scheduled-thread-pool, and three
+# parked threads for each of the two files. Turned down: deadpool-sqlite (async: each read would
+# hop to a thread of its own runtime), r2d2_sqlite (only opens by path, and gives a connection
+# left inside a transaction to the next reader), a pool of our own.
+r2d2 = "0.8.10"
+thiserror.workspace = true
+# Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
+# `merges` post their notices through it.
+workriver-chat = { workspace = true, features = ["serde"] }
+# The sidecar's protocol and its file's read-only reader (code.md 4.5's crate table: `agents`
+# uses them); the sidecar knows nothing of this crate.
+workriver-sidecar.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The page's wire types, generated from the service's (docs/design/next/wire.md 2): ts-rs
+# 12.0.1 (MIT), its macros (with termcolor) and thiserror 2. Turned down: specta (2.0 still a release
+# candidate), typeshare (its own command line; no `flatten`), and a second copy by hand.
+# `no-serde-warnings`: the request bodies' `deserialize_with` and the ids' `serialize_with`
+# are serde's alone, and ts-rs would warn of each at build.
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
-axum = "0.8.9"
-# axum's body trait (axum names it HttpBody but not its Frame): server/http/drain.rs.
-# Already in the lock file, through axum.
-http-body = "1.0.1"
-tokio-stream = { version = "0.1.19", features = ["sync"] }
-rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "process", "io-util", "fs"] }
+# `ws`: the sidecar's WebSocket (`GET /api/sidecar`, sidecar.md 3.1). It builds on
+# tokio-tungstenite 0.29, the one the sidecar's client already brings, and sha1 (in the lock
+# file already); it adds one crate, base64 0.22.1 (MIT OR Apache-2.0), beside the 0.23 that
+# ureq brings. Turned down: a WebSocket server of our own over hyper's upgrade (the
+# handshake and framing again).
+# `multipart`: a post with its files (page.md 14.2), parsed by `multer` (MIT, maintained
+# with axum). Turned down: JSON with the files in base64, a third larger against the post's
+# budget, and a parser of our own.
+axum = { version = "0.8.9", features = ["ws", "multipart"] }
+# The machine link, with the same WebSocket client as the sidecar.
+tokio-tungstenite = "0.29.0"
+# The halves of a sidecar's WebSocket (agents/sidecars.rs); already in the lock file, through
+# axum and the sidecar crate. The same version and features as the sidecar's.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# The limit error of a body read past its size (http/answer.rs), and the listener's own
+# connections (node.rs: a header deadline and bounded admission, which axum::serve does not
+# configure): already in the lock file, through axum, with the features axum turns on.
+http-body-util = "0.1.5"
+hyper = { version = "1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["server", "http1", "service", "tokio"] }
+# One safe read on the nonblocking socket without waiting for Tokio's readiness.
+# Already in the lock file through tempfile.
+rustix = "1.1.6"
+# One HTTP/1.1 answer reader for the agent command line's direct connection
+# and the socket clients, framed one way.
+httparse = "1.10.1"
+# `debug-embed`: the web build is compiled in in every build, the development one too, so the
+# static route serves only the names the build listed and never hands a path to a
+# filesystem loader (whose debug lookup follows a link out of the folder).
+rust-embed = { version = "8.14.0", features = ["mime-guess", "debug-embed"] }
 mime_guess = "2.0.5"
 sha2 = "0.11.1"
-notify-debouncer-mini = "0.7.0"
-ureq = { version = "3.5.2", default-features = false, features = ["json"] }
+hmac = "0.13.0"
+subtle = "2.6.1"
+# Account setup on the data service and the command's terminal prompts.
+argon2 = "0.6.0"
+rpassword = "7.5.5"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 humantime = "2"
-# The note's diff in `intent history --diff` (workriver-scan has it already).
-similar = { version = "3.2.1", default-features = false, features = ["std", "text"] }
 tempfile = "3"
-# The user's templates are YAML (server/planning/templates.rs): nodes with their place, for
-# the line of every refusal. Without its encoding feature: the text comes as UTF-8.
-saphyr = { version = "0.4.0", default-features = false }
-# O_NOFOLLOW and O_NONBLOCK for the read of a moved attachment (server/files/target.rs), and
-# `setsid` for a child with no terminal (tests/caller.rs); already in the lock file, built
-# for tokio.
+# The sidecars' files and processes (agents/sidecars/: O_NOFOLLOW, fcntl, signals); already
+# in the lock file, built for tokio.
 libc = "0.2"
+# This machine's CPU, memory and swap for `metrics` (page.md 14.1, R20), read in the process
+# from the kernel (mach and sysctl on macOS, /proc on Linux), so no child is spawned for them:
+# sysinfo 0.40 (MIT), its `system` part only. By hand that is the mach host statistics on
+# macOS, which libc offers only as deprecated items.
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+# The development build only (feature `dev`): SQLite's application functions, for the seeded
+# clock (src/store/clock.rs), on the store's rusqlite (above);
+# and fastrand 2.5 (MIT OR Apache-2.0, in the lock file through tempfile), the generator's
+# seeded random numbers. Turned down: rand with a ChaCha generator (two crates more for
+# reproducible numbers fastrand's seeded generator already gives).
+fastrand = { version = "2.5.0", optional = true }
 
-# The chain of a caller's process (caller.rs): what `ps` reads, per system.
-[target.'cfg(target_os = "macos")'.dependencies]
-libproc = "0.15.0"
+[features]
+# The tests' door, for tests only: the sidecar's test rig (`workriver_sidecar::testing`: the
+# real core over a real file with the fake harness), which the consumer's tests put in each
+# sidecar's place; and the store's connection and its `rusqlite`, which are the store's alone
+# without it (src/store/mod.rs). The crate's own tests turn it on (below).
+stand-in = ["workriver-sidecar/testing"]
+# The development build (docs/design/next/page.md 21.3, A0): the executable `workriver-next`
+# (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.
+dev = ["stand-in", "workriver-unit/seeded", "rusqlite/functions", "dep:fastrand"]
 
-[target.'cfg(target_os = "linux")'.dependencies]
-procfs = { version = "0.18.0", default-features = false }
+# Build on its own without the test dependencies below.
+[[bin]]
+name = "workriver"
+path = "src/main.rs"
+
+# The development build's executable (src/bin/workriver-next.rs).
+[[bin]]
+name = "workriver-next"
+required-features = ["dev"]
 
 [dev-dependencies]
-jsonschema = { version = "0.61.2", default-features = false }
+# Verify the bytes queued in the kernel without consuming them.
+rustix = { version = "1.1.6", features = ["event", "net"] }
+workriver = { path = ".", features = ["dev"] }
+tokio = { version = "1.54.1", features = ["test-util"] }
+
+# N2.2's acceptance through real sidecar processes (sidecar.md 14.1.1): one test binary with a
+# main of its own, which is also the sidecar, the fake harness and a daemon that is killed.
+[[test]]
+name = "process"
+harness = false

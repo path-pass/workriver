@@ -205,7 +205,7 @@ describe('a failed gate’s picture', () => {
     })
     const step = await new Promise(resolve => submitGate(unit, gate, submitted[0], 'manager', d => { if (d.step === 'recorded' || d.step === 'failed') resolve(d.step) }))
     expect([step, calls]).toEqual(['recorded', ['upload', 'gate']])
-  }, 10000)
+  })
 })
 
 describe('a choice gate answered with Other', () => {

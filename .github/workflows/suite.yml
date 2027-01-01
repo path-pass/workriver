@@ -1,0 +1,597 @@
+# The whole suite runs only in CI, on pull requests to `next` or `main` and on pushes to
+# either branch. It excludes the perf suite (an hour, a year of seed data).
+#
+#   rust         cargo check and test, the page's typecheck and unit tests, and the tests of the
+#                desktop client's bundled documents
+#   product      the release build, checked; the product's whole path on it; and its installer, on
+#                machines with systemd
+#   pages        the page in real browsers, in shards
+#   macos        on macOS, on one machine: cargo test, the desktop client's too, what `product`
+#                does, and then the page in WebKit, plus Chromium on pushes and manual runs
+#   macos-again  the same once more, only when GitHub gave `macos` no machine: `no-machine` finds
+#                out, and `no-machine-again` the same of `macos-again`
+#   result       the page tests' reports merged, and one answer for the jobs that were to run: on
+#                a draft, those of Linux
+#   whole-suite  the one check to read before a merge: green when every job above ran and
+#                passed, on both systems. It fails on a draft, on a fork and on a cancelled run
+#
+# A failed page test is run once more, here only (Playwright's `retries`). One that passes then
+# is flaky: it does not fail the run, `result` names it, its trace is in the report, and it is
+# recorded as something to cure. This replaces the rule that a failure at an assertion is never
+# run again to green. What fails twice fails the run, and a run is not started again to turn a
+# failure green. The Rust tests are not run again.
+#
+# macOS: one job, since GitHub does not always have a machine to give: a job that gets none in 15
+# minutes is ended, and with two jobs a run needed two. A machine is then asked for once more. That
+# runs no test again: a `macos` that began, whatever became of it, is not repeated. An account has
+# 5 macOS jobs at once in all its repositories; a draft pull request takes none: mark it ready to
+# get it.
+#
+# A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
+# takes it reads it and pushes it to a branch here. No job needs a secret.
+#
+# A pull request retargeted to `next` or `main` gets a run (`edited`). Editing the title or
+# text sends the same event but starts and ends no run and leaves `whole-suite` as it was.
+#
+# Read a run: docs/design/next/code.md section 6.
+name: suite
+
+on:
+  push:
+    branches: [next, main]
+  pull_request:
+    branches: [next, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_dispatch:
+
+# A new push to a pull request ends its older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && '-text' || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # bash -eo pipefail: a check piped into tee fails with the check.
+    shell: bash
+
+env:
+  # Only pushes to main save caches. Two sets of builds would compete for the same 10 GB.
+  SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  # For jq, on the `needs` of a job: the macOS half passed, in the one of its two jobs that ran.
+  MACOS_PASSED: >-
+    def macos_passed:
+    (.macos.result == "success" and .["macos-again"].result == "skipped")
+    or (.macos.outputs.began != "true" and .["macos-again"].result == "success"
+    and (.macos.result | IN("success", "failure", "skipped") | not));
+
+jobs:
+  rust:
+    if: &here (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PROCESS_JOBS: 4
+    steps:
+      - &test-checkout
+        uses: &checkout-action actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A PR tests the merge, whose first parent is the base. A push can span many commits.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+      - &rig
+        name: Include the acceptance machine's own tests when it changes
+        env:
+          BASE: ${{ github.event.pull_request && 'HEAD^1' || github.event.before }}
+        run: |
+          # Also run them on a manual run or if the base is unavailable.
+          if [[ -z "$BASE" ]] || ! changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
+            crates/workriver-sidecar/tests/accept/machine/ crates/workriver-sidecar/tests/accept_machine.rs \
+            crates/workriver-sidecar/Cargo.toml mise.toml .github/workflows/suite.yml) || [[ -n "$changed" ]]; then
+            echo 'RIG_TESTS=--features=workriver-sidecar/rig-tests' >> "$GITHUB_ENV"
+          fi
+      - &peak
+        run: .github/peak.sh start
+      # The versions of mise.toml (rust, pnpm, node): a change of the pin changes CI.
+      - &mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          cache_save: ${{ env.SAVE_CACHE }}
+      # Cargo's registry and target; the key holds Cargo.lock's hash and rustc's version. Saved
+      # also when a test failed: the dependencies built are good either way.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: mkdir -p logs
+      - id: check
+        name: cargo check --workspace --all-targets --features dev
+        run: cargo check --workspace --all-targets --features dev $RIG_TESTS 2>&1 | tee logs/cargo-check.log
+      # The store's connection is public only under the tests' feature `stand-in`, which `dev`
+      # and every test build turn on: the library without it is where a statement outside the
+      # store does not compile (services.md U6).
+      - id: lib
+        name: cargo check -p workriver --lib
+        if: ${{ !cancelled() }}
+        run: cargo check -p workriver --lib 2>&1 | tee logs/cargo-check-lib.log
+      # The tests of a machine that joins over ssh start an sshd of their own (tests/entry/over_ssh.rs).
+      # macOS has one, and so far the Linux image too.
+      - id: sshd
+        name: sshd for the tests
+        if: ${{ !cancelled() }}
+        run: test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server; }
+      - id: test
+        name: cargo test --workspace --no-fail-fast
+        if: ${{ !cancelled() }}
+        # A hang fails this step, not the job: the summary and the output still come.
+        timeout-minutes: 45
+        run: |
+          # Use a bare environment's soft limit to catch leaked descriptors. Keep the runner's hard limit.
+          ulimit -Sn 1024
+          cargo test --workspace --no-fail-fast $RIG_TESTS 2>&1 | tee logs/cargo-test.log
+      - id: install
+        name: pnpm install --frozen-lockfile
+        if: ${{ !cancelled() }}
+        working-directory: frontend/web
+        run: pnpm install --frozen-lockfile
+      - id: typecheck
+        name: pnpm typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: frontend/web
+        run: pnpm typecheck 2>&1 | tee ../../logs/typecheck.log
+      - id: vitest
+        name: pnpm exec vitest run
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: frontend/web
+        run: pnpm exec vitest run 2>&1 | tee ../../logs/vitest.log
+      # The desktop client (docs/design/next/client.md): its documents here, its Rust side on macOS.
+      - id: client
+        name: The desktop client's documents, pnpm test
+        if: ${{ !cancelled() }}
+        working-directory: frontend/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run vendor
+          pnpm test 2>&1 | tee ../../logs/client.log
+      - &summary
+        name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          set +e # a report: a pattern that matches nothing is no failure
+          mkdir -p logs
+          {
+            jq -r 'to_entries | map("\(.key): \(.value.outcome)") | join("; ")' <<<"$STEPS"
+            if [ -f logs/cargo-test.log ]; then
+              # Counted by each test's own line, not by the `test result` lines: the two
+              # tests/process.rs harnesses print theirs in another form ("5 failed: [...]").
+              awk '/^test .* \.\.\. ok( \([0-9.]+ s\))?$/ {p++} /^test .* \.\.\. FAILED( \([0-9.]+ s\))?$/ {f++} /^test .* \.\.\. ignored(, .*)?$/ {i++}
+                END {printf "cargo test: %d passed, %d failed, %d ignored\n", p, f, i}' logs/cargo-test.log
+              sed -nE 's/^test (.*) \.\.\. FAILED( \([0-9.]+ s\))?$/- failed: \1/p' logs/cargo-test.log
+              # Each target whose tests failed or crashed. One that did not build has no such line:
+              # the job is red and `gh run view --log-failed` shows the compiler's error.
+              sed -nE 's/^error: test failed, to rerun pass (`.*`)$/- target failed: \1/p' logs/cargo-test.log
+            fi
+            if [ -f logs/vitest.log ]; then
+              perl -pe 's/\e\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(Test Files|Tests) ' | sed -E 's/^ +/vitest: /'
+              perl -pe 's/\e\[[0-9;]*m//g' logs/vitest.log | grep -E '^ +(FAIL|×) ' | sed -E 's/^ +/- /' | sort -u
+            fi
+            if [ -f logs/client.log ]; then
+              echo "desktop client:"
+              grep -E '^(ℹ|#) (pass|fail) |^(✖|not ok) |^test result|^test .* FAILED|^error' logs/client.log | sort -u
+            fi
+            if [ -f logs/product-path.log ]; then
+              # Playwright's closing block: the totals, each failed and flaky test by name.
+              echo "product path:"
+              perl -pe 's/\e\[[0-9;]*m//g' logs/product-path.log | awk '/^  [0-9]+ (failed|flaky|interrupted|skipped|did not run|passed)/ {f = 1} f'
+            fi
+            .github/peak.sh report
+          } > logs/summary.txt
+          .github/say.sh "${{ github.job }}" logs/summary.txt
+          exit 0
+      - &output
+        name: Upload the output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.job }}-output
+          path: |
+            logs/
+            .local/case-results/
+          retention-days: 14
+
+  macos:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
+    runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
+    # Measured: about 45 to 65 minutes for a pull request, about 90 for a push. The limit leaves
+    # room there for any two steps that hang to their own limits, or for the first run without a
+    # cache; all the steps' limits together are 170 minutes.
+    timeout-minutes: &macos-limit 135
+    outputs: &macos-outputs
+      began: ${{ steps.began.outputs.began }}
+    steps: &macos-steps
+      # First: a machine was got. Absent from the outputs of a job that got none.
+      - id: began
+        run: echo began=true >> "$GITHUB_OUTPUT"
+      - *test-checkout
+      - *rig
+      - *peak
+      - *mise
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos # and for `macos-again`
+          workspaces: |
+            .
+            frontend/desktop/src-tauri
+          cache-on-failure: true
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: mkdir -p logs
+      - id: test
+        name: cargo test --workspace --no-fail-fast
+        timeout-minutes: 45
+        env:
+          PROCESS_JOBS: 3
+        run: |
+          ulimit -Sn 1024
+          # With SIP off, as GitHub has it, macOS shows any process the environment of a
+          # system program. These tests are about one that is withheld: they cannot hold here.
+          # Who changes what they test runs them on a Mac.
+          skip=()
+          if csrutil status | grep -q disabled; then
+            for name in process::tests::one_variable_has_four_answers \
+              t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree \
+              t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone \
+              t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent \
+              v1 w2 w4; do skip+=(--skip "$name"); done
+          fi
+          cargo test --workspace --no-fail-fast $RIG_TESTS -- --exact "${skip[@]}" 2>&1 | tee logs/cargo-test.log
+      # Apart from the suite: a red here says that a close missed its deadlines on this machine,
+      # not that it did a wrong thing.
+      - id: deadlines
+        name: The deadlines of a close, in real time
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          cargo test -p workriver-sidecar --lib -- --ignored --exact host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines 2>&1 | tee logs/deadlines.log
+          grep -q '^test result: ok. 1 passed' logs/deadlines.log
+      # A Cargo workspace of its own, for macOS alone. The tests of its window need the packaged
+      # application on a screen and are not here: who changes the client runs them on a Mac.
+      - id: client
+        name: The desktop client, cargo test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        working-directory: frontend/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run vendor
+          cd src-tauri
+          cargo test --locked --no-fail-fast 2>&1 | tee ../../../logs/client.log
+      - &page
+        id: page
+        name: Build the page
+        if: ${{ !cancelled() }}
+        working-directory: frontend/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      # The daemon embeds dist/ at compile time; cargo does not see dist/ change.
+      - &daemon
+        id: daemon
+        name: Build the development daemon
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        run: |
+          touch crates/workriver/src/http/shell.rs
+          cargo build --locked -p workriver --features dev --bin workriver-next
+      - &release
+        id: product
+        name: Check the isolated release and restart its machine service
+        if: ${{ !cancelled() && steps.daemon.outcome == 'success' }}
+        # It takes 3 to 5 minutes. A service that hangs as it starts fails this step alone: a step
+        # that runs out of time has failed, and the page's tests still run.
+        timeout-minutes: 15
+        run: bash crates/workriver/tests/product.sh .local/product/workriver
+      # The browsers, fonts and tools of the page's tests: one image, so that a text is as wide
+      # on any machine that runs it.
+      - id: browsers
+        name: playwright install
+        if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        working-directory: frontend/web
+        run: pnpm exec playwright install chromium webkit
+      - id: product-path
+        name: playwright test, the product path on the release build (chromium, webkit)
+        if: ${{ !cancelled() && steps.product.outcome == 'success' }}
+        working-directory: frontend/web
+        timeout-minutes: 25
+        run: WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" pnpm exec playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
+      # Run also when a Rust test failed: one red does not hide the other.
+      # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
+      # 45 to 55 minutes, half of it Chromium, the engine Linux runs: a pull request has WebKit alone
+      # here (and both on the product's path, above). Pushes and manual runs use both here too.
+      - id: pages
+        name: playwright test (WebKit, plus Chromium on pushes and manual runs)
+        if: ${{ !cancelled() && steps.daemon.outcome == 'success' && steps.browsers.outcome == 'success' }}
+        working-directory: frontend/web
+        timeout-minutes: 60
+        env:
+          WORKRIVER_E2E_SYSTEM: macos
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip
+        run: pnpm exec playwright test --workers=2 ${{ github.event_name == 'pull_request' && '--project=webkit-macos' || '' }}
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-report-macos
+          path: frontend/web/blob-report/
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+          retention-days: 3
+      - *summary
+      - *output
+
+  # Whether `macos` ended without a machine. `began` alone does not prove it: a job hands its
+  # outputs on as it finishes, and one stopped at its limit that does not finish in five minutes is
+  # killed and hands on none. GitHub's own record does, once it is final and whole: this attempt's
+  # one job of that name, completed and cancelled, with the runner 0 and an empty list of steps. A
+  # job still in the queue can show the same runner and steps. Whatever else the record says, or
+  # when it cannot be read, nothing is asked for again, and `result` says why.
+  # These two jobs alone may read the runs, and they check nothing out.
+  no-machine:
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: &read-runs
+      actions: read
+    env:
+      ASKED: macos
+    outputs: &record-outputs
+      none: ${{ steps.record.outputs.none }}
+      why: ${{ steps.record.outputs.why }}
+    steps: &record-steps
+      - id: record
+        name: Whether GitHub's record says that the job had no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          # The record may lag behind the job's end: it is read six times in a little over a minute.
+          for try in 1 2 3 4 5 6; do
+            [ "$try" = 1 ] || sleep 15
+            if ! gh api "$url" > record.json; then
+              why="GitHub's record of the job could not be read"
+              continue
+            fi
+            why=$(jq -r --arg job "$ASKED" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+              [.jobs[]? | select(.name == $job)] as $rows | $rows[0] as $row
+              | if (.jobs | type) != "array" or .total_count != (.jobs | length) then "the list of jobs is not whole"
+                elif ($rows | length) != 1 then "\($rows | length) records have the name of the job"
+                elif $row.run_attempt != $attempt then "the record is of another attempt"
+                elif $row.status != "completed" then "the record is not final: \($row.status)"
+                elif ($row.runner_id | type) != "number" or ($row.steps | type) != "array" then "the record does not say which runner or steps the job had"
+                elif $row.runner_id > 0 then "it had a machine, and was stopped"
+                elif $row.runner_id == 0 and $row.steps == [] and $row.conclusion == "cancelled" then "none"
+                else "the record contradicts itself: runner \($row.runner_id), \($row.steps | length) steps, \($row.conclusion)"
+                end' record.json) || why="GitHub's record of the job could not be understood"
+            case $why in none | "it had a machine"*) break ;; esac
+          done
+          if [ "$why" = none ]; then
+            echo "none=true" >> "$GITHUB_OUTPUT"
+            echo "$ASKED was given no machine"
+          else
+            echo "why=$why" >> "$GITHUB_OUTPUT"
+            echo "::error title=$ASKED::not known to have had no machine: $why"
+          fi
+
+  macos-again:
+    needs: no-machine
+    if: ${{ !cancelled() && needs.no-machine.outputs.none == 'true' }}
+    runs-on: *macos-machine
+    timeout-minutes: *macos-limit
+    outputs: *macos-outputs
+    steps: *macos-steps
+
+  # The same of `macos-again`, for what `result` says.
+  no-machine-again:
+    needs: macos-again
+    if: ${{ !cancelled() && needs.macos-again.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-again.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *read-runs
+    env:
+      ASKED: macos-again
+    outputs: *record-outputs
+    steps: *record-steps
+
+  product:
+    if: *here
+    # The release of the tests' images (.github/e2e/Dockerfile, packaging/test/Dockerfile): the
+    # daemon built here runs in them. Change them together, here and in `pages`.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - &checkout
+        uses: *checkout-action
+        with:
+          persist-credentials: false
+      - *peak
+      - *mise
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: page # and for the shards of `pages`, which build the same
+          cache-on-failure: true
+          save-if: ${{ env.SAVE_CACHE }}
+      - *page
+      - *daemon
+      - *release
+      - &image
+        name: Build the tests' image
+        run: .github/e2e/image.sh workriver-e2e
+      # The whole path of the product, on the release build product.sh has just checked
+      # (docs/design/next/product-path.md).
+      - id: product-path
+        name: playwright test, the product path on the release build (chromium, webkit)
+        working-directory: frontend/web
+        timeout-minutes: 25
+        run: |
+          mkdir -p ../../logs
+          docker run --rm --init --network none --shm-size=1g --ulimit nofile=65536:65536 \
+            --user "$(id -u)" -e HOME=/home/pwuser -e CI \
+            -e WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
+            node_modules/.bin/playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
+      # Two containers with systemd: the always-on machine and one that joins it over ssh.
+      - id: install
+        name: Install the release, join a machine, upgrade both
+        if: ${{ !cancelled() && steps.product.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          mkdir -p logs
+          packaging/test/run.sh .local/product/workriver 2>&1 | tee logs/install.log
+      - *summary
+      - *output
+
+  pages:
+    if: *here
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The tests are `fullyParallel`: a shard is a share of the tests, not of the files.
+        shard: [1, 2, 3]
+    steps:
+      - *checkout
+      - *peak
+      - *mise
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: page
+          save-if: false
+      - *page
+      - *daemon
+      - *image
+      - name: playwright test (chromium, webkit)
+        working-directory: frontend/web
+        timeout-minutes: 30
+        run: |
+          docker run --rm --init --network none --shm-size=1g --ulimit nofile=65536:65536 \
+            --user "$(id -u)" -e HOME=/home/pwuser -e CI -e WORKRIVER_E2E_TMP=/tmp/e2e \
+            -e WORKRIVER_E2E_SYSTEM=linux -e PLAYWRIGHT_BLOB_OUTPUT_NAME=linux-${{ matrix.shard }}.zip \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" workriver-e2e \
+            node_modules/.bin/playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: ${{ !cancelled() }}
+        run: .github/peak.sh report
+      # What `result` merges, traces and failed tests' attachments in it.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-report-linux-${{ matrix.shard }}
+          path: frontend/web/blob-report/
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+          retention-days: 3
+
+  result:
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) }}
+    needs: [rust, macos, no-machine, macos-again, no-machine-again, product, pages]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *mise
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pages-report-*
+          path: frontend/web/blobs
+          merge-multiple: true
+      # A report that is missing may be the one that names a flaky test. What there is, is merged.
+      - name: Every report is there
+        if: ${{ !cancelled() }}
+        env:
+          MACOS: ${{ !github.event.pull_request.draft && 'macos' || '' }}
+          NO_MACHINE: ${{ needs.no-machine-again.outputs.none }}
+        run: |
+          if [ -n "$NO_MACHINE" ]; then MACOS=; fi # no macOS test ran: its report is not missing
+          .github/e2e/reports.sh frontend/web/blobs linux-1 linux-2 linux-3 $MACOS
+      - name: Merge the page tests' reports
+        if: ${{ !cancelled() }}
+        working-directory: frontend/web
+        run: |
+          pnpm install --frozen-lockfile
+          PLAYWRIGHT_JSON_OUTPUT_NAME=report.json PLAYWRIGHT_HTML_OPEN=never \
+            pnpm exec playwright merge-reports -c playwright.config.ts --reporter=html,json blobs
+          test -s report.json
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          NO_MACHINE: ${{ needs.no-machine-again.outputs.none }}
+          WHY: ${{ needs.no-machine.outputs.why }}
+          WHY_AGAIN: ${{ needs.no-machine-again.outputs.why }}
+        run: |
+          mkdir -p logs
+          : > logs/summary.txt
+          # Said first: that macOS gave no answer, and why.
+          said=
+          if [ -n "$NO_MACHINE" ]; then
+            if jq -e '[.rust, .product, .pages] | all(.result == "success")' <<<"$NEEDS" >/dev/null; then
+              said="no macOS machine was given, no test failed"
+            else
+              said="no macOS machine was given, so no macOS test ran; the Linux jobs did not all pass, see below"
+            fi
+          elif [ -n "$WHY" ]; then
+            said="macos ended without a result and was not asked for again: $WHY"
+          elif [ -n "$WHY_AGAIN" ]; then
+            said="macos-again ended without a result: $WHY_AGAIN"
+          fi
+          if [ -n "$said" ]; then
+            echo "$said" >> logs/summary.txt
+            echo "::error title=no answer from macOS::$said"
+          fi
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS" >> logs/summary.txt
+          if [ -s frontend/web/report.json ]; then
+            node .github/e2e/report.mjs frontend/web/report.json >> logs/summary.txt
+          else
+            echo "- page tests: no merged report, so no flaky test is named" >> logs/summary.txt
+          fi
+          .github/say.sh result logs/summary.txt
+          sed -nE 's/^- FLAKY, (.*)$/::warning title=flaky::\1/p' logs/summary.txt
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-report
+          path: frontend/web/playwright-report/
+          retention-days: 14
+      # A draft has no macOS half; nothing else may be missing. `whole-suite` allows neither.
+      - name: Every job that was to run passed
+        if: ${{ !cancelled() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DRAFT: ${{ github.event.pull_request.draft || false }}
+        run: |
+          jq -e --argjson draft "$DRAFT" "$MACOS_PASSED"'
+            (macos_passed or ($draft and .macos.result == "skipped" and .["macos-again"].result == "skipped"))
+            and ([.rust, .product, .pages] | all(.result == "success"))' <<<"$NEEDS"
+
+  # Read this one before a merge, and require it by this name. GitHub takes a skipped check for a
+  # passed one, so this job is never skipped. An edit of the title or the text would put a second
+  # answer on the same commit: there it has another name.
+  whole-suite:
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'text-edited' || 'whole-suite' }}
+    if: ${{ always() }}
+    needs: [rust, macos, macos-again, product, pages, result]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job ran and passed, on Linux and macOS
+        if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base) }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e "$MACOS_PASSED"'
+            macos_passed and ([.rust, .product, .pages, .result] | all(.result == "success"))' <<<"$NEEDS"

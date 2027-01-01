@@ -22,7 +22,7 @@ export function CopyButton({ text, label, aria, className }: { text: string; lab
   }
   if (label)
     return (
-      <Button variant="ghost" size="xs" className="rounded-sm" onClick={copy}>
+      <Button variant="ghost" size="xs" className={cn('rounded-sm', className)} aria-label={copied ? undefined : aria} title={aria} onClick={copy}>
         <Icon name={copied ? 'check' : 'copy'} className="size-3" />{copied ? t('steps.copied') : label}
       </Button>
     )

@@ -1,0 +1,120 @@
+// The address in the browser's address bar, as the page's state: read on load and on back and
+// forward, written by `go`. `/` goes to the last place the user was on (page.md 3.3).
+import { useEffect, useState } from 'react'
+import { remember } from '@/lib/storage'
+import type { Message } from '../api/messages'
+import { keptText } from './kept'
+import { format, parse, type Address } from './address'
+
+const LAST = 'workriver.next.last'
+const MOVED = 'workriver:address'
+
+function here(): Address {
+  return parse(window.location.pathname, window.location.search, window.location.hash)
+}
+
+/** The last place kept in this browser, when it is a place of this origin. */
+function lastPlace(): URL | null {
+  const last = keptText(LAST)
+  if (!last) return null
+  try {
+    const u = new URL(last, window.location.origin)
+    return u.origin === window.location.origin ? u : null
+  } catch {
+    return null
+  }
+}
+
+const FINDING = 'workriver:finding'
+/** `a`, whichever finding of its task is named; a task is in the flow, whether or not the address says so. */
+const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined, view: a.task !== undefined && a.view === 'flow' ? undefined : a.view } : a)
+
+/** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task. */
+export function go(a: Address) {
+  const url = format(a)
+  if (url !== window.location.pathname + window.location.search + window.location.hash) {
+    if (anyFinding(a) === anyFinding(here())) window.history.replaceState(null, '', url)
+    else window.history.pushState(null, '', url)
+  }
+  window.dispatchEvent(new Event(MOVED))
+}
+
+/**
+ * The task's panel, with its thread on the right. The thread that is there already stays as it
+ * is, not read again: the task's own (`#m-` and all), or its `root` opened from the channel.
+ * `finding`: the one of the review's to unfold, also when it is the one named already.
+ */
+export function goToTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
+  toTask(project, t)
+  if (t.finding !== undefined) window.dispatchEvent(new CustomEvent(FINDING, { detail: t.finding }))
+}
+
+function toTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
+  const a = here()
+  const shown = { view: undefined, agent: undefined, right: undefined, finding: t.finding }
+  if (a.kind === 'intent' && a.intent === t.intent) {
+    if (a.task === t.id && a.talk === undefined) return go({ ...a, ...shown })
+    if (a.thread !== undefined && a.thread === t.root) return go({ ...a, ...shown, task: t.id, talk: 'channel' })
+  }
+  go({ kind: 'intent', project, intent: t.intent, task: t.id, finding: t.finding })
+}
+
+/**
+ * A message where it is, at it (page.md 7.2). In the project or the intent the middle shows now,
+ * the middle stays as it is and the right alone changes; else that place is opened.
+ * `own`: the task whose own thread it is in, whose panel is opened with the intent.
+ */
+export function goToMessage({ id, project, place: { channel, root } }: Pick<Message, 'id' | 'project' | 'place'>, own?: string) {
+  const a = here()
+  const thread = root ?? undefined
+  if (channel.kind === 'project') return go({ ...(a.kind === 'project' && a.project === project ? a : { kind: 'project', project }), thread, message: id, right: undefined })
+  const to: Extract<Address, { kind: 'intent' }> = a.kind === 'intent' && a.intent === channel.id ? a : { kind: 'intent', project, intent: channel.id, task: own }
+  const itsOwn = own !== undefined && to.task === own
+  go({ ...to, thread: itsOwn ? undefined : thread, message: id, talk: to.task === undefined || itsOwn ? undefined : 'channel', right: undefined })
+}
+
+/** `then`, each time something led to `finding`, whether or not the address changed by it. */
+export function useLedTo(finding: string, then: () => void) {
+  useEffect(() => {
+    const on = (e: Event) => (e as CustomEvent<string>).detail === finding && then()
+    window.addEventListener(FINDING, on)
+    return () => window.removeEventListener(FINDING, on)
+  })
+}
+
+/** The same place with no message named: its conversation opens at the newest (a new entry). */
+export function unnamed() {
+  const a = here()
+  if ('message' in a && a.message !== undefined) go({ ...a, message: undefined })
+}
+
+/** The address now; `/` becomes the last place, once. */
+export function useAddress(): Address {
+  const [a, setA] = useState<Address>(() => {
+    const now = here()
+    if (now.kind === 'home') {
+      const u = lastPlace()
+      if (u) {
+        const back = parse(u.pathname, u.search, u.hash)
+        if (back.kind !== 'home' && back.kind !== 'unknown' && back.kind !== 'sign-in') {
+          window.history.replaceState(null, '', format(back))
+          return back
+        }
+      }
+    }
+    return now
+  })
+  useEffect(() => {
+    const read = () => setA(here())
+    window.addEventListener('popstate', read)
+    window.addEventListener(MOVED, read)
+    return () => {
+      window.removeEventListener('popstate', read)
+      window.removeEventListener(MOVED, read)
+    }
+  }, [])
+  useEffect(() => {
+    if (a.kind !== 'home' && a.kind !== 'unknown' && a.kind !== 'sign-in') remember(LAST, format(a))
+  }, [a])
+  return a
+}

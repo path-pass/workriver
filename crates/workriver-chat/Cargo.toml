@@ -1,0 +1,11 @@
+[package]
+name = "workriver-chat"
+description = "Chat of the next model: channels, threads, messages, their order, delivery and the user's read position, behind chat's own storage port."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }
+workriver-unit.workspace = true

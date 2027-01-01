@@ -1,261 +1,243 @@
-// How the CLI reaches the service: the port (here, or through a followed machine's tunnel),
-// the proof of this process, the token, and requests with bounded answers.
-use crate::common::home::SOCKET;
+//! One direct connection to the machine on this computer.
+use std::{io::{Read, Write}, net::TcpStream, time::{Duration, Instant}};
+use anyhow::{Context, bail};
+use crate::access::Secret;
+use serde_json::Value;
 
-use super::*;
+/// How long the command line waits for each answer of the daemon, from sending its request to
+/// the answer's last byte: one deadline, however the answer comes.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
-/// How the CLI shows the service which process it is: the proof of its process (fetched
-/// anew when `fresh`) and its process id. The CLI's own: `from_socket`.
-pub(crate) type Prover = std::sync::Arc<dyn Fn(&Daemon, bool) -> (Option<String>, u32) + Send + Sync>;
+/// A receipt wraps the saved answer, with one body budget for its other fields and file names.
+const RECEIPT_MOST: usize = crate::link::client::COMMAND_ANSWER_MOST + crate::http::answer::BODY_MOST;
 
-#[derive(Clone)]
-pub(crate) struct Daemon {
-    pub(crate) port: u16,
-    /// The place the CLI finds in its environment: sent along (as a header and nowhere
-    /// else), and only cross-checked. Who this is, the service takes from this process.
-    pub(crate) place: Option<String>,
-    /// Where the user token is, if this machine has it; read for each request.
-    pub(crate) home: Option<PathBuf>,
-    pub(crate) prove: Prover,
+/// One plain HTTP/1.1 connection to 127.0.0.1:`port`, opened directly: no proxy, whatever the
+/// environment says, and nothing of it logged at any level (rule 2: no log carries the
+/// credential). One request at a time, each answered within `within`, framed one
+/// way; any other answer ends the connection (it is dropped with the error).
+pub(crate) struct Direct {
+    stream: TcpStream,
+    within: Duration,
 }
 
-/// The proof of this process from the service's caller socket (the kernel tells the
-/// service who connected), fetched once per command, and this process's id. Where there
-/// is no such socket (a machine workriver follows: the service is elsewhere) only the id
-/// goes along, and the service checks it over there.
-pub(super) fn from_socket(d: &Daemon, fresh: bool) -> (Option<String>, u32) {
-    static PROOF: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-    let mut kept = PROOF.lock().unwrap();
-    if fresh || kept.is_none() {
-        *kept = d.home.as_deref().and_then(fetch);
+impl Direct {
+    pub(crate) fn open(port: u16) -> anyhow::Result<Direct> {
+        Direct::with(port, ANSWER_WITHIN)
     }
-    (kept.clone(), std::process::id())
-}
 
-pub(crate) const DEFAULT_PORT: u16 = 47820;
-
-/// The computer the daemon runs on, when this CLI reaches it through a machine's ssh
-/// tunnel (its port read from the file the daemon writes over there).
-pub(super) static THROUGH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// The daemon's port: as given; else, on a machine workriver follows, its connection's
-/// port as the daemon wrote it there; else the default.
-pub(super) fn port_of(given: Option<u16>) -> u16 {
-    if let Some(p) = given {
-        return p;
+    pub(crate) fn with(port: u16, within: Duration) -> anyhow::Result<Direct> {
+        let stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), within).with_context(|| format!("nothing answers on 127.0.0.1:{port}"))?;
+        Ok(Direct { stream, within })
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let read = |f: &str| home.as_ref().and_then(|h| std::fs::read_to_string(h.join(f)).ok()).map(|t| t.trim().to_string());
-    match read(crate::common::home::PORT_FILE).and_then(|t| t.parse().ok()) {
-        Some(p) => {
-            let _ = THROUGH.set(read(crate::common::home::HOST_FILE).filter(|h| !h.is_empty()).unwrap_or_else(|| "the computer workriver runs on".into()));
-            p
-        }
-        None => DEFAULT_PORT,
-    }
-}
 
-/// How long the CLI waits to connect (a tunnel that is reconnecting refuses at once, or
-/// not at all), and for an answer: it never hangs.
-pub(super) const CONNECT: Duration = Duration::from_secs(3);
-
-pub(super) const ANSWER: Duration = Duration::from_secs(30);
-
-impl Daemon {
-    /// Why the daemon could not be reached, as whoever runs the CLI can act on it.
-    pub(crate) fn unreachable(&self, e: impl std::fmt::Display) -> anyhow::Error {
-        match THROUGH.get() {
-            Some(host) => anyhow!(
-                "cannot reach workriver through the SSH tunnel (port {}, {e}). \
-                 The service runs on {host} and starts the tunnel there. \
-                 When {host} returns, including after sleep, the tunnel reconnects automatically and the new port is written to ~/{}. \
-                 Nothing to start or fix here. Retry the same command every minute or so until it answers. This can take as long as {host} is away.",
-                self.port,
-                crate::common::home::PORT_FILE
-            ),
-            None => anyhow!("cannot reach workriver on 127.0.0.1:{} ({e}). Is `workriver serve` running?", self.port),
+    /// What is left of the exchange's time at `until`, or the error that it is spent.
+    fn left(&self, until: Instant) -> anyhow::Result<Duration> {
+        match until.checked_duration_since(Instant::now()) {
+            Some(d) if !d.is_zero() => Ok(d),
+            _ => bail!("the daemon did not answer within {} s", self.within.as_secs_f32()),
         }
     }
 
-    /// Why a request got no answer. A connection closed after it was made is not a service
-    /// that cannot be reached: the service took it and closed it without answering, which it
-    /// does to a request it does not take that is larger than it reads, and when it stops.
-    fn failed(&self, e: ureq::Error) -> anyhow::Error {
-        use std::io::ErrorKind::*;
-        if !matches!(&e, ureq::Error::Io(io) if matches!(io.kind(), BrokenPipe | ConnectionReset | ConnectionAborted)) {
-            return self.unreachable(e);
-        }
-        let most = crate::common::wire::MAX_ATTACHMENT / 1024 / 1024;
-        match THROUGH.get() {
-            Some(host) => anyhow!(
-                "workriver on {host}, through the ssh tunnel (port {}), closed the connection before answering ({e}): it does so to a request it does not take that is larger than {most} MB, the most it reads of one, and when it stops; so does the tunnel when it reconnects",
-                self.port
-            ),
-            None => anyhow!("workriver on 127.0.0.1:{} closed the connection before answering ({e}): it does so to a request it does not take that is larger than {most} MB, the most it reads of one, and when it stops", self.port),
-        }
+    /// Sends `head` (the request line and its headers, without the blank line) and reads one
+    /// answer: its status and its body. The answer is HTTP/1.1, final (not 1xx), framed by one
+    /// `Content-Length` of digits alone and no `Transfer-Encoding`, and nothing follows it.
+    #[cfg(test)]
+    fn ask(&mut self, head: &str, port: u16) -> anyhow::Result<(u16, Vec<u8>)> {
+        self.exchange(head, port, &[], crate::http::response::SMALL, true)
     }
 
-    /// Through a tunnel, first a quick look that the daemon answers at all: the forward of a
-    /// connection that died accepts and then says nothing, and a request would wait out
-    /// its whole time. Once per command.
-    pub(crate) fn probe(&self) -> anyhow::Result<()> {
-        static PROBED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-        if THROUGH.get().is_none() {
-            return Ok(());
-        }
-        let port = self.port;
-        let seen = PROBED.get_or_init(|| {
-            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(CONNECT)).timeout_global(Some(CONNECT)).build().into();
-            agent.get(format!("http://127.0.0.1:{port}/api/status")).call().map(|_| ()).map_err(|e| e.to_string())
-        });
-        seen.clone().map_err(|e| self.unreachable(e))
-    }
-
-    /// The proof of this process and its id, as `prove` gives them.
-    pub(crate) fn process(&self, fresh: bool) -> (Option<String>, u32) {
-        (self.prove)(self, fresh)
-    }
-
-    /// Sends a request (`make` adds the headers it is given) with everything that shows the
-    /// service who sends it. The token goes along whenever this machine has it: it makes this
-    /// the user only where the service finds this process in no agent's place. A command that
-    /// lasts longer than its proof gets a new one and repeats the request, once.
-    pub(crate) fn send(&self, make: impl Fn(&[(&str, String)]) -> Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> anyhow::Result<ureq::http::Response<ureq::Body>> {
-        let token = self.token().map(|t| format!("Bearer {t}")).unwrap_or_default();
-        let mut fresh = false;
+    fn exchange(&mut self, head: &str, port: u16, body: &[u8], most: usize, timed: bool) -> anyhow::Result<(u16, Vec<u8>)> {
+        let until = Instant::now() + self.within;
+        let text = format!("{head}\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n", body.len());
+        self.stream.set_write_timeout(Some(self.left(until)?))?;
+        self.stream.write_all(text.as_bytes()).context("the request could not be sent")?;
+        self.stream.write_all(body)?;
+        let mut reader = crate::http::response::Reader::default();
+        let mut buf = [0; 4096];
         loop {
-            let (proof, pid) = self.process(fresh);
-            let headers = [("authorization", token.clone()), ("x-workriver-place", self.place.clone().unwrap_or_default()), ("x-workriver-caller", proof.unwrap_or_default()), ("x-workriver-pid", pid.to_string())];
-            let res = make(&headers).map_err(|e| self.failed(e))?;
-            let expired = res.headers().get("x-workriver-caller").is_some_and(|v| v == crate::common::wire::EXPIRED);
-            if !expired || fresh {
-                return Ok(res);
-            }
-            fresh = true;
+            if timed { self.stream.set_read_timeout(Some(self.left(until)?))?; }
+            let n = self.stream.read(&mut buf)?;
+            if let Some(answer) = reader.push(&buf[..n], most)? { return Ok(answer) }
         }
     }
+}
 
-    pub(crate) fn call(&self, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
-        self.probe()?;
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(Some(CONNECT)).timeout_global(Some(ANSWER)).build().into();
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut res = self.send(|headers| match &body {
-            Some(b) => headers.iter().fold(agent.post(&url), |r, (k, v)| r.header(*k, v)).send_json(b),
-            // Reading is as whoever this is, too.
-            None => headers.iter().fold(agent.get(&url), |r, (k, v)| r.header(*k, v)).call(),
-        })?;
-        let ok = res.status().is_success();
-        let text = read_answer(&mut res)?;
-        if !ok {
-            bail!("{text}");
+pub(super) type Failure = (u8, String);
+
+pub(super) fn ended() -> Failure { (1, "refused (not_authenticated)\nyour token ended: stop.".into()) }
+
+pub(super) fn failed() -> Failure { (5, "the machine service did not return an answer".into()) }
+
+/// Only failure to connect proves nothing was sent. Once connected the
+/// machine may have committed the write even if no answer comes back.
+pub(super) fn request(port: u16, token: &Secret, path: &str, media: &str, body: Option<&[u8]>) -> Result<Value,Failure> {
+    let mut connection = Direct::open(port).map_err(|_| (3, "not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.".to_string()))?;
+    let method = if body.is_some() { "POST" } else { "GET" };
+    let head = format!("{method} {path} HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Type: {media}\r\nConnection: close",token.expose());
+    let lost = || if body.is_some() { (5, "result unknown. Check workriver kept before sending another command.".into()) } else { failed() };
+    // The machine has its own deadlines for the exchange with the data service.
+    let (status, bytes) = connection.exchange(&head,port,body.unwrap_or_default(),RECEIPT_MOST,false)
+        .map_err(|e| if body.is_none() && e.is::<crate::http::response::TooLong>() {
+            (5,format!("the answer is larger than {} MiB: read it in parts", RECEIPT_MOST >> 20))
+        } else { lost() })?;
+    let reply: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let refusal = &reply["refused"];
+    if status == 401 { return Err(ended()) }
+    if status >= 500 {
+        return Err((5, refusal["message"].as_str().unwrap_or("the machine service is unavailable").into()))
+    }
+    if status >= 400 {
+        let text = match (refusal["kind"].as_str(),refusal["code"].as_str(),refusal["message"].as_str()) {
+            (Some(k),Some(c),Some(m)) => format!("refused ({k}, {c}): {m}"),
+            _ => format!("refused ({status})"),
+        };
+        return Err((1,text))
+    }
+    if status != 200 || reply.is_null() { return Err(lost()) }
+    if body.is_some() {
+        if let Some(n) = reply["kept"].as_i64() {
+            return Err((4,format!("kept on this machine as number {n}; result not confirmed. Do not repeat it: workriver kept {n}")))
         }
-        serde_json::from_str(&text).with_context(|| format!("unexpected answer from 127.0.0.1:{}: {text}", self.port))
+        if let Some(reason) = refusal.as_str() { return Err((1,format!("refused: {reason}"))) }
+        if reply.get("recorded").is_none() { return Err(lost()) }
     }
+    Ok(reply)
+}
 
-    /// A file of the service's store by its name there (`<id>.<ext>`), as whoever this is.
-    pub(crate) fn fetch(&self, name: &str) -> anyhow::Result<Vec<u8>> {
-        self.probe()?;
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(Some(CONNECT)).timeout_global(Some(Duration::from_secs(120))).build().into();
-        let url = format!("http://127.0.0.1:{}/api/attachments/{name}", self.port);
-        let mut res = self.send(|headers| headers.iter().fold(agent.get(&url), |r, (k, v)| r.header(*k, v)).call())?;
-        if !res.status().is_success() {
-            bail!("{}", read_answer(&mut res)?);
-        }
-        res.body_mut().with_config().limit(256 * 1024 * 1024).read_to_vec().map_err(|e| anyhow!("the service answered, but its answer could not be read: {e}"))
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    pub(crate) fn get(&self, path: &str) -> anyhow::Result<Value> {
-        self.call(path, None)
-    }
-
-    pub(crate) fn token(&self) -> Option<String> {
-        self.home.as_deref().and_then(common::home::read_token)
-    }
-
-    /// What a request says of who this is: nothing (the service finds it from this
-    /// process); or, with `--as` (an agent's name, where the service allows it), that name.
-    /// "user" in tests: nothing either.
-    pub(crate) fn me(&self, actor: &str) -> Value {
-        match actor {
-            "" | "user" => json!({}),
-            name => json!({ "as": name }),
-        }
-    }
-
-    /// Puts a file into the attachment store, linked to a task (and a finding) if given.
-    pub(crate) fn upload(&self, file: &Path, actor: &str, link: Option<(&str, u32, Option<&str>)>) -> anyhow::Result<Value> {
-        let bytes = std::fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
-        if bytes.len() > crate::common::wire::MAX_ATTACHMENT {
-            bail!("{} is larger than {} MB, the most workriver stores", file.display(), crate::common::wire::MAX_ATTACHMENT / 1024 / 1024);
-        }
-        self.probe()?;
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(Some(CONNECT)).timeout_global(Some(Duration::from_secs(120))).build().into();
-        let me = self.me(actor);
-        let mut res = self.send(|headers| {
-            let mut req = headers.iter().fold(agent.post(format!("http://127.0.0.1:{}/api/attachments", self.port)), |r, (k, v)| r.header(*k, v)).query("name", &name).header("content-type", common::files::mime(&name, None));
-            if let Some(v) = me["as"].as_str() {
-                req = req.query("as", v);
-            }
-            if let Some((unit, task, finding)) = link {
-                req = req.query("unit", unit).query("task", task.to_string());
-                if let Some(f) = finding {
-                    req = req.query("finding", f);
+    fn send(status: u16, body: &str, write: bool) -> Result<serde_json::Value,(u8,String)> {
+        let l = std::net::TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let token = Secret::sample();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut s = l.accept().unwrap().0;
+                let mut sent = Vec::new();
+                let mut buf = [0;1024];
+                while !sent.ends_with(if write { b"\r\n\r\n{}" } else { b"\r\n\r\n" }) {
+                    let n = s.read(&mut buf).unwrap();
+                    assert_ne!(n,0);
+                    sent.extend_from_slice(&buf[..n]);
                 }
+                assert!(sent.starts_with(if write { b"POST " } else { b"GET " }));
+                if status != 0 {
+                    write!(s,"HTTP/1.1 {status} reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+                }
+            });
+            request(port,&token,"/api/chat","application/json",write.then_some(b"{}"))
+        })
+    }
+
+    #[test]
+    fn kept_is_not_a_confirmed_write() {
+        let (code,text) = send(200,r#"{"kept":42}"#,true).unwrap_err();
+        assert_eq!(code,4);
+        assert!(text.contains("Do not repeat it: workriver kept 42"));
+    }
+
+    #[test]
+    fn losing_the_answer_after_sending_is_not_a_failed_connection() {
+        let (code,text) = send(0,"",true).unwrap_err();
+        assert_eq!(code,5);
+        assert!(text.contains("unknown") && text.contains("workriver kept"));
+    }
+
+    #[test]
+    fn recorded_refused_and_unavailable_are_distinct() {
+        assert_eq!(send(200,r#"{"recorded":"id","seq":1}"#,true).unwrap()["recorded"],"id");
+        assert_eq!(send(200,r#"{"refused":"closed","seq":2}"#,true).unwrap_err().0,1);
+        assert_eq!(send(422,r#"{"refused":{"kind":"invalid","code":"work.state","message":"done"}}"#,false).unwrap_err(),
+            (1,"refused (invalid, work.state): done".into()));
+        assert_eq!(send(503,"",false).unwrap_err().0,5);
+        assert_eq!(send(500,r#"{"refused":{"message":"failed"}}"#,false).unwrap_err(),(5,"failed".into()));
+    }
+}
+
+#[cfg(test)]
+mod framing {
+    use std::{io::Read, net::TcpListener, time::{Duration,Instant}};
+
+    use super::Direct;
+    use std::io::Write;
+
+    /// A listener on a free port that answers one request on one connection with `answer`,
+    /// a piece at a time with `gap` between pieces.
+    fn answering(answer: Vec<Vec<u8>>, gap: Duration) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            let mut b = [0u8; 1024];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = c.read(&mut b).unwrap();
+                if n == 0 {
+                    return;
+                }
+                got.extend_from_slice(&b[..n]);
             }
-            req.send(&bytes[..])
-        })?;
-        let ok = res.status().is_success();
-        let text = read_answer(&mut res)?;
-        if !ok {
-            bail!("{text}");
+            for piece in answer {
+                if c.write_all(&piece).is_err() {
+                    return;
+                }
+                std::thread::sleep(gap);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        port
+    }
+
+    fn ask(answer: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
+        let port = answering(vec![answer.to_vec()], Duration::ZERO);
+        Direct::with(port, Duration::from_secs(5))?.ask("GET / HTTP/1.1", port)
+    }
+
+    /// One answer, framed one way: a single `Content-Length`. Anything else is refused, so
+    /// that the command line and the sender never disagree where an answer ends.
+    #[test]
+    fn an_answer_framed_more_than_one_way_is_refused() {
+        assert_eq!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(), (200, b"ok".to_vec()));
+        for bad in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok"[..],
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2, 2\r\n\r\nok",
+            b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ] {
+            assert!(ask(bad).is_err(), "{}", String::from_utf8_lossy(bad));
         }
-        Ok(serde_json::from_str(&text)?)
     }
 
-    /// A task's staging folder for screenshots, made if needed.
-    pub(crate) fn inbox(&self, unit: &str, task: u32) -> anyhow::Result<PathBuf> {
-        let v = self.call("/api/attachments/inbox", Some(json!({ "unit": unit, "task": task })))?;
-        // The service is on another machine: the folder is on this one's disk, made here.
-        if v["elsewhere"] == true {
-            let d = crate::common::home::inbox(&common::home::data_dir(), unit, task);
-            crate::common::home::mkdir(&d).with_context(|| format!("cannot make {}", d.display()))?;
-            return Ok(d);
-        }
-        Ok(PathBuf::from(v["dir"].as_str().unwrap_or_default()))
+    #[test]
+    fn a_complete_head_over_the_limit_or_a_short_body_is_refused() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX: ";
+        let limit = format!("{head}{}\r\n\r\n", "a".repeat(65536 - head.len() - 4));
+        assert_eq!(ask(limit.as_bytes()).unwrap(), (200, vec![]));
+        assert!(ask(limit.replacen("X: ", "X: b", 1).as_bytes()).is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n").is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no").is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\nContent-Length: 0\n\n").is_err());
     }
 
-    pub(crate) fn append(&self, actor: &str, kind: &str, body: Value) -> anyhow::Result<Value> {
-        let mut req = self.me(actor);
-        req["kind"] = json!(kind);
-        req["body"] = body;
-        self.call("/api/append", Some(req))
+    /// One deadline for the whole answer: an answer that keeps coming a byte at a time does
+    /// not hold the command line past it.
+    #[test]
+    fn a_slow_answer_ends_at_one_deadline() {
+        let mut pieces = vec![b"HTTP/1.1 200 OK\r\n".to_vec()];
+        pieces.extend((0..30).map(|_| b"X".to_vec()));
+        pieces.push(b": y\r\nContent-Length: 0\r\n\r\n".to_vec());
+        let port = answering(pieces, Duration::from_millis(100));
+        let t = Instant::now();
+        let got = Direct::with(port, Duration::from_secs(1)).unwrap().ask("GET / HTTP/1.1", port);
+        assert!(got.is_err(), "answered past its deadline: {got:?}");
+        assert!(t.elapsed() < Duration::from_millis(1800), "{:?}", t.elapsed());
     }
-}
 
-/// The service's answer as text. A reply that cannot be read is said as that, not as the
-/// service being unreachable: it answered.
-// ponytail: whole answer in memory, capped at 256 MB; stream it if snapshots ever get there.
-pub(super) fn read_answer(res: &mut ureq::http::Response<ureq::Body>) -> anyhow::Result<String> {
-    res.body_mut().with_config().limit(256 * 1024 * 1024).read_to_string().map_err(|e| anyhow!("the service answered, but its answer could not be read: {e}"))
-}
-
-/// The CLI's side: a proof for this process from the service whose data directory is `home`;
-/// none when there is no service socket there (another machine, an older service).
-pub(crate) fn fetch(home: &Path) -> Option<String> {
-    proof_from(std::os::unix::net::UnixStream::connect(home.join(SOCKET)).ok()?)
-}
-
-/// The proof the service writes into a connection to its caller socket, as one line.
-pub(super) fn proof_from(stream: std::os::unix::net::UnixStream) -> Option<String> {
-    use std::io::BufRead;
-    // The service answers at once and closes. On macOS a socket whose other end has closed
-    // refuses a timeout (EINVAL): its answer is then all there already, so read it without
-    // waiting. Either way the read never hangs.
-    if stream.set_read_timeout(Some(Duration::from_secs(3))).is_err() {
-        stream.set_nonblocking(true).ok()?;
-    }
-    let mut line = String::new();
-    std::io::BufReader::new(stream).read_line(&mut line).ok()?;
-    Some(line.trim().to_string()).filter(|p| !p.is_empty())
 }

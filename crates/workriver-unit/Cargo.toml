@@ -1,0 +1,16 @@
+[package]
+name = "workriver-unit"
+description = "The unit of work every storage port names: Backend, its unit and view, Fault; and the ids: MachineId, AgentId, MessageId, ProjectId, IntentId. Canonical UUIDv7 generation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }
+uuid = { version = "1.29.3", features = ["v7"] }
+
+[features]
+# A source of ids and of the time that a generator of the development build sets
+# (docs/design/next/page.md 21.3, A0): the same seed gives the same ids. Never in the product.
+seeded = []

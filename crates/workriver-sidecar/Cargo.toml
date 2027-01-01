@@ -1,0 +1,84 @@
+[package]
+name = "workriver-sidecar"
+description = "The sidecar of one agent's generation: its harness, its output file and action record, and its WebSocket protocol with the daemon (docs/design/next/sidecar.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The output file (sidecar.md 4.1). tool_item binds a usize byte limit via fallible_uint.
+rusqlite = { version = "0.43.0", features = ["bundled", "fallible_uint"] }
+# The loop around the core: the WebSocket, timers and signals on one thread.
+tokio = { version = "1.54.1", features = ["rt", "net", "sync", "signal", "time", "macros"] }
+# The sidecar's WebSocket client (sidecar.md 14.3): the version axum 0.8's `ws` builds on,
+# so one copy serves both sides. Its default features carry no TLS.
+tokio-tungstenite = "0.29.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# Event rows' `at` (RFC 3339).
+humantime = "2"
+# `setsid`, `flock`, `waitid` with WNOWAIT, signals to the harness's group.
+libc = "0.2"
+# The `testing` module's rig makes its files in a temporary directory.
+tempfile = { version = "3", optional = true }
+
+# The Claude adapter's session id and each prompt's UUID (sidecar.md 5B.1, 5B.2): the version
+# and feature workriver-unit builds, so nothing is added to the lock.
+uuid = { version = "1.29.3", features = ["v7"] }
+
+# The harness's process group as the system lists it (sidecar.md 13: carried).
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.15.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+procfs = { version = "0.18.0", default-features = false }
+
+[features]
+# The fake harness's adapter and the rig over the real core (src/testing.rs), for this
+# crate's tests and the daemon's (N2.2).
+testing = ["dep:tempfile"]
+# Offline tests of the EC2 and container scripts (accept-ec2.md).
+rig-tests = []
+
+[dev-dependencies]
+# This crate's own tests use its `testing` module.
+workriver-sidecar = { path = ".", features = ["testing"] }
+tempfile = "3"
+# The seeded generator of the core's randomized test.
+fastrand = "2.5.0"
+# The scripted Responses stream the real Codex is pointed at (sidecar.md 14.1.3, commit 4):
+# the daemon's own version, nothing added to the product.
+axum = "0.8.9"
+# `test-util`: the host's last step on a paused clock, how long it waits read off that clock.
+tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros", "test-util"] }
+# A case's frames keep a model request by its size and digest.
+sha2 = "0.11.1"
+# The privacy scan of a case's dump and the one place it is scrubbed (tests/codex/mod.rs).
+regex = "1.13.1"
+# The acceptance rig's client of the page's API (tests/accept_real.rs): the daemon's own
+# version, nothing added to the product.
+ureq = { version = "3.5.2", default-features = false, features = ["json"] }
+
+# The process tests re-execute their own binary as the fake harness and as the sidecar, so
+# they need a main of their own: libtest would write to the fake harness's output.
+[[test]]
+name = "process"
+harness = false
+
+# The real Codex, measured (sidecar.md 14.1.3, commit 4). A main of its own: it is also the
+# stdio MCP server Codex starts, which libtest would write into.
+[[test]]
+name = "codex_real"
+harness = false
+
+[[test]]
+name = "accept_machine"
+required-features = ["rig-tests"]
+
+# The real-model acceptance (docs/design/next/accept.md): a main of its own, run by hand with
+# `ACCEPT=dry|live`; without it, it runs nothing.
+[[test]]
+name = "accept_real"
+harness = false

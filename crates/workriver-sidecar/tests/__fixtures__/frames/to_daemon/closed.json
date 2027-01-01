@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "method": "closed",
+  "params": {
+    "seq": 71,
+    "outcome": {
+      "ended": [
+        {
+          "pid": 4242,
+          "start": "1764560000000000",
+          "marker": "a7/2/3f09c1d2aa04"
+        }
+      ],
+      "alive": [],
+      "unverifiable": []
+    }
+  }
+}

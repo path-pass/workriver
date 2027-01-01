@@ -2,7 +2,8 @@
 // play once (in all open tabs), with the sound off nothing plays, and the user's own act
 // plays nothing.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chime, claim, QUIET_MS, rowSound, soundingRows, soundMissed, type Sounding } from './sound'
+import { chime, claim, QUIET_MS, rowSound, soundMissed, type Sounding } from './sound'
+import { soundingRows } from './inboxSound'
 import { inbox } from './select'
 import { NO_EDITS, withEdits } from '@/workspace/edits'
 import type { Workspace } from '@/workspace/types'

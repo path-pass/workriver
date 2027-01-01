@@ -1,0 +1,356 @@
+{
+ "_": "The left column's answers as the service gave them in its test of the numbers (tests/entry.rs, the_left_columns_numbers_are_the_needs_counted): the projects, one project's sidebar, the project and the machines. A harness's path is this machine's own, written here as /usr/local/bin.",
+ "machines": {
+  "items": [
+   {
+    "harnesses": [],
+    "id": "0193a000-0000-7000-8000-00000000000b",
+    "name": "b",
+    "sign_in": [],
+    "state": "active"
+   },
+   {
+    "harnesses": [
+     {
+      "check_result": null,
+      "check_summary": null,
+      "checked_at_ms": null,
+      "harness": "claude",
+      "models": null,
+      "passed_version": null,
+      "path": "/usr/local/bin/workriver-next",
+      "quota_seen_at_ms": null,
+      "seen_at_ms": 1796973042504,
+      "version": "fake"
+     },
+     {
+      "check_result": null,
+      "check_summary": null,
+      "checked_at_ms": null,
+      "harness": "codex",
+      "models": null,
+      "passed_version": null,
+      "path": "/usr/local/bin/workriver-next",
+      "quota_seen_at_ms": null,
+      "seen_at_ms": 1796973042504,
+      "version": "fake"
+     }
+    ],
+    "id": "0193a000-0000-7000-8000-00000000000a",
+    "name": "here",
+    "sign_in": [
+     {
+      "agents": 2,
+      "harness": "codex",
+      "since_ms": 1767225600000
+     }
+    ],
+    "state": "active"
+   }
+  ],
+  "this": "0193a000-0000-7000-8000-00000000000a"
+ },
+ "project": {
+  "manager": {
+   "blind": null,
+   "close_outcome": null,
+   "closed_generation": null,
+   "generation": 2,
+   "harness": "claude",
+   "id": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+   "intent": null,
+   "leftovers": 0,
+   "machine": "0193a000-0000-7000-8000-00000000000a",
+   "model": null,
+   "name": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+   "orders": [],
+   "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+   "role": "manager",
+   "runs_model": "fake-1",
+   "runs_version": "0.1",
+   "situation": {
+    "row": "idle"
+   },
+   "start_again": false,
+   "start_error": null,
+   "started_by": {
+    "kind": "workriver"
+   },
+   "state": "idle",
+   "state_since_ms": 1796973043578,
+   "turn": 9,
+   "unusable_reason": null,
+   "unusable_since_ms": null,
+   "waits": {
+    "held": null,
+    "waiting": 0
+   }
+  },
+  "project": {
+   "id": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+   "lead": {
+    "harness": "codex",
+    "model": "gpt-lead"
+   },
+   "manager": {
+    "harness": "claude",
+    "model": null
+   },
+   "state": "open",
+   "title": "one"
+  },
+  "repositories": [
+   {
+    "id": "01a263f0-9247-73fe-aec7-91ce393af347",
+    "name": "app",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "source": {
+     "kind": "remote",
+     "url": "https://example.org/app.git"
+    },
+    "state": "active"
+   },
+   {
+    "id": "01a263f0-9248-7192-b9a8-0e5c9fa95503",
+    "name": "tools",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "source": {
+     "kind": "local",
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "path": "/srv/tools"
+    },
+    "state": "active"
+   },
+   {
+    "id": "01a263f0-9248-7192-b9a8-0e5d82320d26",
+    "name": "infra",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "source": {
+     "kind": "local",
+     "machine": "0193a000-0000-7000-8000-00000000000b",
+     "path": "/srv/infra"
+    },
+    "state": "active"
+   }
+  ]
+ },
+ "projects": {
+  "items": [
+   {
+    "ended": 0,
+    "id": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "lead": {
+     "harness": "codex",
+     "model": "gpt-lead"
+    },
+    "manager": {
+     "harness": "claude",
+     "model": null
+    },
+    "manager_agent": {
+     "blind": null,
+     "close_outcome": null,
+     "closed_generation": null,
+     "generation": 2,
+     "harness": "claude",
+     "id": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+     "intent": null,
+     "leftovers": 0,
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "model": null,
+     "name": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+     "orders": [],
+     "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+     "role": "manager",
+     "runs_model": "fake-1",
+     "runs_version": "0.1",
+     "situation": {
+      "row": "idle"
+     },
+     "start_again": false,
+     "start_error": null,
+     "started_by": {
+      "kind": "workriver"
+     },
+     "state": "idle",
+     "state_since_ms": 1796973043578,
+     "turn": 9,
+     "unusable_reason": null,
+     "unusable_since_ms": null,
+     "waits": {
+      "held": null,
+      "waiting": 0
+     }
+    },
+    "needs": 6,
+    "state": "open",
+    "title": "one",
+    "under_way": 3
+   },
+   {
+    "ended": 0,
+    "id": "01a263f0-9281-7555-b4e4-9be1408665bf",
+    "lead": {
+     "harness": "codex",
+     "model": null
+    },
+    "manager": {
+     "harness": "claude",
+     "model": null
+    },
+    "manager_agent": {
+     "blind": null,
+     "close_outcome": {
+      "alive": [],
+      "ended": [],
+      "incomplete": [],
+      "unverifiable": []
+     },
+     "closed_generation": 1,
+     "generation": 1,
+     "harness": "claude",
+     "id": "01a263f0-9281-7555-b4e4-9be2d5cb3b76",
+     "intent": null,
+     "leftovers": 0,
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "model": null,
+     "name": "01a263f0-9281-7555-b4e4-9be2d5cb3b76",
+     "orders": [
+      {
+       "generation": 1,
+       "id": "01a263f0-9285-72b0-988a-2087e44a6703",
+       "kind": "close",
+       "reason": null,
+       "state": "effect",
+       "turn": null,
+       "word": "took_effect"
+      }
+     ],
+     "project": "01a263f0-9281-7555-b4e4-9be1408665bf",
+     "role": "manager",
+     "runs_model": null,
+     "runs_version": null,
+     "situation": {
+      "by": {
+       "kind": "user"
+      },
+      "row": "closed"
+     },
+     "start_again": true,
+     "start_error": null,
+     "started_by": {
+      "kind": "workriver"
+     },
+     "state": "closed",
+     "state_since_ms": 1767225600000,
+     "turn": 0,
+     "unusable_reason": null,
+     "unusable_since_ms": null,
+     "waits": {
+      "held": null,
+      "waiting": 0
+     }
+    },
+    "needs": 0,
+    "state": "open",
+    "title": "ended",
+    "under_way": 0
+   }
+  ],
+  "signed_out_machines": 1
+ },
+ "sidebar": {
+  "ended": 0,
+  "items": [
+   {
+    "acts": [
+     "edit",
+     "abandon",
+     "supersede",
+     "split"
+    ],
+    "brief": null,
+    "close_note": null,
+    "goal": "the goal of first",
+    "id": "01a263f0-924d-71b7-8ed0-20e3e5df2dc7",
+    "lead": {
+     "harness": "codex",
+     "model": "gpt-lead"
+    },
+    "machine": "0193a000-0000-7000-8000-00000000000a",
+    "needs": 4,
+    "no": 1,
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "rank": 1,
+    "shown": {
+     "word": "needs_you"
+    },
+    "size": null,
+    "split_from": null,
+    "state": "delegated",
+    "supersedes": null,
+    "title": "first"
+   },
+   {
+    "acts": [
+     "edit",
+     "abandon",
+     "supersede",
+     "split"
+    ],
+    "brief": null,
+    "close_note": null,
+    "goal": "the goal of second",
+    "id": "01a263f0-9256-75e2-9550-8c2892e8976b",
+    "lead": {
+     "harness": "codex",
+     "model": "gpt-lead"
+    },
+    "machine": "0193a000-0000-7000-8000-00000000000a",
+    "needs": 0,
+    "no": 2,
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "rank": 2,
+    "shown": {
+     "word": "under_way"
+    },
+    "size": null,
+    "split_from": null,
+    "state": "delegated",
+    "supersedes": null,
+    "title": "second"
+   },
+   {
+    "acts": [
+     "edit",
+     "abandon",
+     "supersede",
+     "split",
+     "done"
+    ],
+    "brief": null,
+    "close_note": null,
+    "goal": "the goal of finished",
+    "id": "01a263f0-9275-7006-8d5e-e96498eef340",
+    "lead": {
+     "harness": "codex",
+     "model": "gpt-lead"
+    },
+    "machine": "0193a000-0000-7000-8000-00000000000a",
+    "needs": 0,
+    "no": 3,
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "rank": 3,
+    "shown": {
+     "word": "finished"
+    },
+    "size": null,
+    "split_from": null,
+    "state": "delegated",
+    "supersedes": null,
+    "title": "finished"
+   }
+  ],
+  "others_need": 0
+ }
+}

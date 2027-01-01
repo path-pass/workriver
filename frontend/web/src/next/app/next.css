@@ -1,0 +1,106 @@
+/* The new page's colour roles (page.md 2 and 4; presentation.md as N4 changes it). Colour
+   means state; violet (--you) marks where you act: what waits for you and the primary action.
+   What is picked and what has focus are drawn with the ink mark (--mark): the text's own ink,
+   on the dark left column its own ink. No state and no action uses it, so a picked thing never
+   reads as waiting for you. The tokens are index.css's; only their roles change here. */
+:root:root {
+  /* On :root, so what opens over the page (a dialog, a menu) has the same roles. */
+  --mark: var(--ink);
+  --ring: var(--ink);
+}
+:root .rail {
+  --mark: var(--rail-ink);
+  --ring: var(--rail-ink);
+}
+:focus-visible {
+  outline: 2px solid var(--mark);
+  outline-offset: 1px;
+}
+
+/* A tooltip is there to be read: a press or the pointer over it goes to what lies under it. One
+   opened by the focus stays for as long as the focus does, over the controls beside its own. */
+[data-radix-popper-content-wrapper]:has(> [data-slot='tooltip-content']) { pointer-events: none; }
+
+/* The strip at the page's foot (Connection.tsx) stays clear of a dialog's veil. */
+[data-slot='dialog-overlay'] { bottom: 2rem; }
+
+/* Picked: a thin straight bar (2 px, square ends, its own element) at the left edge and the
+   title in semibold. Never a fill. */
+.picked {
+  position: relative;
+}
+.picked::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 0;
+  background: var(--mark);
+}
+.picked .picked-title {
+  font-weight: 650;
+}
+
+/* A picked finding: the same mark, on a quiet ground in place of the present page's violet. */
+.frow.picked { background: var(--sunken); }
+
+/* A switch's picked choice (the middle's views, the right column's two, the narrow bar's
+   places): picked, so the ink mark, never violet; its line is drawn by each switch in
+   var(--mark). */
+.picked-choice {
+  color: var(--mark);
+  font-weight: 600;
+}
+
+/* The needs-you number: one meaning (how many things wait for the user here), one look: a
+   solid violet pill, 18 px high, at least 18 px wide, 11 px semibold tabular figures. */
+.need {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: var(--you);
+  color: var(--on-you);
+}
+.next-page .rail .need {
+  background: var(--rail-you);
+  color: var(--rail);
+}
+
+/* A row takes a quiet fill only under the pointer. */
+.next-page .rail .row:hover {
+  background: var(--rail-2);
+}
+
+/* A delivery's dot (page.md section 9): hollow while it waits, crossed when it ended undelivered,
+   moving while in progress (opacity only, and still under "reduce motion"), full otherwise. */
+.said-dot { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; flex: none; background: currentColor; }
+.said-dot-waiting { background: none; border: 1.5px solid currentColor; }
+.said-dot-ended { background: linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%); border: 1.5px solid currentColor; }
+.said-dot-taken { background: none; border: 1.5px solid currentColor; }
+.said-dot-progress { animation: said-pulse 1.6s ease-in-out infinite; }
+@keyframes said-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .said-dot-progress { animation: none; } }
+
+/* An id drawn as its chip (page.md 3.4), and an id in code with its hint. */
+.ref-chip { background: var(--sunken); color: var(--ink); font-size: 0.92em; line-height: 1.4; }
+.ref-chip .who { transform: scale(0.8); }
+.id-hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.id-hint:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 2px; }
+
+/* A message's text in lines of whole pixels (presentation.md, Type): the shared compact Markdown
+   has 1.5 at the row's 13 px, half a pixel a line, and the list could not be scrolled to its
+   last pixel. A system message's line is 12 px. */
+[data-message] [data-text] .md.md-sm { line-height: 20px; }
+[data-message][data-author='system'] [data-text] .md.md-sm { line-height: 18px; }

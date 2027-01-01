@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "method": "pending_added",
+  "params": {
+    "seq": 57,
+    "request": 57,
+    "turn": 3,
+    "kind": "command",
+    "summary": "cargo test",
+    "why": "outside the sandbox",
+    "options": [
+      {
+        "id": "accept"
+      },
+      {
+        "id": "decline"
+      }
+    ]
+  }
+}

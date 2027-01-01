@@ -2,6 +2,8 @@ import { act, StrictMode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+// Load the real renderer during collection so the first navigation doesn't pay for its imports.
+import '@/content/Markdown'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { Task } from '@/work/types'
 import type { Workspace } from '@/workspace/types'

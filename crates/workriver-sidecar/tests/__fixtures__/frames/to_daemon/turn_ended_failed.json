@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "method": "turn_ended",
+  "params": {
+    "seq": 57,
+    "turn": 2,
+    "how": "finished",
+    "why": "failed"
+  }
+}

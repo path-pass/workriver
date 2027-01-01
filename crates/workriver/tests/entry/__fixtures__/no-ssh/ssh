@@ -1,0 +1,4 @@
+#!/bin/sh
+# Before the system's ssh on a test's PATH: without the test's own script nothing is reached.
+echo "no ssh of the test's own" >&2
+exit 1

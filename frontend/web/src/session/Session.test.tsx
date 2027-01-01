@@ -2,14 +2,10 @@
 // in, and the link that was opened is kept for the sign-in.
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-const session = vi.hoisted(() => ({ answer: Promise.resolve<boolean>(false), remembered: 0 }))
-vi.mock('@/api/session', async original => ({
-  ...(await original<typeof import('@/api/session')>()),
-  startSession: () => session.answer,
-  rememberWanted: () => { session.remembered += 1 },
-}))
+const session = { answer: Promise.resolve<boolean>(false), remembered: 0 }
+const source = { start: () => session.answer, remember: () => { session.remembered += 1 } }
 const { Session } = await import('./Session')
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -22,7 +18,7 @@ afterEach(() => host.remove())
 async function shown(answer: Promise<boolean>) {
   session.answer = answer
   const root = createRoot(host)
-  await act(async () => { root.render(<Session><p>the app</p></Session>) })
+  await act(async () => { root.render(<Session source={source}><p>the app</p></Session>) })
   await act(async () => { await answer.catch(() => undefined) })
   const text = host.textContent ?? ''
   act(() => root.unmount())

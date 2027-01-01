@@ -1,0 +1,436 @@
+//! The guides agents actually receive, including their shell examples.
+use super::*;
+use clap::Subcommand;
+
+const GUIDES: [(&str, usize, usize); 9] = [
+    ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
+    ("chat", 250, 4), ("task", 385, 11), ("manager-work", 400, 7),
+    ("plan", 540, 13), ("review", 300, 7), ("merge", 350, 5),
+];
+
+fn tree() -> clap::Command {
+    workriver::cli::Command::augment_subcommands(clap::Command::new("workriver"))
+}
+
+fn index() -> String {
+    GUIDES.map(|(name,_,_)| format!("{name}\n")).concat()
+}
+
+#[test]
+fn guide_no_service() {
+    let empty = TempDir::new().unwrap();
+    let offline = |args: &[&str]| run(cli(args).current_dir(empty.path()), 0);
+    assert_eq!(offline(&["guide"]), index());
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("guides");
+    for (name,_,_) in GUIDES {
+        let mut bytes = Vec::new();
+        if matches!(name,"manager"|"teamlead"|"worker") {
+            bytes = std::fs::read(dir.join("start.md")).unwrap();
+            bytes.push(b'\n');
+        }
+        bytes.extend(std::fs::read(dir.join(format!("{name}.md"))).unwrap());
+        assert_eq!(offline(&["guide", name]).as_bytes(), bytes, "{name}");
+    }
+    assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(),0);
+}
+
+fn forbidden(text: &str) -> Option<&'static str> {
+    // Chore is an old kind of work. The branch prefix is still valid.
+    let words = text.replace("feat/, fix/, chore/ or spike/", "").to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    include_str!("__fixtures__/guide-forbidden.txt").lines().find(|word| words.contains(word))
+}
+
+#[test]
+fn harness_help_names_the_source() {
+    for [command, action] in [["agent","start"],["task","assign"],["intent","lead"]] {
+        let help = run(&mut cli(&[command,action,"--help"]),0);
+        assert!(help.contains("Harness name from `workriver brief`"),"{help}");
+    }
+}
+
+#[test]
+fn guide_help_and_removed_commands() {
+    let help = run(&mut cli(&["guide","--help"]),0);
+    let names = run(&mut cli(&["guide"]),0).lines().collect::<Vec<_>>().join(", ");
+    assert!(help.contains(&format!("[possible values: {names}]")),"{names}: {help}");
+    let mut paths = vec![vec![],vec!["serve"],vec!["machine"]];
+    let tree = tree();
+    for cmd in tree.get_subcommands() {
+        paths.push(vec![cmd.get_name()]);
+        for sub in cmd.get_subcommands() { paths.push(vec![cmd.get_name(),sub.get_name()]); }
+    }
+    for mut path in paths {
+        path.push("--help");
+        let help = run(&mut cli(&path),0);
+        assert_eq!(forbidden(&help),None,"{path:?}: {help}");
+    }
+    for old in ["guide how","guide changes","guide install-stub","guide import","workspace",
+        "unit","backlog","chore","agent prompt","merge queue","merge turn","merge return","chat resend"] {
+        let error = run(&mut cli(&old.split_whitespace().collect::<Vec<_>>()),2);
+        assert!(error.contains("unrecognized subcommand") || error.contains("invalid value"),"{error}");
+    }
+}
+
+// Only the recipe notation: every expansion is one double-quoted argument.
+// A bare variable or broken quote is an error even when its value has no spaces.
+fn parse(line: &str) -> Result<(),String> {
+    if !line.starts_with("workriver ") { return Err(line.into()) }
+    // Clap checks id syntax. Distinct values also let us check which record each
+    // argument names, including repeated options such as --after.
+    let tasks = &["task","reviews","after","blocks"][..];
+    let messages = &["message","thread","before"][..];
+    let ids = [
+        ("T",tasks), ("REVIEW",tasks), ("M",messages), ("ROOT",messages), ("O",&["output","input","reviews"]),
+        ("I",&["intent"]), ("P",&["project"]), ("L",&["line"]), ("A",&["agent"]),
+        ("R",&["repository"]), ("D",&["todo"]), ("F",&["finding","cause"]),
+        ("Q",&["request"]), ("MACHINE",&["machine"]),
+    ].map(|(name,fields)| (name,fields,workriver_unit::new_id()));
+    let mut args = Vec::new();
+    for word in line.split_whitespace() {
+        let arg = match word.strip_prefix("\"$").and_then(|w| w.strip_suffix('"')) {
+            Some("G"|"N") => "1",
+            Some("B") => "feat/sample",
+            Some("BASE_BRANCH") => "main",
+            Some("SHA"|"ACTUAL") => "abcd1234",
+            Some("HARNESS_NAME"|"NAME") => "sample",
+            Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"PURPOSE"|"DIR"|
+                "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
+            Some(key) => ids.iter().find(|(name,_,_)| *name == key)
+                .ok_or_else(|| format!("unknown placeholder: {word}"))?.2.as_str(),
+            None if !word.contains(['$', '"', '\'', '<', '>']) => word,
+            _ => return Err(format!("unknown placeholder or quoting: {word}")),
+        };
+        args.push(arg);
+    }
+    let parsed = tree().try_get_matches_from(args).map_err(|e|e.to_string())?;
+    let mut cmd = &parsed;
+    while let Some((_,sub)) = cmd.subcommand() { cmd = sub; }
+    for key in cmd.ids().map(|k|k.as_str()) {
+        if !ids.iter().any(|(_,fields,_)|fields.contains(&key)) { continue }
+        for value in cmd.get_raw(key).unwrap() {
+            if !ids.iter().any(|(_,fields,id)|fields.contains(&key) && value == id.as_str()) {
+                return Err(format!("wrong id for {key}: {line}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn has_option(cmd: &clap::Command, name: &str) -> bool {
+    cmd.get_arguments().any(|arg|arg.get_long()==Some(name))
+        || cmd.get_subcommands().any(|sub|has_option(sub,name))
+}
+
+fn check(text: &str, limit: usize, examples: usize) -> Result<usize,String> {
+    let words = text.lines().map(|l| l.strip_prefix("- ").unwrap_or(l).split_whitespace().count()).sum::<usize>();
+    if words > limit { return Err(format!("{words} words exceed {limit}")) }
+    if let Some(word) = forbidden(text) { return Err(format!("forbidden: {word}")) }
+    let mut count = 0;
+    let mut lines = text.lines();
+    let mut fenced = false;
+    while let Some(line) = lines.next() {
+        if line == "```sh" && !fenced { fenced = true; continue }
+        if line == "```" && fenced { fenced = false; continue }
+        if fenced || line.starts_with("    workriver ") {
+            let line = if fenced { line } else { &line[4..] };
+            if let Some(cmd) = line.strip_suffix(" <<'END'") {
+                let end = if fenced { "END" } else { "    END" };
+                if !cmd.ends_with(" -") || !lines.any(|l|l==end) { return Err(line.into()) }
+                parse(cmd)?;
+            } else { parse(line)?; }
+            count += 1;
+        } else {
+            if line.starts_with("workriver ") && !line.starts_with("workriver started you.") {
+                parse(line)?;
+            }
+            for (i,code) in line.split('`').enumerate() {
+                if i % 2 == 0 {
+                    for name in code.split_whitespace().filter_map(|w|w.strip_prefix("--")) {
+                        let name = name.trim_end_matches(['.',',',';',':']);
+                        if !has_option(&tree(),name) { return Err(format!("unknown option: --{name}")) }
+                    }
+                    continue
+                }
+                match code {
+                    "workriver kept N" => parse("workriver kept 1")?,
+                    "workriver chat post" => parse("workriver chat post --intent \"$I\" --to human --file -")?,
+                    "output list" => parse("workriver output list \"$I\"")?,
+                    "output show" => parse("workriver output show \"$O\"")?,
+                    "task show" => parse("workriver task show \"$T\"")?,
+                    "review"|"merge" => parse(&format!("workriver guide {code}"))?,
+                    "--to"|"reply:" => (),
+                    _ => parse(code)?,
+                }
+            }
+        }
+    }
+    if fenced { return Err("unclosed example".into()) }
+    if count != examples { return Err(format!("{count} examples, expected {examples}")) }
+    Ok(words)
+}
+
+#[test]
+fn all_guides_parse() {
+    assert_eq!(run(&mut cli(&["guide"]),0), index());
+    let mut total = 0;
+    for (name,limit,examples) in GUIDES {
+        let text = run(&mut cli(&["guide",name]),0);
+        total += check(&text,limit,examples).unwrap_or_else(|why| panic!("{name}: {why}"));
+        match name {
+            "manager" => assert!(text.contains("`workriver guide manager-work`")),
+            "teamlead" => assert!(text.contains("`workriver guide plan`, `review`, `merge`")),
+            "worker" => assert!(text.contains("`workriver guide task`")),
+            _ => (),
+        }
+    }
+    assert!(total <= 2700,"{total}");
+}
+
+#[test]
+fn manager_leaves_the_users_check_to_the_gate() {
+    let guide = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer. \
+        A gate is a task the user answers on the page, and workriver gives the answer to the teamlead. Do not have the teamlead report to you in its place."),"{guide}");
+}
+
+/// Every role is told where a reply goes and which language it writes in; the recipes say how, and none of
+/// their examples answers in the channel.
+#[test]
+fn replies_stay_in_their_thread_and_agents_write_english() {
+    for role in ["manager","teamlead","worker"] {
+        let guide = run(&mut cli(&["guide",role]),0);
+        assert!(guide.contains("Reply with `workriver chat post`, in the message's thread; only new topics go to the channel."),"{guide}");
+        assert!(guide.contains("Write to the user in the language the user writes in. Gates too. Between agents, in tasks, deliveries and commits, write English."),"{guide}");
+    }
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("When it names no thread, the thread is that message's id. A new topic has no --thread."),"{chat}");
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(manager.contains("For a merge request, tell the teamlead in its thread to wait or merge now."),"{manager}");
+    for name in ["chat","manager-work"] {
+        for post in run(&mut cli(&["guide",name]),0).lines().filter(|l| l.starts_with("workriver chat post ")) {
+            assert!(post.contains(" --thread \"$ROOT\" "),"{name}: {post}");
+        }
+    }
+}
+
+/// A notice of workriver's gives a place and no recipient, and a post without one is refused: every role
+/// is told to choose it then, and the recipe among whom.
+#[test]
+fn a_reply_line_without_a_recipient_leaves_it_to_the_agent() {
+    for role in ["manager","teamlead","worker"] {
+        let guide = run(&mut cli(&["guide",role]),0);
+        assert!(guide.contains("and `reply:`, the place and `--to` to answer with. Without `--to`, choose one: --to nobody prompts no one."),"{guide}");
+    }
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("When it names no recipient, and for a new topic, choose --to: human for the user, manager or teamlead for a role, agent:ID for one agent, or nobody to prompt no one."),"{chat}");
+}
+
+/// What the words saved must not cost: when a recipe is read, what a note is on, and that a commit is not
+/// rewritten for its line.
+#[test]
+fn shorter_sentences_keep_their_conditions() {
+    let start = run(&mut cli(&["guide","worker"]),0);
+    assert!(start.contains("`workriver guide` lists recipes. Read one before its first use."),"{start}");
+    let task = run(&mut cli(&["guide","task"]),0);
+    assert!(task.contains("What changes the task, or what you learn later about your finding, is a note on that task or finding, never only a message."),"{task}");
+}
+
+/// Nobody presses a finished teamlead to end, and more work in its intent is asked for by name.
+#[test]
+fn a_finished_team_is_closed_by_workriver_and_its_intent_can_be_opened_again() {
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    for says in ["When a team has finished, workriver closes its teamlead by itself. Do not press the teamlead to end, and do not ask the user to close it.",
+        "start it again with --reopen and post the work to its teamlead: it goes on in the same intent and, unless its harness changed, the same conversation.",
+        "An abandoned intent cannot be opened again.", "\nworkriver intent start-again \"$I\" --reopen\n"] {
+        assert!(manager.contains(says),"{says}: {manager}");
+    }
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.contains("Finishing the team ends your work: workriver then closes you. Do nothing after it."),"{merge}");
+    assert!(merge.contains("add the new tasks, with new workers under new names, and finish again."),"{merge}");
+}
+
+/// The lines' folders go when the team finishes: once the workers are closed, for git removes a folder
+/// somebody still works in; never by force, and with what the brief says to save looked at first. One
+/// that stays holds nothing up, so a line opened again may have its folder still.
+#[test]
+fn the_lines_worktrees_go_once_the_workers_are_closed_and_one_that_stays_is_named() {
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    for says in ["close workers and, once told they are closed, remove the lines' worktrees (git worktree remove, never forced; `workriver brief` says what to save first), resolve or withdraw merge requests",
+        "and provide a handoff naming any worktree left.",
+        "Reuse a reopened line's worktree, or remake it from its branch."] {
+        assert!(merge.contains(says),"{says}: {merge}");
+    }
+}
+
+/// The teamlead starts above every repository, where no harness gives it their rules: it is told to
+/// read them before it plans, and that they come before the recipe's own way to merge. A guide names
+/// no harness, so not the file either: the brief says which it is, beside the repositories.
+#[test]
+fn a_teamlead_follows_each_repositorys_own_rules() {
+    let lead = run(&mut cli(&["guide","teamlead"]),0);
+    assert!(lead.contains("Split it into lines (a branch each) and tasks. First read and follow each repository's agent instructions."),"{lead}");
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.contains("On “merge now”, do as the repository's agent instructions say (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
+    let manager = run(&mut cli(&["guide","manager"]),0);
+    assert!(manager.contains("The team knows only your brief's and repositories' rules."),"{manager}");
+}
+
+/// A manager closes no teamlead: what the user does, and where the manager may do it itself.
+#[test]
+fn a_running_teamleads_harness_and_model_are_the_users_to_change() {
+    let manager = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(manager.contains("To change a running teamlead's harness or model, ask the user to close it, set them in the intent's menu and start it again there. \
+        Set them yourself with intent lead for a draft, a stopped teamlead or a finished team."),"{manager}");
+    let help = run(&mut cli(&["intent","lead","--help"]),0).split_whitespace().collect::<Vec<_>>().join(" ");
+    for says in ["Set the teamlead's harness and model: for a draft, a stopped teamlead or a finished team", "Only the user can close a running teamlead",
+        "It starts nothing. The next start takes them", "Without it, the model it last used, or the harness's default"] {
+        assert!(help.contains(says),"{says}: {help}");
+    }
+}
+
+/// The examples of a guide, each the lines of one fence.
+fn fences(text: &str) -> Vec<Vec<&str>> {
+    text.split("```").skip(1).step_by(2).map(|f| f.lines().skip(1).collect()).collect()
+}
+
+/// An example that makes an intent makes one, and delegates it: followed line by line, one
+/// that starts a to-do and adds an intent makes two for the same work.
+fn one_intent_each(text: &str) -> Result<usize,String> {
+    let mut ways = 0;
+    for example in fences(text) {
+        let at = |cmds: &[&str]| example.iter().enumerate()
+            .filter(|(_,l)| cmds.iter().any(|c| l.starts_with(c))).map(|(i,_)| i).collect::<Vec<_>>();
+        match (&at(&["workriver todo start ","workriver intent add "])[..], &at(&["workriver intent delegate "])[..]) {
+            ([],[]) => (),
+            ([made],[given]) if made < given => ways += 1,
+            _ => return Err(format!("not one intent made and then delegated: {example:?}")),
+        }
+    }
+    Ok(ways)
+}
+
+#[test]
+fn an_example_makes_one_intent_and_delegates_it() {
+    for name in ["manager","manager-work"] {
+        let guide = run(&mut cli(&["guide",name]),0);
+        let ways = one_intent_each(&guide).unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert_eq!(ways, if name == "manager-work" { 2 } else { 0 }, "{name}");
+    }
+}
+
+#[test]
+fn starting_a_to_do_is_said_to_make_its_intent() {
+    let guide = run(&mut cli(&["guide","manager-work"]),0);
+    assert!(guide.contains("Starting a to-do makes its intent, so add no intent for it. Add an intent only for work that is on no to-do."),"{guide}");
+    assert!(!guide.contains("Start a to-do or create an intent."));
+    for (command, says) in [(["todo","--help"],"Make the to-do's intent; add no intent for it"),
+        (["todo","start"],"Make the to-do's intent; add no intent for it"),
+        (["intent","--help"],"Add an intent for work that is on no to-do"),
+        (["intent","add"],"Add an intent for work that is on no to-do")] {
+        let mut args = command.to_vec();
+        if args[1] != "--help" { args.push("--help"); }
+        let help = run(&mut cli(&args),0);
+        assert!(help.contains(says),"{args:?}: {help}");
+    }
+}
+
+#[test]
+fn teamlead_is_guided_to_delegate_implementation() {
+    let lead = run(&mut cli(&["guide","teamlead"]),0);
+    assert!(lead.contains("Give implement tasks to workers you start."));
+    assert!(!lead.contains("Never implement changes yourself."));
+    assert!(run(&mut cli(&["guide","plan"]),0).contains("Assign every implement task to a worker you start."));
+}
+
+#[test]
+fn every_task_is_guided_onto_a_line() {
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    assert!(plan.contains("Every task is on a line, research, design and a gate too"),"{plan}");
+    assert!(plan.contains("If the project has no repository, ask the user to add one: only the user can."),"{plan}");
+    for name in ["plan","review","task"] {
+        let guide = run(&mut cli(&["guide",name]),0);
+        let adds: Vec<_> = guide.lines().filter(|l| l.starts_with("workriver task add ")).collect();
+        assert!(!adds.is_empty());
+        for add in adds { assert!(add.contains("--line \"$L\"") || add.contains("--blocks "),"{name}: {add}"); }
+    }
+}
+
+#[test]
+fn the_users_gate_follows_the_review() {
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    let gate = plan.lines().find(|line| line.contains("--gate test")).unwrap();
+    assert!(gate.contains(r#"--after "$REVIEW""#),"{gate}");
+    let review = run(&mut cli(&["guide","review"]),0);
+    assert!(review.contains("For the user's check of a change, make a gate after the review."));
+}
+
+#[test]
+fn guide_responsibilities() {
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    let worker = run(&mut cli(&["guide","worker"]),0);
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(plan.contains("git worktree add from its base; line add only records them"));
+    for guide in [&plan, &run(&mut cli(&["guide","task"]),0)] {
+        assert!(guide.lines().any(|line| line.contains("--blocks") && line.contains("--option")),"{guide}");
+    }
+    assert!(plan.contains("When adding a task, use --after to name each task whose result it builds on"));
+    assert!(plan.contains("even if already delivered, because you cannot set the order later"));
+    assert!(plan.contains("drop it with a reason and add it again with --after"));
+    assert!(plan.contains("--input for the document it follows"));
+    assert!(plan.contains("When a task under way needs the user, or a question bears on it"));
+    assert!(plan.contains("the same worker may take it and the commits stay on the branch"));
+    assert!(plan.lines().any(|l| l.starts_with("workriver line add ") && l.contains(r#"--purpose "$PURPOSE""#)), "the page shows what a line is for");
+    assert!(plan.contains("run a command only in a gate with the command in a code block with full paths"));
+    assert!(worker.contains("Do only what your task asks; your teamlead merges and pushes"));
+    assert!(merge.contains("wait for the user to answer the pending approvals"));
+}
+
+/// A commit may name its task, which shows it with the task: the guide says what the line is for and asks
+/// nobody for it. One without it is linked by its full id, for its code arrives after the turn.
+#[test]
+fn a_commit_may_name_its_task() {
+    let task = run(&mut cli(&["guide","task"]),0);
+    assert!(task.contains("A commit's message may end with the Task line `task show` gives: the page then shows it under the task. Or link it later by its full id, never rewrite it."),"{task}");
+    assert!(!task.contains("End each commit's message"));
+    assert!(task.contains("workriver commit link \"$SHA\" \"$T\"\n"));
+}
+
+#[test]
+fn guide_mutations() {
+    let sample = "```sh\nworkriver task show \"$T\" --full\n```";
+    assert!(check(sample, 20, 1).is_ok());
+    for bad in [sample.replace("--full","--ful"),sample.replace("\"$T\"","$T"),
+        format!("workspace\n{sample}"),format!("chore\n{sample}"),format!("Always run two reviews.\n{sample}"),
+        format!("{}{sample}","extra ".repeat(20))] {
+        assert!(check(&bad,20,1).is_err(),"{bad}");
+    }
+}
+
+#[test]
+fn guide_id_arguments() {
+    let wrong = [
+        r#"workriver task assign "$A" "$T""#,
+        r#"workriver finding decide "$T" accept"#,
+        r#"workriver merge request "$Q" --branch "$B" --sha "$SHA""#,
+        r#"workriver intent delegate "$I" --machine "$M""#,
+        r#"workriver task add "$I" --kind implement --title "$TITLE" --file "$JOB" --after "$T" --after "$A""#,
+        r#"workriver task add "$I" --kind implement --title "$TITLE" --file "$JOB" --input "$T""#,
+    ];
+    for cmd in wrong {
+        assert!(parse(cmd).unwrap_err().starts_with("wrong id for "),"{cmd}");
+    }
+}
+
+#[test]
+fn guide_prose_options() {
+    assert!(check("Use --after for order only.",20,0).is_ok());
+    assert!(check("Use --afterwards for order only.",20,0).is_err());
+    assert!(check("Start a worker, then run workriver task hand --out.",20,0).is_err());
+}
+
+#[test]
+fn guide_indented_commands() {
+    assert!(check("    workriver task deliver --bogus",20,0).unwrap_err().contains("--bogus"));
+    assert!(check("    workriver task show \"$T\"",20,1).is_ok());
+    assert!(check("    workriver task show \"$T\" --bogus",20,1).is_err());
+}

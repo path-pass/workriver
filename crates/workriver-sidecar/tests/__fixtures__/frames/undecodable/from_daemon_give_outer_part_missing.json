@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "method": "give",
+  "params": {
+    "deliveries": [
+      {
+        "id": "prompt:m9/human",
+        "kind": "prompt",
+        "what": {
+          "prompt": {
+            "text": "hi"
+          }
+        },
+        "order_no": 1000,
+        "no": 1,
+        "begun": false
+      }
+    ]
+  }
+}

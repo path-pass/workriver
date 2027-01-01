@@ -1,0 +1,181 @@
+//! The development build (page.md 21.3, A0), behind the feature `dev`: what the executable
+//! `workriver-next` runs. `serve` and `machine` use the service link. `seed` prepares
+//! this machine, its harnesses and a profile of made-up data through the owners'
+//! functions. Nothing of the product names this module.
+
+pub mod measure;
+pub mod seed;
+pub mod serve;
+pub mod user;
+
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+
+use crate::agents::sidecars;
+use crate::ids::MachineId;
+use crate::node;
+
+/// The file in a seeded data directory that names the directory it was made at: its records
+/// name places under it.
+const SEEDED: &str = "seeded";
+
+/// A data directory held: its lock, and its machine and its tag (sidecar.md 6.2), read or
+/// made under it. Dropped, the lock is let go along with the data service's lock.
+pub struct Claim {
+    pub settings: crate::settings::Settings,
+    pub tag: String,
+    pub held: Held,
+    pub lock: File,
+    _serve: File,
+}
+
+/// The data directory marked held, for as long as this lives: an exclusive lock on the
+/// directory itself, which `status` probes with a shared one ([`user::daemon`]). `status`
+/// never touches the lock a start claims (`claim`, `node`'s), so it never makes a start fail.
+pub struct Held {
+    _dir: File,
+}
+
+/// Marks `data` held. Taken only by the holder of its lock, so nothing else holds it but a
+/// `status` for a moment: waited for.
+fn held(data: &Path) -> anyhow::Result<Held> {
+    let dir = File::open(data).with_context(|| format!("{} cannot be opened", data.display()))?;
+    dir.lock().with_context(|| format!("{} cannot be marked held", data.display()))?;
+    Ok(Held { _dir: dir })
+}
+
+/// Writes `bytes` as the file `path`, whole or not at all: a file beside it, then renamed.
+fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_extension("new");
+    let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).with_context(|| format!("{} cannot be made", tmp.display()))?;
+    f.write_all(bytes).and_then(|()| f.sync_all()).with_context(|| format!("{} cannot be written", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("{} cannot be written", path.display()))
+}
+
+/// Takes the checked data directory under its lock, and its
+/// machine: the one it names, or a new one, named under the lock. A directory whose lock
+/// another daemon or `seed` holds is refused with nothing written.
+pub fn claim(data: &node::DataDir, socket_dir: &Path) -> anyhow::Result<Claim> {
+    // Taken as `node` takes it, by the same function: a lock that is no regular file is
+    // refused before anything of the directory is written.
+    let lock = node::take_lock(data)?;
+    let _serve = node::serve_lock(data)?;
+    let data = data.path();
+    let held = held(data)?;
+    let file = data.join(crate::settings::FILE);
+    if !file.try_exists()? {
+        let id = MachineId::parse(&workriver_unit::new_id())?;
+        let settings = serde_json::json!({
+            "machine_id": id.as_str(), "machine_name": seed::words::MACHINES[0],
+            "socket": socket_dir.join("api.sock"), "page_port": 0,
+        });
+        publish(&file, &serde_json::to_vec_pretty(&settings)?)?;
+    }
+    let settings = crate::settings::for_serve(data, socket_dir)?;
+    let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
+    Ok(Claim { settings, tag, held, lock, _serve })
+}
+
+/// Refuses a seeded data directory that is not where it was made: its records name places
+/// under that directory, and nothing would start there. One line, before anything is changed
+/// or started.
+pub fn where_seeded(data: &Path) -> anyhow::Result<()> {
+    let made = match std::fs::read(data.join(SEEDED)) {
+        Ok(bytes) => PathBuf::from(std::ffi::OsString::from(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("{} cannot be read", data.join(SEEDED).display())),
+    };
+    if made != data {
+        anyhow::bail!("{} was seeded at {}, and a seeded directory is used where it was made: seed it again here, or move it back", data.display(), made.display());
+    }
+    Ok(())
+}
+
+/// Each directory from `under` down to `path` made, or found, a directory of this account
+/// with mode 700, whatever the process's mask: as the runtime makes an instance directory
+/// (`dir::Policy::Repair`).
+fn private_down(under: &Path, path: &Path) -> anyhow::Result<()> {
+    let rest = path.strip_prefix(under).with_context(|| format!("{} is not under {}", path.display(), under.display()))?;
+    let mut at = under.to_path_buf();
+    for part in rest.components() {
+        at.push(part);
+        workriver_sidecar::dir::private(&at, workriver_sidecar::dir::Policy::Repair).map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    Ok(())
+}
+
+/// An agent's instance directory, `<data>/agents/<id>/`, as the runtime makes it.
+pub fn instance(data: &Path, agent: &crate::ids::AgentId) -> anyhow::Result<PathBuf> {
+    let dir = data.join("agents").join(agent.as_str());
+    private_down(data, &dir)?;
+    Ok(dir)
+}
+
+/// The file whose appearance ends every sidecar and fake harness of a data directory: the
+/// development build's way to end them with no signal (a daemon's stop signals no child).
+pub fn end_file(data: &Path) -> PathBuf {
+    data.join("end")
+}
+
+/// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is
+/// this executable as `--fake-harness`, taking the instance lock it was born holding as every
+/// sidecar does (sidecar.md 2.2). It and its harness end when the data directory's end file
+/// appears. A launch whose harness is another program (`seed --harness`) gets the adapters'
+/// table's adapter for its harness: that program is a real harness, which the end file does
+/// not end (a close does, 6.1).
+pub fn host(dir: &Path, lock_fd: Option<std::os::fd::RawFd>) -> i32 {
+    // <data>/agents/<agent>/: the data directory is two levels up.
+    let Some(data) = dir.parent().and_then(Path::parent).map(Path::to_path_buf) else {
+        eprintln!("{} is not an instance directory", dir.display());
+        return 2;
+    };
+    tell_names("host");
+    let end = end_file(&data);
+    // SAFETY: no other thread runs in this process yet.
+    unsafe { std::env::set_var("FAKE_END", &end) };
+    std::thread::spawn(move || {
+        loop {
+            if end.exists() {
+                std::process::exit(0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let Ok(me) = std::env::current_exe() else {
+        eprintln!("this executable cannot be named");
+        return 2;
+    };
+    workriver_sidecar::host::run(dir, lock_fd, &|l, e| {
+        if l.harness_path == me {
+            Ok(Box::new(workriver_sidecar::testing::fake::Fake::at(me.clone())))
+        } else {
+            workriver_sidecar::adapter::make(&l.harness, l, e)
+        }
+    })
+}
+
+/// The role `--fake-harness`: the fake harness's program.
+pub fn fake_harness() -> i32 {
+    tell_names("harness");
+    workriver_sidecar::testing::program::fake_harness()
+}
+
+/// The variable naming the directory [`tell_names`] writes to (tests only).
+pub const ENV_NAMES: &str = "FAKE_ENV_NAMES";
+
+/// When [`ENV_NAMES`] names a directory: the names of this process's own environment, never a
+/// value, written whole to `<dir>/<role>-<pid>`. How a test sees what a sidecar and a harness
+/// were given, from the process itself and not by reading another.
+fn tell_names(role: &str) {
+    let Some(dir) = std::env::var_os(ENV_NAMES) else { return };
+    let names: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+    let file = Path::new(&dir).join(format!("{role}-{}", std::process::id()));
+    let part = file.with_extension("part");
+    if std::fs::write(&part, names.join("\n")).is_ok() {
+        let _ = std::fs::rename(&part, &file);
+    }
+}

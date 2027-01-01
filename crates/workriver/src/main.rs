@@ -1,39 +1,103 @@
-// workriver: the daemon (`serve`) and the short-lived CLI that records work through it.
-mod cli;
-mod common;
-mod runtime;
-mod server;
+//! The two services, the sidecar and the agent command line.
+use std::path::PathBuf;
 
-use std::path::Path;
+use clap::{Parser, Subcommand};
+use workriver::{machine::Machine, node, settings};
+use workriver_sidecar::{adapter, host};
 
-use anyhow::Context;
-use clap::Parser;
+#[derive(Parser)]
+#[command(version, disable_help_subcommand = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
-/// The service and the per-agent host each start directly here.
-fn main() -> anyhow::Result<()> {
-    let cli = cli::Cli::parse();
-    if let cli::Cmd::Host { dir } = &cli.cmd {
-        return runtime::host(dir);
+#[derive(Subcommand)]
+enum Command {
+    #[command(flatten)]
+    Agent(workriver::cli::Command),
+    /// Set the page account's password on the always-on machine.
+    #[command(subcommand)]
+    Account(workriver::cli::Account),
+    /// Create the private data directory and settings before starting either service.
+    Init {
+        #[arg(long, value_name = "DIR")]
+        data: PathBuf,
+        #[arg(long, required_unless_present = "join")]
+        name: Option<String>,
+        #[arg(long, default_value_t = settings::PAGE_PORT)]
+        page_port: u16,
+        /// To join another machine's workriver: the name you give ssh for that machine.
+        #[arg(long, value_name = "NAME", requires = "join", conflicts_with_all = ["name", "page_port"])]
+        ssh: Option<String>,
+        /// To join: the JSON object that workriver's page gives for this machine.
+        #[arg(long, value_name = "JSON", requires = "ssh")]
+        join: Option<String>,
+    },
+    /// Run the data and page service.
+    Serve {
+        #[arg(long)]
+        data: PathBuf,
+    },
+    /// Run the machine service on this computer.
+    Machine {
+        #[arg(long)]
+        data: PathBuf,
+    },
+    #[command(hide = true)]
+    Host {
+        #[arg(long)]
+        lock_fd: std::os::fd::RawFd,
+        dir: PathBuf,
+    },
+}
+
+fn main() {
+    let command = workriver::cli::parse::<Cli>().command;
+    if matches!(command, Command::Serve { .. } | Command::Machine { .. }) {
+        // SAFETY: neither service has started another thread.
+        unsafe { node::clear_environment() };
+        tracing_subscriber::fmt().with_writer(std::io::stderr).with_max_level(tracing::Level::WARN).init();
     }
-    if let cli::Cmd::Serve { terminal_app, perf_detail } = &cli.cmd {
-        common::diagnostics::init(&common::home::data_dir(), *perf_detail || std::env::var("WORKRIVER_PERF").is_ok_and(|v| v == "detail"));
-        // A directory or file that cannot be made is the store's error, as when it made them.
-        let path = common::home::database().map_err(workriver_data::Error::from).context("cannot open the workriver database")?;
-        let store = workriver_data::Store::open(&path).context("cannot open the workriver database")?;
-        // Without its runtime the daemon still records and shows; it just sees no agents.
-        let home = store.path().parent().map(Path::to_path_buf).unwrap_or_default();
-        let (runtime, hosts, warning) = runtime::connect(terminal_app.clone(), &home);
-        let all = runtime::follow::Machines::new(runtime, home, terminal_app.clone());
-        if let Some(w) = &warning {
-            tracing::warn!("{w}");
+    if let Err(e) = run(command) {
+        eprintln!("{e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::Init { data, name, page_port, ssh, join } => {
+            let given = std::path::absolute(data)?;
+            let (file, new, role) = match (ssh, join) {
+                (Some(ssh), Some(join)) => settings::join(&given, &ssh, &join).map(|(file, new)| (file, new, "machine"))?,
+                _ => (settings::init(&given, &name.unwrap_or_default(), page_port)?, true, "serve"),
+            };
+            let before = if new { "" } else { "already joined: " };
+            println!("{before}{}\nnext: {}", file.display(), settings::command(role, &given));
+            Ok(())
         }
-        let allow_as = std::env::var("WORKRIVER_ALLOW_AS").is_ok_and(|v| v == "1");
-        let options = server::Options { warning, waits: server::Waits::default(), machines: Some(all.clone()), allow_as, sample: true, procs: std::sync::Arc::new(common::process::System), callers: std::sync::Arc::default(), user_home: std::env::home_dir(), jobs: server::jobs(), hosts: Some(hosts) };
-        let rt = tokio::runtime::Runtime::new()?;
-        return rt.block_on(async {
-            let listener = server::bind(cli.port.unwrap_or(cli::DEFAULT_PORT)).await?;
-            server::serve_with(listener, store, all, options).await
-        });
+        Command::Account(account) => account.run(),
+        Command::Agent(command) => {
+            if let Err((code, message)) = command.run() {
+                eprintln!("{message}");
+                std::process::exit(code.into());
+            }
+            Ok(())
+        }
+        Command::Serve { data } => {
+            let given = std::path::absolute(data)?;
+            let data = node::data_dir(&given)?;
+            let mut service = node::Node::data(&data, &given, node::serve_lock(&data)?, None)?.start()?;
+            println!("serving on {}", service.addr());
+            service.run().map_err(anyhow::Error::msg)
+        }
+        Command::Machine { data } => {
+            let data = node::data_dir(&std::path::absolute(data)?)?;
+            Machine::open(&data, 0)?.run()
+        }
+        Command::Host { dir, lock_fd } => {
+            std::process::exit(host::run(&dir, Some(lock_fd), &|l, e| adapter::make(&l.harness, l, e)));
+        }
     }
-    cli::run(cli)
 }

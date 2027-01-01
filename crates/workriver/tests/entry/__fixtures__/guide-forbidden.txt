@@ -1,0 +1,20 @@
+workspace
+unit
+seat
+pane
+backlog
+chore
+herdr
+merge queue
+merge turn
+merge return
+resend
+codex
+claude
+memriver
+pending messages
+reviews before
+two reviews
+review rounds
+always ask the user
+always merge

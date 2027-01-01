@@ -1,0 +1,361 @@
+// A gate answered in its panel (page.md 5.1a), in real browsers against the daemon of made-up
+// data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
+// again; what the service holds then, and what is left of it on the right.
+import type { Page } from '@playwright/test'
+import type { Agent, GateAnswer, TaskRow } from '../src/next/api/wire'
+import { signIn, type Daemon } from './daemon'
+import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+interface Whole {
+  task: { state: string; result: string | null; thread_root: string; answers: { result: string; text: string | null; files?: { id: string; name: string; mime: string }[]; said?: { agent: string } }[] }
+}
+
+/** A gate that waits, in an intent whose teamlead does nothing by itself. */
+async function waits(d: Daemon, asks: object = {}) {
+  const { project, intent, line } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const body = JSON.stringify({ kind: 'gate', line, subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```', ...asks })
+  expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
+  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
+  await expect.poll(async () => (await made())?.state).toBe('waiting')
+  return { project, intent, gate: (await made())!.id }
+}
+
+/** A picture pasted into the note, as the browser hands one over. */
+const paste = (page: Page) =>
+  page.locator('[data-gate-form] textarea').evaluate((area, png) => {
+    const e = new Event('paste', { bubbles: true, cancelable: true })
+    const file = new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'blank.png', { type: 'image/png' })
+    Object.defineProperty(e, 'clipboardData', { value: { files: [file] } })
+    area.dispatchEvent(e)
+  }, PNG)
+
+test('from "needs you" to its panel: a note and a pasted picture, taken back, sent again, recorded once', async ({ page, d }) => {
+  const g = await waits(d)
+  const posts: string[] = []
+  page.on('request', r => r.method() === 'POST' && r.url().endsWith('/answer') && posts.push(r.url()))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/?right=needs`)
+  const row = page.locator(`[data-row="gate"][data-id="${g.gate}"]`)
+  await expect(row.getByRole('button')).toHaveCount(1)
+  await row.getByRole('button').click()
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await expect(panel.locator('[data-io="input"] pre')).toContainText('npm start')
+  await expect(page.locator(`.fnode[data-id="${g.gate}"], .react-flow__node[data-id="${g.gate}"]`).first()).toBeVisible()
+  await expect(row, 'the list stays beside it').toBeVisible()
+
+  const form = panel.locator('[data-gate-form]')
+  await form.getByRole('radio', { name: 'Needs changes' }).click()
+  await form.getByRole('button', { name: 'Submit' }).click()
+  await expect(form.getByRole('alert')).toBeVisible()
+  await form.locator('textarea').fill('the page is blank')
+  await paste(page)
+  const picture = form.getByRole('button', { name: 'Open blank.png' }).locator('img')
+  await expect(picture).toBeVisible()
+  await expect.poll(() => picture.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(1)
+  await form.getByRole('button', { name: 'Submit' }).click()
+  await panel.getByRole('button', { name: 'Undo' }).click()
+  await expect(form.locator('textarea')).toHaveValue('the page is blank')
+  await expect(picture).toBeVisible()
+  // Another task's place in between: what was written is kept.
+  await panel.locator('[data-close]').click()
+  await expect(panel).toHaveCount(0)
+  await page.goBack()
+  await expect(form.locator('textarea')).toHaveValue('the page is blank')
+  // once: nothing was sent before the last press.
+  expect(posts).toEqual([])
+
+  await form.getByRole('button', { name: 'Submit' }).click()
+  await expect(form).toHaveCount(0)
+  const whole = async () => (await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task
+  await expect.poll(async () => (await whole()).state, { timeout: 15_000 }).toBe('answered')
+  const t = await whole()
+  // once: an answer recorded does not change.
+  expect(t.answers.map(a => [a.result, a.text, a.files?.map(f => [f.name, f.mime])])).toEqual([['problem', 'the page is blank', [['blank.png', 'image/png']]]])
+  // once: the answer is recorded, and the form that sends one is gone.
+  expect(posts).toHaveLength(1)
+  const answer = panel.locator('[data-answer="confirmed"]')
+  await expect(answer).toContainText('Needs changes')
+  await expect(answer).toContainText('the page is blank')
+  await expect(answer).toContainText('To the teamlead:')
+  await expect(answer.locator('[data-files] img')).toBeVisible()
+  await expect(row).toContainText('no longer waits')
+
+  // Its thread: one line each, no form and no picture there.
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const thread = page.locator('aside').last()
+  await expect(thread.locator('[data-card="gate"] [data-head-line]')).toContainText('answered: Needs changes')
+  // The message that tells the teamlead is workriver's to an agent: hidden until asked for.
+  await thread.getByRole('switch', { name: 'Shown: agent → agent, workriver → agent' }).click()
+  await expect(thread.locator('[data-card="gate_answered"] [data-head-line]')).toContainText('answered: Needs changes')
+  await expect(thread.locator('[data-files], [data-gate-form]')).toHaveCount(0)
+})
+
+test('a choice before a design under way sends the answer to its designer', async ({ page, d }) => {
+  const { project, intent, line } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  const path = `/api/intents/${intent}/tasks`
+  const call = async (url: string, body: object, to = 'teamlead') =>
+    expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to, text: `call POST ${url} ${JSON.stringify(body)}` })).status).toBe(200)
+  const find = async (title: string) => (await d.api.get<{ items: TaskRow[] }>(path)).items.find(t => t.title === title)
+  const title = 'Design the export'
+  await call(path, { title, line, kind: 'design', text: 'Describe the file format.' })
+  await expect.poll(async () => (await find(title))?.state).toBe('todo')
+  const design = (await find(title))!.id
+  const worker = async () => (await d.api.get<{ items: Agent[] }>(`/api/agents?project=${project}&intent=${intent}&state=live`)).items.find(a => a.name === 'worker-1')!
+  const { id: designer, name } = await worker()
+  await call(`/api/agents/${designer}/resume`, {})
+  await expect.poll(async () => (await worker()).state).toBe('idle')
+  await call(`/api/tasks/${design}/assign`, { agent: designer })
+  await expect.poll(async () => (await find(title))?.agent).toBe(designer)
+  await call(`/api/tasks/${design}/start`, {}, `agent:${designer}`)
+  await expect.poll(async () => (await find(title))?.state).toBe('doing')
+  const question = 'Which format?'
+  await call(path, { title: question, kind: 'gate', subkind: 'decide', blocks: design, text: 'Pick the first format to support.',
+    options: [{ id: 'csv', label: 'CSV table' }, { id: 'json', label: 'JSON document', needs_note: true }] })
+  await expect.poll(async () => (await find(question))?.state).toBe('waiting')
+  const gate = (await find(question))!.id
+  await page.route(`**${path}`, r => rewrite(r, b => { b.items = b.items.filter((t: TaskRow) => t.id === gate || t.id === design) }))
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?view=flow&task=${gate}`)
+  const edge = page.locator(`.react-flow__edge[data-id="${gate}>${design}"] path.react-flow__edge-path`)
+  await expect(edge).toHaveCSS('stroke-dasharray', /^5(px)?, 4(px)?$/)
+  const violet = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.color = 'var(--you)'
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })
+  await expect(edge).toHaveCSS('stroke', violet)
+  const panel = page.locator(`[data-task-panel="${gate}"]`), form = panel.locator('[data-gate-form]')
+  await expect(form.getByRole('radiogroup', { name: 'Options' }).getByRole('radio')).toHaveCount(3)
+  await form.getByText('JSON document').click()
+  // The stand-in replies to a prompt ending in “reply”, confirming it read the note.
+  await form.locator('textarea').fill('Keep nested data in the reply')
+  await form.getByRole('button', { name: 'Answer', exact: true }).click()
+  const answer = panel.locator('[data-answer="confirmed"]')
+  await expect(answer).toContainText('Chose: JSON document', { timeout: 15_000 })
+  await expect(answer).toContainText('Keep nested data in the reply')
+  await expect(answer).toContainText(name)
+  await expect(answer).toContainText('took effect')
+  const whole = await d.api.get<{ task: { answers: GateAnswer[] } }>(`/api/tasks/${gate}`)
+  const sent = whole.task.answers[0]!
+  expect(sent.said?.agent).toBe(designer)
+  expect(sent.told).toContain('option `json`')
+  expect(sent.told).toContain('Keep nested data in the reply')
+  expect(sent.told).not.toContain('JSON document')
+})
+
+for (const width of [1440, 420])
+test(`at ${width} px a question: an option picked with its note, taken back, sent; its words are text, and the teamlead is told its id`, async ({ page, d }) => {
+  const g = await waits(d, { subkind: 'decide', options: [{ id: 'now', label: 'Now, **with** <b>this</b> build' }, { id: 'later', label: 'With the next release', needs_note: true }] })
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?view=flow&task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`), form = panel.locator('[data-gate-form]')
+  if (width < 1000) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  await expect(panel).toContainText('Question')
+  const options = form.getByRole('radiogroup', { name: 'Options' })
+  await expect(options.locator('label')).toHaveText(['Now, **with** <b>this</b> build', /^With the next release/, /^Other/])
+  await expect(options.locator('b, strong')).toHaveCount(0)
+  const answer = form.getByRole('button', { name: 'Answer', exact: true })
+  await expect(answer).toBeDisabled()
+  await options.getByText('With the next release').click()
+  await answer.click()
+  await expect(form.getByRole('alert')).toBeVisible()
+  await form.locator('textarea').fill('support is away')
+  await answer.click()
+  await panel.getByRole('button', { name: 'Undo' }).click()
+  await expect(options.getByRole('radio', { name: /With the next release/ })).toBeChecked()
+  await expect(form.locator('textarea')).toHaveValue('support is away')
+  await answer.click()
+  await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Chose: With the next release', { timeout: 15_000 })
+  await expect(panel.locator('[data-answer="confirmed"]')).toContainText('support is away')
+  const whole = await d.api.get<{ task: { state: string; picked?: string; answers: { result: string; option?: string; text: string | null }[] } }>(`/api/tasks/${g.gate}`)
+  // once: an answer recorded does not change.
+  expect([whole.task.state, whole.task.picked, whole.task.answers.map(a => [a.result, a.option, a.text])]).toEqual(['answered', 'later', [['answered', 'later', 'support is away']]])
+})
+
+for (const width of [1440, 420])
+test(`at ${width} px an answer that arrives beside a draft kept in an abandoned intent stands under it: nothing pressed moves`, async ({ page, d }) => {
+  const g = await waits(d, { subkind: 'decide', options: [{ id: 'now', label: 'Now' }, { id: 'later', label: 'Later' }] })
+  const late = (n: number) => ({ id: `0193a000-0000-7000-8000-00000000000${n}`, task: g.gate, result: 'answered', option: 'now', text: 'From another tab', at: '2026-11-21T10:00:00Z', progress: 'not_accepted', reason: 'intent_abandoned', word: 'not_accepted', files: [] })
+  let abandoned = false, answers = 0
+  await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => { b.task.answers = Array.from({ length: answers }, (_, k) => late(k + 1)) }))
+  await page.route(`**/api/intents/${g.intent}`, r => rewrite(r, b => { if (abandoned) b.intent.state = 'abandoned' }))
+  // A change of the intent makes the page read both again.
+  const again = async () => expect((await d.api.post(`/api/intents/${g.intent}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?view=flow&task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`), form = panel.locator('[data-gate-form]')
+  if (width < 1000) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  await form.getByText('Later').click()
+  await form.locator('textarea').fill('Mine')
+  abandoned = true
+  await again()
+  const discard = form.getByRole('button', { name: 'Discard' })
+  await expect(discard).toBeVisible()
+  // once: where it stands before anything arrives, which is compared below.
+  const at = await discard.evaluate(e => e.getBoundingClientRect().top)
+  for (answers of [1, 2]) {
+    await again()
+    await expect(panel.locator('[data-answer="not_accepted"]')).toHaveCount(answers)
+    await expect.poll(() => discard.evaluate(e => e.getBoundingClientRect().top)).toBe(at)
+  }
+  await expect(form.locator('textarea')).toHaveValue('Mine')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a reply lost after the answer was written: it is recorded once, and never said not to be', async ({ page, d }) => {
+  const g = await waits(d)
+  let posts = 0
+  // The service has it; the page gets no reply.
+  await page.route('**/api/tasks/*/answer', async route => {
+    posts++
+    await route.fetch()
+    await route.abort()
+  })
+  // The gate's own read comes late, so what is said meanwhile is seen.
+  let read = true
+  await page.route(`**/api/tasks/${g.gate}`, route => (read ? route.continue() : route.abort()))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  read = false
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await expect(panel.locator('[data-sent="unknown"]')).toContainText('No answer came back', { timeout: 15_000 })
+  await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
+  read = true
+  await expect(panel.locator('[data-answer="confirmed"]')).toContainText('works', { timeout: 15_000 })
+  await expect(panel.locator('[data-answer]')).toHaveCount(1)
+  await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
+  // once: the gate is answered, and nothing on the page can send another.
+  expect(posts).toBe(1)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('an answer given while the list still says the gate does not wait is sent once, its panel closed', async ({ page, d }) => {
+  const g = await waits(d)
+  const posts: string[] = []
+  page.on('request', r => r.method() === 'POST' && r.url().endsWith('/answer') && posts.push(r.url()))
+  await page.route(`**/api/intents/${g.intent}/tasks`, r => rewrite(r, b => { for (const x of b.items) if (x.id === g.gate && x.state === 'waiting') x.state = 'todo' }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await expect(page.locator(`.react-flow__node[data-id="${g.gate}"]`)).toBeVisible()
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await panel.locator('[data-close]').click()
+  await expect.poll(async () => (await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task.answers.map(a => a.text), { timeout: 15_000 }).toEqual(['works'])
+  // once: the gate is answered, and nothing on the page can send another.
+  expect(posts).toHaveLength(1)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a file dropped beside the form is not opened in the page\'s place', async ({ page, d }) => {
+  await signIn(page, d)
+  await expect(page.locator('.next-page')).toBeVisible()
+  const kept = await page.locator('.next-page').evaluate(el => {
+    const data = new DataTransfer()
+    data.items.add(new File(['x'], 'x.png', { type: 'image/png' }))
+    const e = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })
+    el.dispatchEvent(e)
+    return e.defaultPrevented
+  })
+  // once: what the event was left as.
+  expect(kept).toBe(true)
+})
+
+test('a gate shows the design it asked about, not the one delivered while it waits, before and after the answer', async ({ page, d }) => {
+  const { project, intent, line } = await idleTeamlead(d)
+  await workersStopped(d, { project, id: intent })
+  interface Row { id: string; title: string; state: string }
+  const find = async (title: string) => (await d.api.get<{ items: Row[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === title)
+  const call = async (path: string, body: object) => expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+  const add = async (title: string, state: string, more: object) => {
+    await call(`/api/intents/${intent}/tasks`, { title, text: 'as said', line, ...more })
+    await expect.poll(async () => (await find(title))?.state).toBe(state)
+    return (await find(title))!.id
+  }
+  const design = async (title: string, note: string) => {
+    const id = await add(title, 'todo', { kind: 'design' })
+    await call(`/api/tasks/${id}/start`, {})
+    await call(`/api/tasks/${id}/deliver`, { note, findings: [] })
+    await expect.poll(async () => (await find(title))?.state).toBe('delivered')
+    return id
+  }
+  const first = await design('Where tokens live', 'Tokens go to the keychain.')
+  const { task } = await d.api.get<{ task: { output: { id: string } } }>(`/api/tasks/${first}`)
+  const gate = await add('Confirm it', 'waiting', { kind: 'gate', subkind: 'decide', after: [first], inputs: [task.output.id] })
+  await design('Where they live now', 'Tokens go to a file.')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${project}/i/${intent}?task=${gate}`)
+  const panel = page.locator(`[data-task-panel="${gate}"]`)
+  const asks = panel.locator('[data-given]')
+  await expect(asks).toContainText('Where tokens live')
+  // A link to the text it asked about, read in its window; opened or not, it can be answered.
+  const read = async (shut: () => Promise<void>) => {
+    await asks.getByRole('button', { name: /^d\d+ v1 Where tokens live$/ }).click()
+    await expect(page.locator('[data-viewer]')).toContainText('Tokens go to the keychain.')
+    await shut()
+    await expect(page.locator('[data-viewer]')).toHaveCount(0)
+    // Back on what opened it, however it was closed.
+    await expect(asks.getByRole('button', { name: /^d\d+ v1 Where tokens live$/ })).toBeFocused()
+  }
+  await expect(asks).not.toContainText('Tokens go to the keychain.')
+  await read(() => page.keyboard.press('Escape'))
+  await read(() => page.mouse.click(4, 4))
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
+  await read(() => page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click())
+  await expect(panel).not.toContainText('Where they live now')
+})
+
+// Under its input (a narrow panel) and beside it: what is pressed stays where it was.
+for (const width of [420, 1440])
+test(`at ${width} px an addition with a picture to the finding that caused a gate, come while it is answered, moves no control`, async ({ page, d }) => {
+  const g = await waits(d)
+  let added = false
+  await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => {
+    b.task.causes = ['f1']
+    b.task.cause_finding = {
+      id: 'f1', task: 'aaaaaaaa-0000-7000-8000-0000000000aa', no: 1, name: 'P2-1', level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'], state: 'accepted', decided_note: null,
+      notes: added ? [{ id: 'n1', intent: g.intent, task: null, by: 'x', text: 'slower yet', at: '2026-01-01T00:00:00Z', files: [{ id: 'a1', name: 'shot.png', mime: 'image/png', size: 9 }] }] : [],
+    }
+  }))
+  await page.route('**/api/attachments/a1*', r => r.fulfill({ contentType: 'image/png', body: Buffer.from(PNG, 'base64') }))
+  await page.setViewportSize({ width, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
+  if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`), submit = panel.getByRole('button', { name: 'Submit' })
+  await panel.locator('[data-gate-form] textarea').fill('works')
+  await submit.scrollIntoViewIfNeeded()
+  await settled(page)
+  // once: one layout, already still.
+  const before = (await submit.boundingBox())!.y
+  added = true
+  expect((await d.api.post(`/api/intents/${g.intent}/edit`, { goal: `A goal changed at ${width}.` })).status).toBe(200)
+  const note = panel.locator('[data-cause] [data-held]')
+  await expect(note).toHaveCount(1)
+  await settled(page)
+  // once: the same layout, still.
+  expect((await submit.boundingBox())!.y).toBe(before)
+  if (width < 960) {
+    await expect(note).toBeHidden()
+    await panel.getByRole('button', { name: '1 new addition' }).click()
+  }
+  await expect(panel.locator('[data-cause]')).toContainText('slower yet')
+  await expect(panel.locator('[data-cause]').getByRole('button', { name: 'Open shot.png' })).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})

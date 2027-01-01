@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "method": "give",
+  "params": {
+    "deliveries": [
+      {"id": "close:c4", "kind": "close", "what": {"close": {"generation": 2}}, "order_no": 1000, "no": 40, "void": false, "begun": false},
+      {"id": "order:o7", "kind": "stop", "what": {"stop": {"generation": 2, "turn": 3}}, "order_no": 2000, "no": 41, "void": false, "begun": false},
+      {"id": "order:o8", "kind": "answer", "what": {"answer": {"generation": 2, "request": 17, "answer": {"option": "approve_once"}}}, "order_no": 3000, "no": 42, "void": false, "begun": false},
+      {"id": "prompt:m12/manager", "kind": "prompt", "what": {"prompt": {"text": "quick"}}, "order_no": 1000, "no": 43, "void": false, "begun": true},
+      {"id": "prompt:m13/019b76df-1027-7003-9e2d-990293127cf3", "kind": "prompt", "what": {"prompt": {"text": "later"}}, "order_no": 4000, "no": 44, "void": true, "begun": false}
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 // A short, quiet sound when a new row comes into Needs you, if the user turned it on in
-// Settings. Made in the page with Web Audio: no file to ship.
-import { useEffect, useRef } from 'react'
-import type { Inbox } from './select'
+// Settings, for both pages: each page says which of its rows sound (`Sounding`). Made in the
+// page with Web Audio: no file to ship.
+import { useEffect } from 'react'
 
 const SOUND = 'workriver.sound'
 /** Whether the user asked for the sound (off until they turn it on in Settings). */
@@ -11,21 +11,6 @@ export function wantSound(on: boolean) { try { localStorage.setItem(SOUND, on ? 
 /** A row of Needs you that sounds: `key` names the row and stays while the row only changes;
  *  `once` names this coming of it (an agent asking again, a gate waiting again is another). */
 export interface Sounding { key: string; once: string }
-
-/** The groups whose new rows make the sound: what waits on the user. Gaps and Not urgent
- *  block nobody, so they stay quiet. A decision on a gate holds only what the user wrote
- *  there: their own act, not news. A conversation's row stays while it has unread words, so
- *  it sounds as each of them: a new word is a new row, reading one is not. An agent's row is
- *  its wait (since when it waits): the same agent waiting again is a new row, even when no
- *  read saw it working between. */
-const SOUNDING = ['blocking', 'machines', 'decisions', 'messages'] as const
-export const soundingRows = (box: Inbox): Sounding[] => SOUNDING.flatMap(g => box[g]
-  .filter(r => !(r.kind === 'decision' && r.node?.kind === 'gate'))
-  .flatMap((r): Sounding[] => {
-    if (r.words) return r.words.map(w => ({ key: `${r.key}:${w}`, once: `${r.key}:${w}` }))
-    const once = `${r.key}@${r.since}`
-    return [{ key: r.kind === 'agent' ? once : r.key, once }]
-  }))
 
 /** Rows that come within this long of a sound make no second one. */
 export const QUIET_MS = 5000
@@ -128,11 +113,8 @@ export function rowPlayer() {
   }
 }
 
-/** The sound for new rows of Needs you; a click or a key on the page lets the browser play it
- *  from then on. */
-export function useRowSound(box: Inbox | null) {
-  const play = useRef(rowPlayer())
-  useEffect(() => { if (box) void play.current(soundingRows(box), soundWanted()) }, [box])
+/** A click or a key on the page lets the browser play the sound from then on, while it is wanted. */
+export function useAllowSound() {
   useEffect(() => {
     const allow = () => { if (soundWanted()) audio()?.resume().catch(() => {}) }
     window.addEventListener('pointerdown', allow, true)

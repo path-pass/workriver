@@ -1,0 +1,181 @@
+// A question the agent does not wait for (page.md 8.4), from the card as the service writes it
+// (__fixtures__/cards.json `asked`): answered on the card, by a message of the user's to that
+// agent under the card's own id, in the card's thread.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Refused } from '../../api/client'
+import type { Post } from '../../api/conversation'
+import type { Message } from '../../api/messages'
+import type { Agent, Question } from '../../api/wire'
+import { MessageRow, RowContext } from '../Message'
+import { Opened, OpenedContext } from '../opened'
+import { Outboxes, OutboxesContext } from '../outbox'
+import { RefsContext } from '../refs'
+import fx from './__fixtures__/cards.json'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const { open, answered } = (fx as unknown as { asked: Record<'open' | 'answered', Message> }).asked
+const by = (open.author as { agent: string }).agent
+const agent = (state: Agent['state']): Agent => ({
+  id: by, machine: 'm', project: open.project, intent: null, role: 'worker', name: 'worker-2', harness: 'codex', model: null, generation: 1, turn: 0, state, state_since_ms: 0,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
+})
+const asking = (questions: Question[]): Message => ({ ...open, record: { ...open.record!, question: { ...open.record!.question!, questions } } })
+
+beforeAll(async () => {
+  await import('@/content/Markdown')
+})
+
+let host: HTMLDivElement, root: Root, opened: Opened, posts: Post[], answer: () => Promise<unknown>, outboxes: Outboxes
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  opened = new Opened()
+  posts = []
+  answer = async () => 'm1'
+  outboxes = new Outboxes(p => (posts.push(p), answer()))
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+/** `state` null: the agents are read, and it is not among them; `unread`: they are not read. */
+async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'working') {
+  await act(async () => {
+    root.render(
+      <TooltipProvider>
+        <OutboxesContext.Provider value={outboxes}>
+          <RefsContext.Provider value={{ project: m.project, names: {}, agents: state === 'unread' ? undefined : new Map(state === null ? [] : [[by, agent(state)]]) }}>
+            <RowContext.Provider value={{}}>
+              <OpenedContext.Provider value={opened}>
+                <MessageRow m={m} at={false} />
+              </OpenedContext.Provider>
+            </RowContext.Provider>
+          </RefsContext.Provider>
+        </OutboxesContext.Provider>
+      </TooltipProvider>,
+    )
+  })
+}
+const text = () => host.querySelector('[data-card="question"]')!.textContent!
+const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)
+const click = (label: string) => act(async () => button(label)!.click())
+const pick = (label: string) => act(async () => [...host.querySelectorAll('label')].find(l => l.textContent === label)!.click())
+const type = (k: number, value: string) =>
+  act(async () => {
+    const box = host.querySelectorAll<HTMLInputElement>('input[type="text"]')[k]!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, value)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+describe('not answered', () => {
+  it('a choice sent is a message to the agent in the card’s own thread, once', async () => {
+    await draw(open)
+    expect(text()).toContain('Which colour?')
+    expect(text()).toContain('it goes on without waiting')
+    expect(button('send')!.disabled).toBe(true)
+    await pick('blue')
+    await click('send')
+    expect(posts).toEqual([{ to: { channel: 'intent', id: (open.place.channel as { id: string }).id, root: open.id }, recipient: `agent:${by}`, text: '> Which colour?\n\nblue', draft: open.id, files: [] }])
+    // Sent, and its card not read again yet: it cannot be sent a second time.
+    expect(button('send')!.disabled).toBe(true)
+  })
+
+  it('in a thread, the answer goes to that thread; in a project’s channel, to that channel', async () => {
+    await draw({ ...open, place: { channel: { kind: 'project', id: open.project }, root: 'r1' } })
+    await pick('red')
+    await click('send')
+    expect(posts[0]!.to).toEqual({ channel: 'project', id: open.project, root: 'r1' })
+  })
+
+  it('several questions: sent once all are answered, as one message in their order; words of one’s own stand for a choice', async () => {
+    await draw(asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Which name?\nA short one.' }]))
+    await pick('red')
+    expect(button('send')!.disabled).toBe(true)
+    await type(1, 'river')
+    await type(0, 'green')
+    await click('send')
+    expect(posts[0]!.text).toBe('> Which colour?\n\ngreen\n\n> Which name?\n> A short one.\n\nriver')
+  })
+
+  it('the agent is closed: what it asked, that it is closed, and nothing to press', async () => {
+    await draw(open, 'closed')
+    expect(text()).toContain('Which colour?')
+    expect(text()).toContain('blue')
+    expect(text()).toContain('the agent is closed')
+    expect(host.querySelector('input')).toBeNull()
+    expect(button('send')).toBeUndefined()
+  })
+
+  it('a closed manager, which no list of agents has, is closed too', async () => {
+    await draw(open, null)
+    expect(text()).toContain('the agent is closed')
+  })
+
+  it('its agent not read: what is chosen and written stays, and is sent once it is read; closed by then, it is not', async () => {
+    const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
+    await draw(two, 'unread')
+    await pick('blue')
+    await type(1, 'it is calm')
+    expect(button('send')!.disabled).toBe(true)
+    await click('send')
+    expect(posts).toEqual([])
+    await draw(two)
+    expect(button('send')!.disabled).toBe(false)
+    await draw(two, 'unread')
+    expect(host.querySelectorAll<HTMLInputElement>('input[type="text"]')[1]!.value).toBe('it is calm')
+    await draw(two, 'closed')
+    expect(button('send')).toBeUndefined()
+    await draw(two)
+    await click('send')
+    expect(posts.map(p => p.text)).toEqual(['> Which colour?\n\nblue\n\n> Why?\n\nit is calm'])
+  })
+
+  it('stopped, it can be answered still', async () => {
+    await draw(open, 'stopped')
+    await pick('red')
+    expect(button('send')!.disabled).toBe(false)
+  })
+
+  it('refused, it says so on the card, and is sent again under the same id', async () => {
+    answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'x', message: 'no', params: {} }))
+    await draw(open)
+    await pick('red')
+    await click('send')
+    expect(host.querySelector('[data-not-sent="refused"]')).not.toBeNull()
+    answer = async () => 'm1'
+    await click('send again')
+    expect(posts.map(p => p.draft)).toEqual([open.id, open.id])
+  })
+})
+
+describe('when it was asked', () => {
+  const at = (asked: string): Message => ({ ...open, record: { ...open.record!, question: { ...open.record!.question!, at: asked } } })
+  it('says so when the card came a minute later or more, and not else', async () => {
+    await draw(open)
+    expect(host.querySelector('[data-asked-at]')!.textContent).toMatch(/^asked .*2026/)
+    await draw(at(new Date(Date.parse(open.created_at) - 59_000).toISOString()))
+    expect(host.querySelector('[data-asked-at]')).toBeNull()
+  })
+})
+
+describe('answered', () => {
+  it('the answer with its question and what became of it; the choices on asking', async () => {
+    await draw(answered)
+    await vi.waitFor(() => expect(host.querySelector('[data-card] blockquote')).not.toBeNull())
+    expect(host.querySelector('[data-answered]')!.textContent).toMatch(/^answered · You · /)
+    expect(host.querySelector('[data-card] [data-text]')!.textContent).toMatch(/Which colour\?\s*red/)
+    expect(host.querySelector('[data-card] [data-state="not_delivered"]')).not.toBeNull()
+    expect(button('send')).toBeUndefined()
+    expect(text()).not.toContain('blue')
+    await click('see the choices')
+    expect(text()).toContain('blue')
+  })
+})
