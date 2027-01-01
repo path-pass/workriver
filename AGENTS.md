@@ -116,10 +116,13 @@ keeps it green unedited.
 - Tests use temporary data, a temporary HOME and a free port, never `~/workriver-data` or
   47820. Test data files live in `__fixtures__/` beside their tests.
 - Run the tests of what you change. The whole suite runs only in CI, on pull requests to
-  `next` or `main` and pushes to either. Open yours as a draft, mark it ready when done.
-  Merge only when `whole-suite` is green in the last run of its newest commit. One
-  `gh run view <id>` at most every three minutes; no loop, no `gh run watch`, no rerun to
+  `main` or a `release/x.y` and pushes to either. Open yours as a draft, mark it ready when done.
+  Merge only when `whole-suite` is green in the last run of its newest commit, and that commit
+  as it is: take the target in again only for a conflict, and never `main` into a `release/x.y`.
+  One `gh run view <id>` at most every three minutes; no loop, no `gh run watch`, no rerun to
   get green (`code.md` section 6). Report a test that passed only when run again.
+- A pull request that changes the database raises the middle number of `version` in the root
+  `Cargo.toml`, unless that is done since the last release (`code.md` section 7).
 - A change in what agents must do goes into its guide and the guide's test.
 - A feature's design file lives on its branch; before the merge its rules move into the
   files below.
@@ -129,7 +132,7 @@ keeps it green unedited.
 In `docs/design/next/`, before you change:
 
 - anything, the first time: `README.md` (the model), `services.md` (the processes)
-- modules, crates, ports, CI, a release: `code.md`
+- modules, crates, ports, CI, branches, a release: `code.md`
 - tables, ids, transactions: `data.md`
 - who may do what: `permissions.md`
 - messages and channels: `chat.md`
