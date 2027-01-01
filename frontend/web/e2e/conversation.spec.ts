@@ -244,6 +244,21 @@ test('a question the agent does not wait for is answered on its card, once, whil
   const asked = page.locator('[data-conversation-list] [data-talk-block]', { has: page.locator('[data-card="question"]') })
   await expect(asked.locator('.md-first')).toHaveText('Which colour should the button be?')
   await expect(card).toContainText('it goes on without waiting')
+  // Asked in one long word each, in the narrowest column: they break, and nothing is wider than the column.
+  const inLongWords = async (shown: () => Promise<void>) => {
+    const word = 'unbroken'.repeat(20)
+    await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question?.questions.forEach(q => (q.title = word)))))
+    await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+    await page.reload()
+    await shown()
+    await expect(asked.locator('.md-first')).toHaveText(word)
+    await expect(card.locator('[data-question]').nth(1)).toContainText(word)
+    await expect.poll(() => page.locator('[data-conversation-list] [data-scroller]').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.evaluate(() => localStorage.removeItem('workriver.next.right'))
+    await page.reload()
+  }
+  await inLongWords(() => expect(card.getByRole('textbox').last()).toBeVisible())
   const send = card.getByRole('button', { name: 'send', exact: true })
   await expect(send).toBeDisabled()
   await card.getByRole('radio', { name: 'blue' }).check()
@@ -262,15 +277,12 @@ test('a question the agent does not wait for is answered on its card, once, whil
   const answers = (await newest(d, `intent:${b.intent}`, id)).filter(m => m.id !== id)
   // once: the card shows the answer, so it is written: one message of the user's to that agent, in the card's thread.
   expect(answers.map(m => [m.author.kind, m.recipient, m.draft, m.text])).toEqual([['user', `agent:${b.lead}`, id, '> Which colour should the button be?\n\nblue\n\n> What should it say?\n\nSave']])
-  // Asked in one long word, in the narrowest column: it breaks, and nothing is wider than the column.
-  const word = 'unbroken'.repeat(20)
-  await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question && (m.record.question.questions[0]!.title = word))))
-  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
   await page.reload()
   await expect(card.locator('[data-answered]')).toBeVisible()
-  await expect(asked.locator('.md-first')).toHaveText(word)
-  await expect.poll(() => page.locator('[data-conversation-list] [data-scroller]').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0)
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await inLongWords(async () => {
+    await expect(card.locator('[data-answered]')).toBeVisible()
+    await card.getByRole('button', { name: 'see the choices' }).click()
+  })
 })
 
 test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {

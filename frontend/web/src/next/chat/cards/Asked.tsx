@@ -94,7 +94,7 @@ const headed = (m: Message, k: number) => k === 0 && m.place.root === null
 function Choices({ m, q }: { m: Message; q: wire.QuestionCard }) {
   return q.questions.map((x, k) => (
     <div key={k} className="text-sm" data-question={k}>
-      {!headed(m, k) && <p className="whitespace-pre-wrap">{visible(x.title)}</p>}
+      {!headed(m, k) && <p className="wrap-anywhere whitespace-pre-wrap">{visible(x.title)}</p>}
       {x.options && (
         <ul className="list-disc pl-5">
           {x.options.map((o, i) => <li key={i}>{visible(o)}</li>)}
