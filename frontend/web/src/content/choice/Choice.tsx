@@ -1,25 +1,21 @@
-// Draws a question's options as stored (surface.ts): the subset's ChoicePicker as radio
-// buttons and workriver's Other last, then what the carrier puts before the action (a note,
-// pictures), then the subset's Button, whose words are the page's (its Text reads `/ui/submit`, which the page fills). As
-// A2UI's `required` check on it says, the Button does nothing until an option is picked.
-// Nothing else is drawn, whatever the record holds. Every carrier (a decide gate, a manager's
-// message) draws its options with this one component. A2UI's own renderer would replace this
-// file's insides, and each carrier would then put its note after the surface and hold the
-// action until a required note is there (docs/design/ui/content.md, Options).
+// Draws a question's options (surface.ts): the subset's ChoicePicker as radio buttons and
+// workriver's Other last, then what the form puts under them (a note, files). Nothing else is
+// drawn, whatever the surface holds. The form around it (next/intents/detail/GateForm.tsx)
+// holds the action that sends the pick, off until there is one. A2UI's own renderer would
+// replace this file's insides, and the form would then put its note after the surface and
+// hold the action until a required note is there (docs/design/ui/content.md, Options).
 import { useId, type ReactNode } from 'react'
-import { Button } from '@/ui/primitives/button'
 import { RadioGroup, RadioGroupItem } from '@/ui/primitives/radio-group'
 import { contentLang, useT } from '@/i18n'
 import { isOther, labelOf, needsNote, optionsOf, OTHER, type Choice } from './surface'
 import { Content, Slot, SLOT } from '@/content/Chips'
 
 /**
- * The options to pick from. `picked`: the value picked so far; `children`: what goes before
- * the action; `onAnswer`: the action (none: nothing to answer, the options only shown);
- * `disabled`: shown, not to be changed.
+ * The options to pick from. `picked`: the value picked so far; `children`: what the form puts
+ * under them; `disabled`: shown, not to be changed.
  */
-export function ChoiceSurface({ choice, picked, onPick, onAnswer, disabled, children }: {
-  choice: Choice; picked?: string; onPick?: (value: string) => void; onAnswer?: () => void; disabled?: boolean; children?: ReactNode
+export function ChoiceSurface({ choice, picked, onPick, disabled, children }: {
+  choice: Choice; picked?: string; onPick?: (value: string) => void; disabled?: boolean; children?: ReactNode
 }) {
   const { t } = useT()
   const id = useId()
@@ -44,7 +40,6 @@ export function ChoiceSurface({ choice, picked, onPick, onAnswer, disabled, chil
         )}
       </RadioGroup>
       {children}
-      {onAnswer && <div><Button type="button" size="sm" className="rounded-sm" disabled={!picked} onClick={onAnswer}>{t('choice.answer')}</Button></div>}
     </div>
   )
 }

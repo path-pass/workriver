@@ -1,7 +1,6 @@
 @layer theme, base, vendor, components, utilities;
 @import "tailwindcss";
 @import "shadcn/tailwind.css";
-@import "diff2html/bundles/css/diff2html.min.css" layer(vendor);
 @import "@xyflow/react/dist/base.css" layer(vendor);
 
 /* shadcn components carry a few `dark:` classes; make them follow the same rule as the tokens. */
@@ -41,7 +40,7 @@
   --you-bg: light-dark(oklch(95.4% 0.03 296), oklch(29% 0.08 296));
   --you-ink: light-dark(oklch(40% 0.17 296), oklch(88% 0.08 296));
   --on-you: light-dark(oklch(99% 0 0), oklch(17% 0.02 296));
-  /* An agent waiting in its terminal: the violet's lightness and chroma, turned orange. */
+  /* Look at this (presentation.md), and an agent's request: the violet's lightness and chroma, turned orange. */
   --hold: light-dark(oklch(52% 0.2 50), oklch(73% 0.16 50));
   --hold-bg: light-dark(oklch(95.4% 0.03 50), oklch(29% 0.08 50));
   --hold-ink: light-dark(oklch(40% 0.17 50), oklch(88% 0.08 50));
@@ -53,15 +52,6 @@
   --add-gut: light-dark(oklch(90% 0.08 150), oklch(31% 0.07 150));
   --del-row: light-dark(oklch(95.5% 0.03 26), oklch(26% 0.05 26));
   --del-gut: light-dark(oklch(90% 0.06 26), oklch(31% 0.07 26));
-  /* A unit's branch in the commit graph: its own tone, picked from its id, telling branches
-     apart and nothing else. Three hue families none of the state colours use (blue, rose,
-     olive), each dark and light; the base is neutral. */
-  --lane-0: light-dark(oklch(48% 0.17 262), oklch(70% 0.14 262));
-  --lane-1: light-dark(oklch(55% 0.19 354), oklch(72% 0.15 354));
-  --lane-2: light-dark(oklch(52% 0.12 120), oklch(76% 0.13 120));
-  --lane-3: light-dark(oklch(66% 0.12 262), oklch(84% 0.08 262));
-  --lane-4: light-dark(oklch(69% 0.13 354), oklch(84% 0.08 354));
-  --lane-5: light-dark(oklch(40% 0.08 120), oklch(62% 0.1 120));
   --shadow: 0 1px 2px light-dark(oklch(24% 0.02 242 / .08), oklch(0% 0 0 / .4)),
     0 6px 16px -6px light-dark(oklch(24% 0.02 242 / .18), oklch(0% 0 0 / .6));
 
@@ -199,26 +189,9 @@
 }
 
 @layer components {
-  .block-box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
   .ic { flex: none; }
-  /* Repeated items in one block are separated by a rule, never the first from its heading. */
-  .round + .round { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 
   /* ---- small parts used everywhere ---- */
-  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--sunken); color: var(--ink-2); }
-  .rail .tag { background: var(--rail-2); color: var(--rail-ink-2); }
-  .tag[data-tone="ask"] { background: var(--you); color: var(--on-you); }
-  /* On a unit in the rail: an agent stuck on the user (filled), other things waiting (outlined). */
-  .tag[data-tone="block"] { gap: 3px; background: var(--rail-you); color: var(--rail); }
-  .tag[data-tone="wait"] { background: transparent; box-shadow: inset 0 0 0 1px var(--rail-you); color: var(--rail-you); }
-  .tag[data-tone="add"] { background: var(--water-bg); color: var(--water-ink); }
-  .tag[data-tone="del"] { background: var(--del-row); color: var(--del); }
-  /* Where a unit stands: a dot and a word. Ready to merge in the done tone; the rest quiet. */
-  .tag[data-progress] { gap: 4px; }
-  .tag[data-progress]::before { content: ''; width: 6px; height: 6px; border-radius: 3px; background: currentColor; opacity: .7; }
-  .tag[data-progress="ready"] { background: var(--water-bg); color: var(--water-ink); }
-  .tag[data-progress="waiting"] { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
-  .tag[data-progress="merged"]::before, .tag[data-progress="done"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
   /* Where an item is tracked elsewhere: quiet, mono, a link when there is one. */
   .ext-chip { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-width: 0; height: 16px; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 4px; font: 500 10px/1 var(--font-mono); color: var(--ink-2); white-space: nowrap; overflow: hidden; }
   /* A chip is one line and never wider than what holds it; its icons keep their size and its
@@ -227,75 +200,15 @@
   .chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rail .ext-chip { border-color: var(--rail-line); color: var(--rail-ink-2); }
   a.ext-chip:hover { color: var(--ink); text-decoration: underline; }
-  /* Its machine cannot be reached: what shows is as last seen. */
-  .ext-chip[data-away] { border-style: dashed; }
-  .agent-row[data-away] { opacity: .55; }
   .rail a.ext-chip:hover { color: var(--rail-ink); }
-  /* A panel's draggable edge: a thin hit area over the border, a line in the selection
-     colour while pointed at, focused or dragged. */
-  .edge { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 5; cursor: col-resize; touch-action: none; outline: none; }
-  .edge[data-edge="right"] { right: -3px; }
-  .edge[data-edge="left"] { left: -3px; }
-  .edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background .12s; }
-  .edge:hover::after, .edge:focus-visible::after, .edge[data-dragging]::after { background: var(--you); }
-  /* At a panel's bottom (the Activity graph's canvas): the same, turned on its side. */
-  .edge[data-edge="bottom"] { top: auto; bottom: -3px; left: 0; right: 0; width: auto; height: 6px; cursor: row-resize; }
-  .edge[data-edge="bottom"]::after { top: 2px; bottom: auto; left: 0; right: 0; width: auto; height: 2px; }
-  /* At a panel's top (the terminal view's dock): the same, at the other end. */
-  .edge[data-edge="top"] { top: -3px; bottom: auto; left: 0; right: 0; width: auto; height: 6px; cursor: row-resize; }
-  .edge[data-edge="top"]::after { top: 2px; bottom: auto; left: 0; right: 0; width: auto; height: 2px; }
-  /* Text off an agent's screen in the gate: quoted, as the agent's, in its own columns. */
-  .quote-screen { overflow: auto; padding: 6px 10px; border-left: 3px solid var(--hold); border-radius: 0 6px 6px 0; background: var(--sunken); font-size: 12px; line-height: 1.4; }
-  /* The terminal view: what it draws keeps its own colours; gone, its last frame greyed. */
-  .term-view { overflow: auto; background: var(--sunken); }
-  .term-view[data-gone] { opacity: .5; filter: grayscale(1); }
-  /* A planned intent in the rail; while dragged over, a line shows where it lands. */
-  .plan { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; padding: 6px 6px 6px 2px; border-radius: 6px; }
-  .plan:hover { background: var(--rail-2); }
-  .plan[data-over="before"] { box-shadow: inset 0 2px 0 var(--rail-you); }
-  .plan[data-over="after"] { box-shadow: inset 0 -2px 0 var(--rail-you); }
-  .plan .grip { cursor: grab; color: var(--rail-ink-2); opacity: .5; padding-top: 2px; }
-  .plan:hover .grip { opacity: 1; }
-  .rail-field { width: 100%; border-radius: 6px; background: var(--rail-2); color: var(--rail-ink); padding: 4px 8px; font-size: 13px; border: 1px solid var(--rail-line); }
-  .rail-field::placeholder { color: var(--rail-ink-2); }
-  /* A deferred finding in the backlog panel. */
+  /* A finding put off, in the to-dos' last group. */
   .brow { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
   .brow:hover { background: var(--sunken); }
   .brow input { margin-top: 3px; accent-color: var(--you); }
 
-  /* Findings waiting for the user: the one violet count, on a review and in the row above. */
-  .count { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--you); color: var(--on-you); font-size: 10px; font-weight: 700; font-style: normal; line-height: 1; }
-
   /* An agent's mark. Its colour comes from its name and is used nowhere else. */
   .who { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; color: #fff; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: .02em; box-shadow: 0 0 0 2px var(--who-ground, var(--surface)); }
   .rail .who { --who-ground: var(--rail); }
-  /* The agents in the side panel, as a tree: a workspace's manager, its workers indented
-     under it, their question agents under them; thin guide lines from the parent's mark.
-     A line is a grid, so nothing is drawn over anything: the mark; the name (its marks and
-     machine chip never shrink) over what it is on; its state in a word. The left padding
-     leaves room for the writing ring as it grows, which the scroll area would otherwise cut. */
-  .tree { margin: 0; padding: 0; list-style: none; }
-  .tree .tree { margin-left: 24px; border-left: 1px solid var(--line-2); }
-  .tree .tree .agent { padding-left: 9px; }
-  .agent-row { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
-  .agent { display: grid; flex: 1; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 6px; min-width: 0; min-height: 30px; padding: 3px 6px 3px 14px; border-radius: 6px; font-size: 12px; text-align: left; }
-  .agent .agent-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .agent .agent-name > :not(:first-child) { flex: none; }
-  .agent > .who { grid-row: span 2; }
-  .agent .sub { grid-column: 2 / 4; display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; color: var(--ink-2); }
-  .agent .word { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
-  .agent:not(:disabled):hover { background: var(--sunken); }
-  .agent:not(:disabled):hover .task { text-decoration: underline; }
-  .agent[aria-pressed="true"] { background: var(--you-bg); color: var(--you-ink); }
-  .agent[data-state="working"] .word { color: var(--ink); }
-  .agent[data-state="blocked"] .word { color: var(--you-ink); font-weight: 600; }
-  .agent[data-state="idle"] .who { opacity: .45; filter: grayscale(1); }
-  /* Gone, still holding unfinished work: greyed. */
-  .agent[data-state="gone"] { color: var(--ink-2); }
-  .agent[data-state="gone"] > * { opacity: .6; }
-  .agent[data-state="gone"] .who { filter: grayscale(1); }
-  /* Idle and holding nothing: it can be closed, quietly. */
-  .closable { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 6px; border-radius: 8px; background: var(--sunken); font-size: 10px; font-weight: 600; }
   /* An agent that is writing right now: the mark breathes. */
   .who[data-live]::after { content: ''; position: absolute; inset: -2px; border-radius: 12px; border: 2px solid var(--amber); animation: writing 1.8s cubic-bezier(.2, .7, .2, 1) infinite; }
 
@@ -313,161 +226,30 @@
   .irow[data-kind="gate"]:hover { box-shadow: var(--shadow); }
   .irow[data-kind="gate"] .ic { color: var(--you); }
   .irow[data-kind="gate"] .meta, .irow[data-kind="gate"] .age { color: inherit; font-weight: 400; }
-  /* A worker that stopped: its terminal is where to look. */
-  /* An agent waiting in its terminal holds everything up until someone looks: filled, above the gates. */
+  /* An agent's request (to run something, a question) holds it up until it is answered: filled, above the gates. */
   .irow[data-kind="agent"] { background: var(--hold-bg); color: var(--hold-ink); font-weight: 600; }
   .irow[data-kind="agent"]:hover { background: var(--hold-bg); box-shadow: var(--shadow); }
   .irow[data-kind="agent"] .ic { color: var(--hold); }
   .irow[data-kind="agent"] :is(.meta, .age) { color: inherit; font-weight: 400; }
   .irow[data-kind="stalled"] .ic { color: var(--you); }
-  /* A workspace waiting for a manager: the rail's amber "no manager", here too. */
+  /* A teamlead or a manager that is not running: amber. */
   .irow[data-kind="seat"] .ic { color: var(--amber); }
   /* A row with a button of its own beside it highlights as one. */
   .irow-pair { border-radius: 6px; transition: background .15s; }
   .irow-pair:hover { background: var(--sunken); }
   .irow-pair .irow:hover { background: transparent; }
-  /* An agent waiting in its terminal with its terminal button: the pair takes the row's ground. */
-  .irow-pair.hold, .irow-pair.hold:hover { background: var(--hold-bg); }
-  .irow-pair.hold:hover { box-shadow: var(--shadow); }
-  .irow-pair.hold .irow[data-kind="agent"]:hover { box-shadow: none; }
-  /* The Manager conversation's bar: agents waiting in their terminals, in the inbox's orange. */
-  .nbar { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-  .nrow { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 8px; border-radius: 6px; text-align: left; font-size: 13px; background: var(--hold-bg); color: var(--hold-ink); font-weight: 600; }
-  .nrow:hover { box-shadow: var(--shadow); }
-  .nrow .ic { color: var(--hold); }
-  .nrow .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nrow .age { font-size: 12px; font-weight: 400; }
-  .irow[data-kind="loose"] .ic { color: var(--del); }
-  .irow[data-kind="far"] .ic { color: var(--amber); }
-  .irow[data-kind="machine"][data-level=warn] :is(.ic, .level) { color: var(--amber-ink); }
-  .irow[data-kind="machine"][data-level=crit] :is(.ic, .level) { color: var(--del); }
-  .irow[data-kind="machine"] .level { flex: none; font-weight: 600; }
+  .irow[data-kind="machine"][data-level=warn] .ic { color: var(--amber-ink); }
   .irow .meta.top { grid-column: 2 / -1; }
   .sidepane .irow .meta.top { grid-row: 3; }
-  /* Blocks nobody: the quietest rows; the chevron opens its steps. */
-  .irow[data-kind="chore"] { color: var(--ink-2); }
-  .irow[data-kind="chore"] .ic { transition: transform .15s; }
-  .irow[data-kind="chore"][data-state="open"] .ic { transform: rotate(90deg); }
   /* In the narrow side panel (and on a narrow screen) a row takes two lines. */
   .sidepane .irow { grid-template-columns: 16px minmax(0, 1fr) auto; }
   .sidepane .irow .meta { grid-column: 2 / -1; grid-row: 2; }
 
-  /* ---- layer 1: the flow of work ---- */
-  .wnode { position: relative; display: flex; align-items: center; gap: 6px; width: 176px; height: 48px; padding: 0 10px 0 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); text-align: left; font-size: 12px; line-height: 1.4; transition: box-shadow .15s, opacity .15s; }
-  .wnode:hover { box-shadow: var(--shadow); }
-  .wnode .ic { color: var(--ink-2); }
-  .wnode .lb { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; }
-  .wnode .lb b { font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
-  .wnode .who { position: absolute; right: -7px; top: -8px; }
-  .wnode[data-state="done"] { border-color: var(--water); background: var(--water-bg); color: var(--water-ink); }
-  .wnode[data-state="done"] .ic { color: var(--water); }
-  .wnode[data-state="running"] { border-color: var(--amber); background: var(--amber-bg); color: var(--amber-ink); }
-  .wnode[data-state="running"] .ic { color: var(--amber); }
-  .wnode[data-state="unregistered"] { border: 1.5px dashed var(--del); color: var(--del); }
-  .wnode[data-state="unregistered"] .ic { color: var(--del); }
-  /* A gate is the user's to do: a double frame, violet while it waits. (A notched outline
-     would clip the selection ring and the hover shadow.) */
-  .wnode[data-kind="gate"] { --gate-bg: var(--surface); --gate-line: var(--line-2); --frame: inset 0 0 0 2.5px var(--gate-bg), inset 0 0 0 3.5px var(--gate-line); border-radius: 3px; padding: 0 12px 0 10px; box-shadow: var(--frame); }
-  .wnode[data-kind="gate"][data-state="done"] { --gate-bg: var(--water-bg); --gate-line: var(--water); }
-  .wnode[data-kind="gate"][data-state="waiting"] { --gate-bg: var(--you-bg); --gate-line: var(--you); border-color: var(--you); background: var(--you-bg); color: var(--you-ink); }
-  .wnode[data-kind="gate"][data-state="waiting"] .ic { color: var(--you); }
-  .wnode[data-kind="gate"]:hover, .wnode[data-kind="gate"][aria-pressed="true"] { box-shadow: var(--frame), var(--shadow); }
-  /* What kind of work is a shape: a review is a pill and keeps the neutral ground. */
-  .wnode[data-kind="review"] { border-radius: 24px; padding: 0 14px 0 12px; background: var(--surface); color: var(--ink); }
-  /* A review's name gives way first: one line, cut with an ellipsis, so the counts under it
-     and the state after its colon always keep their place. */
-  .wnode .lb > .nm { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .wnode .lb > .head { display: inline-flex; max-width: 100%; vertical-align: bottom; white-space: nowrap; }
-  .wnode .lb > .head > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  /* A full-width 「：」 takes half its width here (its other half is blank), so a name that
-     fits is not cut for the sake of that blank. */
-  .wnode .lb > .head > :last-child { flex: none; font-feature-settings: "halt"; }
-  .wnode .sev { display: block; font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
-  /* Finished work handed in with no check run: a small neutral mark at the bottom left. */
-  .wnode .untested { position: absolute; left: -6px; bottom: -7px; display: inline-flex; padding: 1px 3px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); color: var(--ink-2); }
-  .wnode .untested .ic { width: 11px; height: 11px; }
-  /* No longer needed: greyed, dashed, with its mark where an untested one would be (it never is). */
-  .wnode[data-dropped] { border-style: dashed; background: var(--surface); color: var(--ink-2); --gate-bg: var(--surface); --gate-line: var(--line-2); }
-  .wnode[data-dropped] .ic { color: var(--ink-2) !important; }
-  .wnode[data-dropped] .lb { text-decoration: line-through; }
-  .wnode .dropped { position: absolute; left: -6px; bottom: -7px; display: inline-flex; padding: 1px 3px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); color: var(--ink-2); }
-  .wnode .dropped .ic { width: 11px; height: 11px; }
-  /* A blind review: a neutral mark at the top left, information like the others. */
-  .wnode .blind { position: absolute; left: -6px; top: -7px; display: inline-flex; padding: 1px 3px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); color: var(--ink-2); }
-  .wnode .blind .ic { width: 11px; height: 11px; }
-  /* A blocker gate: an agent's work got stuck on something only the user can do. Neutral at the
-     top left (gates are never blind); the work it holds up carries a violet hand at the bottom
-     left while it is open (that work is not done or dropped, so never untested or dropped). */
-  .blocker, .held { display: inline-flex; padding: 1px 3px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); color: var(--ink-2); }
-  .held { border-color: var(--you); background: var(--you-bg); color: var(--you); }
-  :is(.blocker, .held) .ic { width: 11px; height: 11px; color: inherit !important; }
-  .wnode .blocker { position: absolute; left: -6px; top: -7px; }
-  .wnode .held { position: absolute; left: -6px; bottom: -7px; }
   /* A check run on the work: passed in the done tone, failed in the diff's red. */
   .check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   .check code { font-family: var(--font-mono); font-size: 11.5px; }
   .check[data-result="passed"] > .ic { color: var(--water); }
   .check[data-result="failed"] > .ic { color: var(--del); }
-  /* Questions asked about this work: a small neutral mark at the bottom corner. */
-  .wnode .talks { position: absolute; right: -6px; bottom: -7px; display: inline-flex; align-items: center; gap: 2px; height: 14px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); color: var(--ink-2); font-size: 9px; font-weight: 600; line-height: 1; }
-  .wnode .count { position: absolute; right: -6px; top: -7px; box-shadow: 0 0 0 2px var(--surface); }
-  /* The scope grew here: folders new on its line of work. Quiet and still, at the bottom middle,
-     clear of the corner marks. */
-  .grew { display: inline-flex; align-items: center; gap: 2px; height: 14px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); color: var(--ink-2); font-size: 9px; font-weight: 600; font-style: normal; line-height: 1; }
-  .grew .ic { width: 10px; height: 10px; }
-  .wnode .grew { position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); }
-  .wnode[data-dim] { opacity: .32; }
-  .wnode[aria-pressed="true"] { outline: 2px solid var(--you); outline-offset: 2px; box-shadow: var(--shadow); }
-  .wdot { width: 18px; height: 18px; border-radius: 50%; background: var(--water); }
-
-  /* A line takes the state of the work it leads into: flowed, flowing now, or not yet. */
-  .river { fill: none; stroke: var(--line-2); stroke-width: 1.5; transition: opacity .15s; }
-  .river[data-state="flowed"] { stroke: var(--water); stroke-width: 2; }
-  /* The signature: work being done shows as water moving along its line. */
-  .river[data-state="flowing"] { stroke: var(--amber); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; animation: flowing 1.2s linear infinite; }
-  .river[data-also] { stroke-dasharray: 4 4; }
-  .river[data-off] { opacity: .2; }
-  /* Lines cannot be picked: a press on one reaches the ground under it. */
-  .flow .react-flow__handle { opacity: 0; pointer-events: none; }
-  /* The library's own credit: kept, small and quiet, in its corner. */
-  .flow .react-flow__attribution { margin: 0 16px 10px 0; background: transparent; color: var(--ink-2); font-size: 10px; }
-  /* The overview, bottom left: the nodes in their state colours, the part in view clear,
-     the rest shaded. */
-  .flow .react-flow__minimap { margin: 0 0 10px 16px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; --xy-minimap-background-color: var(--surface); --xy-minimap-mask-background-color: color-mix(in oklch, var(--ink-2) 16%, transparent); --xy-minimap-node-background-color: var(--line-2); }
-  .flow .react-flow__minimap-node.mini-done, .flow .react-flow__minimap-node.mini-start { fill: var(--water); }
-  .flow .react-flow__minimap-node.mini-running { fill: var(--amber); }
-  .flow .react-flow__minimap-node.mini-you { fill: var(--you); }
-
-  /* ---- asking why: conversations folded to a line each, one open at a time; the open one
-     takes the height left in the panel ---- */
-  .thread { flex: none; }
-  .thread[data-open] { flex: 1 1 auto; min-height: 12rem; display: flex; flex-direction: column; }
-  .thread + .thread { border-top: 1px solid var(--line); }
-  .thread-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 6px; margin: 0 -6px; border-radius: 6px; font-size: 13px; text-align: left; }
-  .thread-row:hover { background: var(--sunken); }
-  .thread-row[aria-expanded="true"] > .ic:first-child { transform: rotate(90deg); }
-  .thread-row .thread-state { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--sunken); color: var(--ink-2); }
-  .thread-row .thread-state[data-state="waiting"] { background: var(--amber-bg); color: var(--amber-ink); }
-  .thread-row .thread-state[data-state="failed"] { color: var(--del); }
-  /* The age column: 2rem holds 23h; Japanese units are kanji (23時間), so a little more. */
-  .thread-row .thread-age { width: 2rem; }
-  :root:lang(ja) .thread-row .thread-age { width: 2.75rem; }
-  /* A chat scrolls on its own, in whatever height it is given. */
-  /* Relative: what is placed absolutely inside (a chip's screen-reader name) is placed in
-     here and scrolls and clips with the chat. Placed by the sticky panel instead, it stood at
-     the end of a long chat and made the whole page that long, empty below. */
-  .chat-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 2px 8px; border-radius: 6px; }
-  .chat-scroll:focus-visible { outline: 2px solid var(--you); outline-offset: -2px; }
-  .chat { display: flex; flex-direction: column; gap: 12px; }
-  /* The user's (or asking agent's) words on the right, on their own ground; the answer on the left. */
-  .msg { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .msg[data-side="mine"] { align-items: flex-end; margin-left: 24px; }
-  .msg-head { display: flex; align-items: center; gap: 6px; max-width: 100%; font-size: 11px; color: var(--ink-2); }
-  .msg .bubble { max-width: 100%; min-width: 0; padding: 6px 10px; border-radius: 10px; }
-  .msg[data-side="mine"] .bubble { background: var(--sunken); border-top-right-radius: 3px; }
-  .msg[data-side="theirs"] .bubble { align-self: stretch; border: 1px solid var(--line); border-top-left-radius: 3px; }
-  /* A line of workriver's own in a conversation: nobody's bubble, quiet, centred. */
-  .chat-note { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--ink-2); }
 
   /* ---- the findings of the picked review ---- */
   .fgroup + .fgroup { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -476,16 +258,9 @@
   .frow[data-picked] { background: var(--you-bg); }
   .fchev { display: flex; align-items: center; height: 28px; border-radius: 4px; color: var(--ink-2); }
   .fchev:hover { color: var(--ink); }
-  .fchev .ic, .chore > .ic { transition: transform .15s; }
-  .fchev[data-state="open"] .ic, .chore[data-state="open"] > .ic { transform: rotate(90deg); }
+  .fchev .ic { transition: transform .15s; }
+  .fchev[data-state="open"] .ic { transform: rotate(90deg); }
 
-  /* ---- things to do by hand: the steps of a gate or a chore ---- */
-  .steps { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-left: 20px; list-style: decimal; }
-  .steps li::marker { color: var(--ink-2); font-size: 12px; }
-  .cmd { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; padding: 3px 3px 3px 8px; border-radius: 6px; background: var(--sunken); }
-  .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: pre; font: 12px/24px var(--font-mono); scrollbar-width: thin; }
-  .chore { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; border-radius: 6px; text-align: left; font-size: 13px; }
-  .chore > .ic { color: var(--ink-2); }
   /* The work a finding led to, in the state that work is in. */
   .chip { height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); font: 600 11px/1 var(--font-mono); transition: box-shadow .15s; }
   .chip:hover { box-shadow: var(--shadow); }
@@ -495,74 +270,13 @@
   .cause:hover { background: var(--sunken); }
   .cause .ic { align-self: center; color: var(--ink-2); }
 
-  .key { display: inline-flex; align-items: center; gap: 5px; }
-  .key .sw { width: 16px; height: 11px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--surface); }
-  .key .sw[data-state="done"] { border-color: var(--water); background: var(--water-bg); }
-  .key .sw[data-state="running"] { border-color: var(--amber); background: var(--amber-bg); }
-  .key .sw[data-state="review"] { border-radius: 6px; }
-  .key .sw[data-state="gate"] { height: 12px; border: 3px double var(--line-2); border-radius: 2px; }
-  .key .stroke { width: 18px; border-top: 2px solid var(--line-2); }
-  .key .stroke[data-state="flowed"] { border-color: var(--water); }
-  .key .stroke[data-state="flowing"] { border-top: 2px dotted var(--amber); }
-  .key .stroke[data-state="also"] { border-top-style: dashed; }
-
-  /* ---- layer 2: the code. The file tree on the left, the diff on the right. ---- */
-  /* Its bar stays in view while the diff scrolls past: the tree's toggle and the title. */
-  .code-bar { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 6px; margin: -6px -6px 8px; padding: 6px; background: var(--surface); }
-  /* With its tree as a pane (a wide block): beside the diff, as wide as dragged. Without:
-     the diff alone, and a drawer over it on demand. */
-  .code-grid { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-  .code-grid[data-tree="pane"] { grid-template-columns: var(--code-tree-w, 280px) minmax(0, 1fr); }
-  /* The tree stays in view while the changes scroll past, with a scroll of its own. It is a
-     plain wrapper that sticks: the scroll area inside carries a `relative` utility, which
-     would win over a sticky position set on it from this layer. */
-  .code-side { position: sticky; top: 48px; }
-  .code-tree > [data-slot=scroll-area-viewport] { max-height: calc(100vh - 120px); }
-  .code-tree-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 2px 8px; }
-  .code-filter { min-width: 0; flex: 1 1 8em; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 12px; }
-  .code-filter:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-  .code-drawer { position: absolute; z-index: 7; top: 0; left: -6px; width: min(340px, calc(100% + 12px)); max-height: calc(100vh - 80px); display: flex; flex-direction: column; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); }
-  .code-drawer .code-tree { min-height: 0; }
-  .code-drawer .code-tree > [data-slot=scroll-area-viewport] { max-height: calc(100vh - 160px); }
-  .ftree { display: flex; flex-direction: column; padding: 2px; }
-  .trow { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding-right: 6px; border-radius: 6px; font-size: 12px; text-align: left; white-space: nowrap; }
-  .trow:hover { background: var(--sunken); }
-  .trow[aria-selected="true"] { background: var(--you-bg); color: var(--you-ink); }
-  .trow:focus-visible { outline-offset: -2px; }
-  .trow .chev { flex: none; width: 14px; color: var(--ink-2); transition: transform .15s; }
-  .trow[aria-expanded="true"] .chev { transform: rotate(90deg); }
-  .trow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
-  .trow[aria-expanded] .nm { font-weight: 600; }
-  .trow .ct { margin-left: auto; padding-left: 6px; font-family: var(--font-mono); font-size: 11px; }
-  .trow .who { min-width: 18px; height: 18px; font-size: 9px; }
-  /* How a file changed: the diff's own convention, added green and deleted red. */
-  .trow .st { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; font: 600 10px/1 var(--font-mono); color: var(--ink-2); }
-  .trow .st[data-status="A"] { color: var(--add); }
-  .trow .st[data-status="D"] { color: var(--del); }
-  /* The unit's other changes, while a piece of work is picked. */
-  .trow[data-dim] { opacity: .45; }
-  /* Not there yet: the unit adds it. */
-  .trow[data-ghost] .nm { color: var(--ink-2); text-decoration: underline dashed var(--line-2); text-underline-offset: 3px; }
-
-  /* ---- asking why: chips for what a question is about, the box, the pending dot ---- */
+  /* ---- a file, in the box and under what it was sent with ---- */
   .ctx { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; white-space: nowrap; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--sunken); color: var(--ink-2); font: 500 11px/1 var(--font-mono); }
   .ctx button { display: inline-flex; border-radius: 3px; color: var(--ink-2); }
   .ctx button:hover { color: var(--ink); }
-  .askbox { display: flex; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); }
-  .askbox:focus-within { border-color: var(--you); box-shadow: 0 0 0 1px var(--you); }
-  .askbox textarea { flex: 1; min-width: 0; max-height: 160px; resize: none; border: 0; outline: none; background: transparent; font: inherit; line-height: 1.5; }
-  .pending { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 3px; background: var(--ink-2); vertical-align: middle; animation: pulse 1s ease-in-out infinite alternate; }
 
-  /* ---- picking lines in a diff, and the "Ask the manager" that floats next to them ---- */
-  .pickable { position: relative; }
-  .pickable .diff .d2h-code-linenumber { cursor: pointer; }
-  .pickable .diff .d2h-code-linenumber:hover { color: var(--you-ink); }
-  .pickable .diff tr[data-picked] .d2h-code-linenumber { background: var(--you-bg); color: var(--you-ink); box-shadow: inset 3px 0 var(--you); }
-  .askfloat { position: absolute; right: 8px; z-index: 2; transform: translateY(-2px); box-shadow: var(--shadow); }
-
-  /* ---- what the user puts in: fields, findings being written, pictures ---- */
+  /* ---- what the user puts in: fields, pictures ---- */
   .field { width: 100%; resize: vertical; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); font: inherit; line-height: 1.5; }
-  .draft { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line-2); border-radius: 8px; }
   .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .thumb { position: relative; display: inline-flex; }
   .thumb img { width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line-2); border-radius: 6px; background: var(--sunken); }
@@ -599,8 +313,6 @@
   .md.md-sm li + li { margin-top: 2px; }
   .md.md-sm p { white-space: pre-line; }
   .md.md-sm pre { padding: 6px 8px; }
-  .md .md-file { font: 12px var(--font-mono); color: var(--you-ink); text-align: left; text-underline-offset: 3px; }
-  .md .md-file:hover { text-decoration: underline; }
   /* A mermaid diagram: an image at its own size on the code block's ground, scrolled sideways
      when wider than the text, as code and tables are. */
   .md .md-diagram { overflow-x: auto; padding: 8px 12px; border-radius: 6px; background: var(--sunken); scrollbar-width: thin; }
@@ -610,124 +322,15 @@
   .prose-fold { max-height: 9em; overflow: hidden; }
   .prose-fold[data-all] { max-height: none; }
   .prose-fold[data-cut] { mask-image: linear-gradient(to bottom, #000 65%, transparent); }
-
-  /* ---- the commits in the side panel, as a git graph: one row a commit, the lanes on the
-     left drawn row by row (inline SVG), so rows touch and the lines run on. ---- */
-  .grow { --row-bg: var(--surface); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 6px; width: 100%; height: 44px; padding: 0 10px 0 2px; border-radius: 6px; text-align: left; font-size: 13px; }
-  button.grow:not(:disabled):hover { --row-bg: var(--sunken); background: var(--row-bg); }
-  .grow[aria-pressed="true"] { --row-bg: var(--you-bg); background: var(--row-bg); }
-  .grow:focus-visible { outline-offset: -2px; }
-  .grow[data-live] { color: var(--amber-ink); }
-  .graph { display: block; flex: none; }
-  .graph line, .graph path { fill: none; stroke: currentColor; stroke-width: 2; }
-  .graph .base { stroke: var(--line-2); }
-  .graph [data-dash] { stroke-dasharray: 3 3; }
-  /* A commit's dot, ringed in the row's ground so the lines stop short of it. */
-  .graph .dot { fill: currentColor; stroke: var(--row-bg); stroke-width: 2; }
-  .graph .dot[data-live] { fill: var(--row-bg); stroke: currentColor; stroke-dasharray: 2 1.5; }
-
-  /* ---- the diff. diff2html draws the lines; these point it at our tokens. ---- */
-  .fview { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .fhead { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; background: var(--sunken); font-size: 12px; text-align: left; }
-  .fhead:hover .chev, .fhead:focus-visible .chev { color: var(--ink); }
-  .fhead .chev { color: var(--ink-2); transition: transform .15s; }
-  .fhead[data-state="open"] .chev { transform: rotate(90deg); }
-  /* The ring would be clipped by the block's rounded corners: draw it inside. */
-  .fhead:focus-visible { outline-offset: -2px; }
-  .diff {
-    --d2h-bg-color: var(--surface);
-    --d2h-border-color: transparent;
-    --d2h-dim-color: var(--ink-2);
-    --d2h-line-border-color: transparent;
-    --d2h-ins-bg-color: var(--add-row);
-    --d2h-ins-border-color: transparent;
-    --d2h-ins-highlight-bg-color: var(--add-gut);
-    --d2h-ins-label-color: var(--add);
-    --d2h-del-bg-color: var(--del-row);
-    --d2h-del-border-color: transparent;
-    --d2h-del-highlight-bg-color: var(--del-gut);
-    --d2h-del-label-color: var(--del);
-    --d2h-change-ins-color: var(--add-row);
-    --d2h-change-del-color: var(--del-row);
-    --d2h-info-bg-color: var(--sunken);
-    --d2h-info-border-color: transparent;
-    --d2h-empty-placeholder-bg-color: var(--sunken);
-    color: var(--ink);
-    scrollbar-color: var(--line-2) transparent;
-  }
-  .diff .d2h-file-header { display: none; }
-  .diff .d2h-file-wrapper { border: 0; border-radius: 0; margin: 0; }
-  .diff .d2h-file-diff { overflow-x: auto; }
-  .diff .d2h-diff-table { font: 12px/20px var(--font-mono); tab-size: 2; }
-  /* The gutter fits the widest line number (`--ln`, in ch, set per file; 3 at least). */
-  .diff .d2h-code-linenumber { width: calc(2 * var(--ln, 3ch) + 32px); border: 0; cursor: default; user-select: none; }
-  .diff .d2h-code-linenumber.d2h-ins { background: var(--add-gut); }
-  .diff .d2h-code-linenumber.d2h-del { background: var(--del-gut); }
-  .diff .line-num1, .diff .line-num2 { width: calc(var(--ln, 3ch) + 16px); padding: 0 8px; }
-  .diff .d2h-code-line { padding: 0 12px 0 calc(2 * var(--ln, 3ch) + 40px); width: auto; }
-  .diff .d2h-code-line-prefix { display: inline-block; width: 2ch; }
-  .diff .d2h-ins .d2h-code-line-prefix { color: var(--add); }
-  .diff .d2h-del .d2h-code-line-prefix { color: var(--del); }
-  .diff .d2h-code-line ins, .diff .d2h-code-line del { border-radius: 2px; }
 }
 
 @keyframes writing { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
-@keyframes flowing { to { stroke-dashoffset: -16; } }
-@keyframes pulse { from { opacity: .3; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .who[data-live]::after { animation: none; opacity: 1; }
-  .river[data-state="flowing"] { animation: none; }
-  .pending { animation: none; }
 }
-
 
 /* One focus ring everywhere, unlayered so it also wins over component classes. */
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* Menu options: inside, or the menu's edge cuts the outline off. */
 [role=option]:focus-visible { outline-offset: -2px; }
 .field:focus-visible { outline: none; border-color: var(--you); box-shadow: 0 0 0 1px var(--you); }
-/* The ask box draws its own ring around the field. */
-.askbox textarea:focus-visible { outline: none; }
-
-/* The Machines section of the side panel: neutral lines; violet only for a metric in alert. */
-@layer components {
-  .mrow { padding: 8px 10px; border-top: 1px solid var(--line); }
-  .mrow:first-of-type { border-top: 0; }
-  .mrow[data-away] :is(.mline, .name) { opacity: .55; }
-  .mhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 22px; font-size: 13px; font-weight: 600; }
-  /* A machine alert takes its level's colour: a warning amber, critical red. */
-  .mpill { padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
-  .mhead > :first-child { margin-right: auto; }
-  .mhead .mnote { margin-left: 0; }
-  .mpill[data-level=warn] { background: var(--amber-bg); color: var(--amber-ink); }
-  .mpill[data-level=crit] { background: var(--del-row); color: var(--del); }
-  .mnote { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--ink-2); }
-  .mline { display: grid; grid-template-columns: 4.5em minmax(0, 1fr) 7.5em; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .mline .k { color: var(--ink-2); }
-  .mline .v { text-align: right; white-space: nowrap; }
-  .mline[data-level=warn] { --level: var(--amber); --level-ink: var(--amber-ink); }
-  .mline[data-level=crit] { --level: var(--del); --level-ink: var(--del); }
-  .mline[data-level] .v { color: var(--level-ink); font-weight: 650; }
-  .spark { display: block; width: 100%; height: 22px; overflow: visible; }
-  .spark .area { fill: color-mix(in oklch, var(--ink-2) 14%, transparent); }
-  .spark .ln { fill: none; stroke: var(--ink-2); stroke-width: 1.25; }
-  .spark .th { stroke: var(--line-2); stroke-width: 1; stroke-dasharray: 3 3; }
-  .mline[data-level] .spark .area { fill: color-mix(in oklch, var(--level) 18%, transparent); }
-  .mline[data-level] .spark .ln { stroke: var(--level); }
-  .spark.day { height: 32px; }
-  .spark .ln.mem { stroke: var(--water); }
-  .mday .legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; font-size: 10px; color: var(--ink-2); }
-  .mday .sw { display: inline-block; width: 8px; height: 2px; background: var(--ink-2); }
-  .mday .sw.mem { margin-left: 4px; background: var(--water); }
-  .mfacts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
-  .mfacts > div { display: flex; gap: 4px; white-space: nowrap; }
-  .mfacts dt { color: var(--ink-2); }
-  .mfacts dd[data-level] { font-weight: 600; }
-  .mfacts dd[data-level=warn] { color: var(--amber-ink); }
-  .mfacts dd[data-level=crit] { color: var(--del); }
-  .mrow[data-away] .mfacts { opacity: .55; }
-  .pressure { font-weight: 600; }
-  .pressure[data-level=normal] { color: var(--add); }
-  .pressure[data-level=warning] { color: var(--amber-ink); }
-  .pressure[data-level=critical] { color: var(--del); }
-}

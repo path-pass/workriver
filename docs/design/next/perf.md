@@ -522,16 +522,17 @@ and WebKit, a fixed window and the observed animation frame clock.
   scripts through an ssh forward of the page service's port, against a real remote and on
   one computer with a fixed added delay; per item, with the count of requests.
 
-**The server**: each read call's time goes to the page performance log.
+**The server**: a call is timed by the script that makes it or from the browser's Resource
+Timing. The service keeps no log of its calls' times.
 
 **Output**: one JSON and one Markdown table: p50 and p95 per item, both tiers, which tier was
 met, the data set's real size, the environment. Attached to that segment's task.
 
-**The present page performance log is kept as a mechanism and re-pointed.** Today the page
-reports the first load's Resource Timing by route template, the service logs it, and
-`workriver perf` summarizes (`server/http/page_load.rs`, `api/initial-requests.ts`,
-`common/diagnostics/`). The route templates are replaced by the new read calls; reporting,
-logging and summary stay; the interaction marks are added. No outside monitoring service.
+**The page reports nothing of its speed.** What it has is the interaction marks above, set
+only with `?perf=1` (`src/next/app/perf.ts`) and read by the scripts. The plan was to keep the old
+page's log of its first load (its report to the service, the service's log and the command
+`workriver perf`) for the new calls. It was not carried over: the service's half went with the
+old binary, the page's with the old page. No outside monitoring service.
 
 ### 5.1 Approval during replay
 

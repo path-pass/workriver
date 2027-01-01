@@ -1,4 +1,4 @@
-// A desktop notification of the browser, for both pages: off until the user turns it on in
+// A desktop notification of the browser: off until the user turns it on in
 // settings, which asks the browser's permission then.
 
 import { fit, pieces } from '@/content/visible'
@@ -35,8 +35,7 @@ function bounded(s: string): string {
 /**
  * One notification per `key`, its title and body each cut to one bound (NOTICE_CHARS); the one shown, or null when none is. Clicking brings this tab
  * forward and does `open` when given. `stay`: it stays until clicked (on macOS when the
- * browser's notification style is Alerts): the old page's agent waiting in its terminal; a
- * machine alert and a row of the new page's "needs you" use the browser's default.
+ * browser's notification style is Alerts); a row of "needs you" uses the browser's default.
  */
 export function notify(title: string, body: string | undefined, key: string, o: { open?: () => void; stay: boolean }): Notification | null {
   if (!notifyWanted() || typeof Notification === 'undefined' || Notification.permission !== 'granted') return null

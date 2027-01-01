@@ -39,6 +39,3 @@ an inversion of the light one.
 | [docs/design/next/client.md](docs/design/next/client.md) | The desktop client |
 | [docs/design/ui/presentation.md](docs/design/ui/presentation.md) | Colour, type, space and shape, the lines of the flow, picked and focused |
 | [docs/design/ui/content.md](docs/design/ui/content.md) | Markdown, diagrams and options, as `frontend/web/src/content/` draws them |
-
-The old page (`frontend/web/src/` outside `next/` and the shared folders) is to be removed
-and has no rules here. Nothing is added to it.

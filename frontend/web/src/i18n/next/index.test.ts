@@ -16,7 +16,7 @@ function leaves(d: Dict, p = ''): Map<string, string[]> {
 }
 const holes = (texts: string[]) => [...new Set(texts.flatMap(s => [...s.matchAll(/\{\{(\w+)\}\}/g)].map(m => m[1])))].sort()
 
-describe("the new page's dictionaries", () => {
+describe("the page's dictionaries", () => {
   it('has the namespaces of src/next/', () => {
     expect(Object.keys(NAMESPACES).sort()).toEqual(['agents', 'api', 'app', 'attachments', 'attention', 'chat', 'code', 'intents', 'machines', 'projects'])
   })

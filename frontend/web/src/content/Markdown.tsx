@@ -4,30 +4,25 @@
 // shown as code, as it was written (`rawAsCode`), every text it draws has its controls visible after the parse decoded it
 // (visible.ts: `&#x202E;` is drawn `⟨U+202E⟩`), and links follow one rule: unsafe protocols are
 // removed (its default urlTransform), a link to the page itself (a footnote's) or one so
-// removed is its text, workriver's own open in place, and the others open in a new tab
-// without access to this one. The new page's (`webLinks`) are the web's only: an http: or
-// https: address with a host, opened in a new tab; any other is its text, and the old page's
-// paths are not its own. Images are not fetched: each is a link to where it points.
+// removed is its text, and the others open in a new tab without access to this one. The page's
+// (`webLinks`, which every caller gives) are the web's only: an http: or https: address with a
+// host; any other is its text. Images are not fetched: each is a link to where it points.
 // Bare links are found by one detector (links.ts), and every code block has "copy". A
 // ```mermaid block is drawn as a diagram, shown only as an image (Diagram.tsx). An output
 // (`asWritten`, page.md 5.3) differs in one thing only: a mermaid block stays code. Loaded only when one is shown (react-markdown with remark-gfm,
 // about 50 kB gzip), so the main bundle does not carry it.
-import { useContext, type ComponentProps } from 'react'
+import type { ComponentProps } from 'react'
 import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
 import { contentLang, useT } from '@/i18n'
 import { CopyButton } from '@/ui/CopyButton'
 import { Diagram } from './diagram/Diagram'
 import { bareLinks } from './links'
-import { NavigateContext } from './navigation'
 import { notProse } from './inProse'
 import { SYNTAX } from './syntax'
 import { visible } from './visible'
 
-/** File paths in the text: the same pattern answers used before they were Markdown. */
-const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
-const WHOLE_PATH = new RegExp(`^${PATH.source}$`)
 /**
- * The new page's links (`webLinks`): an http: or https: address with a host, written with its
+ * The page's links (`webLinks`): an http: or https: address with a host, written with its
  * authority (`https://`, in any case), and the address it is once parsed, so the link is the
  * address that was checked (`https:evil` alone parses with a host, but resolves as a path
  * against the page). Any other (another scheme, a path of this origin, a scheme-relative
@@ -40,22 +35,6 @@ export function webOnly(url: string): string {
   if (!/^https?:\/\//i.test(url) || /[\\\u0000-\u0020\u007f]/.test(url) || !URL.canParse(url)) return ''
   const u = new URL(url)
   return u.host !== '' ? u.href : ''
-}
-
-/** A link to a file of the unit, made by `filePaths`; never fetched. */
-const FILE = '#file:'
-const WORKRIVER_PATH = /^\/(?:[iu]\d+\/?|u\d+\/\d+\/?(?:\?finding=[^&#]+)?)$/
-function workriverPath(href: string | undefined): string | undefined {
-  if (!href || href.startsWith('#')) return
-  let url: URL
-  try { url = new URL(href, location.href) } catch { return }
-  // The CLI prints a loopback URL even when the page is served at another origin.
-  const loopback = url.protocol === 'http:' && url.hostname === '127.0.0.1'
-  const path = url.pathname + url.search + url.hash
-  if (!(url.origin === location.origin || loopback) || !WORKRIVER_PATH.test(path)) return
-  const route = url.pathname.replace(/\/$/, '')
-  const finding = url.searchParams.get('finding')
-  return finding ? `${route}?finding=${encodeURIComponent(finding)}` : route
 }
 
 type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; position?: { start: { offset?: number } } }
@@ -106,26 +85,6 @@ function bareUrls() {
       }
       if (at < text.length) out.push({ type: 'text', value: text.slice(at) })
       return out
-    })
-  }
-  return (tree: unknown) => walk(tree as MdNode)
-}
-
-/** A remark plugin: paths in text and in inline code become links that pick the file. */
-function filePaths() {
-  const link = (path: string, child: MdNode): MdNode => ({ type: 'link', url: FILE + path, children: [child] })
-  const walk = (node: MdNode) => {
-    if (!node.children || notProse(node.type)) return
-    node.children = node.children.flatMap(c => {
-      if (c.type === 'inlineCode' && WHOLE_PATH.test(c.value ?? '')) return [link(c.value!, c)]
-      if (c.type !== 'text') { walk(c); return [c] }
-      const text = c.value ?? '', out: MdNode[] = []
-      let last = 0
-      for (const m of text.matchAll(PATH)) {
-        out.push({ type: 'text', value: text.slice(last, m.index) }, link(m[0], { type: 'text', value: m[0] }))
-        last = m.index + m[0].length
-      }
-      return out.length ? [...out, { type: 'text', value: text.slice(last) }] : [c]
     })
   }
   return (tree: unknown) => walk(tree as MdNode)
@@ -186,33 +145,20 @@ export interface Extend {
   components: Components
 }
 
-/** `asWritten`: an agent's output (page.md 5.3), no diagram drawn. `webLinks`: the new page's links (webOnly). */
-export default function MarkdownView({ text, compact = false, onFile, extend, asWritten = false, webLinks = false }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend; asWritten?: boolean; webLinks?: boolean }) {
+/** `asWritten`: an agent's output (page.md 5.3), no diagram drawn. `webLinks`: the page's links (webOnly). */
+export default function MarkdownView({ text, compact = false, extend, asWritten = false, webLinks = false }: { text: string; compact?: boolean; extend?: Extend; asWritten?: boolean; webLinks?: boolean }) {
   const { t } = useT()
-  const navigate = useContext(NavigateContext)
   return (
     <div className={compact ? 'md md-sm' : 'md'} lang={contentLang(text)}>
       <Markdown
-        remarkPlugins={[...SYNTAX, rawAsCode, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
+        remarkPlugins={[...SYNTAX, rawAsCode, bareUrls, ...(extend?.remarkPlugins ?? [])]}
         rehypePlugins={[controlsVisible]}
         {...(webLinks && { urlTransform: webOnly })}
         components={{
           ...extend?.components,
           pre: asWritten ? CodeBlock : Pre,
-          a: ({ href, children }) => {
-            if (onFile && href?.startsWith(FILE)) {
-              return <button type="button" className="md-file" onClick={() => onFile(href.slice(FILE.length))}>{children}</button>
-            }
-            // The page itself (a footnote's) or an address the urlTransform removed: its text.
-            if (!href || href.startsWith('#')) return <span>{children}</span>
-            const path = webLinks ? undefined : workriverPath(href)
-            if (!path) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-            return <a href={path} onClick={event => {
-              if (!navigate || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-              event.preventDefault()
-              navigate(path)
-            }}>{children}</a>
-          },
+          // The page itself (a footnote's) or an address the urlTransform removed: its text.
+          a: ({ href, children }) => (!href || href.startsWith('#') ? <span>{children}</span> : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>),
           img: ({ src, alt }) => {
             const where = typeof src === 'string' ? src : ''
             const label = t('attach.mdImage', { name: alt || visible(where) })
