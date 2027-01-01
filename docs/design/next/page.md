@@ -668,7 +668,7 @@ the present page's panel: the same order, words and marks, on what the new recor
     copied", "the head last copied is another: …", or "could not be verified in the copy" for everything else (nothing
     copied, a copy that cannot be read, one of a branch or base the line had before, another than the commits were
     read from). A commit is a link to the code view, and the commits between two are named, only where that copy lists
-    them; else "The commits between them cannot be shown." The sentence keeps the room of the longest, and commits
+    them; else "The commits between them cannot be shown." Both sentences keep the room of their longest, and commits
     that arrive later wait behind "list changed" (section 10). They belong to one comparison: another end is another
     list, drawn at once, and when the copy lists the two no more they go and leave their room, so that the answer does
     not move. **On a line that was dropped** the gate can still be answered, and both answers say that this commit will

@@ -464,7 +464,8 @@ test.describe('a merge gate', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 
-  for (const width of [1440, 420])
+  // At 320 px of the two sentences over the commits only the longer one wraps.
+  for (const width of [1440, 420, 320])
     test(`at ${width} px: its code arrives, its branch goes on, its copy is no longer the line's: nothing pressed moves, and nothing is claimed that is not known`, async ({ page, d, net }) => {
       const g = await asked(d)
       const newer = 'd'.repeat(40)
@@ -484,8 +485,9 @@ test.describe('a merge gate', () => {
       const panel = page.locator(`[data-task-panel="${g.gate}"]`)
       if (width < 1000) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
       const copy = panel.locator('[data-copy] > :not(.invisible)'), links = panel.locator('[data-commit-link]'), came = panel.locator('[data-act="redraw"]')
+      const since = panel.locator('[data-since] > :not(.invisible)')
       await expect(copy).toHaveText('could not be verified in the copy')
-      await expect(panel.locator('[data-fact="before"]')).toContainText('The commits between them cannot be shown.')
+      await expect(since).toHaveText('The commits between them cannot be shown.')
       await expect(links).toHaveCount(0)
       await settled(page)
       let before = await places(panel)
@@ -499,13 +501,14 @@ test.describe('a merge gate', () => {
       }
       await becomes('held', 'the head of its branch, as last copied')
       await came.click()
-      await expect(panel.locator('[data-fact="before"]')).toContainText('Since then, 1 commit:')
+      await expect(since).toHaveText('Since then, 1 commit:')
       // The gate's commit, the one agreed to before, and the one since.
       await expect(links).toHaveCount(3)
       before = await places(panel)
       await becomes('newer', `the head last copied is another: ${newer}`)
       await expect(links).toHaveCount(3)
       await becomes('other', 'could not be verified in the copy')
+      await expect(since).toHaveText('The commits between them cannot be shown.')
       await expect(links).toHaveCount(0)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })

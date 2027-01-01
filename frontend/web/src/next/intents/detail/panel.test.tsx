@@ -795,6 +795,7 @@ describe('a merge gate', () => {
   const facts = () => host.querySelector('[data-merge-facts]')!
   const fact = (k: string) => facts().querySelector(`[data-fact="${k}"]`)
   const sentence = () => seen(fact('commit')!.querySelector('[data-copy]')!)
+  const since = () => seen(fact('before')!.querySelector('[data-since]')!)
   const links = (k: string) => [...fact(k)!.querySelectorAll('button[data-commit-link]')].map(b => b.textContent)
   const radio = (k: number) => host.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')[k]!
   const HEAD = 'the head of its branch, as last copied', NOT = 'could not be verified in the copy', NONE = 'The commits between them cannot be shown.'
@@ -866,7 +867,6 @@ describe('a merge gate', () => {
     expect([input().querySelector('.check'), output().querySelectorAll('.check').length]).toEqual([null, 1])
   })
 
-  it('while it waits the user is not offered to call it no longer needed: a no is there for it', async () => {
   it('the first check to come waits with its list, as the first addition does: where the answer is under it, and with several causes at any width', async () => {
     const cause = (n: number) => ({ id: `f${n}`, task: ID(3), no: n, name: `P2-${n}`, level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, notes: [] })
     const one = { id: 'e1', task: ID(1), by: 'lead', command: 'npm test', result: 'green', outcome: 'passed' }
@@ -882,6 +882,7 @@ describe('a merge gate', () => {
     }
   })
 
+  it('while it waits the user is not offered to call it no longer needed: a no is there for it', async () => {
     const drop = () => [...host.querySelectorAll('[data-foot] button')].map(b => b.textContent).includes('No longer needed')
     for (const [o, offered] of [[{}, false], [{ state: 'todo' }, true], [{ subkind: 'test', merge: undefined }, true]] as const) {
       await draw(gate({}, o as Partial<TaskDetail>), { commits: copy([commit(asked)]) })
@@ -927,7 +928,8 @@ describe('a merge gate', () => {
   const yes = { before: { gate: ID(2), no: 2, commit: before } }
   it('an earlier yes: to which commit, in which gate, and the commits since, the oldest first, each a link to its code', async () => {
     await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before), commit(sha('e'))]) })
-    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2\.\s*Since then, 2 commits:/)
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2\./)
+    expect(since()).toBe('Since then, 2 commits:')
     expect(links('before')).toEqual(['cccccccc', 'dddddddd', 'bbbbbbbb'])
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
     await press(fact('before')!.querySelectorAll('button[data-commit-link]')[1]!)
@@ -941,7 +943,7 @@ describe('a merge gate', () => {
     ['no copy', refused('diff.not_arrived'), []],
   ])('the commits since are shown only when the copy lists both, in order: %s', async (_, commits, linked) => {
     await draw(gate(yes), { commits })
-    expect(fact('before')!.textContent).toContain(NONE)
+    expect(since()).toBe(NONE)
     expect(fact('before')!.querySelector('li')).toBeNull()
     expect(links('before')).toEqual(linked)
   })
@@ -953,12 +955,12 @@ describe('a merge gate', () => {
     const now = copy([commit(asked), commit(before)])
     await draw(gate(yes), { commits: now })
     expect([sentence(), room()]).toEqual([HEAD, had])
-    expect(fact('before')!.textContent).toContain(NONE)
+    expect(since()).toBe(NONE)
     await press(host.querySelector('[data-act="redraw"]'))
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
     // One more in the same comparison waits as well.
     await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before)]) })
-    expect(fact('before')!.textContent).toMatch(/Since then, 1 commit:/)
+    expect(since()).toBe('Since then, 1 commit:')
     expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
   })
 
@@ -969,10 +971,10 @@ describe('a merge gate', () => {
     expect(rows()).toEqual([1, 0])
     for (const gone of [copy([commit(sha('d'))]), copy([commit(asked), commit(sha('d'))]), refused('diff.not_arrived')]) {
       await draw(gate(yes), { commits: gone })
-      expect(fact('before')!.textContent).toContain(NONE)
+      expect(since()).toBe(NONE)
       expect(rows()).toEqual([0, 1])
       await draw(gate(yes), { commits: now })
-      expect(fact('before')!.textContent).toMatch(/Since then, 1 commit:/)
+      expect(since()).toBe('Since then, 1 commit:')
       expect(rows()).toEqual([1, 0])
     }
     await draw(gate(yes), { commits: copy([commit(sha('d'))]) })
@@ -985,10 +987,11 @@ describe('a merge gate', () => {
     await draw(gate(yes), { commits })
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
     await again(gate({ before: { gate: ID(3), no: 3, commit: sha('d') } }))
-    expect(fact('before')!.textContent).toMatch(/^You said yes to dddddddd in i14#3.*Since then, 1 commit:/)
+    expect(fact('before')!.textContent).toMatch(/^You said yes to dddddddd in i14#3\./)
+    expect(since()).toBe('Since then, 1 commit:')
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
     await again(gate({ before: { gate: ID(3), no: 3, commit: sha('e') } }))
-    expect(fact('before')!.textContent).toContain(NONE)
+    expect(since()).toBe(NONE)
     expect(fact('before')!.querySelector('li')).toBeNull()
   })
 
