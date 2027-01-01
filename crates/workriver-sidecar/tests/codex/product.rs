@@ -363,9 +363,14 @@ pub fn t14_the_sentence_after_a_compaction(case: &Case) {
         p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
         if resumed {
             prompted(&mut p, "act-t14-start", "hello");
-            let thread = of_kind(&p.close(), "launch")[0].body["session"].as_str().map(str::to_owned);
-            p = Product::start(case, &home, launch(case, &home, 2, thread.as_deref(), guide()), &file);
+            let thread = of_kind(&p.close(), "launch")[0].body["session"].as_str().unwrap_or_else(|| broken("no thread in the first generation")).to_owned();
+            p = Product::start(case, &home, launch(case, &home, 2, Some(&thread), guide()), &file);
             p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+            // A resume Codex refuses falls back to a new thread (5.1), and proves nothing here.
+            let up = &of_kind(&p.got, "launch")[0].body;
+            if up["resumed"] != true || up["session"] != thread.as_str() {
+                broken(format!("the second generation is not the thread {thread} resumed: {up}"));
+            }
         }
         if between {
             q.push(full(stream::command("call_1", "true")));

@@ -1512,9 +1512,9 @@ evidence of a message's effect. Nothing is built on its coming before the agent'
 Claude Code is given it by a hook (5B.1). Codex skips a hook the user has not trusted, also
 one given for one process, so its adapter writes it:
 
-- **One `turn/steer {threadId, expectedTurnId, input}`** with each `Compacted` fact, naming the
-  turn of the report that gave it: when the `contextCompaction` item completes. So the two
-  forms of one compaction give one sentence.
+- **One `turn/steer {threadId, expectedTurnId, input}` at each `Compacted` fact**, naming the
+  turn of the report that gave it. So the two forms of one compaction give one sentence. On
+  0.179.0 the fact comes when the `contextCompaction` item completes.
 - **Its echo is passed over**: a `userMessage` with no id of ours ends no message and is no
   evidence, and its frame is kept. The success reply gives nothing.
 - **A refusal changes nothing, and nothing is written again.** Once the turn has ended Codex

@@ -672,6 +672,10 @@ pub fn p10_the_sentence_after_a_compaction(case: &Case) {
             let session = launch_row(&first).and_then(|l| l["session"].as_str()).unwrap_or_else(|| broken("no session in the first generation")).to_owned();
             p = Product::start(case, &home, &s, launch(case, &home, 2, Some(&session), Some(guide())), &file);
             up(&mut p);
+            let up = launch_row(&p.got).unwrap_or(&Value::Null);
+            if up["resumed"] != true || up["session"] != session.as_str() {
+                broken(format!("the second generation is not the session {session} resumed: {up}"));
+            }
         }
         let full = |block: Block| {
             let mut steps = stream::events(&[block], "m", 900, None);
