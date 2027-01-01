@@ -6,9 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { CHAT_MARKDOWN } from '@/next/chat/refs'
 import MarkdownView, { webOnly } from './Markdown'
-import { NavigateContext } from './navigation'
 
-const html = (text: string, onFile?: (path: string) => void) => renderToStaticMarkup(<MarkdownView text={text} onFile={onFile} />)
+const html = (text: string) => renderToStaticMarkup(<MarkdownView text={text} />)
 
 describe('Markdown an agent wrote', () => {
   // Each with what it is drawn as, and the links it has: only those of the text beside the markup.
@@ -25,7 +24,7 @@ describe('Markdown an agent wrote', () => {
     ['a frame', '<iframe src="https://example.invalid"></iframe>', [], ['<iframe src="https://example.invalid"></iframe>'], []],
     ['a comment, inline and as a block', 'Ready. <!-- https://example.invalid/a -->\n\n<!-- Only on a Mac. -->', ['<!-- https://example.invalid/a -->'], ['<!-- Only on a Mac. -->'], []],
   ])('shows raw HTML as it was written, as code, and makes nothing of it: %s', (_, text, inline, blocks, links) => {
-    for (const view of [<MarkdownView text={text} onFile={() => {}} />, <MarkdownView text={text} webLinks extend={CHAT_MARKDOWN} />, <MarkdownView text={text} webLinks asWritten />]) {
+    for (const view of [<MarkdownView text={text} />, <MarkdownView text={text} webLinks extend={CHAT_MARKDOWN} />, <MarkdownView text={text} webLinks asWritten />]) {
       const host = document.createElement('div')
       host.innerHTML = renderToStaticMarkup(view)
       const all = (q: string) => [...host.querySelectorAll(q)]
@@ -54,7 +53,7 @@ describe('Markdown an agent wrote', () => {
   })
 
   it.each([
-    ['http://127.0.0.1:8000/u1/3。在 11/20 更新', '/u1/3', 'http://127.0.0.1:8000/u1/3', '。在 11/20 更新'],
+    ['http://127.0.0.1:8000/u1/3。在 11/20 更新', 'http://127.0.0.1:8000/u1/3', 'http://127.0.0.1:8000/u1/3', '。在 11/20 更新'],
     ['（https://example.invalid/docs）', 'https://example.invalid/docs', 'https://example.invalid/docs', '）'],
     ['https://example.invalid/docsはこちら', 'https://example.invalid/docs', 'https://example.invalid/docs', 'はこちら'],
     ['https://example.invalid日本', 'https://example.invalid', 'https://example.invalid', '日本'],
@@ -147,54 +146,6 @@ describe('Markdown an agent wrote', () => {
     expect(html(markdown)).toContain('href="https://example.invalid/%E6%97%A5%E6%9C%AC" target="_blank"')
   })
 
-  it.each([
-    'http://127.0.0.1:8000/u1/3?view=docs',
-    'http://127.0.0.1:8000/u1/3#install',
-    'http://127.0.0.1:8000/u1/3?view=docs#install',
-  ])('keeps route-shaped references such as %s in a new tab', href => {
-    expect(html(`[docs](${href})`)).toContain(`<a href="${href}" target="_blank" rel="noopener noreferrer">docs</a>`)
-  })
-
-  it.each([
-    ['http://127.0.0.1:8000/u1/3?finding=P2-1', '/u1/3?finding=P2-1'],
-    ['http://127.0.0.1:8000/u1/3。続き', '/u1/3'],
-    [`[open](${location.origin}/u1/)`, '/u1'],
-    ['[open](/i3)', '/i3'],
-    ['[open](/u1/3/?finding=two+words)', '/u1/3?finding=two%20words'],
-  ])('passes %s to the page on a plain click', (text, path) => {
-    const before = location.href
-    const entries = history.length
-    const host = document.createElement('div')
-    const root = createRoot(host)
-    const destinations: string[] = []
-    const navigate = (destination: string) => destinations.push(destination)
-    try {
-      flushSync(() => root.render(<NavigateContext.Provider value={navigate}><MarkdownView text={text} /></NavigateContext.Provider>))
-      const link = host.querySelector('a')!
-      let intercepted = false
-      host.addEventListener('click', event => {
-        intercepted = event.defaultPrevented
-        event.preventDefault()
-      })
-      for (const keys of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
-        link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }))
-        expect(intercepted).toBe(false)
-      }
-      expect(destinations).toEqual([])
-
-      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-      expect(destinations).toEqual([path])
-      expect(intercepted).toBe(true)
-      expect(link.href).toBe(`${location.origin}${path}`)
-      expect(link.target).toBe('')
-
-      expect(history.length).toBe(entries)
-      expect(location.href).toBe(before)
-    } finally {
-      root.unmount()
-    }
-  })
-
   it('never fetches an image: it becomes a link to where it points', () => {
     const out = html('![a chart](https://example.invalid/chart.png)\n\n![](https://example.invalid/b.png)\n\n![none]()')
     expect(out).not.toContain('<img')
@@ -209,11 +160,6 @@ describe('Markdown an agent wrote', () => {
       host.innerHTML = html(text)
       expect(host.textContent, text).not.toContain('\u202E')
     }
-  })
-
-  it("turns the unit's file paths into buttons only when a file can be picked", () => {
-    expect(html('See src/app/main.ts and `docs/a.md`.', () => {})).toMatch(/<button type="button" class="md-file">src\/app\/main\.ts<\/button>.*<button type="button" class="md-file"><code>docs\/a\.md<\/code><\/button>/)
-    expect(html('See src/app/main.ts.')).not.toContain('<button')
   })
 
   it('draws a control or direction-format character as its symbol or code point, after the Markdown decoded it', () => {
@@ -232,7 +178,7 @@ describe('Markdown an agent wrote', () => {
     expect(host.textContent).toContain('bad')
   })
 
-  describe("the new page's links: the web's only, with a host (webLinks)", () => {
+  describe("the page's links: the web's only, with a host (webLinks)", () => {
     const web = (text: string) => {
       const host = document.createElement('div')
       host.innerHTML = renderToStaticMarkup(<MarkdownView text={text} webLinks />)

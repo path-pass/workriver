@@ -1,6 +1,6 @@
 // A short, quiet sound when a new row comes into Needs you, if the user turned it on in
-// Settings, for both pages: each page says which of its rows sound (`Sounding`). Made in the
-// page with Web Audio: no file to ship.
+// Settings; the page says which of its rows sound (`Sounding`). Made in the page with Web
+// Audio: no file to ship.
 import { useEffect } from 'react'
 
 const SOUND = 'workriver.sound'
@@ -64,10 +64,6 @@ export function claim(once: string[], at: number): boolean {
 // ---- the sound itself ----
 
 let ctx: AudioContext | null = null
-// Whether the last sound could not play (the browser plays one only after a click on the
-// page); Settings says so.
-let missed = false
-export const soundMissed = () => missed
 
 function audio(): AudioContext | null {
   if (!ctx && typeof AudioContext !== 'undefined') ctx = new AudioContext()
@@ -98,9 +94,8 @@ function tones(c: AudioContext) {
 export async function chime(once?: string[], now: () => number = Date.now): Promise<boolean> {
   const c = audio()
   if (c && c.state !== 'running') await Promise.race([c.resume().catch(() => {}), new Promise(r => setTimeout(r, 200))])
-  missed = !c || c.state !== 'running'
-  if (missed || (once && !claim(once, now()))) return false
-  tones(c!)
+  if (!c || c.state !== 'running' || (once && !claim(once, now()))) return false
+  tones(c)
   return true
 }
 
