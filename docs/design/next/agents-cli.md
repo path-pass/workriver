@@ -863,7 +863,10 @@ harness, with tokens issued through the real entry for the four kinds of agent.
   the fake harness. From a to-do it starts an intent and a team, follows a worker's
   question and answer in the task thread, delivery, review, decisions and a gate
   answered by the test as the user. It checks the merge request, the manager's
-  reply and the result against Git in a temporary repository. The teamlead's check after
+  reply and the result against Git in a temporary repository. A rule the user wrote before the
+  delegation is in the teamlead's brief and the worker's; the manager suggests to change it while
+  they work, the user accepts, the teamlead is told and tells its worker, and the blind reviewer
+  reads none. The teamlead's check after
   the merge holds the finish back while it is todo or doing. The team finishes,
   the manager receives the close notice and marks the intent done.
 
