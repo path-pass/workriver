@@ -40,7 +40,7 @@
   --you-bg: light-dark(oklch(95.4% 0.03 296), oklch(29% 0.08 296));
   --you-ink: light-dark(oklch(40% 0.17 296), oklch(88% 0.08 296));
   --on-you: light-dark(oklch(99% 0 0), oklch(17% 0.02 296));
-  /* An agent waiting in its terminal: the violet's lightness and chroma, turned orange. */
+  /* Look at this (presentation.md), and an agent's request: the violet's lightness and chroma, turned orange. */
   --hold: light-dark(oklch(52% 0.2 50), oklch(73% 0.16 50));
   --hold-bg: light-dark(oklch(95.4% 0.03 50), oklch(29% 0.08 50));
   --hold-ink: light-dark(oklch(40% 0.17 50), oklch(88% 0.08 50));
@@ -201,7 +201,7 @@
   .rail .ext-chip { border-color: var(--rail-line); color: var(--rail-ink-2); }
   a.ext-chip:hover { color: var(--ink); text-decoration: underline; }
   .rail a.ext-chip:hover { color: var(--rail-ink); }
-  /* A deferred finding in the backlog panel. */
+  /* A finding put off, in the to-dos' last group. */
   .brow { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
   .brow:hover { background: var(--sunken); }
   .brow input { margin-top: 3px; accent-color: var(--you); }
@@ -226,13 +226,13 @@
   .irow[data-kind="gate"]:hover { box-shadow: var(--shadow); }
   .irow[data-kind="gate"] .ic { color: var(--you); }
   .irow[data-kind="gate"] .meta, .irow[data-kind="gate"] .age { color: inherit; font-weight: 400; }
-  /* An agent waiting in its terminal holds everything up until someone looks: filled, above the gates. */
+  /* An agent's request (to run something, a question) holds it up until it is answered: filled, above the gates. */
   .irow[data-kind="agent"] { background: var(--hold-bg); color: var(--hold-ink); font-weight: 600; }
   .irow[data-kind="agent"]:hover { background: var(--hold-bg); box-shadow: var(--shadow); }
   .irow[data-kind="agent"] .ic { color: var(--hold); }
   .irow[data-kind="agent"] :is(.meta, .age) { color: inherit; font-weight: 400; }
   .irow[data-kind="stalled"] .ic { color: var(--you); }
-  /* A workspace waiting for a manager: the rail's amber "no manager", here too. */
+  /* A teamlead or a manager that is not running: amber. */
   .irow[data-kind="seat"] .ic { color: var(--amber); }
   /* A row with a button of its own beside it highlights as one. */
   .irow-pair { border-radius: 6px; transition: background .15s; }

@@ -35,7 +35,7 @@ const en = {
     endedByLead: 'Ended by the teamlead, {{when}}',
     over: 'This line has ended.',
   },
-  // The task's panel: the present page's words, under the present page's keys.
+  // The task's panel.
   kind: { implement: 'Implement', design: 'Design', research: 'Research', gate: 'Manual step', review: 'Review' },
   reviewer: { 'security-review': 'Security review', 'code-review': 'Code review', 'architecture-review': 'Architecture review', test: 'Tests' },
   // On a node, beside the review's icon and what the narrow line also holds.

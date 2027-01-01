@@ -4,7 +4,7 @@ const en = {
   // Rows that came while the list is open: a click puts them in.
   fresh_one: '{{count}} new',
   fresh_other: '{{count}} new',
-  // The present page's groups, and the words of its rows.
+  // The groups, and the words of the rows.
   groups: {
     blocking: 'Blocking',
     seats: 'Managers and teamleads',
