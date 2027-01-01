@@ -1,19 +1,11 @@
 //! What the sources may not name or do (docs/design/next/code.md section 4). First, the old
 //! runtime's names: a ratchet over the whole repository's sources that has shrunk to nothing.
 //! `herdr` (any case) and `pane(s)` are named in no source: the runtime adapter that held
-//! them, and every file the ratchet still listed, went with the old system.
-//!
-//! Not counted: i18n key names (a dictionary's keys, and a quoted string that is one of
-//! those keys, such as 'machines.noHerdr': keys stay as they are, their texts count; any
-//! other quoted name, such as a runtime method "pane.close", counts), and words used in
-//! workriver's own sense (`OWN_SENSE`). `tab` and `workspace` are not checked: the
-//! old page still names its workspaces, and `tab` names nothing of the runtime's in the
-//! sources.
+//! them, and every file the ratchet still listed, went with the old system, and the keys and
+//! the selector that were not counted went with the old page: every place counts. `tab` and
+//! `workspace` are not checked: they name nothing of the runtime's in the sources.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-/// Files where a word means something of workriver's own, not the runtime's.
-const OWN_SENSE: &[(&str, &str, &str)] = &[("frontend/web/src/code/CodeLayer.tsx", "pane", "the file tree beside the diff, a layout term (selector `data-tree=\"pane\"`)")];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -32,80 +24,6 @@ fn sources(dir: &Path, ext: &[&str]) -> Vec<PathBuf> {
         } else if p.extension().is_some_and(|e| ext.iter().any(|x| e == *x)) {
             out.push(p);
         }
-    }
-    out
-}
-
-/// The key of a dictionary line (`  noHerdr: '…'`, `  'runtime-down': '…'`, `  machines: {`),
-/// and what follows its colon.
-fn key_of(line: &str) -> Option<(&str, &str)> {
-    let line = line.trim_start();
-    let (key, rest) = match line.strip_prefix('\'') {
-        Some(quoted) => quoted.split_once("':")?,
-        None => line.split_once(':')?,
-    };
-    (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).then_some((key, rest))
-}
-
-/// Every key of the English dictionary (it defines the key set), by its dotted path, and each
-/// plural key also without its `_one`/`_other` (as `t()` names it).
-fn keys() -> BTreeSet<String> {
-    let text = std::fs::read_to_string(root().join("frontend/web/src/i18n/en.ts")).unwrap();
-    let body = text.split_once("export const en = {").expect("the dictionary").1;
-    let (mut at, mut out) = (Vec::<String>::new(), BTreeSet::new());
-    for line in body.lines() {
-        if line.trim_start().starts_with('}') {
-            at.pop();
-        } else if let Some((key, rest)) = key_of(line) {
-            if rest.trim() == "{" {
-                at.push(key.to_string());
-            } else {
-                let path = at.iter().map(String::as_str).chain([key]).collect::<Vec<_>>().join(".");
-                for plural in ["_one", "_other", "_zero", "_two", "_few", "_many"] {
-                    if let Some(base) = path.strip_suffix(plural) {
-                        out.insert(base.to_string());
-                    }
-                }
-                out.insert(path);
-            }
-        }
-    }
-    out
-}
-
-/// The text without i18n key names: a dictionary's keys (in `i18n/`) and quoted strings that
-/// are keys (`'machines.noHerdr'`) in the page's code. Nothing else is taken out.
-fn without_keys(rel: &str, text: &str, keys: &BTreeSet<String>) -> String {
-    if !(rel.ends_with(".ts") || rel.ends_with(".tsx")) {
-        return text.to_string();
-    }
-    let dictionary = rel.contains("/i18n/");
-    let mut out = String::new();
-    for line in text.lines() {
-        let mut line = line.to_string();
-        if dictionary && let Some((_, rest)) = key_of(&line) {
-            line = rest.to_string();
-        }
-        let mut kept = String::new();
-        let mut rest = line.as_str();
-        while let Some(at) = rest.find(['\'', '"']) {
-            let q = rest.as_bytes()[at] as char;
-            kept += &rest[..=at];
-            let after = &rest[at + 1..];
-            let Some(end) = after.find(q) else {
-                rest = after;
-                continue;
-            };
-            let inner = &after[..end];
-            if !keys.contains(inner) {
-                kept += inner;
-            }
-            kept.push(q);
-            rest = &after[end + 1..];
-        }
-        kept += rest;
-        out += &kept;
-        out.push('\n');
     }
     out
 }
@@ -129,13 +47,12 @@ fn no_runtime_names_in_the_sources() {
     let mut files = sources(&root.join("crates"), &["rs"]);
     files.extend(sources(&root.join("frontend/web/src"), &["ts", "tsx"]));
     let me = "crates/workriver/tests/boundaries.rs";
-    let keys = keys();
     for word in ["herdr", "pane"] {
         let found: BTreeSet<String> = files
             .iter()
             .map(|f| (f.strip_prefix(&root).unwrap().to_string_lossy().into_owned(), f))
-            .filter(|(rel, _)| rel != me && !OWN_SENSE.iter().any(|(f, w, _)| f == rel && *w == word))
-            .filter(|(rel, f)| names(&without_keys(rel, &std::fs::read_to_string(f).unwrap(), &keys), word))
+            .filter(|(rel, _)| rel != me)
+            .filter(|(_, f)| names(&std::fs::read_to_string(f).unwrap(), word))
             .map(|(rel, _)| rel)
             .collect();
         assert!(found.is_empty(), "{word:?} named in {found:?}");
@@ -143,14 +60,9 @@ fn no_runtime_names_in_the_sources() {
 }
 
 #[test]
-fn key_names_and_own_words_do_not_count() {
-    let keys = keys();
-    assert!(keys.contains("machines.noHerdr") && keys.iter().any(|k| k.ends_with(".reason.runtime-down")) && keys.contains("unit.blocking"), "{keys:?}");
-    let page = without_keys("frontend/web/src/machines/Settings.tsx", "t('machines.noHerdr') + 'Herdr is down' + \"pane.close\" + // \"pane.close\"", &keys);
-    assert_eq!(page, "t('') + 'Herdr is down' + \"pane.close\" + // \"pane.close\"\n");
-    assert!(names(&page, "pane"), "a quoted runtime method that is not a key counts");
-    assert_eq!(without_keys("frontend/web/src/i18n/en.ts", "    noHerdr: 'Herdr does not answer',", &keys), " 'Herdr does not answer',\n");
-    assert_eq!(without_keys("frontend/web/src/i18n/en.ts", "      'runtime-down': 'Herdr is not reachable',", &keys), " 'Herdr is not reachable',\n");
+fn a_runtime_name_is_found_in_any_case_and_only_as_a_word() {
+    assert!(names("t('machines.noHerdr')", "herdr") && names("Herdr is down", "herdr"));
+    assert!(names("\"pane.close\"", "pane") && names("data-tree=\"pane\"", "pane"));
     assert!(names("in its pane.", "pane") && names("Panes", "pane") && !names("panel", "pane") && !names("a_pane", "pane"));
 }
 
