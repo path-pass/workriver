@@ -145,16 +145,16 @@ and click **Sign in**. You'll see **Add your first project**.
    or a step only you can take, open **Needs you** on the right and select the item.
 
 **Write down what always holds.** Click **…** beside the project name, then **Project rules**.
-What you save there reaches the agents by itself, also after the manager was replaced and when
-you delegate without a word to it.
+There are three texts, each on its own tab and saved by itself. What you save reaches the agents
+by itself, also after the manager was replaced and when you delegate without a word to it.
 
-- **Everyone** is read by the manager, the teamleads and the workers: what may not be in a
-  public repository, how to compile, what tests may touch. Reviewers that work blind do not
-  get it.
-- **Running the work** is read by the manager and the teamleads: branches, reviews, merges, and
-  when you want to be asked.
-- **The manager** is read by the manager alone: what comes first, what it may decide, how it
-  reports.
+- **Rules for everyone**: read by the manager, the teamleads and the workers, but not by reviewers
+  that work blind. For what all must keep to: what may not be in a public repository, how to
+  compile, what tests may touch.
+- **Rules for running the work**: read by the manager and the teamleads. For how to branch, review
+  and merge, and when to ask you.
+- **Rules for the manager**: read by the manager alone. For what comes first, what it may decide
+  and how it reports.
 
 When a text changes, workriver tells the manager and the teamleads at work that read it, and a
 teamlead tells its workers what bears on their tasks. Write no password or token there: what

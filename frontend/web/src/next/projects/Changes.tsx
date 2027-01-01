@@ -1,4 +1,4 @@
-// What a text of the project's rules becomes (project-rules.md 6): every line of both texts, never
+// What a text of the project's rules becomes (page.md 4): every line of both texts, never
 // folded or cut, in the code view's colours. Both sides are drawn by visibleStrict: a rule can
 // hold a path or a command, and two that differ must not look the same.
 import { memo, useMemo } from 'react'

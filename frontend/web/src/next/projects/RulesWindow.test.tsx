@@ -1,5 +1,5 @@
 // The window on a project's rules and the card of a suggestion, over the page's one read of them
-// (project-rules.md 6): what is drawn follows that read, and what the user wrote outlives the window.
+// (page.md 4): what is drawn follows that read, and what the user wrote outlives the window.
 import { act, useContext } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'

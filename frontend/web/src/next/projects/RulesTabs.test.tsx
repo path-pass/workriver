@@ -1,4 +1,4 @@
-// The three texts of a project's rules as the window shows them (project-rules.md 6): a draft for
+// The three texts of a project's rules as the window shows them (page.md 4): a draft for
 // each, the suggestion as the tab was opened with it, the save refused from an older window.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

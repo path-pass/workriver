@@ -1,4 +1,4 @@
-// A project's three texts of rules, a tab each (project-rules.md 6): its version, a suggestion that
+// A project's three texts of rules, a tab each (page.md 4): its version, a suggestion that
 // is open above it, and the text in a field, saved for itself alone.
 //
 // Nothing is answered that was not read: a tab keeps the suggestion it was opened with, drawn

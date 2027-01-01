@@ -1,4 +1,4 @@
-// What the page holds of a project's rules (project-rules.md 6): what the user has written for a
+// What the page holds of a project's rules (page.md 4): what the user has written for a
 // text and not saved, kept while the page is open as a gate's form keeps its own, and the way to
 // the window that shows the three.
 import { createContext, useContext, useEffect } from 'react'

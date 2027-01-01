@@ -1522,11 +1522,18 @@ one given for one process, so its adapter writes it:
 - **No order is claimed.** On 0.179.0 (T14), for a compaction before the turn's first request
   and for one between two commands, in a thread started and in one resumed, the sentence is
   in a later request of the same turn, not always in the first after the compaction: that one
-  may be under way when the sentence is written.
+  may be under way when the sentence is written. Then the agent can run one more command, or end
+  the turn with a short answer, before it has seen the sentence.
 
 None comes when Codex compacts with no turn running, or when the turn ends before it is
 written. The guide still says to run `workriver brief` when the agent has no memory of its
 work. A scripted model shows that the sentence arrives, not that a model then follows it.
+
+Turned down: the sentence **with the next message**, for an automatic compaction comes in a
+turn, often a worker's only one, and that turn would go on without it; **a message of the
+service**, which waits for the turn's end too, and is a turn and a row in the channel for each
+compaction; **the rules themselves**, for the process that holds the agent knows no records and
+would have to keep a second copy.
 
 ### 5.5 Approvals
 
@@ -2144,8 +2151,9 @@ the fourth turn gave `system/compact_boundary` with `compact_metadata.trigger` s
 `auto`. No manual boundary appeared. The fifth turn completed on the same session.
 
 **The sentence after a compaction** (5.4). `--settings` holds one `SessionStart` hook for
-`compact`, whose command prints the sentence, at every start and resume. Claude Code puts what
-such a hook prints into the context; its document names this use: "Use a `SessionStart` hook
+`compact`, at every start and resume. Its command prints the sentence and nothing else: nothing
+of a record, a path or a message goes into it. Claude Code puts what such a hook prints into the
+context; its document names this use: "Use a `SessionStart` hook
 with a `compact` matcher to re-inject critical context after every compaction"
 ([hooks guide](https://code.claude.com/docs/en/hooks-guide#re-inject-context-after-compaction)).
 Measured on 2.1.354 (p10), for a compaction before the turn's first request and for one between

@@ -1,4 +1,4 @@
-// A project's rules over the page (project-rules.md 6): one read of them for the cards and the
+// A project's rules over the page (page.md 4): one read of them for the cards and the
 // window, one window, opened from the left column's menu or a card, and the drafts, kept here
 // while the page is open.
 import { useCallback, useMemo, useState, type ReactNode } from 'react'

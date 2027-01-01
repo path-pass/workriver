@@ -1,4 +1,4 @@
-// The lines of a change of a project's rules (project-rules.md 6): every line of both texts, none
+// The lines of a change of a project's rules (page.md 4): every line of both texts, none
 // folded, each side through visibleStrict.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

@@ -1,4 +1,4 @@
-// A project's rules (project-rules.md 6): written, suggested by the manager, read and answered, in
+// A project's rules (page.md 4): written, suggested by the manager, read and answered, in
 // real browsers. The manager is the made-up harness's: it suggests by the service's own route.
 import { project, signIn, type Daemon } from './daemon'
 import { enter, expect, idleManager, test } from './fixtures'
