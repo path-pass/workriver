@@ -111,6 +111,33 @@ fn a_suggestion_of_the_rules_given_again_makes_no_second_one() {
     r.one("SELECT count(*) FROM message", &[]);
 }
 
+/// Who may not suggest learns nothing of the rules from a kept command's refusal either.
+#[test]
+fn a_kept_suggestion_from_another_is_refused_the_same_with_and_without_rules() {
+    use projects::Audience::Leads;
+    let r = Rig::new();
+    let w = &r.w;
+    let (b, t) = (w.n.b, w.team("one"));
+    let foreign = projects::add_project(b, &w.here, &w.user, &crate::agents::RoleRows(b),
+        &projects::NewProject { title:"elsewhere".into(), manager:model("claude", None), lead:model("codex", None) }).unwrap();
+    let outside = w.n.put_agent(access::Role::Manager, &foreign, None, &w.n.me, &model("claude", None));
+    let (worker, _) = w.worker(&t, &model("codex", None));
+    let refusals = || -> Vec<Value> {
+        [&t.lead.id, &worker.id, &outside.id].into_iter().flat_map(|by| [(0, "x"), (2, "x"), (2, "one")].map(|(after, text)| {
+            let mut h = r.command(by, &format!("/api/projects/{}/rules/propose", w.project));
+            h["kept"] = json!(true);
+            let a = r.send(&h, &json!({"audience":"leads","after":after,"text":text,"why":"y"}).to_string(), 200);
+            assert!(a["refused"].is_string(), "{a}");
+            a["refused"].clone()
+        })).collect()
+    };
+    let without = refusals();
+    projects::save_rules(b, &w.user, &w.project, Leads, 0, "one", &w.work()).unwrap();
+    projects::propose_rules(b, &w.mc, &w.project, Leads, 1, "two", "why", &w.work()).unwrap();
+    assert_eq!(refusals(), without);
+    r.one("SELECT count(*)=2 FROM project_rules", &[]);
+}
+
 #[test]
 fn delivery_returns_one_set_of_findings() {
     let r = Rig::new();

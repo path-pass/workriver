@@ -112,6 +112,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `intent abandon INTENT [TEXT]` | `POST /api/intents/{id}/abandon` | W14 |
 | `intent supersede INTENT --title T TEXT [--note-file F]` (the new goal; the note on the old intent), `intent split INTENT --title T TEXT` | `POST /api/intents/{id}/supersede`, `/split` | W15, W16 |
 | `intent done INTENT [TEXT]` | `POST /api/intents/{id}/done` | W17 |
+| `rules propose PROJECT --for everyone\|leads\|manager --after NUMBER --file F --why TEXT` (one whole new text) | `POST /api/projects/{id}/rules/propose` | W2c |
 
 The manager chose to keep omitted fields on edits. There is no command
 to clear a size. The manager kept the brief's field order on lists. A
@@ -124,6 +125,15 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 
 `intent lead` is its own command: two routes are two commands (rule 4). The `TEXT` of
 `abandon` and `done` is the route's `note`.
+
+`rules propose` suggests a change of one of the project's three texts of rules, which only the
+user puts in force. `--for` names the text and `--after` its newest number; the manager's brief
+prints both beside each text, as the command takes them (section 6). `--why` is the message the
+user reads with it. It prints `rules ID number N proposed; message ID`. When the number is why it
+was refused, the refusal names the newest one and says to run `workriver brief` first. There is no
+`rules show`: the brief has the texts whole. A teamlead that wants a change tells the manager or
+the user, a worker its teamlead. The number's field has a name of its own in the command tree, for
+`after` names a task in every other command (9.2).
 
 ### 2.4 The teamlead
 
@@ -364,7 +374,7 @@ workriver started you. It records a project's work and carries messages between 
 ```
 You are the manager of one project. You face the user, manage to-dos, decide which
 intents run where and set the merge order. Never read or change code or merge. Follow
-the user's word. The team knows only your brief's and repositories' rules. Include any user
+the user's word. Teams know project, intent and repository rules only. Include any user
 check before merge as a gate the teamlead makes. `workriver guide manager-work`.
 ```
 
@@ -477,9 +487,12 @@ approval's message says only that one waits.
 | Notice | Written by | To | Sentence |
 |---|---|---|---|
 | An intent delegated | W12's unit | `teamlead`, the intent channel | `This intent is delegated to you.` It waits and is given at the teamlead's first start (README 9.1 item 18): the turn in which it runs `brief`. Without it a delegated teamlead has a session and no prompt |
-| An intent opened again | W13's unit, with `--reopen` | `teamlead`, the intent channel | `This intent is open again: there is more work to do in it. …`: what was finished stays done, the workers are closed, and how to read the last handoff (`workriver chat show M`), which `brief` does not show. On another machine also `You now run on NEW, in a new conversation. Worktrees and work that was not pushed stay on OLD.` It waits as any message until the teamlead runs |
+| An intent opened again | W13's unit, with `--reopen` | `teamlead`, the intent channel | `` This intent is open again: there is more work to do in it. Run `workriver brief` first: the goal and the project's rules may have changed. … ``: what was finished stays done, the workers are closed, and how to read the last handoff (`workriver chat show M`), which `brief` does not show. On another machine also `You now run on NEW, in a new conversation. Worktrees and work that was not pushed stay on OLD.` It waits as any message until the teamlead runs |
 | An intent under way edited, when its title, goal or brief changed (the user, 2026-12-31) | W9's unit | `teamlead`, the intent channel | ``The user changed this intent's title, goal or brief. Run `workriver brief` to read them as they are now, and adjust the work.``, or `The manager changed …`. One message an edit, whatever it changed of the three; when the user changes who decides the findings in the same edit, that sentence comes first in it. None for a value that is as it was, for the size, or in a draft. As the sentence on the findings, it is written whatever became of the teamlead, and waits until it runs |
 | A finished team closed | The unit that accounts the close of a `finished` team's teamlead (S7: its `closed`, or the sweep of a start known dead), whoever asked for the close (X3 or the user): not X3's unit, which only asks | `manager`, the intent channel | `The team is closed: the intent can be done.` `team finish` prompts the manager while the teamlead still runs, and `intent done` is refused until it is closed; this is the prompt at the right moment |
+
+The notices of a change of the project's rules, each with its sentence, are in
+[chat.md](chat.md) section 7.
 
 **A closed role is not written the system's "an agent stopped" notices of that time**
 (the user, 2026-12-12; unit R4): at its start its brief lists each of its agents' present
@@ -496,6 +509,11 @@ is given the guide again at the resume: without it no guide is sent after its ne
 compaction (sidecar.md 5A.3, row 17; 5.1). **Whether a session still follows its start
 guide after a compaction is not measured** (sidecar.md 5A.5).
 `workriver guide manager|teamlead|worker` prints the file the start gave.
+
+What the user changed while an agent was not running needs no notice of its own: the guide has it
+run `workriver brief`, and the brief has the rules as they are then. So a manager that takes over
+on another harness or machine has the newest, as does a teamlead started for an intent the user
+delegated with no brief.
 
 ## 6. The brief
 
@@ -524,8 +542,8 @@ The cut keeps whole characters. Ids stay whole. The manager chose the exact
 delivery head in place of separate author and place fields. Its own bound
 is 331 bytes before JSON quotes (six UUIDs, the longest role, record kind
 and channel option, and the fixed words). It is never cut. Each row takes at most 2 KiB.
-There are no embedded bodies in this role. Allowing 32 KiB for the caller,
-project and framing gives (9 × 30 + 10) × 2 + 32 = 592 KiB at most.
+Its only embedded bodies are the project's three texts of rules, at most 16 KiB each. Allowing
+32 KiB for the caller, project and framing gives (9 × 30 + 10) × 2 + 32 + 3 × 16 = 640 KiB at most.
 
 Repositories are in creation order then id, intents by rank then number and
 id, merge requests in that intent order then by request id (unlike the page,
@@ -579,16 +597,24 @@ fields below.
   and escapes included, cut at a character boundary. No role gets more than
   60. With up to 15 lists of 30, ten messages and five notes at 2 KiB per row
   besides bodies, and 32 KiB of framing, a normal answer fits 1,922 KiB.
-  A cut names the command to read the rest once it ships.
+  A cut names the command to read the rest once it ships. The texts of rules are bodies as well,
+  one in a worker's brief and two in a teamlead's. Each is held to that bound when it is saved
+  ([data.md](data.md) section 6.1), so none is ever cut.
 
 The skeleton, for a teamlead:
 
 ```
 You are agent ID "lead-a", the teamlead of intent ID "Title" in project ID "Title".
 generation 3 turn 41. Your start guide: workriver guide teamlead
+Project rules, written by the user:
+  They hold for every intent of this project. …
+  For everyone, version 3. Your workers read these too, but a blind one does not: …
+  | …
+  For running the work, version 2. Your workers do not see these: …
+  | …
 Goal:
   | …
-Brief (the project's rules):
+Brief (for this intent):
   | …
 Supersedes intent ID; its handoff:
   | …
@@ -616,10 +642,77 @@ Your notes (last 5): task ID
 
 | Role | Sections |
 |---|---|
-| Manager | Who, the project's model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
+| Manager | Who, the project's three texts of rules, its model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
-| Worker | Who; its tasks `todo` and `doing`, each with its text; the last 10 messages across their threads; waiting for you |
-| Blind worker | Who, with `You are a blind worker: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18) |
+| Worker | Who; the project's rules for everyone; its tasks `todo` and `doing`, each with its text; the last 10 messages across their threads; waiting for you |
+| Blind worker | Who, with `You are a blind worker: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18): no rules, and nothing that says whether there are any |
+
+### 6.1 The project's rules in the brief
+
+Which of the three texts an agent reads is decided in one place, by its role (`projects::brief_rules`),
+never by the request: the project's manager all three, a teamlead the first two, an ordinary worker
+the first, a blind worker none. No brief has the text of a suggestion. Each text is printed as every
+body, each line behind `  | `, so none of its lines passes for one of workriver's.
+
+**A manager** reads, the same for a new one and for one that runs:
+
+```
+Project rules, written by the user:
+  workriver gives the first to every teamlead and worker, but a blind one, and the second to every teamlead, and tells the teamleads when they change: do not repeat them in an intent's brief. Only the user changes them. To suggest a change, hand in the whole new text of one, with the words its line below gives: workriver rules propose PROJECT --for AUDIENCE --after NUMBER --file FILE --why TEXT
+  For everyone, version 3 (--for everyone --after 4):
+  | …
+  A suggested change waits for the user: message ID. A new one replaces it.
+  For running the work, version 2 (--for leads --after 2):
+  | …
+  For the manager: none yet (--for manager --after 0)
+```
+
+`PROJECT` is printed as the project's id. The number after `--after` is that text's highest, above
+the version in force when a suggestion is open or was declined. The line on a suggested change is
+there while one is open.
+
+**A teamlead** reads, before the goal:
+
+```
+Project rules, written by the user:
+  They hold for every intent of this project. This intent's goal and brief add to them and loosen none; only the user's own word to you does, not another agent's report of it. A repository's agent instructions hold as well: keep to whichever asks for more, and where you cannot keep both, ask the user first.
+  For everyone, version 3. Your workers read these too, but a blind one does not: put what bears on its task in the task's text.
+  | …
+  For running the work, version 2. Your workers do not see these: put what bears on a task in its text.
+  | …
+```
+
+**A worker** reads, before its tasks:
+
+```
+Project rules for everyone, version 3, written by the user:
+  They hold for all you do here. Your task adds to them and loosens none; only the user's own word to you does. A repository's agent instructions hold as well: keep to whichever asks for more. Where you cannot keep both, or your task asks for what one of them forbids, ask your teamlead before you act.
+  | …
+```
+
+**With no text**, by why there is none:
+
+| | The manager reads | The teamlead and the worker read |
+|---|---|---|
+| Never any in force | The text's line with `none yet` | No line; with none of its texts ever in force, no section |
+| The user took it away | `For everyone, version 6: none. The user took the earlier text away.`, then the words for a suggestion | The same line without those words, so that one at work knows the earlier text ended |
+
+**What holds when two texts differ.** There is no list of which text beats which: a manager may
+edit an intent's goal and brief (W9), and a rank above a repository's instructions would let it
+drop a check that repository asks for.
+
+- The project's rules and a repository's agent instructions both hold. An approval, a check, a
+  review or a limit that one of them asks for is not dropped because the other does not name it.
+- An intent's goal and brief add to both and loosen neither.
+- Only the user's own word loosens one. A manager's message that the user agreed is not that
+  word: the teamlead asks the user, by a gate.
+- Two that cannot both be kept: the teamlead asks the user before it acts.
+- None of them gives a right. What an agent may do is decided by `authorize` and by its
+  harness, as before.
+
+A program from before the rules, on another machine, prints a brief without them, for it ignores a
+field it does not know ([services.md](services.md) 4.1): upgrade every machine. The other way round,
+an answer without the field prints no section and no command to suggest.
 
 ## 7. The guides in the binary
 
@@ -677,15 +770,15 @@ Each recipe gives a short explanation and examples as typed.
 **What must not be in a guide:**
 
 1. How the work is run: how many reviews, who reviews, when the user is asked, when to
-   merge. That is the project's, written by the manager into the intent's brief, or a
-   repository's, in its agent instructions; a guide only says to read them.
+   merge. That is the project's, in the rules the user writes and in the intent's brief, or a
+   repository's, in its agent instructions; a guide only says to read them. How a manager
+   suggests a change of the rules is in its brief, where it costs the guides no word (6.1).
 2. Any word of the old model (workspace, unit, seat, pane, backlog, chore, Herdr),
    except the branch prefix `chore/`, and
    `merge queue`, `merge turn`, `merge return`, `resend` (README 9.1 items 12, 27).
 3. A command or option the tree does not have (held by a test, 9.2).
 4. A harness's name, a model's name, an id, a path of a machine, a host.
 5. Polling, sleeping, reading "pending messages"; a promise about what a harness does.
-6. Where long-term rules are kept (10.2, question 2).
 
 ## 8. What is built, and in which order
 
@@ -748,6 +841,11 @@ harness, with tokens issued through the real entry for the four kinds of agent.
 - The brief: item 33; a blind worker's holds its task and thread only, the same before
   its delivery and after; **a teamlead closed while thirty workers stop: it is written
   none of those notices, and its brief at its next start lists all thirty stopped**.
+- The project's rules: with a word of its own in each of the three texts and in a suggestion for
+  each, every role's brief holds its own texts and no other word; what stands beside them, by
+  role and by why there is none; three texts at the bound print whole; lines that imitate
+  workriver's; one text for the row, the page's field and each brief; an answer without the field;
+  the command given with the words of each text's line, its refusals, and kept while cut off.
 - The notices: `intent done` right after `team finish` is refused, and after the
   teamlead's close the manager has the notice and `intent done` is taken.
 
@@ -765,7 +863,10 @@ harness, with tokens issued through the real entry for the four kinds of agent.
   the fake harness. From a to-do it starts an intent and a team, follows a worker's
   question and answer in the task thread, delivery, review, decisions and a gate
   answered by the test as the user. It checks the merge request, the manager's
-  reply and the result against Git in a temporary repository. The teamlead's check after
+  reply and the result against Git in a temporary repository. A rule the user wrote before the
+  delegation is in the teamlead's brief and the worker's; the manager suggests to change it while
+  they work, the user accepts, the teamlead is told and tells its worker, and the blind reviewer
+  reads none. The teamlead's check after
   the merge holds the finish back while it is todo or doing. The team finishes,
   the manager receives the close notice and marks the intent done.
 
@@ -800,6 +901,7 @@ that ran and returned an error adds only to the number issued.
 | Whether a session follows its start guide after a compaction | Open. The user dropped the compaction prompt |
 | How often Codex's automatic review denies a workriver command | Record both counts in 9.3. One rehearsal describes that run alone |
 | An agent whose shell start-up file replaces `PATH` or a `WORKRIVER_` name | The behaviour test (W34), after the cutover |
+| Whether a teamlead passes on what its workers do not read: a changed rule to one at work, a rule that bears on a task into its text, above all a blind worker's | Open. Its brief says so each time it is read, and each notice of a change does; nothing enforces it |
 | Whether a model keeps 36-character ids straight across a long session | Open. Section 9.3 covers a single short task |
 
 ### 10.2 The user's decisions
@@ -810,7 +912,7 @@ The user answered these questions on 2026-12-13 and revised the real-model plan 
 | # | Question | 问题 | Decision |
 |---|---|---|---|
 | 1 | May an agent attach files to a message it posts, from the first day? | agent 第一天就能在发消息时附带文件吗？ | **Yes.** Use `chat post --attach`. The recipient can fetch a local copy with `chat show` |
-| 2 | Should the built-in manager guide say where long-term rules are kept (your memriver)? | 内置的 manager 指南要不要写明长期规则存在哪里（你的 memriver）？ | **No.** The guide says only that a team gets the project's rules through the intent's brief. Where you keep them is yours to tell the manager |
+| 2 | Should the built-in manager guide say where long-term rules are kept (your memriver)? | 内置的 manager 指南要不要写明长期规则存在哪里（你的 memriver）？ | **Replaced.** The answer was «No», of the user's own memory tool. The project's rules are now kept in workriver: the user writes them on the page, and each brief gives its role its own (6.1). The guides say only that the teams know them |
 | 3 | Should every agent be told to write to you in your language? | 要不要让每个 agent 都用你写消息的语言回复你？ | **Yes.** The start guide also specifies English for messages between agents, tasks, deliveries and commits (5.1) |
 | 4 | When a delegated intent's teamlead starts, and when a finished team has closed, workriver itself writes one fixed sentence to the agent that must act. Add these two system messages? | intent 委派出去时、以及完成的团队关闭时，由 workriver 自己给该行动的 agent 写一句固定的话（各一条系统消息）。加这两条吗？ | **Yes.** The first tells the teamlead to begin. The second tells the manager when to finish the intent |
 | 5 | When should we run real models? | 什么时候跑真模型验收？ | **Decided by the user on 2026-12-23.** Before a large merge or release. For this cutover, one happy path per harness (9.3) |

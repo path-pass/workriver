@@ -5,7 +5,7 @@ use super::{client, output_error, records::short};
 
 #[derive(Deserialize)]
 struct Brief {
-    agent: Agent, project: Project,
+    agent: Agent, project: Project, #[serde(default)] rules: Vec<Rules>,
     repositories: Rows<Repository>, intents: Rows<Intent>, merges: Rows<Merge>,
     todos: Rows<Todo>, gates: Rows<Gate>, approvals: Rows<Approval>,
     machines: Rows<Machine>, harnesses: Rows<Harness>,
@@ -59,6 +59,43 @@ impl<T> Rows<T> {
     fn lines_then(self, show: impl Fn(T) -> String, read: &str) -> impl Iterator<Item = String> {
         let more = self.more;
         self.items.into_iter().map(show).chain((more > 0).then(|| format!("{more} more: {read}")))
+    }
+}
+
+/// One text of the project's rules. A data service from before them answers none, so no brief of
+/// it has a section. `after` and `suggestion` come to the manager alone.
+#[derive(Deserialize)]
+struct Rules { audience: String, version: i64, text: String, after: Option<i64>, suggestion: Option<String> }
+
+const RULES: &str = "Project rules, written by the user";
+
+const LEAD_RULES: &str = "They hold for every intent of this project. This intent's goal and brief add to them and loosen none; \
+    only the user's own word to you does, not another agent's report of it. A repository's agent instructions hold as well: \
+    keep to whichever asks for more, and where you cannot keep both, ask the user first.";
+
+const WORKER_RULES: &str = "They hold for all you do here. Your task adds to them and loosens none; only the user's own word to you does. \
+    A repository's agent instructions hold as well: keep to whichever asks for more. \
+    Where you cannot keep both, or your task asks for what one of them forbids, ask your teamlead before you act.";
+
+impl Rules {
+    /// Its line, which ends with `readers` where there is a text, and the text. The manager's line
+    /// has the words a suggestion for this text is given with.
+    fn write(self, readers: &str) -> String {
+        let whom = match self.audience.as_str() { "leads" => "running the work", "manager" => "the manager", other => other };
+        let words = self.after.map(|n| format!(" (--for {} --after {n})",self.audience)).unwrap_or_default();
+        let mut row = if self.version == 0 {
+            format!("For {whom}: none yet{words}")
+        } else if self.text.is_empty() {
+            format!("For {whom}, version {}: none. The user took the earlier text away.{words}",self.version)
+        } else {
+            let mut row = format!("For {whom}, version {}{words}{readers}",self.version);
+            body(&mut row,&self.text);
+            row
+        };
+        if let Some(id) = self.suggestion {
+            row += &format!("\n  A suggested change waits for the user: message {id}. A new one replaces it.");
+        }
+        row
     }
 }
 
@@ -145,6 +182,13 @@ fn manager(b: Brief,text: &mut String) {
     *text = format!("You are agent {} {}, the manager of project {} {}.\ngeneration {} turn {}. Your start guide: workriver guide manager\n",
         a.id, short(a.name), p.id, short(p.title), a.generation, a.turn);
     let mut section = sections(text);
+    if !b.rules.is_empty() {
+        let about = format!("\n  workriver gives the first to every teamlead and worker, but a blind one, and the second to every teamlead, \
+            and tells the teamleads when they change: do not repeat them in an intent's brief. Only the user changes them. \
+            To suggest a change, hand in the whole new text of one, with the words its line below gives: \
+            workriver rules propose {} --for AUDIENCE --after NUMBER --file FILE --why TEXT",p.id);
+        section(RULES,std::iter::once(about).chain(b.rules.into_iter().map(|r| r.write(":"))).collect());
+    }
     section("Model settings", vec![format!("manager {}  teamlead {}",model(p.manager),model(p.lead))]);
     section("Repositories", b.repositories.lines(|r| {
         let source = match r.source {
@@ -179,7 +223,7 @@ struct Assigned { id:String, title:String, state:String, kind:String, thread:Str
 struct Thread { task:String, message:Message }
 #[derive(Deserialize)]
 struct Worker {
-    agent:Agent, intent:String, project:Option<String>, tasks:Rows<Assigned>,
+    agent:Agent, #[serde(default)] rules:Vec<Rules>, intent:String, project:Option<String>, tasks:Rows<Assigned>,
     waiting:Option<Rows<Message>>, recent:Vec<Thread>,
 }
 
@@ -205,6 +249,12 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
     *text = format!("You are agent {} {}, a worker of intent {} {place}\ngeneration {} turn {}. Your start guide: workriver guide worker\n",
         a.id,short(a.name),b.intent,a.generation,a.turn);
     let mut section = sections(text);
+    for r in b.rules {
+        if r.text.is_empty() { section(RULES,vec![format!("\n  {}",r.write(""))]); continue }
+        let mut row = format!("\n  {WORKER_RULES}");
+        body(&mut row,&r.text);
+        section(&format!("Project rules for everyone, version {}, written by the user",r.version),vec![row]);
+    }
     section("Tasks",b.tasks.lines(|t| {
         let full = format!("workriver task show {} --full",t.id);
         t.body.write(format!("task {} {} {} {} Thread {}",t.id,t.state,t.kind,short(t.title),t.thread),Some(&full))
@@ -242,7 +292,7 @@ struct Member { #[serde(flatten)] agent:Agent,state:String }
 struct Note { task:String,text:String }
 #[derive(Deserialize)]
 struct Lead {
-    agent:Agent,state:String,project:String,project_title:String,intent:String,title:String,goal:Body,brief:Option<Body>,
+    agent:Agent,#[serde(default)] rules:Vec<Rules>,state:String,project:String,project_title:String,intent:String,title:String,goal:Body,brief:Option<Body>,
     model:Model,source:Option<Body>,supersedes:Option<String>,split_from:Option<String>,
     repositories:Rows<Paths>,local:String,harnesses:Rows<Harness>,team:String,lines:Rows<Line>,tasks:Rows<Task>,
     #[serde(default)] decider:String,findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merges:Rows<Merge>,
@@ -279,8 +329,18 @@ fn lead(b: Lead,text: &mut String) {
         a.id,short(a.name),b.intent,short(b.title),b.project,short(b.project_title),a.generation,a.turn);
     let mut section = sections(text);
     let full = format!("workriver intent show {} --full",b.intent);
+    if !b.rules.is_empty() {
+        let about = b.rules.iter().any(|r| !r.text.is_empty()).then(|| LEAD_RULES.to_owned());
+        let rows: Vec<_> = about.into_iter().chain(b.rules.into_iter().map(|r| {
+            let readers = if r.audience == "everyone" {
+                ". Your workers read these too, but a blind one does not: put what bears on its task in the task's text."
+            } else { ". Your workers do not see these: put what bears on a task in its text." };
+            r.write(readers)
+        })).collect();
+        section(RULES,vec![format!("\n  {}",rows.join("\n  "))]);
+    }
     section("Goal",vec![b.goal.write(String::new(),Some(&full))]);
-    if let Some(brief) = b.brief { section("Brief (the project's rules)",vec![brief.write(String::new(),Some(&full))]); }
+    if let Some(brief) = b.brief { section("Brief (for this intent)",vec![brief.write(String::new(),Some(&full))]); }
     if let Some(source) = b.source {
         let from = b.supersedes.map(|id|format!("Supersedes intent {id}"))
             .or_else(|| b.split_from.map(|id|format!("Split from intent {id}"))).unwrap_or_default();

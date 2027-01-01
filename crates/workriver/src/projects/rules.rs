@@ -11,7 +11,7 @@ use workriver_unit::{Backend, Fault};
 use super::store::{Audience, Rules, RulesState, Suggested};
 use super::{O, ProjectsStore, found, project_open};
 use crate::access::chat::{self, Poster};
-use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::access::{Action, Caller, Error, Principal, Target, Who, Why, authorize};
 use crate::ids::{MessageId, ProjectId, RulesId};
 
 /// The most bytes of a text that a brief shows whole, as JSON with its quotes and escapes. A
@@ -229,6 +229,53 @@ fn tell_teamleads<B: ProjectsStore>(unit: &mut B::Unit<'_>, posts: &dyn RulesPos
         Audience::Manager => return Ok(()),
     };
     posts.teamleads_told(unit, &r.project, &r.id, &format!("{} They hold for what you do from now on. {more}", the_user_changed(r)))
+}
+
+// --- R18, an agent's own brief ---
+
+/// One of the texts in the brief of an agent that reads it. It is never cut.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct BriefRules {
+    pub audience: Audience,
+    /// The number of the version in force; 0 when none ever was.
+    pub version: i64,
+    /// Empty: the user took the text away, or there never was one.
+    pub text: String,
+    /// The manager's alone: the newest number of this text, a suggestion's too, which the next
+    /// suggestion has to name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub after: Option<i64>,
+    /// The manager's alone: the message of the suggestion that waits for the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(as = "Option<String>", optional)]
+    pub suggestion: Option<MessageId>,
+}
+
+/// The rules in the brief of `p`. **Which texts an agent reads is decided here alone, by its
+/// role**: its project's manager reads the three, a teamlead the first two, an ordinary worker
+/// the first, a blind worker none. Nobody is given the text of a suggestion, and only the
+/// manager hears of a text that was never in force.
+pub(crate) fn brief_rules<B: ProjectsStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>) -> Result<Vec<BriefRules>, Fault> {
+    let reads: &[Audience] = match p.who() {
+        Who::Manager => &Audience::ALL,
+        Who::Teamlead => &[Audience::Everyone, Audience::Leads],
+        Who::Worker => &[Audience::Everyone],
+        Who::BlindWorker | Who::User | Who::Sidecar | Who::Workriver => &[],
+    };
+    let Some(project) = p.project().filter(|_| !reads.is_empty()) else { return Ok(Vec::new()) };
+    let manager = p.who() == Who::Manager;
+    let mut told = Vec::new();
+    for t in standing(b, view, project)? {
+        if !reads.contains(&t.audience) || (t.in_force.is_none() && !manager) {
+            continue;
+        }
+        let after = if manager { Some(b.last_rules(O, view, project, t.audience)?) } else { None };
+        let suggestion = t.proposed.as_ref().filter(|_| manager).and_then(|r| r.suggested.as_ref()).map(|s| s.message.clone());
+        told.push(BriefRules { audience: t.audience, version: t.version(), text: t.text().to_string(), after, suggestion });
+    }
+    Ok(told)
 }
 
 // --- R2b ---
