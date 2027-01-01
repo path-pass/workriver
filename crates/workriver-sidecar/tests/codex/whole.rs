@@ -34,6 +34,8 @@ pub struct Whole {
     pub dir: PathBuf,
     env: Vec<(String, String)>,
     child: Option<Child>,
+    /// The last row of the file when the present start said `hello`.
+    head: u64,
 }
 
 impl Drop for Whole {
@@ -60,7 +62,7 @@ impl Whole {
         env.push((AGENT_TOKEN.into(), AGENT.into()));
         // The tests' role: the loop with the adapters' table (G4).
         env.push(("FAKE_TABLE".into(), "1".into()));
-        Whole { d: Daemon::start(TOKEN), dir, env, child: None }
+        Whole { d: Daemon::start(TOKEN), dir, env, child: None, head: 0 }
     }
 
     /// The launch of start `generation` of the case's binary in the home's working directory.
@@ -90,14 +92,19 @@ impl Whole {
         }
         self.child = Some(c.spawn().unwrap_or_else(|e| broken(format!("the sidecar did not start: {e}"))));
         let generation = launch.generation;
-        self.needs("the sidecar's hello", STEP, |f| matches!(f, ToDaemon::Hello(h) if h.generation == generation));
+        let hello = self.needs("the sidecar's hello", STEP, |f| matches!(f, ToDaemon::Hello(h) if h.generation == generation));
+        if let ToDaemon::Hello(h) = hello {
+            self.head = h.head;
+        }
         self.d.send(&FromDaemon::Give { deliveries });
         self.d.send(&FromDaemon::Events { after: 0 });
     }
 
-    /// The harness up: the first `state` with a session, answered `recorded`; its session.
+    /// The harness up: this start's first `state` with a session (an earlier start's is in the
+    /// file its `hello` names the head of), answered `recorded`; its session.
     pub fn up(&mut self) -> String {
-        match self.d.frame(STEP, |f| matches!(f, ToDaemon::State { session: Some(_), .. })) {
+        let head = self.head;
+        match self.d.frame(STEP, |f| matches!(f, ToDaemon::State { seq, session: Some(_), .. } if *seq > head)) {
             Some(ToDaemon::State { seq, session: Some(s), .. }) => {
                 self.d.send(&FromDaemon::Recorded { seq });
                 s
