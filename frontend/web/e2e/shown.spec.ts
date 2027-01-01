@@ -46,6 +46,7 @@ async function shown(page: Page, d: Daemon) {
   const hover = await page.locator('[title]').evaluateAll(all => all.filter(e => e.checkVisibility()).map(e => `${e.tagName.toLowerCase()}: ${e.getAttribute('title')}`))
   return `${await page.locator('body').ariaSnapshot()}\n\nOn hover\n${hover.join('\n')}\n`
     .replaceAll(d.dir, '…')
+    .replace(/(?<=· read )\w+ \d+, \d+/g, '…')
     .replace(/\d+:\d\d(:\d\d)?( [AP]M)?|[\d.]+ (%|GB|min|h|(minutes?|hours?|days?) ago)(?=\W)/g, '…')
 }
 

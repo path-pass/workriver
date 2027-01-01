@@ -103,7 +103,7 @@
    lies on the ground between them. There a quiet fill is the blocks' colour: in light the ground
    is the quiet fill itself. */
 .talk-ground { background: var(--talk-ground); }
-.talk-ground :is([data-placeholder], [data-message]:not([data-talk-block])) { --sunken: var(--talk-block); --who-ground: var(--talk-ground); }
+.talk-ground :is([data-placeholder], [data-message]:not([data-talk-block])) { --sunken: var(--talk-block); --muted: var(--talk-block); --who-ground: var(--talk-ground); }
 [data-talk-block] { margin: 6px 12px; padding: 12px 14px; border-radius: 10px; background: var(--talk-block); }
 [data-talk-block].picked::before { top: 10px; bottom: 10px; }
 /* A heading stands over who wrote it and when, which are read first. */
