@@ -122,12 +122,16 @@ fn a_kept_suggestion_from_another_is_refused_the_same_with_and_without_rules() {
         &projects::NewProject { title:"elsewhere".into(), manager:model("claude", None), lead:model("codex", None) }).unwrap();
     let outside = w.n.put_agent(access::Role::Manager, &foreign, None, &w.n.me, &model("claude", None));
     let (worker, _) = w.worker(&t, &model("codex", None));
+    let (blind, root) = r.blind(&t);
     let refusals = || -> Vec<Value> {
-        [&t.lead.id, &worker.id, &outside.id].into_iter().flat_map(|by| [(0, "x"), (2, "x"), (2, "one")].map(|(after, text)| {
+        [&t.lead.id, &worker.id, &outside.id, &blind.id].into_iter().flat_map(|by| [(0, "x"), (2, "x"), (2, "one")].map(|(after, text)| {
             let mut h = r.command(by, &format!("/api/projects/{}/rules/propose", w.project));
             h["kept"] = json!(true);
             let a = r.send(&h, &json!({"audience":"leads","after":after,"text":text,"why":"y"}).to_string(), 200);
             assert!(a["refused"].is_string(), "{a}");
+            if by == &blind.id {
+                assert_eq!(r.notices(h["seq"].as_i64().unwrap(), by.as_str(), Some(&root)), 1);
+            }
             a["refused"].clone()
         })).collect()
     };

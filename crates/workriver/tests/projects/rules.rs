@@ -468,6 +468,18 @@ fn the_teamleads_at_work_are_told_of_what_they_read() {
     }
 }
 
+/// A declined suggestion changes no text, so no teamlead is told of it.
+#[test]
+fn a_decline_is_told_to_the_manager_alone() {
+    for a in ALL {
+        let w = World::new();
+        w.team("at work");
+        let p = suggest(&w, a, 0, "one").unwrap();
+        answer(&w, &p.id, false).unwrap();
+        assert_eq!(notices(&w).into_iter().map(|(to, ..)| to).collect::<Vec<_>>(), ["manager"]);
+    }
+}
+
 /// A change before a delegation is in the brief the teamlead starts with; one after it is told.
 #[test]
 fn a_delegation_and_a_change_miss_nothing_in_either_order() {
