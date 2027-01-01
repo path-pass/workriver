@@ -11,7 +11,7 @@ use workriver::access::{Error, Role};
 use workriver::ids::{LineId, MergeRequestId, RepositoryId, TaskId};
 use workriver::merges::{self, *};
 use workriver::projects::{self, MergeYes};
-use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewLine, NewTask, Verdict};
+use workriver::work::{self, Delivery, FindingState, GateOption, Kind, LineEdit, NewLine, NewTask, Verdict};
 use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
@@ -295,27 +295,35 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
 
 #[test]
 fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
-    // Code review P2 (T5/T11/R9).
-    let w = world();
-    let t = w.team("one");
-    let line = w.line(&t, &w.remote);
-    let (reviewer, rc) = w.worker(&t, &model("codex", None));
-    let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..w.new_task(&t, Kind::Review, "r") }).unwrap();
-    let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
-    let _ = w.work().start_task(&rc, &review).unwrap();
-    let f = w
-        .work()
-        .deliver(&rc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
-        .unwrap();
-    w.work().decide(&t.tl, &f[0], workriver::work::FindingState::Accepted, Some("right")).unwrap();
-    let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
-    w.work().drop_task(&t.tl, &first, "not needed").unwrap();
-    let second = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix again") }).unwrap();
-    let _ = w.work().start_task(&t.tl, &second).unwrap();
-    let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
-    let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
-    let r = w.merges().request(&t.tl, &line, "feat/x", &sha("c1")).unwrap();
-    assert_eq!(shows(shown(&w, &w.mc, &r)).findings, FindingCounts { accepted: 1, ..FindingCounts::default() });
+    // Code review P2 (T5/T11/R9). One to be revised as well: it is accepted with another fix.
+    for (decision, note_of_it) in [(FindingState::Accepted, "right"), (FindingState::Revised, "in another way")] {
+        let w = world();
+        let t = w.team("one");
+        let line = w.line(&t, &w.remote);
+        let (reviewer, rc) = w.worker(&t, &model("codex", None));
+        let review = w.work().add_task(&t.tl, &t.intent, &NewTask { line: Some(line.clone()), ..w.new_task(&t, Kind::Review, "r") }).unwrap();
+        let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
+        let _ = w.work().start_task(&rc, &review).unwrap();
+        let f = w
+            .work()
+            .deliver(&rc, &review, &Delivery { outputs: vec!["n".into()], findings: vec![finding(workriver::work::Level::P2, "x")], reviewed_sha: Some(sha("c1")) })
+            .unwrap();
+        w.work().decide(&t.tl, &f[0], decision, Some(note_of_it)).unwrap();
+        let first = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix") }).unwrap();
+        w.work().drop_task(&t.tl, &first, "not needed").unwrap();
+        let second = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], line: Some(line.clone()), ..w.new_task(&t, Kind::Implement, "fix again") }).unwrap();
+        // What the user reads in a gate for another commit, before they answer: the findings are the whole line's.
+        let gate = w.ask_to_merge(&t, &line, &sha("c2")).unwrap();
+        let read = || w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, &gate)).unwrap().0.merge.unwrap().shows;
+        let counts = |unhandled| FindingCounts { accepted: 1, unhandled, ..FindingCounts::default() };
+        assert_eq!((read().reviews.len(), read().findings), (0, counts(1)), "{decision:?}");
+        let _ = w.work().start_task(&t.tl, &second).unwrap();
+        let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
+        assert_eq!(read().findings, counts(0), "{decision:?}");
+        let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
+        let r = w.merges().request(&t.tl, &line, "feat/x", &sha("c1")).unwrap();
+        assert_eq!(shows(shown(&w, &w.mc, &r)).findings, counts(0));
+    }
 }
 
 // --- fix round 2 ---
@@ -461,7 +469,9 @@ fn a_request_without_the_users_yes_says_what_is_there_and_what_to_do() {
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
     let no = no_of(&w, &line);
-    let (one, two) = (sha("c1"), sha("c2"));
+    // Two commits that differ in the last digit alone: what is shown of them in short is the same.
+    let one = sha("c1");
+    let two = format!("{}{}", &one[..one.len() - 1], if one.ends_with('0') { '1' } else { '0' });
     let request = |branch: &str, commit: &str| w.merges().request(&t.tl, &line, branch, commit);
     let asked = |commit: &str| why(request("feat/x", commit));
     assert_eq!(asked(&one), never_asked(&w, &line, &one));
@@ -491,6 +501,8 @@ fn a_request_without_the_users_yes_says_what_is_there_and_what_to_do() {
     assert_eq!(asked(&two), format!("T12: the user's yes in gate {second} is for another commit of line {no}, not for {two}. Ask about {two}: workriver guide merge"));
     assert_eq!(why(request("feat/y", &one)), format!("T12: feat/y is not the branch of line {no}, which is feat/x"));
     assert!(w.n.posted("merge_requested").is_empty());
+    let other = w.ask_to_merge(&t, &line, &two).unwrap();
+    assert_eq!(asked(&two), format!("T12: gate {other} asks about {two} and has no answer yet: workriver task show {other}. Request the merge only after a yes"));
     // The yes is for that commit, also after a try that failed.
     for _ in 0..2 {
         let id = request("feat/x", &one).unwrap();
@@ -577,8 +589,12 @@ fn what_was_requested_goes_on_and_a_dropped_line_takes_nothing() {
     let withdrawn = w.merges().request(&t.tl, &two, "feat/x", &sha("c1")).unwrap();
     w.merges_need(MergeYes::User);
     assert_eq!(why(w.merges().request(&t.tl, &one, "feat/x", &sha("c1"))), never_asked(&w, &one, &sha("c1")));
+    // While it goes on the user is not asked about its commit, with the switch on as with it off.
+    assert_eq!(why(w.ask_to_merge(&t, &one, &sha("c1"))), format!("T5: merge request {done} for {} on line {} has no result. Withdraw it before you ask: workriver merge withdraw {done}", sha("c1"), no_of(&w, &one)));
     w.work().reopen_line(&t.tl, &one).unwrap();
     w.merges().done(&t.tl, &done, &sha("m1"), Way::MergeCommit).unwrap();
+    let again = w.ask_to_merge(&t, &one, &sha("c1")).unwrap();
+    drop_gate(&w, &t, &again);
     w.merges().withdraw(&t.tl, &withdrawn).unwrap();
     // Dropped while its gate waits: the yes that follows opens nothing.
     let gate = w.ask_to_merge(&t, &one, &sha("c2")).unwrap();
