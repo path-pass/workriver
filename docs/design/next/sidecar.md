@@ -1539,7 +1539,14 @@ one given for one process, so its adapter writes it:
 
 None comes when Codex compacts with no turn running, or when the turn ends before it is
 written. The guide still says to run `workriver brief` when the agent has no memory of its
-work. A scripted model shows that the sentence arrives, not that a model then follows it.
+work.
+
+A scripted model shows that the sentence arrives, not that a model then follows it. That was
+tried once on each harness, with a small made-up task. Claude Code 2.1.354 with claude-opus-5-6
+ran `workriver brief` as its very next action after each of 3 automatic compactions; Codex
+0.179.0 with gpt-6.3-astra ran it as its next command after each of 2. Both then followed a rule
+that had been added while they worked. One run each: it shows that they can, not that they always
+will.
 
 Turned down: the sentence **with the next message**, for an automatic compaction comes in a
 turn, often a worker's only one, and that turn would go on without it; **a message of the
