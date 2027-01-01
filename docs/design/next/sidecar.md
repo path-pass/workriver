@@ -1428,11 +1428,21 @@ word and stays one here: nothing below it may be built on.
 The adapter keeps each `commandExecution` item of its own thread from `item/started` until
 `item/completed` of the same id, in the order they started. The item completes when the
 command ends, in whatever turn or in none, and an interrupt does not end the command (M25). A
-sub-agent's items come over the same connection under its own `threadId` and are not taken.
+sub-agent's commands are not taken (below).
 The text is `commandActions[0].command` when there is exactly one action, else `command`. An
 id that is no string of at most 128 bytes is not kept (the longest measured has 41), and of
 more than 256 open commands the oldest is dropped (Codex runs 64 at most). Had an item no end,
 its command would be shown until the agent's next start; every end measured completes it.
+
+**A sub-agent's frames are not our turn's.** The frames of a sub-agent the model opened come
+over the same connection, each under the sub-agent's own `threadId` (M26). The adapter looks
+at it once, as a frame comes in. A frame of another thread than ours starts, ends and names no
+turn of ours, and nothing in it is said of ours: no usage, diff, error, compaction, echo, model
+output or background command. Its items and deltas are rows like ours. A request of it opens,
+blocks and is answered like ours, since Codex waits for it, but it names no harness turn (4.5):
+the end of the sub-agent's turn is not read. So the agent is idle at its own turn's end while a
+sub-agent works on, and a stop ends our turn and not the sub-agent's (M26). A frame that names
+no thread, or comes before "up", is read as ours.
 
 ### 5.3 One effect, and which prompt goes into a running turn
 
@@ -5434,7 +5444,7 @@ Codex, and the cases that hold the product.
 
 **The use cases, and what 0.174.0 gave** (commit 4, merged; all on the real binary, no
 adapter; `tests/codex_real.rs` has each case's doc and `tests/codex/expected.rs` each
-point's verdict). M22 to M25 came later and ran on 0.179.0 alone, as their rows
+point's verdict). M22 to M26 came later and ran on 0.179.0 alone, as their rows
 say. The second column is what the case is given; the third is the
 verdicts, in the list's words; the fourth is what in this file rests on them. A use
 case tests no code of the product, so it has no change that turns it red: its guard is
@@ -5466,6 +5476,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M23 | A thread started with a model; a resume in a fresh app-server that names another; a resume that names none, the configuration naming a third. By name: `… --ignored m23` | On 0.179.0. Found, three points: the reply and the next model request name the resume's own; a resume that names none keeps the one the thread last ran | 5.1; T1 |
 | M24 | Two threads started with developer instructions; a resume of one with others, of the other with none; then an automatic compaction. By name: `… --ignored m24` | On 0.179.0. Found, four points: until the compaction every request has the start's alone; after it, in its turn and the next, every request has the resume's alone, or none when none were given | 5.1; T1 |
 | M25 | A command that runs longer than the model waits for it, in a turn that then ends and in one the user interrupts. By name: `… --ignored m25` | On 0.179.0. Found, both: the item starts in our thread with one action that gives its words, is open at the turn's end, and completes by the same id when the command ends | 5.2; 3.3 |
+| M26 | The model opens a sub-agent (`collaboration/spawn_agent`), the product reading the frames: the sub-agent ends first, a second message waiting; a stop beside its turn and after it; the agent ends first, and the sub-agent asks for an approval and ends after it. And a command sent to the automatic review, with no sub-agent. By name: `… --ignored m26` | On 0.179.0. Found, eight points: each of the sub-agent's frames names its own thread and turn; the waiting message is written at our own turn's end; the stop names our turn, which ends `interrupted`, and the sub-agent's goes on to its end; idle at our own end; the approval comes under the sub-agent's thread and turn, and its command runs at our answer; no turn of ours starts at the sub-agent's end; the review sends nothing of a thread of its own | 5.2; 4.5 |
 | Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); 5.5 (choice 21 settled) |
 | Q1 | The feature set; a question with choices, one with none, a secret one, a blocking one | Found: with choices, the fields as the call gave them, `isOther` true, `isBlocking` false. No choices, and blocking: not triggered (baseline only). **Not found: `is_secret` carried** | Q5, R3; OPEN 23 |
 | Q2 | A question, with a command and a message to follow, left unanswered | **Unknown**: within the window no further request to the model and no end of the turn | Nothing is built on it. `holds: true` is a choice (rule C); Y7 |

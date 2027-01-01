@@ -77,7 +77,32 @@ impl Codex {
         }
     }
 
+    /// Whether a frame is of another thread than ours: a sub-agent's comes on our connection,
+    /// under its own `threadId` (5.2). Not one that names no thread, nor any before "up".
+    fn elsewhere(&self, params: &Value) -> bool {
+        let thread = params.get("threadId").and_then(Value::as_str);
+        thread.is_some() && self.session.given().is_some_and(|ours| thread != Some(ours))
+    }
+
     fn notification(&mut self, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
+        // Of another thread, what speaks of a turn is its frame row and an item its own row: no
+        // turn of ours starts, ends or is told of by either (5.2). The rest is read as ours is: a
+        // delta's row, the word on a request, a review's card.
+        if self.elsewhere(params) {
+            match (method, params.pointer("/item/type").and_then(Value::as_str)) {
+                ("turn/started" | "turn/completed" | "error" | "thread/tokenUsage/updated" | "turn/diff/updated" | "thread/compacted", _) => return Vec::new(),
+                // The echo of a prompt, and a compaction: each would be counted of ours.
+                ("item/started" | "item/completed", Some("userMessage" | "contextCompaction")) => return Vec::new(),
+                ("item/started" | "item/completed", _) => {
+                    let mut facts = self.item(method == "item/started", params, native);
+                    facts.retain(|f| matches!(f, Fact::Output(_)));
+                    return facts;
+                }
+                _ => {}
+            }
+        } else {
+            self.turns.heard(method, params);
+        }
         if let Some(facts) = self.turn_frame(method, params, out) {
             return facts;
         }
@@ -128,9 +153,13 @@ impl Adapter for Codex {
         };
         match wire::frame(&v) {
             Some(Frame::Reply { id, result }) => self.reply(id, result, &v, out),
-            Some(Frame::Notification { method, params }) => {
-                self.turns.heard(method, params);
-                self.notification(method, params, &v, out)
+            Some(Frame::Notification { method, params }) => self.notification(method, params, &v, out),
+            // Codex waits for the answer to a sub-agent's as it does for ours, so it is opened
+            // the same; it names no turn, whose end would not be read (5.2).
+            Some(Frame::Request { id, method, params }) if self.elsewhere(params) => {
+                let mut params = params.clone();
+                params["turnId"] = Value::Null;
+                self.request(id, method, &params, &v, out)
             }
             Some(Frame::Request { id, method, params }) => {
                 self.turns.heard(method, params);
