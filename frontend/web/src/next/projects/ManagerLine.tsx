@@ -19,7 +19,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
   const { t: say } = useAgentsText()
   const w = useAct()
   const cause = useCause()
-  const words = (x: Words) => visible(say(x.key as never, written(x.values, lang, cause)))
+  const words = (x: Words) => say(x.key as never, written(x.values, lang, cause))
   const l = line(manager, id => id.slice(0, 8), machines)
   const fact = unusable(manager)
   const cut = cutOff(manager, machines)
@@ -29,7 +29,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
         <Crown aria-label={t('manager')} size={12} strokeWidth={1.6} className="flex-none text-rail-ink-2" />
         <span className="flex-none text-rail-ink-2">{visible(manager.name)}</span>
         {l.says ? (
-          <span className={cn('min-w-0 truncate', RAIL_TONE[l.tone])}>{words(l.says)}</span>
+          <span className={cn('min-w-0 truncate', RAIL_TONE[l.tone])} title={words(l.says)}>{words(l.says)}</span>
         ) : (
           // A role's row never started: no state word, its start number 0 (5.3 row 6).
           <span className="min-w-0 truncate text-rail-ink-2">{say('start', { n: manager.generation })}</span>

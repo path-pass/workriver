@@ -160,7 +160,6 @@ const zh: OneForm<typeof en> = {
     noHarness: 'harness 未知',
     noModel: '没有报模型',
     asked: '以 {{model}} 启动',
-    idle: '自 {{since}} 起空闲',
     notAssigned: '还没有指派',
     made: '{{by}} 创建于 {{when}}',
     started: '开始于 {{when}}',

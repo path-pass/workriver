@@ -4,6 +4,8 @@
 import { useContext, useEffect, useMemo } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
+import { idle, written } from '../../agents/line'
+import { useAgentsText, useCause } from '../../agents/text'
 import * as calls from '../../api/calls'
 import { isNotHere } from '../../api/client'
 import { useLive } from '../../api/useLive'
@@ -35,7 +37,9 @@ const GATE_KINDS = [...KINDS, 'deliveries', 'agents', 'projects'] as const
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
 export function TaskPanel({ address, task, intentNo, decider, intent, team, lines, rows, commits, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; decider: Decider; intent: IntentState; team: TeamState | undefined; lines: Line[]; rows: TaskRow[] | undefined; /** Of the open lines. */ commits?: Commits; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
-  const { t: text, when } = useIntentText()
+  const { t: text, when, lang } = useIntentText()
+  const { t: say } = useAgentsText()
+  const cause = useCause()
   // Not known while the intent's tasks are not read, or could not be: it may be a gate.
   const kind = rows?.find(r => r.id === task)?.kind ?? 'gate'
   const kinds = kind === 'gate' ? GATE_KINDS : KINDS
@@ -77,6 +81,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
       </div>
     )
   const agent = t.agent === null ? undefined : agents?.get(t.agent)
+  const rests = agent?.state === 'idle' ? idle(agent) : undefined
   return (
     <RefsContext.Provider value={lookup}>
       {/* The intent's tasks could not be read: what names one here has its id alone. */}
@@ -85,7 +90,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
         key={t.id}
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider, intent, team })}
         made={made}
-        waits={t.state === 'doing' && <Waits t={t} gates={t.after.flatMap(id => (rows ?? []).filter(r => r.id === id && asksUser(r)))} name={r => taskName(intentNo, r)} pick={task => go({ kind: 'intent', project: address.project, intent: address.intent, task })} idle={agent?.state === 'idle' ? when(agent.state_since_ms) : undefined} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
+        waits={t.state === 'doing' && <Waits t={t} gates={t.after.flatMap(id => (rows ?? []).filter(r => r.id === id && asksUser(r)))} name={r => taskName(intentNo, r)} pick={task => go({ kind: 'intent', project: address.project, intent: address.intent, task })} idle={rests && say(rests.key as never, written({ ...rests.values, since: when(agent!.state_since_ms) }, lang, cause))} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         finding={address.finding}
         // A finding of this review folded or unfolded is no new place, and its conversation stays.
@@ -101,7 +106,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
  * The request its agent waits on, from "needs you"'s own read: one its agent asked in this task's
  * thread, by where its card is. Not by the task "needs you" names, which is what the agent does
  * now: a request asked for another task, or in a channel, is not this one's. Without one, the
- * `gates` it comes after that wait for the user; without either, since when its agent is `idle` on it.
+ * `gates` it comes after that wait for the user; without either, that its agent is `idle` on it, in its line's words.
  */
 function Waits({ t, gates, name, pick, idle, open }: { t: TaskDetail; gates: TaskRow[]; name: (r: TaskRow) => string; pick: (task: string) => void; idle?: string; open: (card: string) => void }) {
   const { t: text } = useIntentText()
@@ -117,7 +122,7 @@ function Waits({ t, gates, name, pick, idle, open }: { t: TaskDetail; gates: Tas
         {text('task.waits')} {gates.map(g => <button key={g.id} type="button" className="font-mono underline underline-offset-2" onClick={() => pick(g.id)}>{name(g)}</button>)}
       </span>
     )
-  if (!a) return idle === undefined ? null : <span className="min-w-0 truncate text-ink-2">{text('task.idle', { since: idle })}</span>
+  if (!a) return idle === undefined ? null : <span className="min-w-0 truncate text-ink-2" title={idle}>{idle}</span>
   return (
     <span className="flex min-w-0 items-center gap-1 text-you-ink">
       <span className="min-w-0 truncate"><b className="font-mono font-[600]">{visible(a.agent_name)}</b> <AskHead kind={a.approval.kind} /></span>

@@ -34,6 +34,10 @@ const zhCN: OneForm<typeof en> = {
     blocked: '在等你',
     workingTurn: '工作中，第 {{turn}} 轮',
     idle: '自 {{since}} 起空闲',
+    idleOne: '自 {{since}} 起空闲 · 后台命令运行中',
+    idleOneNamed: '自 {{since}} 起空闲 · 后台命令运行中：“{{command}}”',
+    idleMany: '自 {{since}} 起空闲 · {{count}} 个后台命令运行中',
+    idleManyNamed: '自 {{since}} 起空闲 · {{count}} 个后台命令运行中，第一个：“{{command}}”',
   },
   note: {
     staysClosed: '它会一直关闭',

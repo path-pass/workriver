@@ -77,6 +77,13 @@ it("the line where the manager is referred to draws its name as text", async () 
   expect(line.textContent).not.toContain(RLO)
 })
 
+it('the line where the manager is referred to says what it runs in the background, and its hint has the sentence whole', async () => {
+  await draw(<ManagerLine project="p" manager={{ ...manager, background: { text: `build ${RLO}x`, count: 2 } }} />)
+  const says = host.querySelector('[data-manager-line] span.truncate')!
+  expect(says.textContent).toMatch(/^idle since .* · 2 background commands running, first: “\u2068build ⟨U\+202E⟩x\u2069”$/)
+  expect(says.getAttribute('title')).toBe(says.textContent)
+})
+
 it('a closed manager with processes left keeps its restart button on the reference line', async () => {
   const closed: Agent = { ...manager, state: 'closed', closed_generation: 1, situation: { row: 'closed_running', running: 2 }, start_again: true }
   await draw(<ManagerLine project="p" manager={closed} />)

@@ -75,6 +75,120 @@ for (const lang of LANGS)
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 
+/**
+ * Whether the letter at `at` of `e`'s one text is drawn, or the one at the line's end: whether its
+ * pixels are those it has when nothing of the line is cut. WebKit gives no box of a letter it cut.
+ */
+async function drawn(page: Page, e: Locator, at?: number): Promise<boolean> {
+  const overflow = (to: string) => e.evaluate((e, to) => void (e.style.overflow = to), to)
+  await overflow('visible')
+  const clip = await e.evaluate((e, at) => {
+    const box = (k: number) => {
+      const r = document.createRange()
+      r.setStart(e.firstChild!, k)
+      r.setEnd(e.firstChild!, k + 1)
+      return r.getBoundingClientRect()
+    }
+    const end = e.getBoundingClientRect().right
+    const { top, bottom, left, right } = box(at ?? [...e.textContent!].findIndex((c, k) => c !== ' ' && box(k).right > end))
+    const [x, y] = [Math.ceil(left), Math.ceil(top)]
+    return { x, y, width: Math.floor(right) - x, height: Math.floor(bottom) - y }
+  }, at)
+  const shot = async () => (await page.screenshot({ clip })).toString('base64')
+  const whole = await shot()
+  await overflow('')
+  const cut = await shot()
+  return page.evaluate(async shots => {
+    const [a, b] = await Promise.all(shots.map(async png => {
+      const i = new Image()
+      i.src = `data:image/png;base64,${png}`
+      await i.decode()
+      const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d')!
+      c.drawImage(i, 0, 0)
+      return [...c.getImageData(0, 0, i.width, i.height).data]
+    }))
+    // The same letter drawn twice may differ by a step of its grey.
+    return a!.every((v, k) => Math.abs(v - b![k]!) < 8)
+  }, [cut, whole])
+}
+
+const RUNS = {
+  en: ['· background command running: “', /· (\d+) background commands running, first: “/],
+  'zh-CN': ['· 后台命令运行中：“', /· (\d+) 个后台命令运行中，第一个：“/],
+  ja: ['· バックグラウンドコマンド実行中：「', /· (\d+) 件のバックグラウンドコマンド実行中、最初：「/],
+} as const
+
+for (const lang of LANGS)
+  for (const [width, toWork] of [...WIDTHS, [960, wideRight]] as const)
+    test(`what an idle agent runs in the background comes, changes, grows long and goes (${lang}, ${width} px): nothing moves, and a number of two digits is drawn whole`, async ({ page, d }) => {
+      await speak(page, lang)
+      await page.setViewportSize({ width, height: 1000 })
+      const s = await agentsScene(page, d)
+      // A dated time, and more facts beside it: the least room its words have.
+      const me = (background?: Agent['background']): Row[] => [
+        { name: ME, id: s.real, ...idle, blind: 'task', leftovers: 2, orders: [order('stop', 'took_effect', { turn: 6 })], background },
+        { name: 'z-below', ...idle },
+      ]
+      await s.open(me(), toWork, `&agent=${s.real}`)
+      const line = s.line(ME)
+      const says = line.locator('[data-says]')
+      const block = page.locator('[data-state-block]')
+      await expect(line.locator('[data-more]')).toBeVisible()
+      const heights = () => Promise.all([line, says, block].map(async l => (await l.isVisible()) && (await l.boundingBox())!.height))
+      const [list, output, tall] = [await places(s.list), await places(block), await heights()]
+      const still = async () => {
+        await expect.poll(() => moved(s.list, list)).toEqual([])
+        await expect.poll(() => moved(block, output)).toEqual([])
+        await expect.poll(heights).toEqual(tall)
+      }
+      const digit = await says.evaluate(e => {
+        const c = document.createElement('canvas').getContext('2d')!
+        c.font = getComputedStyle(e).font
+        return [...'812345679'].reduce((a, b) => (c.measureText(b).width > c.measureText(a).width ? b : a))
+      })
+      await s.draw(me({ text: 'Wait five seconds', count: 1 }))
+      await expect(says).toContainText(RUNS[lang][0])
+      await still()
+      await s.draw(me({ text: `Build the page ${'and its parts '.repeat(13)}…`, count: Number(digit + digit) }))
+      await expect(says).toContainText(RUNS[lang][1])
+      await still()
+      // once: the words asserted above, to find the number's last digit in them.
+      const text = (await says.textContent())!
+      const last = text.match(RUNS[lang][1])!.index! + 3
+      expect(text[last]).toBe(digit)
+      await expect.poll(() => drawn(page, says, last), `the last digit of ${digit + digit}`).toBe(true)
+      await expect.poll(() => drawn(page, says), 'the letter at the end of the line that is cut').toBe(false)
+      await s.draw(me())
+      await expect(says).not.toContainText('·')
+      await still()
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+test('a command in a script read from the right stays between its marks, before the fact behind it', async ({ page, d }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const s = await agentsScene(page, d)
+  const name = '\u05d1\u05e0\u05d9\u05d9\u05d4'
+  await s.open([{ name: ME, id: s.real, ...idle, leftovers: 2, background: { text: name, count: 3 } }], undefined, `&agent=${s.real}`)
+  const facts = page.locator('[data-state-block] [data-facts]')
+  await expect(facts).toContainText(name)
+  const left = (what: string) => facts.evaluate((e, what) => {
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const at = n.textContent!.indexOf(what)
+      if (at < 0) continue
+      const r = document.createRange()
+      r.setStart(n, at)
+      r.setEnd(n, at + 1)
+      return r.getBoundingClientRect().x
+    }
+    throw new Error(`no ${what}`)
+  }, what)
+  // once: the places at one instant, after the words came.
+  const [open, last, close, behind] = [await left('“'), await left(name.at(-1)!), await left('”'), await left('2 processes')]
+  expect([open, last, close, behind]).toEqual([open, last, close, behind].toSorted((a, b) => a - b))
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('the test of the rule turns red on a control replaced in its box, and on a list the product scrolls by some pixels', async ({ page, d }) => {
   const s = await agentsScene(page, d)
   await page.setViewportSize({ width: 1440, height: 500 })

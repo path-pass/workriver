@@ -1,11 +1,14 @@
 // An agent's line against page.md 5.3's first table, row by row, and what stands beside and
 // under it: the service decides the row, the page says it.
 import { describe, expect, it } from 'vitest'
+import i18n from 'i18next'
+import '@/i18n'
+import '@/i18n/next'
 import en from '@/i18n/next/agents/en'
 import ja from '@/i18n/next/agents/ja'
 import zhCN from '@/i18n/next/agents/zh-CN'
 import type { Agent, Machine, Order, Situation } from '../api/wire'
-import { held, cutOff, line, listed, orderWords, outcome, roleKey, unreached, unusable, waitingCount } from './line'
+import { held, cutOff, idle, line, listed, orderWords, outcome, roleKey, shortTime, unreached, unusable, waitingCount, written, type Words } from './line'
 
 const agent = (situation: Situation, more: Partial<Agent> = {}): Agent => ({
   id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
@@ -211,5 +214,45 @@ describe("how the user's last act ended (page.md 5.3)", () => {
     expect(unreached(agent({ row: 'idle' }, { cut_off_ms: 1 }), waits)).toBe(true)
     expect(unreached(agent({ row: 'working' }), waits)).toBe(false)
     expect(unreached(agent({ row: 'lost' }), order('stop', 'in_progress'))).toBe(false)
+  })
+})
+
+describe('row 15, its harness running commands in the background', () => {
+  const since = new Date().setHours(14, 2, 0, 0)
+  const busy = (text: string, count = 1) => agent({ row: 'idle' }, { state_since_ms: since, background: { text, count } })
+  const said = (w: Words, lang: string) => (i18n.getFixedT(lang) as unknown as (k: string, v?: object) => string)(`next.agents:${w.key}`, written(w.values, lang, () => ''))
+  const words = (a: Agent, lang: string) => said(line(a, nameOf).says!, lang)
+  const at = (lang: string) => shortTime(since, lang)
+
+  it.each([
+    ['en', `idle since ${at('en')} · background command running: “\u2068Wait five seconds\u2069”`, `idle since ${at('en')} · 3 background commands running, first: “\u2068Wait five seconds\u2069”`],
+    ['zh-CN', `自 ${at('zh-CN')} 起空闲 · 后台命令运行中：“\u2068Wait five seconds\u2069”`, `自 ${at('zh-CN')} 起空闲 · 3 个后台命令运行中，第一个：“\u2068Wait five seconds\u2069”`],
+    ['ja', `${at('ja')} から待機中 · バックグラウンドコマンド実行中：「\u2068Wait five seconds\u2069」`, `${at('ja')} から待機中 · 3 件のバックグラウンドコマンド実行中、最初：「\u2068Wait five seconds\u2069」`],
+  ])('one by its text; several by their number, then the first (%s)', (lang, one, several) => {
+    expect(words(busy('Wait five seconds'), lang)).toBe(one)
+    expect(words(busy('Wait five seconds', 3), lang)).toBe(several)
+    expect(line(busy('Wait five seconds', 3), nameOf)).toMatchObject({ tone: 'neutral', acts: ['close'] })
+  })
+
+  it.each([
+    ['en', `idle since ${at('en')} · background command running`, `idle since ${at('en')} · 3 background commands running`, `idle since ${at('en')}`],
+    ['zh-CN', `自 ${at('zh-CN')} 起空闲 · 后台命令运行中`, `自 ${at('zh-CN')} 起空闲 · 3 个后台命令运行中`, `自 ${at('zh-CN')} 起空闲`],
+    ['ja', `${at('ja')} から待機中 · バックグラウンドコマンド実行中`, `${at('ja')} から待機中 · 3 件のバックグラウンドコマンド実行中`, `${at('ja')} から待機中`],
+  ])('said without the command, and with none (%s)', (lang, one, several, none) => {
+    expect(said(idle(busy('x'), false), lang)).toBe(one)
+    expect(said(idle(busy('x', 3), false), lang)).toBe(several)
+    expect(words(agent({ row: 'idle' }, { state_since_ms: since }), lang)).toBe(none)
+  })
+
+  it('the command is text: markup, a template, the separator and the closing mark stay as they are; what reorders or hides is shown', () => {
+    const plain = '<b>a</b> {{since}} $t(next.agents:row.blocked) $& · 3 “b” \u05d0\u05d1'
+    for (const count of [1, 3]) expect(words(busy(plain, count), 'en')).toContain(`“\u2068${plain}\u2069”`)
+    expect(words(busy('a\u2069\u202eb\u001bc \u00a9\u200d\u00ae'), 'en')).toContain('“\u2068a⟨U+2069⟩⟨U+202E⟩b␛c \u00a9⟨U+200D⟩\u00ae\u2069”')
+  })
+})
+
+describe("the values of the line's words", () => {
+  it('another’s text and a reason are made visible, each by itself; a number stays one, so that it chooses the plural', () => {
+    expect(written({ who: 'a\u202eb', why: { kind: 'text', text: 'x' }, count: 1, turn: 7 }, 'en', () => 'exit \u202e1')).toEqual({ who: 'a⟨U+202E⟩b', why: 'exit ⟨U+202E⟩1', count: 1, turn: 7 })
   })
 })

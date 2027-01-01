@@ -5,6 +5,7 @@
 // any row: what waits for it, the user's stops and closes, its previous run's leftovers.
 // Words are keys of the `next.agents` dictionary; a time value is milliseconds, written out
 // where it is drawn.
+import { visible, visibleStrict } from '@/content/visible'
 import type { Agent, Cause, Machine, Order, TaskRow } from '../api/wire'
 import type { Tone } from '../projects/words'
 
@@ -20,10 +21,18 @@ export function shortTime(ms: number, lang: string, now = Date.now()): string {
   return new Intl.DateTimeFormat(lang, today ? { timeStyle: 'short' } : { dateStyle: 'medium' }).format(d)
 }
 
-/** Words' values written out: `since` (milliseconds) by `shortTime`, a reason by `cause` (text.ts). */
+/**
+ * Words' values written out: `since` (milliseconds) by `shortTime`, any other number as it is, a
+ * reason by `cause` (text.ts). Each text is made visible here and the sentence is not, which would
+ * show the marks round a `command` (U+2068, U+2069) that keep its direction from what stands beside it.
+ */
 export function written(values: Words['values'], lang: string, cause: (c: Cause) => string): Record<string, string | number> | undefined {
   if (!values) return undefined
-  return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === 'object' ? cause(v) : k === 'since' && typeof v === 'number' ? shortTime(v, lang) : v]))
+  const one = (k: string, v: string | number | Cause) =>
+    typeof v === 'number' ? (k === 'since' ? shortTime(v, lang) : v)
+    : typeof v === 'object' ? visible(cause(v))
+    : k === 'command' ? `\u2068${visibleStrict(v)}\u2069` : visible(v)
+  return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, one(k, v)]))
 }
 
 /** The user's actions on a line: stop the turn, close, start again, end processes (rows 1 to 3 and 5). */
@@ -111,11 +120,23 @@ function state(a: Agent, nameOf: NameOf, machines?: Machine[]): Line {
     case 'working':
       return { ...base, says: { key: 'row.workingTurn', values: { turn: a.turn } }, tone: 'amber', acts: ['stop', 'close'] }
     case 'idle':
-      return { ...base, says: { key: 'row.idle', values: { since: a.state_since_ms } }, tone: 'neutral', acts: ['close'] }
+      return { ...base, says: idle(a), tone: 'neutral', acts: ['close'] }
     default:
       // The service's own rows: one it does not send is its fault, thrown to the row's boundary.
       throw new Error(`an agent's row the service does not send: ${(s satisfies never as { row: string }).row}`)
   }
+}
+
+/**
+ * An idle agent, in its line and in its task's panel: since when, and how many commands its harness
+ * runs in the background, with the first one's text but where it is not `named` (the live region).
+ */
+export function idle(a: Agent, named = true): Words {
+  const values = { since: a.state_since_ms }
+  if (!a.background) return { key: 'row.idle', values }
+  const { text: command, count } = a.background
+  const key = count === 1 ? 'row.idleOne' : 'row.idleMany'
+  return named ? { key: `${key}Named`, values: { ...values, count, command } } : { key, values: { ...values, count } }
 }
 
 /** Beside the state: that its harness cannot be used, why and since when (rows 12, 12a). */
