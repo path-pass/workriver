@@ -210,7 +210,8 @@ export function MessageText({ m, topic = false, said = '' }: { m: Message; topic
   }, [m.id, setWhole])
   const shown = whole !== null && 'text' in whole ? whole : null
   const all = shown?.text ?? m.text
-  const text = all.startsWith(said) ? all.slice(said.length) : said.startsWith(all) ? '' : all
+  // Of a long one the beginning may end within it.
+  const text = all.startsWith(said) ? all.slice(said.length) : m.long && !shown && said.startsWith(all) ? '' : all
   const names = shown?.names === undefined ? lookup.names : { ...lookup.names, ...shown.names }
   return (
     <div className={cn('min-w-0 break-words', m.author.kind === 'system' ? 'text-xs' : 'text-sm')} data-text="">

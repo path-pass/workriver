@@ -259,6 +259,10 @@ test('a question the agent does not wait for is answered on its card, once, whil
     await page.reload()
   }
   await inLongWords(() => expect(card.getByRole('textbox').last()).toBeVisible())
+  // From here on with a sign in its first question that the service takes out of what is sent.
+  await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question && (m.record.question.questions[0]!.title = 'Which\u200b colour should the button be?'))))
+  await page.reload()
+  await expect(asked.locator('.md-first')).toHaveText('Which⟨U+200B⟩ colour should the button be?')
   const send = card.getByRole('button', { name: 'send', exact: true })
   await expect(send).toBeDisabled()
   await card.getByRole('radio', { name: 'blue' }).check()
@@ -278,7 +282,9 @@ test('a question the agent does not wait for is answered on its card, once, whil
   // once: the card shows the answer, so it is written: one message of the user's to that agent, in the card's thread.
   expect(answers.map(m => [m.author.kind, m.recipient, m.draft, m.text])).toEqual([['user', `agent:${b.lead}`, id, '> Which colour should the button be?\n\nblue\n\n> What should it say?\n\nSave']])
   await page.reload()
-  await expect(card.locator('[data-answered]')).toBeVisible()
+  await expect(asked.locator('.md-first')).toHaveText('Which⟨U+200B⟩ colour should the button be?')
+  await expect(card.locator('[data-text]')).toContainText('blue')
+  await expect(card.locator('[data-text]')).not.toContainText('Which')
   await inLongWords(async () => {
     await expect(card.locator('[data-answered]')).toBeVisible()
     await card.getByRole('button', { name: 'see the choices' }).click()

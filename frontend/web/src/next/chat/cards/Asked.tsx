@@ -7,6 +7,7 @@ import { useContext } from 'react'
 import { visible } from '@/content/visible'
 import type { Message } from '../../api/messages'
 import type * as wire from '../../api/wire'
+import { clean } from '../compose'
 import { NotSent, MessageText } from '../Message'
 import { useOpened } from '../opened'
 import { drawn, useOutboxes, usePending } from '../outbox'
@@ -78,7 +79,8 @@ function Answered({ m, q, answer }: { m: Carded; q: wire.QuestionCard; answer: M
         </button>
       </div>
       {open && <Choices m={m} q={q} />}
-      <MessageText m={answer} said={headed(m, 0) ? quote(q.questions[0]!) : undefined} />
+      {/* What was sent is stored without the signs that hide. */}
+      <MessageText m={answer} said={headed(m, 0) ? clean(quote(q.questions[0]!)) : undefined} />
       <StateLine m={answer} />
     </>
   )

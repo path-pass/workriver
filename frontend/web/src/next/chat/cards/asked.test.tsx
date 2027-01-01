@@ -112,11 +112,25 @@ describe('its first question is the heading of the message', () => {
       expect(times('Which colour?')).toBe(1)
     }
     opened = new Opened()
-    await draw(said({ text: 'As I said: blue.' }))
-    expect(body()).toBe('As I said: blue.')
+    for (const [own, drawn] of [['As I said: blue.', 'As I said: blue.'], ['> Which colour', 'Which colour']] as const) {
+      await draw(said({ text: own }))
+      expect(body(), 'a whole answer is never left out').toBe(drawn)
+    }
     const thread = said({ text: whole })
     await draw({ ...thread, place: { ...thread.place, root: 'r1' } })
     expect(body()).toBe('Which colour? One of the two. blue Why? It is calm.')
+  })
+
+  it('a sign that nobody sees in the question: marked in the heading, sent as it is, and the answer as it is stored without it still begins after the question', async () => {
+    const title = 'Which\u200b colour?'
+    const card = asking([{ title, options: ['red', 'blue'] }])
+    await draw(card)
+    await pick('blue')
+    await click('send')
+    expect(posts[0]!.text).toBe(`> ${title}\n\nblue`)
+    await draw({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, text: '> Which colour?\n\nblue' } } } })
+    expect(host.querySelector('.md-first')!.textContent).toBe('Which⟨U+200B⟩ colour?')
+    expect(host.querySelector('[data-text]')!.textContent!.trim()).toBe('blue')
   })
 
   it('asked in a thread it is a reply: no heading, its question in the form', async () => {

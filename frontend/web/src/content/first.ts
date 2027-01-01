@@ -19,8 +19,8 @@ const MOST = 160
 const words = (n: Node): string => n.value ?? (n.children?.length ? n.children.map(words).join('') : n.type === 'break' ? '\n' : ' '.repeat(LEAST))
 /** Columns: a full-width character is two. */
 const columns = (s: string) => [...s].reduce((sum, c) => sum + (c >= '\u2e80' ? 2 : 1), 0)
-/** What parts two sentences, and is dropped between them. No other blank: a sign drawn as its mark (visible.ts) is a word. */
-const SPACE = /^[ \t\r\n]+/
+/** What parts two sentences, and is dropped between them. No other blank: a sign drawn as its mark (visible.ts), a carriage return too, is a word. */
+const SPACE = /^[ \t\n]+/
 const blank = (n?: Node) => n?.type === 'break' || (n?.type === 'text' && n.value!.replace(SPACE, '') === '')
 
 /** A paragraph's nodes up to the end of its first sentence, and those after it; undefined: it has none. */

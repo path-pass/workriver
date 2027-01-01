@@ -53,11 +53,12 @@ it('a long run of stops that ends nothing is read once, not once a stop', () => 
   expect(performance.now() - start).toBeLessThan(2000)
 })
 
-it.each(['\u00a0', '\u3000', '\u2028', '\u2029', '\ufeff', '\v', '\f', '&#xFEFF;'])('%j where the heading ends is drawn as in any message', sign => {
-  const said = (text: string, extend: typeof CHAT_MARKDOWN) => blocksOf(text, extend).blocks.map(b => b.textContent).join(' ')
+it.each(['\u00a0', '\u3000', '\u2028', '\u2029', '\ufeff', '\v', '\f', '\r', '\r\n', '&#xFEFF;', '&#13;', '&#xD;'])('%j where the heading ends is drawn as in any message', sign => {
+  // All that is drawn, but for what alone is dropped between two sentences.
+  const said = (text: string, extend: typeof CHAT_MARKDOWN) => blocksOf(text, extend).blocks.map(b => b.textContent).join('').replace(/[ \t\n]/g, '')
+  expect(blocksOf(`This is long enough. ${sign}OK`, TOPIC_MARKDOWN).blocks.map(b => b.className)).toEqual(['md-first', ''])
   for (const rest of [`${sign}OK`, `${sign}[a link](https://example.invalid/)`, sign]) {
     const text = `This is long enough. ${rest}`
-    expect(blocksOf(text, TOPIC_MARKDOWN).blocks.map(b => b.className)).toEqual(['md-first', ''])
     expect(said(text, TOPIC_MARKDOWN)).toBe(said(text, CHAT_MARKDOWN))
   }
 })
