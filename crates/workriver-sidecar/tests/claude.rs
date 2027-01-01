@@ -189,11 +189,12 @@ fn line_with(more: &[&str]) -> Vec<String> {
 
 // ---- the session ------------------------------------------------------------------------
 
-/// The command (5A.3 rows 1, 2, 17). A start: the line, the model, the guide's text, and
-/// `--session-id` of a UUID the adapter made; a resume: the line, the model and `--resume`
-/// alone (a guide given with a resume is sent nowhere; `--session-id` with `--resume` is
-/// refused). Nothing is removed from the environment (f4). Red: a resume given the guide or a
-/// session id; a session id that is no UUID; a mode other than `auto`.
+/// The command (5A.3 rows 1, 2, 17). The line, the model and the guide's text (a launch with no
+/// guide: no such argument), then at a start `--session-id` of a UUID the adapter made, at a
+/// resume `--resume` (`--session-id` with it is refused). Nothing is removed from the
+/// environment (f4). Red: a resume without the guide, which the session loses at its next
+/// compaction (s16), or with a session id; a session id that is no UUID; a mode other than
+/// `auto`.
 #[test]
 fn the_command_at_a_start_and_at_a_resume() {
     let l = launch(None, Some("sonnet"), Some(guide("g1")));
@@ -206,6 +207,11 @@ fn the_command_at_a_start_and_at_a_resume() {
     assert_eq!(a, line_with(&["--model", "sonnet", "--append-system-prompt", "GUIDE g1", "--session-id", &id]));
     assert_ne!(args(&Claude::new(&l).command(&l)).last(), Some(&id), "each adapter its own session");
     let l = launch(Some("s-old"), None, Some(guide("g1")));
+    assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--append-system-prompt", "GUIDE g1", "--resume", "s-old"]));
+    let l = launch(None, None, None);
+    let a = args(&Claude::new(&l).command(&l));
+    assert_eq!(a, line_with(&["--session-id", a.last().unwrap()]));
+    let l = launch(Some("s-old"), None, None);
     assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--resume", "s-old"]));
 }
 
@@ -249,8 +255,9 @@ fn claude_resumes_after_model_output_and_starts_fresh_after_queued_or_started() 
 /// "Up" at the handshake's answer, before any input (5A.3 row 2): the session given on the
 /// command line, the version, the model the launch names resolved by the handshake's `models`
 /// (none named: unknown; one no entry names: as given), the guide's hash for a new session;
-/// a resume is up on its session with no guide. Red: up taken from `system/init`; a model
-/// guessed for an unknown name; a resumed session given a guide.
+/// a resume is up on its session with no guide, though its command gives one: until a compaction
+/// the session holds its old one (s16). Red: up taken from `system/init`; a model guessed for an
+/// unknown name; a guide reported of a resumed session.
 #[test]
 fn up_at_the_handshake_with_the_session_the_version_and_the_model() {
     for (model, runs) in [(None, None), (Some("sonnet"), Some("claude-sonnet-5-5")), (Some("claude-sonnet-5-5[1m]"), Some("claude-sonnet-5-5[1m]"))] {

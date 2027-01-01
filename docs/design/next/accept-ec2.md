@@ -910,7 +910,9 @@ controls said.
   stream-json --verbose --include-partial-messages --replay-user-messages
   --permission-prompt-tool stdio --permission-mode auto --append-system-prompt <guide>
   --session-id <uuid>`, or `--resume <uuid>` alone), stdin kept open: `initialize`, then one
-  `user` line a turn (`priority: "later"`, its own UUID). A turn is read as the adapter reads
+  `user` line a turn (`priority: "later"`, its own UUID). The cases that resume ran with the
+  resume command of their time, without the guide; the product now gives the guide there too
+  (sidecar.md 5B.1). A turn is read as the adapter reads
   one (sidecar.md 5B.1): it starts at the `command_lifecycle` frame `started` that names its
   UUID, and its result is the first `result` after that start; a `result` before it is another's
   (kept as stray, its raw frame too). A turn gets 180 s. Its outcome is its own result; a result

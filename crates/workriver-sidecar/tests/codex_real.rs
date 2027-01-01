@@ -2167,16 +2167,23 @@ fn counter_m21() -> Vec<Counter> {
 
 // ---- Automatic compaction (5.4) ----------------------------------------------------------
 
+/// The limit Codex compacts at by itself, in the configuration.
+const COMPACT_TOP: &str = "model_auto_compact_token_limit = 32768";
+
+/// A script that says "done", its reply to request `n` with the limit's usage: Codex compacts in
+/// the turn after it.
+fn full_at(n: usize) -> Script {
+    Box::new(move |c: &Call| {
+        let input = if c.n == n { 32767 } else { 1 };
+        stream::items_with_input(&format!("resp_{}", c.n), vec![stream::message(&format!("msg_{}", c.n), "done")], input)
+    })
+}
+
 /// Given a limit of 32768 and that usage on the third reply, expect a compaction item
 /// in the fourth turn, no legacy notification and a fifth turn on the same thread.
 /// 0.179.0 did all three. Only the binary supplies the compaction frames.
 fn compaction_at_the_automatic_limit(case: &Case) {
-    let script = Box::new(|c: &Call| {
-        let input = if c.n == 2 { 32767 } else { 1 };
-        stream::items_with_input(&format!("resp_{}", c.n), vec![stream::message(&format!("msg_{}", c.n), "done")], input)
-    });
-    let cfg = Config { top: "model_auto_compact_token_limit = 32768", ..Config::default() };
-    let mut r = run(case, script, cfg);
+    let mut r = run(case, full_at(2), Config { top: COMPACT_TOP, ..Config::default() });
     let thread = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
     let mut prompt = |action: &str| {
         let from = r.codex.mark();
@@ -2475,6 +2482,103 @@ fn counter_m23() -> Vec<Counter> {
         v(0, "the configuration's model runs", ["configured", M23_SECOND, M23_SECOND]),
         v(1, "the thread goes on with its first model", [M23_FIRST, M23_FIRST, M23_FIRST]),
         v(2, "the configuration's model runs", [M23_FIRST, M23_SECOND, "configured"]),
+    ]
+}
+
+// ---- M24 --------------------------------------------------------------------------------
+
+/// M24. Given, of two threads: a start with developer instructions, a turn and the close; a
+/// resume in a fresh app-server, of the first with other developer instructions, of the second
+/// (the control) with none; then three turns, the second of which Codex compacts in by itself.
+/// Read in the developer messages, as M10. 0.179.0: until the compaction the model is given the
+/// start's; after it the resume's, and in the control none, which is why the adapter gives the
+/// guide at a resume too. Should Codex change: the first point fails when a resume's are given
+/// at once (5.1's guide before the next prompt is then not needed), the second when a resumed
+/// agent loses its guide at a compaction though it is given one, the last when Codex keeps the
+/// start's by itself.
+fn m24_the_guide_after_a_resume_and_a_compaction(case: &Case) {
+    let runs = [json!({"developerInstructions": M10_GUIDE_RESUME}), json!({})].map(|given| {
+        let mut r = run(case, full_at(1), Config { top: COMPACT_TOP, ..Config::default() });
+        let t = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({"developerInstructions": M10_GUIDE_START})));
+        let one = |r: &mut Run, action: &str| {
+            let (before, m) = (r.stream.calls().len(), r.codex.mark());
+            let tid = turn(&mut r.codex, &t, "go on", action);
+            r.codex.turn_end(m, Some(&tid), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+            let compacted = r.codex.frames()[m..].iter().any(|f| method(f) == "item/completed" && str_at(f, "/params/item/type") == "contextCompaction" && str_at(f, "/params/turnId") == tid);
+            let held = r.stream.calls().into_iter().enumerate().skip(before).map(|(n, body)| {
+                let dev = Call { n, body }.texts("developer");
+                [M10_GUIDE_START, M10_GUIDE_RESUME].into_iter().filter(|g| dev.iter().any(|d| d.contains(g))).collect()
+            });
+            (compacted, held.collect())
+        };
+        let _: (bool, Vec<Vec<&str>>) = one(&mut r, "act-m24-1");
+        r.codex.close();
+        r.codex = start(case, &r.home, true, &[]);
+        let mut p = thread_params(&r.home, "user", given);
+        p["threadId"] = json!(t);
+        r.codex.call("thread/resume", p).unwrap_or_else(|e| point::broken(e));
+        let turns = ["act-m24-2", "act-m24-3", "act-m24-4"].map(|a| one(&mut r, a));
+        r.codex.close();
+        turns
+    });
+    for p in judge_m24(&runs) {
+        case.point(p);
+    }
+}
+
+const M24_NAMES: [&str; 4] = [
+    "a resume with other developer instructions: until the compaction every request has the start's alone",
+    "a resume with other developer instructions: after the compaction every request has the resume's alone",
+    "a resume without developer instructions: until the compaction every request has the start's alone",
+    "a resume without developer instructions: after the compaction no request has any",
+];
+
+/// Of each resume, its three turns: whether a compaction's item completed in it, and the
+/// developer instructions each request has.
+type M24Seen = [[(bool, Vec<Vec<&'static str>>); 3]; 2];
+
+/// In the turn of the compaction the last request is the turn's own, sent after it; the one
+/// before asks for the summary.
+fn judge_m24(runs: &M24Seen) -> Vec<Point> {
+    let mut out = Vec::new();
+    for (k, ([two, three, four], after)) in runs.iter().zip([vec![M10_GUIDE_RESUME], vec![]]).enumerate() {
+        let (summary, own) = three.1.split_at(three.1.len().saturating_sub(1));
+        for (name, first, second, want) in [(M24_NAMES[2 * k], &two.1[..], summary, vec![M10_GUIDE_START]), (M24_NAMES[2 * k + 1], own, &four.1[..], after)] {
+            let all = |held: &[Vec<&str>]| Seen::is(Some(!held.is_empty() && held.iter().all(|h| *h == want)), format!("{held:?}"));
+            out.push(
+                Point::new(name)
+                    .trigger("a compaction in the second turn alone", Seen::is(Some((two.0, three.0, four.0) == (false, true, false)), ""))
+                    .part("the requests of the earlier turn", all(first))
+                    .part("the requests of the later one", all(second)),
+            );
+        }
+    }
+    out
+}
+
+fn counter_m24() -> Vec<Counter> {
+    let base = || -> M24Seen {
+        [vec![M10_GUIDE_RESUME], vec![]].map(|after| {
+            let first = || vec![M10_GUIDE_START];
+            [(false, vec![first()]), (true, vec![first(), after.clone()]), (false, vec![after])]
+        })
+    };
+    let v = |n: usize, otherwise: &str, becomes: Verdict, change: fn(&mut M24Seen)| {
+        let mut b = base();
+        change(&mut b);
+        row("m24", M24_NAMES[n], otherwise, verdict_of(&judge_m24(&base()), M24_NAMES[n]), verdict_of(&judge_m24(&b), M24_NAMES[n]), becomes)
+    };
+    vec![
+        v(0, "the resume's given at once", NotFound, |b| b[0][0].1[0] = vec![M10_GUIDE_RESUME]),
+        v(0, "none in the request for the summary", NotFound, |b| b[0][1].1[0] = vec![]),
+        v(0, "no compaction", Verdict::NotTriggered, |b| b[0][1].0 = false),
+        v(1, "none in the compaction's turn", NotFound, |b| b[0][1].1[1] = vec![]),
+        v(1, "none in the next turn", NotFound, |b| b[0][2].1[0] = vec![]),
+        v(1, "the start's kept", NotFound, |b| b[0][2].1[0] = vec![M10_GUIDE_START]),
+        v(1, "no request in the next turn", NotFound, |b| b[0][2].1.clear()),
+        v(2, "none from the resume on", NotFound, |b| b[1][0].1[0] = vec![]),
+        v(3, "the start's kept", NotFound, |b| b[1][1].1[1] = vec![M10_GUIDE_START]),
+        v(3, "no compaction", Verdict::NotTriggered, |b| b[1][1].0 = false),
     ]
 }
 
@@ -3311,6 +3415,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("m21_review_timeout", m21_review_timeout),
         ("m22_a_message_into_a_running_turn", m22_a_message_into_a_running_turn),
         ("m23_a_resume_with_another_model", m23_a_resume_with_another_model),
+        ("m24_the_guide_after_a_resume_and_a_compaction", m24_the_guide_after_a_resume_and_a_compaction),
         ("m25_a_command_past_its_turn", m25_a_command_past_its_turn),
         ("compaction_at_the_automatic_limit", compaction_at_the_automatic_limit),
         ("q0_question_without_the_feature", q0_question_without_the_feature),
@@ -3466,7 +3571,7 @@ fn counter_d6() -> Vec<Counter> {
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_m25(), counter_compaction(), counter_d6(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_m24(), counter_m25(), counter_compaction(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),
