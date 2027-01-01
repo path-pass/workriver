@@ -697,6 +697,19 @@ fn a_compaction_is_followed_by_one_reminder() {
     }
 }
 
+/// A compaction of another thread, a sub-agent's, is not followed by one, in either form; ours
+/// beside it still is. Red: the entrance that takes no notice of the thread (5.2).
+#[test]
+fn a_compaction_of_another_thread_is_followed_by_no_reminder() {
+    let mut l = compacting();
+    for f in [started("s1"), compaction("started", "s1", "c1"), compaction("completed", "s1", "c1"), started("s2"), compacted("s2")] {
+        l.line(sub(f));
+        assert_eq!(reminders(&l), [json!(null); 0]);
+    }
+    l.line(compaction("completed", "t1", "c2"));
+    assert_eq!(reminders(&l), [reminder("t1")]);
+}
+
 /// A reminder is no delivery. Codex's reply to it, a success or the refusal once the turn has
 /// ended, gives nothing but its frame and is not answered by another write; its echo, which has
 /// no id, ends no message and is none's evidence; the message under way ends as it would
