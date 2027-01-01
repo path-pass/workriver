@@ -99,6 +99,7 @@ One term per concept, used in every file.
 | application | What shows the page: a browser, or the client | — |
 | cut off | Of a machine: its connection to the data service is down. Nothing new is known of it and nothing can be given to it ([services.md](services.md) section 6.3) | — |
 | project | One or more repositories and their goal | `project` |
+| project's rules | Three texts the user writes on how the project's work is run: **for everyone** (what holds for whoever writes, runs or commits something), **for running the work** (branches, reviews, merges, when the user is asked) and **for the manager** (what comes first, what it may decide, how it reports). Each role's brief has its own ([agents-cli.md](agents-cli.md) 6.1) | `project_rules` |
 | repository | One of a project's repositories: a name and a code source. A project with one is a list of one | `repository` |
 | code source | Where a repository's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/<repository name>/` (remote) or at that path (local) | `repository.source` |
 | manager | A project's agent, facing the user. It coordinates across intents (priorities, the order of merges, conflicts between intents) and never touches code | `agent` |
@@ -749,8 +750,8 @@ sequenceDiagram
   participant W as Worker (machine B)
   U->>D: says what is wanted, in the project channel, on the page
   D->>M: a delivery, given to the manager's sidecar
-  M->>D: makes the intent, delegates it to machine B (the note carries the project's rules)
-  D->>T: the team row; B's machine service starts the teamlead with its guide, which tells it to run brief
+  M->>D: makes the intent, delegates it to machine B (the note holds what only this intent needs)
+  D->>T: the team row; B's machine service starts the teamlead with its guide, which tells it to run brief (it has the project's rules)
   T->>D: lines, tasks, agent start, @worker in the task's thread
   W->>D: @teamlead with a question, task deliver --note
   T->>D: a review task, findings, decisions, a fix
@@ -1137,7 +1138,9 @@ These follow from the decisions and cannot be designed away.
    What they write is kept and applied when it is back (L3, [services.md](services.md)
    section 7). What their sidecars were given before the cut goes on (decision 174).
 4. A message prompts at most one agent. To tell two, the user writes two messages.
-5. Long-term rules live in the memriver of the machine the manager runs on.
+5. The project's rules are kept in workriver and outlast any manager
+   ([agents-cli.md](agents-cli.md) 6.1). The rest of what a manager knows is in its conversation:
+   a new one is not given the replies the old one owed, what it waited for or its next step.
 6. A repository with a remote URL can be worked on from any machine. A repository with a
    local path lives on one machine: an intent that needs it must be delegated there, and no
    intent can use local-path repositories of two machines. The product does not know at

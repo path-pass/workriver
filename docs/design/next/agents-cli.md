@@ -709,6 +709,12 @@ drop a check that repository asks for.
 - Two that cannot both be kept: the teamlead asks the user before it acts.
 - None of them gives a right. What an agent may do is decided by `authorize` and by its
   harness, as before.
+- All of this is an instruction to agents and not a lock: workriver enforces nothing of what a
+  shell does in a repository.
+
+**Who is given a text is no secrecy.** A teamlead puts what bears on a task into its text, a blind
+worker's too, so any rule can reach any worker. No password or token belongs in one, and the
+page says so beside the field.
 
 A program from before the rules, on another machine, prints a brief without them, for it ignores a
 field it does not know ([services.md](services.md) 4.1): upgrade every machine. The other way round,

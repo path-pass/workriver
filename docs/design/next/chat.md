@@ -523,9 +523,14 @@ everyone", "rules for running the work" or "rules for the manager"; the number i
 | The rules for everyone come in force, either way | The teamleads | ``The user changed this project's rules for everyone: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Tell your workers at work, by a note on the task, to run it too. A blind worker does not see them: note what changes for its task.`` |
 | The rules for running the work, either way | The teamleads | ``The user changed this project's rules for running the work: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Your workers do not see them: note on a task what changes for it.`` |
 
-They are written in the write that changes the rules, which fails when one of them does. A change
-written before a delegation is in the brief the teamlead starts with; one after it is told, also
-when the team has not started. A team that finished is told nothing: when its intent is opened
+They are written in the write that changes the rules, which fails when one of them does: `projects`
+posts through its port `RulesPosts`, which `work` implements, for it knows the teamleads at work.
+One suggestion of each text waits at a time, but each new one is a message to the user, as any
+other of the manager's. Finished work is not done again because of a change: the user says so in
+the channel when it should be.
+
+A change written before a delegation is in the brief the teamlead starts with; one after it is told,
+also when the team has not started. A team that finished is told nothing: when its intent is opened
 again, that notice says to run `workriver brief` first. Workers are told by their teamlead, who
 knows which work a change touches. The intent's ordinary workers can read the notice there (R14),
 and so learn that the rules changed and their version, never their text.

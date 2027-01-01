@@ -467,6 +467,8 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   machine. This says what was connected at that instant. A cut just afterwards
   will show on the next read. The manager also limited merge requests to
   intents under way. [agents-cli.md](agents-cli.md) section 6 gives the limits.
+  Besides what the table names, a manager's, a teamlead's and an ordinary worker's brief has the
+  project's rules for its role (section 6.1 there); a blind worker's has none.
 
   | Role | Holds |
   |---|---|
@@ -480,9 +482,10 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 - A manager does not stop with the page service: it runs on through the data service's
   restart, and is started again after its machine service's restart by X10, from the row
   as it then is ([services.md](services.md) 5.3).
-- The user chose to leave where long-term rules are kept out of the guide.
-  The machine service writes each role's start guide and the SHA-256 of its exact
-  bytes to `launch.json`. The manager puts the team's rules in the intent brief.
+- The machine service writes each role's start guide and the SHA-256 of its exact
+  bytes to `launch.json`. **The project's rules are in neither the guide nor the intent's
+  brief.** The user writes them on the page, workriver keeps them, and `workriver brief` gives
+  each role its own, the newest each time it is run ([agents-cli.md](agents-cli.md) 6.1).
   A blind reviewer gets the worker guide. Its brief gives the restriction.
 
 ## 8. Claude and Codex (direction, N3)
@@ -678,8 +681,9 @@ workriver kept [N]                                                           # l
   and the sender's role from workriver's records, then its text as it is
   ([chat.md](chat.md) section 3.2).
 - workriver's built-in guides teach the mechanism only: these commands and what follows
-  from them. How the work is run comes from the project's own rules, which the manager
-  writes into the delegation note.
+  from them. How the work is run comes from the project's rules, which the user writes and
+  each role's brief prints ([agents-cli.md](agents-cli.md) 6.1), and from what the intent's own
+  brief adds.
 
 The processes and the one command that is not an agent's ([services.md](services.md)
 section 10):
