@@ -649,10 +649,13 @@ comes after it. Asking the user to run a command also takes a gate (page.md 21.9
 Questions can still go in a thread.
 What is still to be waited for or checked after a merge (a deployment, the live site) is a
 task, or the chart does not show it (the user). The teamlead adds it as `tests`,
-after the last gate, starts it with nobody assigned (T8), which makes it its own, and delivers
-it. The line may be closed already, and `team finish` is refused until the delivery (T1). A
-step of seconds, such as a push or opening a PR, gets no task. A gate without `--after` is not
-refused: one at the start of an intent comes after nothing.
+after the last gate of what was merged, or its last task when there was no gate: the intent's
+last gate may be another change's. The teamlead starts it with nobody assigned (T8), which makes it its
+own, and delivers it. The line may be closed already. `team finish` is refused while the task is
+todo or doing (T1); a check that is not to be made any more is dropped with its reason (T7),
+and that settles it too. A step of seconds, such as a push or opening a PR, gets no task.
+A gate without `--after` is not refused: one at the start of an intent comes after nothing, and
+one put before a task with `--blocks` takes no `--after` (T5a).
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
@@ -761,7 +764,7 @@ harness, with tokens issued through the real entry for the four kinds of agent.
   question and answer in the task thread, delivery, review, decisions and a gate
   answered by the test as the user. It checks the merge request, the manager's
   reply and the result against Git in a temporary repository. The teamlead's check after
-  the merge holds the finish back until it is delivered. The team finishes,
+  the merge holds the finish back while it is todo or doing. The team finishes,
   the manager receives the close notice and marks the intent done.
 
 ### 9.3 One whole path per harness

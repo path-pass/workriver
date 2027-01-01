@@ -143,7 +143,7 @@ fn whole_path_dry() {
         assert_eq!(git(base,&["show","-s","--format=%P","main"]),format!("{before} {sha}"));
     }
     // What is checked after the merge is the teamlead's own task, on a line already closed: nobody is
-    // assigned it, and the team does not finish before it is delivered.
+    // assigned it, and the team does not finish while it is todo or doing.
     let live = made(&lead(&["task","add",&i,"--line",&manual,"--kind","tests","--after",&gate,
         "--title","Live","--text","Wait for the deployment and compare the live site"]),"task ");
     let early = |state: &str| assert_eq!(run(&mut agent(port,&token,&["team","finish",&i,"--text","too early"]),1),

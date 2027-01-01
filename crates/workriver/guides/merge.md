@@ -6,16 +6,16 @@ workriver merge request "$L" --branch "$B" --sha "$SHA"
 workriver merge done "$Q" --sha "$ACTUAL" --how fast_forward
 ```
 
-On failure, of the push too, use this in place of merge done:
+On failure, of the push too, use this instead of merge done:
 
 ```sh
 workriver merge failed "$Q" --file "$REASON"
 ```
 
-Before you wait for or check anything after a merge (a deployment, the live site), add a task for yourself with --after the last gate (or task). Start it, do it, deliver it, and only then finish. Steps of seconds (a push, opening a PR) get no task.
+Before waiting for or checking anything after a merge (a deployment, the live site), add a task for yourself with --after the merged change's last gate, else its last task. Start, do and deliver it; only then finish. Steps of seconds (a push, opening a PR) get no task.
 
 ```sh
-workriver task add "$I" --line "$L" --kind tests --after "$GATE" --title "$TITLE" --file "$CHECK"
+workriver task add "$I" --line "$L" --kind tests --after "$GATE_OR_TASK" --title "$TITLE" --file "$CHECK"
 workriver task start "$T"
 workriver task deliver "$T" --file "$SUMMARY"
 ```

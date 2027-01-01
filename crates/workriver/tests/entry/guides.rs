@@ -80,7 +80,7 @@ fn parse(line: &str) -> Result<(),String> {
     let tasks = &["task","reviews","after","blocks"][..];
     let messages = &["message","thread","before"][..];
     let ids = [
-        ("T",tasks), ("REVIEW",tasks), ("GATE",tasks), ("M",messages), ("ROOT",messages), ("O",&["output","input","reviews"]),
+        ("T",tasks), ("REVIEW",tasks), ("GATE_OR_TASK",tasks), ("M",messages), ("ROOT",messages), ("O",&["output","input","reviews"]),
         ("I",&["intent"]), ("P",&["project"]), ("L",&["line"]), ("A",&["agent"]),
         ("R",&["repository"]), ("D",&["todo"]), ("F",&["finding","cause"]),
         ("Q",&["request"]), ("MACHINE",&["machine"]),
@@ -264,13 +264,14 @@ fn the_lines_worktrees_go_once_the_workers_are_closed_and_one_that_stays_is_name
 
 /// What is waited for or checked after a merge is a task, or the page's chart does not show it. The
 /// recipe is read alone at that moment: it gives the commands, in their order, before the team finishes.
+/// It comes after what was merged, not after another change's gate, and what is started is the new task.
 #[test]
 fn a_check_after_the_merge_is_a_task_before_the_team_finishes() {
     let merge = run(&mut cli(&["guide","merge"]),0);
-    assert!(merge.contains("Before you wait for or check anything after a merge (a deployment, the live site), add a task for yourself with --after the last gate (or task). \
-        Start it, do it, deliver it, and only then finish. Steps of seconds (a push, opening a PR) get no task."),"{merge}");
-    let at = ["workriver merge done ","workriver task add \"$I\" --line \"$L\" --kind tests --after \"$GATE\" ","workriver task start ",
-        "workriver task deliver ","workriver team finish "].map(|cmd| merge.lines().position(|l| l.starts_with(cmd)).unwrap_or_else(|| panic!("{cmd}: {merge}")));
+    assert!(merge.contains("Before waiting for or checking anything after a merge (a deployment, the live site), add a task for yourself with --after the merged change's last gate, \
+        else its last task. Start, do and deliver it; only then finish. Steps of seconds (a push, opening a PR) get no task."),"{merge}");
+    let at = ["workriver merge done ","workriver task add \"$I\" --line \"$L\" --kind tests --after \"$GATE_OR_TASK\" ","workriver task start \"$T\"",
+        "workriver task deliver \"$T\" ","workriver team finish "].map(|cmd| merge.lines().position(|l| l.starts_with(cmd)).unwrap_or_else(|| panic!("{cmd}: {merge}")));
     assert!(at.is_sorted(),"{at:?}: {merge}");
 }
 
@@ -391,7 +392,8 @@ fn guide_responsibilities() {
     assert!(plan.contains("even if already delivered, because you cannot set the order later"));
     assert!(plan.contains("drop it with a reason and add it again with --after"));
     assert!(plan.contains("--input for the document it follows"));
-    assert!(plan.contains("When a task under way needs the user, or a question bears on it"));
+    assert!(plan.contains("When a task under way needs the user, or a question bears on it, you or its worker put the gate before it with --blocks, not --after"),
+        "the two are refused together");
     assert!(plan.contains("the same worker may take it and the commits stay on the branch"));
     assert!(plan.lines().any(|l| l.starts_with("workriver line add ") && l.contains(r#"--purpose "$PURPOSE""#)), "the page shows what a line is for");
     assert!(plan.contains("run a command only in a gate with the command in a code block with full paths"));
