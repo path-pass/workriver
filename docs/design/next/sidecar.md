@@ -5434,7 +5434,7 @@ Codex, and the cases that hold the product.
 
 **The use cases, and what 0.174.0 gave** (commit 4, merged; all on the real binary, no
 adapter; `tests/codex_real.rs` has each case's doc and `tests/codex/expected.rs` each
-point's verdict). M22, M23 and M24 came later and ran on 0.179.0 alone, as their rows
+point's verdict). M22 to M25 came later and ran on 0.179.0 alone, as their rows
 say. The second column is what the case is given; the third is the
 verdicts, in the list's words; the fourth is what in this file rests on them. A use
 case tests no code of the product, so it has no change that turns it red: its guard is
