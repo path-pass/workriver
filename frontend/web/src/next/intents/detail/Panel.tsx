@@ -7,7 +7,7 @@ import { Button } from '@/ui/primitives/button'
 import { idle, written } from '../../agents/line'
 import { useAgentsText, useCause } from '../../agents/text'
 import * as calls from '../../api/calls'
-import { isNotHere } from '../../api/client'
+import { isNotHere, together } from '../../api/client'
 import { useLive } from '../../api/useLive'
 import type { Decider, IntentState, Line, TaskDetail, TaskRow, TeamState } from '../../api/wire'
 import { format, type Address } from '../../app/address'
@@ -20,7 +20,7 @@ import { AskHead } from '../../chat/cards/Approval'
 import { RefsContext, type Lookup } from '../../chat/refs'
 import { useEscape } from '../../lib/escape'
 import { useWaited } from '../../lib/waited'
-import { commitsOf, ownersOf, useCommits, type Commits } from '../commits'
+import { commitsOf, copyOf, ownersOf, useCommits, type Commits } from '../commits'
 import { asksUser, taskName } from '../graph'
 import { useIntentText } from '../text'
 import { AnswersContext } from './answers'
@@ -59,8 +59,8 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const names = read.data?.names
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
   const t = stale ? found.gate : own
-  // Its own commits, and those of the task it reviews. A closed line's are read here alone.
-  const mine = t?.kind === 'gate' ? undefined : t
+  // Its own commits, and those of the task it reviews; a merge gate's line's. A closed line's are read here alone.
+  const mine = t?.kind === 'gate' && !t.merge ? undefined : t
   const reviewed = t && rows?.find(r => r.id === t.reviews)
   const older = useCommits(`task:${task}`, lines.filter(l => l.state !== 'open' && (l.id === mine?.line || l.id === reviewed?.line)), rows)
   const owner = useMemo(() => ownersOf(rows ?? [], intentNo), [rows, intentNo])
@@ -69,11 +69,15 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
     return line && !failed ? { list: rows && commitsOf(r, line.state === 'open' ? commits : older, owner), line } : undefined
   }
   const made = { own: madeBy(mine), reviewed: madeBy(reviewed) }
+  // A merge gate's line: what the copy has of it, and its repository's name; anew for another branch or base.
+  const merges = t?.merge && lines.find(l => l.id === t.line)
+  const there = useLive(merges ? `gate-code:${merges.id}:${merges.branch}:${merges.base}` : null, ['code', 'projects'], () => together([calls.lineCode(merges!.id), calls.project(address.project)]))
+  const merging = merges && { line: merges, repository: there.data?.[1].repositories?.find(r => r.id === merges.repository)?.name, copy: copyOf((merges.state === 'open' ? commits : older)?.get(merges.id), there.data?.[0]) }
   // Commits that came after the panel is drawn would move what stands under them.
-  const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined)
+  const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined) || (merges && there.data === undefined && there.error === undefined)
   const drawn = useWaited() || !reading
   const elsewhere = t !== undefined && t.intent !== address.intent
-  if (t === undefined || elsewhere || !drawn)
+  if (t === undefined || elsewhere || !drawn || (t.merge && !merging))
     return (
       <div className="flex min-h-0 flex-1 items-start overflow-y-auto bg-surface" data-task-panel="">
         <div className="min-w-0 flex-1">{elsewhere || (!t && isNotHere(read.error)) ? <NotHere /> : !t && read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />}</div>
@@ -90,6 +94,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
         key={t.id}
         {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider, intent, team })}
         made={made}
+        merging={merging}
         waits={t.state === 'doing' && <Waits t={t} gates={t.after.flatMap(id => (rows ?? []).filter(r => r.id === id && asksUser(r)))} name={r => taskName(intentNo, r)} pick={task => go({ kind: 'intent', project: address.project, intent: address.intent, task })} idle={rests && say(rests.key as never, written({ ...rests.values, since: when(agent!.state_since_ms) }, lang, cause))} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         finding={address.finding}

@@ -23,12 +23,17 @@ import { LoosePanel } from './Loose'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn(), link: vi.fn(), unlink: vi.fn(), commits: undefined as unknown, read: [] as string[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn(), link: vi.fn(), unlink: vi.fn(), commits: undefined as unknown, read: [] as string[], code: undefined as unknown }))
 vi.mock('../../api/calls', () => ({
   lineCommits: async (line: string) => {
     got.read.push(line)
     return got.commits
   },
+  lineCode: async () => {
+    if (got.code instanceof Error) throw got.code
+    return got.code
+  },
+  project: async () => ({ project: { id: 'p' }, repositories: [{ id: 'r1', name: 'shop-server' }] }),
   linkCommit: got.link,
   unlinkCommit: got.unlink,
   task: async (id: string) => {
@@ -773,6 +778,150 @@ describe('its output', () => {
     await press(link())
     await settle()
     expect(shown()!.querySelector('[data-output-body]')!.textContent).toBe(words)
+  })
+})
+
+// Its upper part is workriver's record, and says only what that knows; the teamlead's text is set apart from it (merge-consent.md 5).
+describe('a merge gate', () => {
+  const sha = (c: string) => c.repeat(40)
+  const [asked, before] = [sha('b'), sha('c')]
+  const commit = (hash: string, subject = `subject ${hash[0]}`): Commit => ({ hash, subject, author: 'a', date: '', task: null })
+  const shows = (o: object = {}) => ({ implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 }, ...o })
+  const gate = (merge: object = {}, o: object = {}) =>
+    whole({ kind: 'gate', subkind: 'merge', state: 'waiting', agent: null, text: 'I recommend: yes, because', reviewed_sha: asked, merge: { shows: shows(), ...merge }, ...o } as unknown as Partial<TaskDetail>)
+  /** What the flow read of the line's copy: the newest first. */
+  const copy = (items: Commit[], o: object = {}): Commits => new Map([['l1', { items, more: false, to: items[0]?.hash, pair: 'p1', ...o }]]) as Commits
+  const held = (o: object = {}): LineCode => ({ line: 'l1', copy: { state: 'held', pair: 'p1', current: true }, machine: { id: 'm', name: 'nas', link: { state: 'connected' } }, ...o }) as LineCode
+  const refused = (code: string): Commits => new Map([['l1', { error: new Refused(422, { kind: 'invalid', code, message: code } as never) }]])
+  const facts = () => host.querySelector('[data-merge-facts]')!
+  const fact = (k: string) => facts().querySelector(`[data-fact="${k}"]`)
+  const sentence = () => seen(fact('commit')!.querySelector('[data-copy]')!)
+  const links = (k: string) => [...fact(k)!.querySelectorAll('button[data-commit-link]')].map(b => b.textContent)
+  const radio = (k: number) => host.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')[k]!
+  const HEAD = 'the head of its branch, as last copied', NOT = 'could not be verified in the copy', NONE = 'The commits between them cannot be shown.'
+  beforeEach(() => { got.code = held() })
+
+  it('has from records alone what it is about, and under that, as the teamlead’s, what the teamlead wrote', async () => {
+    await draw(gate(), { commits: copy([commit(asked)]) })
+    expect(head().textContent).toBe('Merge · Waiting for you')
+    expect(head().querySelector('svg')!.classList).toContain('lucide-git-merge')
+    expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
+    expect(fact('commit')!.textContent).toContain(asked)
+    expect(fact('before')).toBeNull()
+    expect(facts().textContent).not.toContain('I recommend')
+    const lead = input().querySelector('[data-of-lead]')!
+    expect(lead.textContent).toBe('The teamlead’sI recommend: yes, because')
+    expect(facts().compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  const cut = { machine: { id: 'm', name: 'nas', link: { state: 'cut_off', since_ms: 0 } } }
+  const failed = { failed: { kind: 'timed_out', machine: 'nas' } }
+  it.each<[string, Commits | undefined, unknown, string, boolean]>([
+    ['the head', copy([commit(asked), commit(before)]), held(), HEAD, true],
+    ['not the head, and listed', copy([commit(before), commit(asked)]), held(), `the head last copied is another: ${before}`, true],
+    ['not listed', copy([commit(before)]), held(), `the head last copied is another: ${before}`, false],
+    // What was copied before the machine went, or before a copy failed, is still what was last copied.
+    ['its machine away', copy([commit(asked)]), held(cut), HEAD, true],
+    ['the last copy failed', copy([commit(asked)]), held(failed), HEAD, true],
+    ['its machine away, nothing copied', refused('diff.not_arrived'), held({ ...cut, copy: { state: 'none' } }), NOT, false],
+    ['a copy that cannot be read', refused('diff.unreadable'), held({ copy: { state: 'unreadable' } }), NOT, false],
+    // The line has another branch or base since: what was read is not of the line as it is now.
+    ['a copy of another branch or base', copy([commit(asked)]), held({ copy: { state: 'held', pair: 'p1', current: false } }), NOT, false],
+    ['another copy than the one read', copy([commit(asked)]), held({ copy: { state: 'held', pair: 'p2', current: true } }), NOT, false],
+    ['what there is not read', copy([commit(asked)]), new Unreachable('lost'), NOT, false],
+  ])('of its commit says what the copy knows: %s', async (_, commits, code, words, linked) => {
+    got.code = code
+    await draw(gate(), { commits })
+    expect(sentence()).toBe(words)
+    expect(links('commit')).toEqual(linked ? [asked] : [])
+  })
+
+  it('a line that has ended is read by the panel itself', async () => {
+    got.commits = { commits: [commit(asked)], more_commits: false, to: asked, pair: 'p1' }
+    await draw(gate({}, { state: 'answered' }), { on: { ...line, state: 'closed' }, commits: new Map() })
+    expect(sentence()).toBe(HEAD)
+  })
+
+  const yes = { before: { gate: ID(2), no: 2, commit: before } }
+  it('an earlier yes: to which commit, in which gate, and the commits since, the oldest first, each a link to its code', async () => {
+    await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before), commit(sha('e'))]) })
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2 task 2\. Since then, 2 commits:/)
+    expect(links('before')).toEqual(['cccccccc', 'dddddddd', 'bbbbbbbb'])
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
+    await press(fact('before')!.querySelectorAll('button[data-commit-link]')[1]!)
+    expect(got.went).toEqual([{ kind: 'intent', project: 'p', intent: 'i1', view: 'code', line: 'l1', commit: sha('d') }])
+  })
+
+  it.each<[string, Commits, string[]]>([
+    ['rebased: the earlier one is not listed', copy([commit(asked), commit(sha('d'))]), []],
+    ['this one is not listed', copy([commit(sha('d')), commit(before)]), ['cccccccc']],
+    ['in the other order', copy([commit(before), commit(asked)]), ['cccccccc']],
+    ['no copy', refused('diff.not_arrived'), []],
+  ])('the commits since are shown only when the copy lists both, in order: %s', async (_, commits, linked) => {
+    await draw(gate(yes), { commits })
+    expect(fact('before')!.textContent).toContain(NONE)
+    expect(fact('before')!.querySelector('li')).toBeNull()
+    expect(links('before')).toEqual(linked)
+  })
+
+  it('what is read of the copy while it is open moves nothing: the sentence changes in its room, commits wait behind a button', async () => {
+    await draw(gate(yes), { commits: refused('diff.not_arrived') })
+    const room = () => fact('commit')!.querySelector('[data-copy]')!.children.length
+    const had = room()
+    const now = copy([commit(asked), commit(before)])
+    await draw(gate(yes), { commits: now })
+    expect([sentence(), room()]).toEqual([HEAD, had])
+    expect(fact('before')!.textContent).toContain(NONE)
+    await press(host.querySelector('[data-act="redraw"]'))
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
+    // Rebased since: what was listed stays where it is, and is no link any more.
+    await draw(gate(yes), { commits: copy([commit(sha('d'))]) })
+    expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
+    expect([links('commit'), links('before')]).toEqual([[], []])
+  })
+
+  it('the reviews and the tests of this commit, apart, and the findings of the whole line', async () => {
+    const list = [row(1), row(2, { kind: 'review', subkind: 'code-review' }), row(3, { kind: 'tests' })]
+    const ran = (n: number, kind: string) => ({ task: ID(n), no: n, kind, asked: null, ran_model: null })
+    const of = (reviews: object[], findings: object = {}) => gate({ shows: shows({ reviews, findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0, ...findings } }) })
+    await draw(of([ran(2, 'review'), ran(3, 'tests')], { accepted: 3, rejected: 1 }), { list, commits: copy([commit(asked)]) })
+    expect(fact('reviewed')!.textContent).toBe('Code review i14#2 task 2 · Tests i14#3 task 3 (this commit)')
+    expect(fact('findings')!.textContent).toBe('0 open · 3 accepted, all handled · 1 rejected (the whole line)')
+    await again(of([ran(3, 'tests')], { open: 1, accepted: 3, unhandled: 3 }))
+    expect(fact('reviewed')!.textContent).toBe('no review of this commit · Tests i14#3 task 3 (this commit)')
+    expect(fact('findings')!.textContent).toBe('1 open · 3 accepted, 2 not handled (the whole line)')
+    await again(of([]))
+    expect(fact('reviewed')!.textContent).toBe('no review of this commit')
+    expect(fact('findings')!.textContent).toBe('no finding')
+  })
+
+  it('its two answers, each with what follows from it', async () => {
+    await draw(gate(), { commits: copy([commit(asked)]) })
+    const options = [...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)
+    expect(options).toEqual([
+      'Yes The team may request the merge of exactly this commit into main, also after a failed try, and of no other.',
+      'No The team may not, until you say yes to a new gate. The teamlead gets your note, which is needed.',
+    ])
+    expect([radio(0), radio(1)].map(r => r.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    expect(output().textContent).not.toMatch(/\b(Done|Problem|OK|Needs changes)\b/)
+    await press(radio(1))
+    await press(host.querySelector('[data-gate-form] [type=submit]'))
+    expect(host.querySelector('[data-gate-form] [role=alert]')!.textContent).toBe('A no needs a note: it goes to the teamlead.')
+  })
+
+  it.each([['done', 'Yes'], ['problem', 'No']] as const)('answered %s, its head, its answer and its output say %s', async (result, word) => {
+    const o = version(2, 1, { gate: true, task_no: 6 })
+    got.output = { output: o, answer: { result }, text: 'after the release', files: [] }
+    await draw(gate({}, { state: 'answered', output: o, answers: [
+      { id: 'a0', task: ID(1), result: 'problem', text: 'late', at: '2026-11-20T10:00:00Z', progress: 'not_accepted', reason: 'already_answered', files: [] },
+      { id: 'a1', task: ID(1), result, text: 'after the release', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [] },
+    ] }), { commits: copy([commit(asked)]) })
+    expect(head().textContent).toBe(`Merge · ${word}`)
+    expect(output().querySelector('[data-answer="confirmed"]')!.textContent).toMatch(new RegExp(`^${word} · `))
+    await press(output().querySelector('[data-output]')!)
+    await settle()
+    expect(document.querySelector('[data-output-body]')!.textContent).toBe(`Result${word}Your wordsafter the release`)
+    expect(fact('merge')!.textContent, 'what it was about stays').toContain('into main')
   })
 })
 

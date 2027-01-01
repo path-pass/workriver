@@ -92,6 +92,8 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       notes: t.notes.map(x => noteOf(x, a)),
       of: t.reviews ?? undefined,
       sha: t.reviewed_sha ?? undefined,
+      merge: t.merge,
+      into: line?.base,
       predecessorDropped: t.predecessor_dropped || undefined,
       choice: t.options && choiceOf(t.options),
       given: t.given ?? [],

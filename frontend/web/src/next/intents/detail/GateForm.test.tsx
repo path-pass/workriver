@@ -235,6 +235,22 @@ describe('a problem', () => {
   })
 })
 
+describe('a merge gate', () => {
+  it.each([['Yes', 'The user agreed to merge'], ['No', 'The user did not agree to merge']])('answered %s: on its way it says so, also in the copied message, and never that work is done or a problem', async (word, says) => {
+    const copied: string[] = []
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (s: string) => void copied.push(s) } })
+    await open(gateOf({ its: { kind: 'gate', subkind: 'merge' }, input: { ...gate.input, sha: 'abc', into: 'main' } }))
+    await act(async () => [...el.querySelectorAll<HTMLElement>('[role=radio]')].find(r => r.closest('label')!.textContent!.startsWith(word))!.click())
+    typeText('after the release')
+    await click(W.gate.submit)
+    expect(el.querySelector('[data-answer="here"]')!.textContent).toMatch(new RegExp(`^${word} · `))
+    await click(W.deliver.copy)
+    expect(copied).toEqual([`${says} abc.\n\nThe user's note:\nafter the release`])
+    await pass(HOLD_MS)
+    expect(posts()).toEqual([['g1', word === 'Yes' ? { result: 'done', text: 'after the release' } : { result: 'problem', text: 'after the release' }, []]])
+  })
+})
+
 describe('the seconds an answer can be taken back', () => {
   it('nothing is sent before them; taken back, nothing was, and the form is there with all of it', async () => {
     await open()

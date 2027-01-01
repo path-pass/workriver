@@ -17,12 +17,13 @@ import { Chip, NotHere, Refs } from '../../chat/refs'
 import { Changed, Committed, type Made } from './Commits'
 import { FindingNotes, Findings } from './Findings'
 import { GateOutput } from './GateForm'
+import { MergeFacts, type Merging } from './MergeFacts'
 import { Given, Numbered } from './Output'
 import { Prose } from './Prose'
 import { Add, DropTask } from './Add'
 import { DecisionsContext } from './decisions'
 import { useKept } from '../../lib/kept'
-import { kindIcon } from '../kinds'
+import { asksForMerge, gateResult, kindIcon } from '../kinds'
 import { useIntentText } from '../text'
 
 const glyph = (n: Task) => kindIcon(n.its, n.state === 'running' ? 'doing' : n.state === 'waiting' ? 'you' : n.state)
@@ -195,10 +196,10 @@ export function Sides({ input, output, review = false }: { input: ReactNode; out
 }
 
 /**
- * `made`: its commits, and those of the task it reviews. `finding`: the one of its findings the address names. `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
+ * `made`: its commits, and those of the task it reviews. `merging`: a merge gate's line. `finding`: the one of its findings the address names. `link`: its address. `waits`: what its agent waits on, or since when it is idle. `narrow`: it
  * is in the graph's place, and closing it goes back there.
  */
-export function Detail({ unit, n, made = {}, finding, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; made?: { own?: Made; reviewed?: Made }; finding?: string; onPick: (task: string, finding?: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
+export function Detail({ unit, n, made = {}, merging, finding, onPick, link = '', waits, onClose, narrow = false }: { unit: Unit; n: Task; made?: { own?: Made; reviewed?: Made }; merging?: Merging; finding?: string; onPick: (task: string, finding?: string) => void; link?: string; waits?: ReactNode; onClose?: () => void; narrow?: boolean }) {
   const { t } = useIntentText()
   // Work not done when it was opened keeps the lines that may come and go, whatever becomes of it: nothing under them moves.
   const [open] = useState(n.kind !== 'gate' && (n.state === 'todo' || n.state === 'running'))
@@ -261,11 +262,14 @@ export function Detail({ unit, n, made = {}, finding, onPick, link = '', waits, 
       <Checks n={n} />
     </>
   } else if (n.kind === 'gate') {
-    head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={null} state={t(`state.${n.state}`)} /></>
+    // "Done" would say of a merge gate that it is merged.
+    const said = asksForMerge(n.its) && n.state === 'done' ? n.output.answers?.find(a => !a.refused) : undefined
+    head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={null} state={said ? gateResult(t, n.its, said.result) : t(`state.${n.state}`)} /></>
     input = <>
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
-      <Prose text={n.input.text || n.title} />
+      {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} chip={chip} />}
+      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4><Prose text={n.input.text || n.title} /></div> : <Prose text={n.input.text || n.title} />}
       <Added n={n} came={came} always={several} again={again} />
       <Given byId={byId} list={n.input.given} title={t('gate.asks')} />
       {caused}

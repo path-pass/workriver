@@ -183,6 +183,7 @@ describe("a task's events", () => {
     ['test', false, 'OK', 'Needs changes'],
     ['decide', false, 'OK', 'Needs changes'],
     ['deploy', false, 'done', 'problem'],
+    ['merge', false, 'Yes', 'No'],
     ['decide', true, 'Other', 'problem'],
   ] as const)('%s with options %s: the card and receipt agree on each result', async (subkind, choice, yes, no) => {
     for (const kind of ['gate', 'gate_answered'] as const) {

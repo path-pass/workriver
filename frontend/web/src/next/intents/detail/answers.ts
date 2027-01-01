@@ -52,8 +52,8 @@ function recordedOf(a: unknown): Recorded {
 /** Whether a failure says that nothing was written: a refusal. A fault or no answer does not. */
 const refused = (e: unknown) => (e instanceof Refused && e.status < 500) || e instanceof SignedOut || e instanceof SessionMoved
 
-/** A gate's answer in short, to copy while it is on its way: once it is recorded, the message the teamlead got is copied. */
-export const gateMessage = (r: { result: GateResult; picked?: string; note?: string }): string => `The user answered the gate: ${r.picked === undefined ? r.result : `option \`${r.picked}\``}.${r.note ? `\n\n${r.note}` : ''}`
+/** A gate's answer in short, to copy while it is on its way: once it is recorded, the message the teamlead got is copied. `merge`: the commit a merge gate asks about. */
+export const gateMessage = (r: { result: GateResult; picked?: string; note?: string }, merge?: string): string => merge ? `The user ${r.result === 'done' ? 'agreed' : 'did not agree'} to merge ${merge}.${r.note ? `\n\nThe user's note:\n${r.note}` : ''}` : `The user answered the gate: ${r.picked === undefined ? r.result : `option \`${r.picked}\``}.${r.note ? `\n\n${r.note}` : ''}`
 
 export interface Answers {
   drafts: GateDrafts
