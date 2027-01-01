@@ -388,7 +388,8 @@ the menu "⋯" or from a suggestion's card (8.1).
   refusal is shown there. What follows when it ends is done once, by the page. What was typed
   meanwhile stays, the text from before it too. It goes on from the version that was made only when
   the text read back is the one sent, white space at its end aside: else another window can have
-  written since.
+  written since. Refused, whatever the reason, what is written stays as it is, with the version it
+  was started from.
 - **A suggestion stands above the field**: who suggested it, a link to its message, every line of
   both texts in the code view's colours, never folded or cut, and below its end Accept, Decline
   and Edit. Both sides are drawn by `visibleStrict`, as the command of an approval is: a rule can hold

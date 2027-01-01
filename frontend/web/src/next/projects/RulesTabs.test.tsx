@@ -24,6 +24,7 @@ const rules = (over: Partial<Record<Audience, Partial<Rules>>> = {}): ProjectRul
 })
 const IN_FORCE = { version: 3, text: 'one\ntwo', since: SINCE }
 const changed = (no: number) => new Refused(422, { kind: 'invalid', code: 'projects.rules_changed', params: { no: String(no) }, message: '' })
+const tooLong = new Refused(422, { kind: 'invalid', code: 'projects.rules_too_long', params: { most: '1' }, message: '' })
 const outdated = new Refused(422, { kind: 'invalid', code: 'projects.rules_outdated', params: {}, message: '' })
 
 let host: HTMLElement
@@ -342,6 +343,7 @@ describe('the save', () => {
       ['another version is in force', changed(1)],
       // It may have been written all the same.
       ['the answer was lost', new Error('cut')],
+      ['it was too long', tooLong],
     ])('the text from before it, and %s', async (_, why) => {
       const saved = await sending()
       await type('')
@@ -351,12 +353,14 @@ describe('the save', () => {
       expect(await from()).toBe(0)
     })
 
-    it('the text in force, when it was refused or is what was saved, is none of the user’s', async () => {
+    it('the text in force is none of the user’s by the next key after a refusal, which goes with it, and when it is what was saved', async () => {
       const refused = await sending()
       await type('')
-      await act(async () => refused.refuse(new Refused(422, { kind: 'invalid', code: 'projects.rules_too_long', params: { most: '1' }, message: '' })))
+      await act(async () => refused.refuse(tooLong))
+      await type(' ')
+      expect(panel().querySelector('[role="alert"]')).not.toBeNull()
+      await type('')
       expect(unsaved()).toBe(false)
-      // What was refused is there no more.
       expect(panel().querySelector('[role="alert"]')).toBeNull()
       await type('first  ')
       const saved = later(acts.saveRules)

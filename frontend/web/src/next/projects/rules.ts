@@ -31,21 +31,17 @@ export class Writing extends OneAtATime {
     this.write(!this.busy && over === inForce?.version && draft.text === inForce.text ? null : draft)
   }
 
-  /** Saves it in the place of version `over`; what is written meanwhile stays. `now`: the text in force, as the page has it. */
-  async save(project: string, over: number, now: Rules): Promise<Receipt<ProjectRules> | null> {
+  /** Saves it in the place of version `over`. What is written meanwhile stays; after a refusal nothing is judged. */
+  async save(project: string, audience: Audience, over: number): Promise<Receipt<ProjectRules> | null> {
     const sent = this.draft
     if (!sent) return null
-    const done = await this.run(() => calls.saveRules(project, { audience: now.audience, on: over, text: sent.text }))
+    const done = await this.run(() => calls.saveRules(project, { audience, on: over, text: sent.text }))
+    if (!done) return null
     const { text } = this.draft ?? sent
-    if (!done) {
-      // Refused for another reason than its version, it left the text in force as it was.
-      this.keep({ on: sent.on, text }, over, this.error instanceof Refused && !older(this.error) ? now : null)
-      return null
-    }
     if (text === sent.text) this.write(null)
     else {
       // Read back after the write, it can be a later one of another window, which was not shown here.
-      const after = notRead(done.value) ? null : done.value.items.find(r => r.audience === now.audience)!
+      const after = notRead(done.value) ? null : done.value.items.find(r => r.audience === audience)!
       const on = after?.text === sent.text.trimEnd() ? after.version : sent.on
       this.keep({ on, text }, on, after)
     }

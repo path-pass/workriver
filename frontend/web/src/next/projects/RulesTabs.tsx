@@ -122,7 +122,7 @@ function Text({ project, now, most, writing, wrote, who, onMessage }: Around & {
     field.current?.focus()
   }
   const save = async () => {
-    const done = await writing.save(project, over, now)
+    const done = await writing.save(project, audience, over)
     if (!done) return
     setBeside(null)
     settle(done)

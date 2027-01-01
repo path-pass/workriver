@@ -182,6 +182,18 @@ describe('the window', () => {
       expect(svc.writes.slice(1)).toEqual([['save', 'p', { audience: 'everyone', on: 1, text: '' }]])
     })
 
+    it('it is refused, a later version is there, and the user has cleared the field meanwhile: it stays clear', async () => {
+      svc.rules.p = OTHER
+      await noticed()
+      await press('menu')
+      await vi.waitFor(() => expect(dialog()!.textContent).toContain('Version 2'))
+      await type('')
+      await act(async () => refuse(new Refused(422, { kind: 'invalid', code: 'projects.rules_too_long', params: { most: '1' }, message: '' })))
+      expect(field().value).toBe('')
+      await press('Save')
+      expect(svc.writes.at(-1)).toEqual(['save', 'p', { audience: 'everyone', on: 0, text: '' }])
+    })
+
     it.each(['before', 'after'] as const)('it is refused %s that: the window says so', async when => {
       const changed = new Refused(422, { kind: 'invalid', code: 'projects.rules_changed', params: { no: '2' }, message: '' })
       if (when === 'before') await act(async () => refuse(changed))
