@@ -14,7 +14,7 @@ use super::wire::ms;
 use short::Short;
 use crate::link::server::Server;
 use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId, TaskId, TodoId};
-use crate::{merges::{Outcome, RequestState, Way}, projects::{BriefRules, MachineState, Model, RepositoryState, Source}, views::brief, work::IntentState};
+use crate::{merges::{Outcome, RequestState, Way}, projects::{BriefRules, MachineState, MergeYes, Model, RepositoryState, Source}, views::brief, work::IntentState};
 
 pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>, Query(q): super::projects::Params) -> Answer<Brief> {
     blocking(move || {
@@ -49,6 +49,7 @@ pub(super) struct ManagerBrief {
     project: BriefProject,
     repositories: BriefList<BriefRepository>,
     intents: BriefList<BriefIntent>,
+    merge_yes: MergeYes,
     merges: BriefList<BriefMerge>,
     todos: BriefList<BriefTodo>,
     gates: BriefList<BriefGate>,
@@ -288,7 +289,7 @@ impl ManagerBrief {
         let harnesses = list(m.machines.iter().flat_map(|x| &x.harnesses), harness);
         let waiting = BriefList { items: m.messages.waiting.into_iter().map(message).collect(), more: m.messages.more_waiting };
         let recent = m.messages.recent.into_iter().map(message).collect();
-        Self { agent, rules: m.rules, project, repositories, intents, merges, todos, gates, approvals, machines, harnesses, waiting, recent }
+        Self { agent, rules: m.rules, merge_yes: p.merge_yes, project, repositories, intents, merges, todos, gates, approvals, machines, harnesses, waiting, recent }
     }
 }
 
@@ -455,7 +456,7 @@ pub(super) struct LeadBrief {
     repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>,
     team: work::TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>,
     decider: work::Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>,
-    gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>,
+    gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>,
     agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Vec<BriefMessage>, notes: Vec<BriefNote>,
 }
 
@@ -490,7 +491,7 @@ impl LeadBrief {
             finding_tasks:list(tail,|t|t),
             gates:list(l.gates,|t| BriefGate { id:t.id,intent:t.intent,title:Short::new(&t.title) }),
             approvals:list(l.approvals,|a| BriefApproval { id:a.id,agent:a.agent }),
-            merges:list(l.merges,merge),
+            merge_yes:l.merge_yes, merges:list(l.merges,merge),
             agents:list(l.agents,|a| BriefMember { agent:identity(&a),state:a.state }),
             waiting:BriefList { items:l.messages.waiting.into_iter().map(message).collect(),more:l.messages.more_waiting },
             recent:l.messages.recent.into_iter().map(message).collect(),

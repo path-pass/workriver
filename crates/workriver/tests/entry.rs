@@ -823,6 +823,9 @@ fn the_user_alone_turns_whether_a_merge_needs_their_yes() {
     for to in ["user", "none"] {
         ok(post(s.port, &path, &user, &json!({"merge_yes": to})));
         assert_eq!(stored(), to);
+        for token in [&user, &fx.manager] {
+            assert_eq!(ok(get(s.port, &format!("/api/projects/{}", fx.w.project), token))["project"]["merge_yes"], to, "the project says it");
+        }
     }
 }
 

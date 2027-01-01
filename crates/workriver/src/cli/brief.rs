@@ -6,7 +6,7 @@ use super::{client, output_error, records::short};
 #[derive(Deserialize)]
 struct Brief {
     agent: Agent, project: Project, #[serde(default)] rules: Vec<Rules>,
-    repositories: Rows<Repository>, intents: Rows<Intent>, merges: Rows<Merge>,
+    repositories: Rows<Repository>, intents: Rows<Intent>, merge_yes: Option<MergeYes>, merges: Rows<Merge>,
     todos: Rows<Todo>, gates: Rows<Gate>, approvals: Rows<Approval>,
     machines: Rows<Machine>, harnesses: Rows<Harness>,
     waiting: Rows<Message>, recent: Vec<Message>,
@@ -97,6 +97,21 @@ impl Rules {
         }
         row
     }
+}
+
+/// Whether a new merge request needs the user's yes. A data service from before it says nothing.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MergeYes { User, None }
+
+/// The rows of a brief's merge requests: what a new one needs, then those there are.
+fn merges(yes: Option<MergeYes>, rows: impl Iterator<Item = String>) -> Vec<String> {
+    let needs = yes.map(|y| match y {
+        MergeYes::User => "Each new merge request needs the user's yes in a merge gate for its commit. Requests already made go on.",
+        MergeYes::None => "A new merge request without a merge gate needs no yes of the user's. A no already given holds until a yes to a new gate. \
+            A merge gate is made if the user asked to be asked, or after a no if the merge is still wanted. It blocks while it waits; the teamlead may drop it.",
+    });
+    needs.map(String::from).into_iter().chain(rows).collect()
 }
 
 fn optional(value: Option<String>) -> String {
@@ -201,7 +216,7 @@ fn manager(b: Brief,text: &mut String) {
         let machine = i.machine.map(|m| format!(" machine {m}{}",cut(i.cut_off == Some(true)))).unwrap_or_default();
         format!("{} {} {}{machine}",i.id,i.state,short(i.title))
     }).collect());
-    section("Merge requests", b.merges.lines(|m| merge(m,false)).collect());
+    section("Merge requests", merges(b.merge_yes,b.merges.lines(|m| merge(m,false))));
     section("Open to-dos", b.todos.lines(|t| format!("{} {}",t.id,short(t.title))).collect());
     section("Waiting on the user", b.gates.lines(|g| format!("gate {} intent {} {}",g.id,g.intent,short(g.title)))
         .chain(b.approvals.lines(|a| format!("approval {} of agent {}",a.id,a.agent))).collect());
@@ -295,7 +310,7 @@ struct Lead {
     agent:Agent,#[serde(default)] rules:Vec<Rules>,state:String,project:String,project_title:String,intent:String,title:String,goal:Body,brief:Option<Body>,
     model:Model,source:Option<Body>,supersedes:Option<String>,split_from:Option<String>,
     repositories:Rows<Paths>,local:String,harnesses:Rows<Harness>,team:String,lines:Rows<Line>,tasks:Rows<Task>,
-    #[serde(default)] decider:String,findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merges:Rows<Merge>,
+    #[serde(default)] decider:String,findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merge_yes:Option<MergeYes>,merges:Rows<Merge>,
     agents:Rows<Member>,waiting:Rows<Message>,recent:Vec<Message>,notes:Vec<Note>,
 }
 
@@ -382,7 +397,7 @@ fn lead(b: Lead,text: &mut String) {
     section(if b.decider == "user" { "Findings the user decides" } else { "Findings to decide" },findings);
     section("Waiting on the user",b.gates.lines(|g|format!("gate {} {}",g.id,short(g.title)))
         .chain(b.approvals.lines(|a|format!("approval {} of agent {}",a.id,a.agent))).collect());
-    section("Merge requests",b.merges.lines_then(|m| merge(m,false),&intent_show).collect());
+    section("Merge requests",merges(b.merge_yes,b.merges.lines_then(|m| merge(m,false),&intent_show)));
     section("Agents",b.agents.lines(|r| {
         let a = r.agent;
         format!("agent {} worker {} generation {} turn {} {}",a.id,r.state,a.generation,a.turn,short(a.name))

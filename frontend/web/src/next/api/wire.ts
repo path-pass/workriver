@@ -737,7 +737,7 @@ export type Items<T> = { items: Array<T>, };
  */
 export type LargeSizes = { body: number, raw: number, };
 
-export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
@@ -915,7 +915,7 @@ package?: Package, };
  * for identity, project and framing, at most 592 KiB. The three texts of rules are
  * its only bodies, 16 KiB each: 640 KiB.
  */
-export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 /**
  * A project whose manager stopped soon after its start so many times in a row that it is not
@@ -973,6 +973,12 @@ export type MergeRequestIn = { branch: string, head_sha: string, };
 export type MergeRequestState = "requested" | "withdrawn";
 
 export type MergeResult = { repository: RepositoryId, request_sha: string, outcome: MergeOutcome, };
+
+/**
+ * Whose yes a merge needs in a project: set by the user alone. It decides one thing, whether a
+ * new merge request is taken when its line and commit have no merge gate.
+ */
+export type MergeYes = "user" | "none";
 
 export type MergedIn = { sha: string, how: string, };
 
@@ -1199,7 +1205,7 @@ export type Processes = { items: Array<Listed>, complete: boolean, incomplete?: 
 
 export type Program = { harness: string, path?: string | null, };
 
-export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
+export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, merge_yes: MergeYes, };
 
 export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, 
 /**
@@ -1213,7 +1219,7 @@ export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
  * A project as R1 lists it: its row, its manager's line, how many of its intents are under
  * way and how many ended, and its needs-you number.
  */
-export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
+export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, merge_yes: MergeYes, };
 
 /**
  * R1: the open projects, any pause, and how many machines have an expired sign-in, are cut
