@@ -219,13 +219,19 @@ on hub 'sed -i /KillSignal/d ~/.config/systemd/user/workriver-machine.service &&
 within 30 'no agent was sent TERM; without KillSignal=SIGKILL it is' on hub 'test -e ~/.local/bin/termed'
 
 # Without systemd the commands that start it are printed, and they do. Started from a terminal, it
-# has the ssh-agent that a unit has not.
+# has the ssh-agent that a unit has not. Nobody starts a service again there: an upgrade says what
+# has to be, and only an upgrade does.
 docker run --rm -i -u me -e HOME=/home/me --network "$id" "$id" bash -euc '
     mkdir ~/workriver && tar xz -C ~/workriver && ~/workriver/1/install.sh | tee /tmp/said
     for s in serve machine; do grep -qx "  /home/me/workriver/bin/workriver $s --data /home/me/workriver-data" /tmp/said; done
+    [[ $(</tmp/said) != *"keeps its version"* ]]
     test ! -e ~/.config && grep -E "^  .* (serve|machine) --data " /tmp/said | while read -r line; do $line > /tmp/out 2>&1 & done
     n=0; until (echo > /dev/tcp/127.0.0.1/47820) 2>/dev/null; do sleep 0.3; [ $((++n)) -lt 100 ]; done
-    '"$agent"' ~/workriver/1/install.sh --data ~/joined --ssh by-agent --join "$1" | grep "machine --data /home/me/joined$"
+    '"$agent"' ~/workriver/1/install.sh --data ~/joined --ssh by-agent --join "$1" > /tmp/said
+    grep "machine --data /home/me/joined$" /tmp/said
+    [[ $(</tmp/said) != *"keeps its version"* ]]
+    '"$agent"' ~/workriver/1/install.sh --data ~/joined --ssh by-agent --join "$1" > /tmp/said
+    grep "keeps its version until .machine. is stopped" /tmp/said
     ! ~/workriver/1/install.sh --data ~/other --ssh by-agent --join "$1" 2> /tmp/said
     grep "^  env SSH_ASKPASS=false " /tmp/said' - "$join" < "$tmp/1.tar.gz" >/dev/null || fail 'without systemd'
 ok 'without systemd it prints how to start, and joins with the ssh-agent of a login'
@@ -247,9 +253,11 @@ docker run --rm -i -u me -e HOME=/home/me --network "$id" "$id" bash -euc '
     refused
     rm -r ~/workriver-data
     settings=$(cat ~/disk/workriver.json)
-    ~/workriver/2/install.sh --data ~/disk
+    ~/workriver/2/install.sh --data ~/disk > /tmp/said
+    tail -n 1 /tmp/said | grep "keeps its version until .serve. and .machine. are both stopped"
     [ "$(readlink ~/workriver/bin) $(cat ~/disk/workriver.json)" = "$(echo ~/workriver/2/linux-*) $settings" ]
-    ~/workriver/2/install.sh --data ~/workriver-data
+    ~/workriver/2/install.sh --data ~/workriver-data > /tmp/said
+    [[ $(</tmp/said) != *"keeps its version"* ]]
     settings=$(cat ~/workriver-data/workriver.json)
     ~/workriver/2/install.sh
     [ "$(cat ~/workriver-data/workriver.json)" = "$settings" ]' - "$join" < "$tmp/1.tar.gz" >"$tmp/said" 2>&1 || fail "data elsewhere without systemd: $(cat "$tmp/said")"
@@ -271,5 +279,7 @@ docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
         grep "is a link, and workriver takes none" /tmp/said
         grep "Nothing is changed" /tmp/said
     done
-    test ! -e ~/workriver/bin' - "/home/me/it's a \$disk" < "$tmp/3.tar.gz" >"$tmp/said" 2>&1 || fail "data behind a link: $(cat "$tmp/said")"
+    test ! -e ~/workriver/bin
+    echo y | ~/workriver/3/install.sh --data ~/disk/data > /tmp/said
+    [[ $(</tmp/said) != *"keeps its version"* ]]' - "/home/me/it's a \$disk" < "$tmp/3.tar.gz" >"$tmp/said" 2>&1 || fail "data behind a link: $(cat "$tmp/said")"
 ok 'the copy of data behind a link is of the real directory'

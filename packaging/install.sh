@@ -132,16 +132,17 @@ Answer y once you have seen \"The copy is complete.\", or if you want no copy. "
         [ "$answer" = y ] || die "Nothing is changed. Paste the command again when you are ready."
     fi
 
+    new='' upgrade=''
+    [ -e "$data/workriver.json" ] || new=yes
+    [ -n "$new" ] || [ ! -L "$bin" ] || upgrade=yes
     # It refuses, and writes nothing, when the settings there are another machine's.
-    new=''
     if [ -n "$join" ]; then
         "$program" init --data "$data" --ssh "$ssh" --join "$join" >/dev/null
-    elif [ ! -e "$data/workriver.json" ]; then
+    elif [ -n "$new" ]; then
         "$program" init --data "$data" --name "$(uname -n)" >/dev/null
-        new=yes
     fi
-    services='data machine' account="$bin/workriver account password $(id -un) --data $data"
-    ! grep -q '"ssh" *:' "$data/workriver.json" || services=machine account=''
+    services='data machine' both='`serve` and `machine` are both' account="$bin/workriver account password $(id -un) --data $data"
+    ! grep -q '"ssh" *:' "$data/workriver.json" || services=machine both='`machine` is' account=''
 
     chmod 700 "$top" # what runs here is for this account alone to change
     ln -sfn "$here/$build" "$bin"
@@ -150,6 +151,7 @@ Answer y once you have seen \"The copy is complete.\", or if you want no copy. "
         [ -z "$account" ] || printf '  %s\n' "$bin/workriver serve --data $data"
         printf '  %s\n' "$bin/workriver machine --data $data"
         [ -z "$account" ] || printf 'Then set the password of the page:\n  %s\n' "$account"
+        [ -z "$upgrade" ] || printf 'What runs now keeps its version until %s stopped with Ctrl+C and started again.\n' "$both"
         return
     fi
     mkdir -p "$units"
