@@ -59,12 +59,19 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
 
 ## 2. The present page: kept, changed, dropped
 
-The present page is the one N4 replaced: its code is removed from `frontend/web` (21.4), and
-this section says what became of it. What this page keeps of its rules is in
-[DESIGN.md](../../../DESIGN.md) and `docs/design/ui/`.
-[code.md](code.md) section 4.4 gives N4's folders: `app/`, `api/`, `projects/`,
-`intents/`, `chat/`, `agents/`, `code/`, `attachments/`, `machines/`, `attention/`,
-`content/`, `ui/`, `i18n/`.
+The present page is the one N4 replaced; its code is removed from `frontend/web` (21.4). What
+this page keeps of its rules is in [DESIGN.md](../../../DESIGN.md) and `docs/design/ui/`.
+
+**The table is the plan as it was made.** The folders there are now are in
+[code.md](code.md) section 4.4. What the table keeps and the tree does not have:
+
+- `lib/text-drafts`: what holds a draft keeps it (`src/next/chat/Composer.tsx`,
+  `src/next/intents/detail/drafts.ts`).
+- `api/http.ts` and the page-load performance log: the calls are in `src/next/api/`, and the
+  log was not carried over ([perf.md](perf.md) section 5).
+- `@antv/layout`: the flow is laid out by `@dagrejs/dagre`.
+- The chips of a task and an agent in `content/Chips`: they are `src/next/chat/refs.tsx`.
+- The parts of `ui/` and `content/` that only the old page used.
 
 | Present | In N4 | Why |
 |---|---|---|
@@ -2628,8 +2635,8 @@ steps 5 to 8 (21.5).
 
 - 21.2's four rules.
 - Each slice is its own branch from `next`, mergeable alone, with the whole suite green:
-  `cargo test --workspace`, the old page's `pnpm test`, and the new page's tests. The old
-  system on `next` is not touched except where a table says so.
+  `cargo test --workspace` and the page's tests. Until the cutover that was also the old
+  page's `pnpm test`, and the old system on `next` was not touched except where a table says so.
 - **Only before the cutover** may a schema change edit the first schema and regenerate
   its saved SQL. From the day `next` replaces `main`, changes to the main, output or
   machine database require a new version and an upgrade step. Changes to the sidecar
@@ -2904,12 +2911,12 @@ then says which of this table it had.
 
 **Where the page lives: `frontend/web/src/next/`.** It holds the page's own folders (`app/`,
 `api/`, `projects/`, `intents/`, `chat/`, `agents/`, `code/`, `machines/`, `attachments/`,
-`attention/`), with the entry `next.html`, which `http` serves at `/`. What section 2 keeps
-is beside it in `frontend/web/src/`, one copy. Until the cutover the old page stood in the
-same package, with the entry `index.html`, and used that copy too; its entry, its folders and
-what only it used are removed. **Moving `src/next/*` up one level, which this section put at the
-cutover, was not made with the removal**: the folder, `next.html` and the paths in these files
-stand. Turned down at the time: a new directory `frontend/next/` (the kept half would be copied
+`attention/`), with the entry `next.html`, which `http` serves at `/`. What it is built on
+is beside it in `frontend/web/src/`, one copy ([code.md](code.md) 4.4). Until the cutover the
+old page stood in the same package, with the entry `index.html`, and used that copy too; its
+entry, its folders and what only it used are removed. **Moving `src/next/*` up one level, which
+this section put at the cutover, was not made with the removal**: the folder, `next.html` and
+the paths in these files stand. Turned down at the time: a new directory `frontend/next/` (the kept half would be copied
 and drift for weeks); rewriting in place (the old page's tests and the old binary's page would
 break on `next` before the cutover removes them).
 
@@ -2917,7 +2924,11 @@ break on `next` before the cutover removes them).
 The sign-in is the page's own form and API. The caller supplies the chips' lookups.
 The entry's module graph is tested for the absence of mock mode (decision 141).
 
-**Reused, adapted, dropped**: section 2's table stands. What it does not say:
+**Reused, adapted, dropped**: section 2's table, and here what it does not say. This table too
+is the plan as it was made; what there is now is in [code.md](code.md) 4.4. Of its first row
+`attachments/`, `machines/format.tsx`, `api/http.ts` and the load log are not in the tree (a
+message's files are `src/next/attachments/`), nor is `lib/text-drafts`. P0's result was another
+layout library, `@dagrejs/dagre`.
 
 | | |
 |---|---|

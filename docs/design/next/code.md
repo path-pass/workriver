@@ -112,6 +112,11 @@ Redo it thoroughly: no old structure is kept to save old code, no old mechanism 
 a new one. "Material" means the reasoning or content still holds and may be carried into the
 new structure; where it does not fit, it is rewritten.
 
+Both tables are the plan as it was made, and their paths are the old system's. What there is
+now is section 4. Of the material, the page performance log was not carried over
+([perf.md](perf.md) section 5), and the page's `code/`, `attachments/` and `session/` were
+written anew under `frontend/web/src/next/` (4.4).
+
 **Material**
 
 | Present path | For |
