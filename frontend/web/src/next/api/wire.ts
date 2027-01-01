@@ -568,7 +568,8 @@ export type FoundMerged = {
  */
 line: number, 
 /**
- * The line's branch, which the page knows it by. Not in the text, which quotes no agent.
+ * The line's branch, which the page knows it by. It and the base are names an agent gave: for the
+ * page, and not in the text, which quotes no agent.
  */
 branch: string, commit: string, base: string, 
 /**

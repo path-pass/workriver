@@ -186,7 +186,7 @@ const ja: OneForm<typeof en> = {
     team: 'チームが完了しました。引き継ぎ：',
     merge_request: 'マージが依頼されました。',
     merge_result: 'マージが終了しました。',
-    found_merged: 'コミット {{commit}} のマージには同意していませんが、すでにベース {{base}} に入っています。ライン {{branch}} の変更で、マシン {{machine}} で確認しました。',
+    found_merged: 'あなたの同意なしで {{base}} に入っています：コミット {{commit}}。ライン {{branch}} の変更で、マシン {{machine}} で確認しました。',
     merges: 'マージ',
     openIntent: 'インテントを開く',
     openAgent: 'エージェントを開く',

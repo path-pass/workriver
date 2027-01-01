@@ -290,9 +290,9 @@ describe("a merge without the user's yes", () => {
   const said = (merged?: typeof found): Message => ({ ...f.todo, text: "the service's line", record: { kind: 'found_merged', id: 'l2', merged } })
 
   it.each([
-    ['en', 'You have not said yes to merging commit 3f9c2a71, but it is in the base main. It is the change of line feat/x, seen on machine shop-server.'],
-    ['zh-CN', '你没有同意过合并提交 3f9c2a71，但它已经在基线 main 里。这是线 feat/x 的改动，在机器 shop-server 上看到的。'],
-    ['ja', 'コミット 3f9c2a71 のマージには同意していませんが、すでにベース main に入っています。ライン feat/x の変更で、マシン shop-server で確認しました。'],
+    ['en', 'In main without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine shop-server.'],
+    ['zh-CN', 'main 里有你没同意过的提交 3f9c2a71：线 feat/x 的改动，在机器 shop-server 上看到的。'],
+    ['ja', 'あなたの同意なしで main に入っています：コミット 3f9c2a71。ライン feat/x の変更で、マシン shop-server で確認しました。'],
   ])('is said in %s', async (lang, words) => {
     const previous = i18n.language
     await i18n.changeLanguage(lang)
@@ -307,7 +307,7 @@ describe("a merge without the user's yes", () => {
 
   it('is drawn as text: a name is no Markdown, and hides nothing', async () => {
     await draw(said({ ...found, base: 'a`b`', machine: '**shop**\u202e' }))
-    expect(text()).toContain('it is in the base a`b`. It is the change of line feat/x, seen on machine **shop**⟨U+202E⟩.')
+    expect(text()).toContain('In a`b` without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine **shop**⟨U+202E⟩.')
   })
 
   it("is the service's line when its facts are not there", async () => {

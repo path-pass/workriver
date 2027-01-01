@@ -191,7 +191,7 @@ describe('the groups and their rows (7.2)', () => {
     const m = { ...n.messages[0]!, author: { kind: 'system' as const }, record: { kind: 'found_merged' as const, id: 'l2', merged } }
     await draw({ ...n, messages: [m] })
     const r = rows('message')[0]!
-    expect(r.querySelector('.title')!.textContent).toBe('You have not said yes to merging commit 3f9c2a71, but it is in the base main. It is the change of line feat/x, seen on machine shop-server.')
+    expect(r.querySelector('.title')!.textContent).toBe('In main without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine shop-server.')
     await act(async () => button(r, 'mark read').click())
     expect(svc.calls).toContainEqual(['markRead', { channel: m.place.channel.kind, id: m.place.channel.id, root: m.place.root ?? undefined }, m.pos])
   })

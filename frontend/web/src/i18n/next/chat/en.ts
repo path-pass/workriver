@@ -197,7 +197,7 @@ const en = {
     team: 'The team finished; its handoff:',
     merge_request: 'A merge is asked.',
     merge_result: 'A merge ended.',
-    found_merged: 'You have not said yes to merging commit {{commit}}, but it is in the base {{base}}. It is the change of line {{branch}}, seen on machine {{machine}}.',
+    found_merged: 'In {{base}} without your yes: commit {{commit}}, the change of line {{branch}}, seen on machine {{machine}}.',
     merges: 'merges',
     openIntent: 'open the intent',
     openAgent: 'open the agent',

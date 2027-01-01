@@ -763,7 +763,7 @@ fn x26_a_merge_without_a_yes_is_told_to_the_user_once() {
     let m = &posted[0];
     assert_eq!((posted.len(), &m.id, m.intent.as_ref(), &m.root, m.author.as_str(), m.recipient.as_deref(), m.record.as_deref()), (1, &id, Some(&t.intent), &None, "system", Some("user"), Some(line.as_str())));
     let machine: String = w.n.raw().query_row("SELECT name FROM machine WHERE id = ?1", [w.n.me.as_str()], |r| r.get(0)).unwrap();
-    assert_eq!(m.text, format!("The user has not said yes to merging commit {c}, but it is in the base main: the last copied change of line {no}, found on machine {machine}."));
+    assert_eq!(m.text, format!("Commit {c} is in the base of its line, and there is no yes of the user's for it: the last copied change of line {no}, found on machine {machine}."));
     let (said, orders): (String, i64) = w.n.raw().query_row("SELECT said, (SELECT count(*) FROM delivery WHERE thing_id = message.id) FROM message WHERE id = ?1", [id.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     assert_eq!(FoundMerged::of(&said), Some(FoundMerged { line: no, branch: "feat/x".into(), commit: c.clone(), base: "main".into(), machine }));
     assert_eq!(orders, 0, "nobody is prompted");

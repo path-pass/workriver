@@ -25,7 +25,8 @@ use crate::work::{RecordKind, WorkStore, team_of};
 pub struct FoundMerged {
     /// The line's number, which agents know it by.
     pub line: i64,
-    /// The line's branch, which the page knows it by. Not in the text, which quotes no agent.
+    /// The line's branch, which the page knows it by. It and the base are names an agent gave: for the
+    /// page, and not in the text, which quotes no agent.
     pub branch: String,
     pub commit: String,
     pub base: String,
@@ -42,8 +43,8 @@ impl FoundMerged {
 
 impl fmt::Display for FoundMerged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let FoundMerged { line, commit, base, machine, .. } = self;
-        write!(f, "The user has not said yes to merging commit {commit}, but it is in the base {base}: the last copied change of line {line}, found on machine {machine}.")
+        let FoundMerged { line, commit, machine, .. } = self;
+        write!(f, "Commit {commit} is in the base of its line, and there is no yes of the user's for it: the last copied change of line {line}, found on machine {machine}.")
     }
 }
 
