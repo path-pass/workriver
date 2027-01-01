@@ -242,7 +242,7 @@ jobs:
           ulimit -Sn 1024
           # With SIP off, as GitHub has it, macOS shows any process the environment of a
           # system program. These tests are about one that is withheld: they cannot hold here.
-          # Who changes what they test runs them on a Mac.
+          # The team runs them on a Mac with SIP on before a merge (code.md section 6).
           skip=()
           if csrutil status | grep -q disabled; then
             for name in process::tests::one_variable_has_four_answers \

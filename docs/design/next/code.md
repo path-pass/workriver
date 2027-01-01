@@ -583,8 +583,8 @@ passed: read `whole-suite`.
 1. Open the pull request as a draft. When the work is done, take `main` in (for a `release/x.y`,
    that branch and never `main`) and mark it ready.
 2. Ask with a gate for that commit and that target once `whole-suite` is green in its last run.
-3. After the yes, request the merge. On "merge now": `gh pr merge --merge --match-head-commit SHA`,
-   which merges nothing but that commit.
+3. After the yes, request the merge. On "merge now", look that the pull request still goes to that
+   target, then `gh pr merge --merge --match-head-commit SHA`, which merges nothing but that commit.
 
 It is merged as it is, also when the target has moved. The target is taken in again only for a
 conflict, and the user is then asked again.
@@ -612,8 +612,9 @@ whose merge it was mends it or takes the merge back.
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
-exact name, in `macos`'s step; on Linux they run, and the manager runs them on a Mac with SIP
-on before each merge into `main` or a `release/x.y`:
+exact name, in `macos`'s step; on Linux they run. Before each merge into `main` or a `release/x.y`
+the team that wants it runs them on a Mac with SIP on, on the very commit to merge, and puts the
+result in the merge request's thread:
 
 ```sh
 cargo test -p workriver-sidecar -p workriver --lib --test process --no-fail-fast -- --exact \
@@ -708,13 +709,13 @@ not a release. Work is done on `feat/`, `fix/` and `chore/` branches, one for ea
 deleted after the merge. A `spike/` branch is never merged, and is deleted when done. A `release/x.y`
 is there only while a version is mended apart from `main` (below).
 
-**The number.** On `main`, `version` in the root `Cargo.toml` is the next release's. A tag uses its
-number up from the moment it is pushed. `main` then goes to the next last number (0.3.1), or to the
-next middle one (0.4.0) when it holds a change of the database that the release has not. The next
-pull request that is not ready yet raises it, or one of its own if there is none; one that is ready
-goes in as it is. A pull request that changes the database raises the middle number, unless that is
-done since the last release. `cargo check` writes the number to `Cargo.lock`: the builds are
-`--locked`.
+**The number.** On `main`, `version` in the root `Cargo.toml` is the next release's, higher than
+every tag. A tag uses its number up from the moment it is pushed. If `main`'s is not higher already,
+it then goes to the next last number (0.3.1), or to the next middle one (0.4.0) when `main` holds a
+change of the database that the release has not. The next pull request that is not ready yet raises
+it, or one of its own if there is none; one that is ready goes in as it is. A pull request that
+changes the database raises the middle number, unless that is done since the last release.
+`cargo check` writes the number to `Cargo.lock`: the builds are `--locked`.
 
 **Before the first release** the user turns on Enable release immutability, in the repository's
 settings under Releases: it holds for later releases only, and without it a published package can be
@@ -743,17 +744,16 @@ signed in to GitHub can download a run's artifacts for the one day they are kept
 
 - *A released version needs a mend, and `main` holds what must not go out with it.* The branch is
   cut from the tag, and the mend takes the next last number. If `main` has that very number, the
-  pull request that brings the mend to `main` raises `main`'s.
+  pull request that brings the mend to `main` raises it.
 - *The commit chosen for a release needs a mend, and `main` has gone on.* The branch is cut from
   that commit. The number stays, as no tag has it.
 
 The mend is merged into `main` first. Then a pull request from a branch that starts at the
 `release/x.y` brings a copy of it, and nothing else but the number. If the fault is not in `main` any
-more, that pull request says so, and a small one raises `main`'s number if it must. The checks, the
-gate and the steps above are the same, with the tag on the `release/x.y`. `main` is never taken into
-it, and no change of the database goes on it: the next number of the schema is taken on `main`, and
-the same number with another content would break data for good. The branch is deleted once its lines
-are closed.
+more, that pull request says so. The checks, the gate and the steps above are the same, with the tag
+on the `release/x.y`. `main` is never taken into it, and no change of the database goes on it: the
+next number of the schema is taken on `main`, and the same number with another content would break
+data for good. The branch is deleted after Publish and once its lines are closed, both.
 
 The first mend of 0.2.1 also brings the `suite.yml` of `main`: GitHub reads the workflow of the
 commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing would run.
@@ -761,11 +761,12 @@ commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing wou
 A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
 ready, and makes no release; the package is the artifact `package` of its run.
 
-When a tag's run failed, or its draft is not to be published, cure it and make the tag again: first
-delete the draft, if there is one (an upload that failed leaves one without its package), then the
-tag, then push the tag on the new commit. The run makes no draft when the tag is another commit by
-then, or has a draft or a release already. If `main` has the next number by then, the release takes
-that one, or the cure goes on a `release/x.y`. A published version is never used again.
+When a tag's run failed, the same workflow can be run again for the same tag and commit without a
+new yes. Deleting a draft (an upload that failed leaves one without its package) and then its tag
+needs the user's yes. A tag on another commit or with another number is another release, from step 1
+with a gate of its own: with `main`'s number if that has gone up by then, or on a `release/x.y`. The
+run makes no draft when the tag is another commit by then, or has a draft or a release already. A
+published version is never used again.
 
 `packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
 package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not
