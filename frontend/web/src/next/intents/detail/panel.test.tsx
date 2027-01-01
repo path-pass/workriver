@@ -915,19 +915,22 @@ describe('a merge gate', () => {
     expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
   })
 
-  it('the commits since belong to one comparison: when the copy lists an end no more they go, and wait again when they are back', async () => {
+  it('the commits since belong to one comparison: when the copy lists an end no more they go, and leave their room until the list is drawn anew', async () => {
+    const rows = () => ['ul:not(.invisible) li', 'ul.invisible li'].map(of => fact('before')!.querySelectorAll(of).length)
     const now = copy([commit(asked), commit(before)])
     await draw(gate(yes), { commits: now })
-    expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
-    for (const gone of [copy([commit(sha('d'))]), copy([commit(asked), commit(sha('d'))])]) {
+    expect(rows()).toEqual([1, 0])
+    for (const gone of [copy([commit(sha('d'))]), copy([commit(asked), commit(sha('d'))]), refused('diff.not_arrived')]) {
       await draw(gate(yes), { commits: gone })
       expect(fact('before')!.textContent).toContain(NONE)
-      expect(fact('before')!.querySelector('li, [data-act="redraw"]')).toBeNull()
+      expect(rows()).toEqual([0, 1])
+      await draw(gate(yes), { commits: now })
+      expect(fact('before')!.textContent).toMatch(/Since then, 1 commit:/)
+      expect(rows()).toEqual([1, 0])
     }
-    await draw(gate(yes), { commits: now })
-    expect(fact('before')!.querySelector('li')).toBeNull()
+    await draw(gate(yes), { commits: copy([commit(sha('d'))]) })
     await press(host.querySelector('[data-act="redraw"]'))
-    expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
+    expect(rows()).toEqual([0, 0])
   })
 
   it('another yes before it, given while it is open, is another comparison: its own commits, and none of the old one’s', async () => {

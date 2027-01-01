@@ -382,7 +382,7 @@ test.describe('a merge gate', () => {
     test(`at ${width} px: from "needs you" by its commit, what is merged into what, a no by the keyboard with its note, and the commit in the code`, async ({ page, d }) => {
       const g = await asked(d)
       const branch = `feat/${'a'.repeat(120)}`
-      await page.route(`**/api/intents/${g.intent}`, r => rewrite(r, b => { b.lines.find((l: { id: string }) => l.id === g.line).branch = branch }))
+      await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => { b.task.merge.branch = branch }))
       await page.setViewportSize({ width, height: 900 })
       await signIn(page, d)
       await page.goto(`${new URL(page.url()).origin}/?right=needs`)

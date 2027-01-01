@@ -654,20 +654,22 @@ the present page's panel: the same order, words and marks, on what the new recor
     picked. Its kind reads "Question". Answered: "Chose:" and the option's words. A pick answers; it is not a go.
   - **A merge gate is a yes or a no** to the merge of one commit, never "done" or "problem", neither here nor in its
     node, its output or a card: two radio buttons, "Yes" picked at first, each with what follows from it; a no needs its
-    note. Above, **from the records alone**, which no agent's text can change: the branch and its base, the repository, the
-    whole commit, the yes the user gave last before this answer, to another commit of the line, and the commits since it,
-    the reviews and tests of this commit, the line's findings. A task is named there by its kind and number alone, its title
-    a press away: a title is an agent's words. **What goes into what is in the gate's own read, beside the commit**, for these facts
-    and for the words of the yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the teamlead's, the gate's text. That text, and what was
-    added to it, is **whole, never behind "Show more"** as another gate's is: a merge cannot be taken back, so whoever
-    answers has had all of it before them, and the panel scrolls. **The gate claims only what it knows**: under the commit
-    stands "the head of its branch, as last copied", "the head last copied is another: …", or "could not be verified
-    in the copy" for everything else (nothing copied, a copy that cannot be read, one of a branch or base the line had
-    before, another than the commits were read from). A commit is a link to the code view, and the commits between two
-    are named, only where that copy lists them; else "The commits between them cannot be shown." The sentence keeps
-    the room of the longest, and commits that arrive later wait behind "list changed" (section 10). They belong to one
-    comparison: they go at once when either end is another, or when the copy lists the two no more. **On a line that was
-    dropped** the gate can still be answered, and both answers say that nothing of the line will be merged.
+    note. Above, **from the records alone**, which no agent's text can change: the branch and its base, the
+    repository, the whole commit, the yes the user gave last before this answer, to another commit of the line, and
+    the commits since it, the reviews and tests of this commit, the line's findings. A task is named there by its kind
+    and number alone, its title a press away: a title is an agent's words. **What goes into what is in the gate's own
+    read, beside the commit**, for these facts and for the words of the yes: an intent's list read before the base
+    changed, or not read, changes none of it. Under it, set apart as the teamlead's, the gate's text. That text, and
+    what was added to it, is **whole, never behind "Show more"** as another gate's is: a merge cannot be taken back,
+    so whoever answers has had all of it before them, and the panel scrolls. **The gate claims only what it knows**:
+    under the commit stands "the head of its branch, as last copied", "the head last copied is another: …", or "could
+    not be verified in the copy" for everything else (nothing copied, a copy that cannot be read, one of a branch or
+    base the line had before, another than the commits were read from). A commit is a link to the code view, and the
+    commits between two are named, only where that copy lists them; else "The commits between them cannot be shown."
+    The sentence keeps the room of the longest, and commits that arrive later wait behind "list changed" (section 10).
+    They belong to one comparison: another end is another list, drawn at once, and when the copy lists the two no more
+    they go and leave their room, so that the answer does not move. **On a line that was dropped** the gate can still
+    be answered, and both answers say that nothing of the line will be merged.
   - **What is written is kept by task** while the page is open: closing the panel or picking
     another task loses neither the option, the note nor the files, until the service has accepted the answer
     or the gate no longer waits.
