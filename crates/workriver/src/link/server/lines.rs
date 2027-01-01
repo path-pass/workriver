@@ -340,6 +340,8 @@ impl Server {
             let before = (g.rows.replace(rows), std::mem::replace(&mut g.index, index), std::mem::replace(&mut g.repositories, repositories));
             (g.number, g.left_out, g.retry, g.again) = (number, left_out, retry, false);
             g.stale.clear();
+            // Found by the list before, which can have given the line another base.
+            g.merged.clear();
             place_in_queue.send((Down::Lines(list), Some(place)));
             (false, news, Some(before))
         }).unwrap_or_default();

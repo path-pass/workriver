@@ -1313,6 +1313,42 @@ fn a_stale_answer_during_a_lists_making_is_kept_and_the_line_is_not_done_before_
     assert_eq!(lines(&list(&mut peer)), sorted(&[&s.other]));
 }
 
+/// What a machine found by one list says nothing of a line that the next defines anew, though the
+/// commit is the same: here main has it, and the line is to go into release now.
+#[test]
+fn a_merge_found_by_the_list_before_is_not_looked_at_by_the_next() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, &w.remote);
+    let (c, peer) = (pair('a').pair.head, Mutex::new(r.takes(A)));
+    let mut mirrors = Paused { fake: Fake::with(&w.remote), ..Paused::default() };
+    mirrors.fake.holds(&w.remote, &line, &pair('a'));
+    r.lists(&mirrors, later());
+    list(&mut peer.lock().unwrap());
+    w.work().edit_line(&t.tl, &line, &LineEdit { base: Some("release".into()), ..LineEdit::default() }).unwrap();
+    // The list with the new base is being made when the machine answers the one it has.
+    mirrors.read = Mutex::new(Some(Box::new(|| {
+        say(&mut peer.lock().unwrap(), 1, merged(&line, &c));
+        r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
+    })));
+    r.lists(&mirrors, later());
+    assert!(mirrors.read.lock().unwrap().is_none(), "the list was being made");
+    let peer = &mut peer.lock().unwrap();
+    assert_eq!(list(peer).number, 2);
+    // By the new list the same commit is pushed, and it is not in release.
+    let mut now = pair('a');
+    now.pair.of.base = "release".into();
+    mirrors.fake.holds(&w.remote, &line, &now);
+    say(peer, 2, r.arrived(&line));
+    r.hears(peer, A, &line, 2);
+    r.lists(&mirrors, later());
+    assert_eq!(w.n.posted("found_merged").len(), 0, "it is not in release");
+    say(peer, 2, merged(&line, &c));
+    r.hears(peer, A, &line, 2);
+    r.lists(&mirrors, later());
+    assert_eq!(w.n.posted("found_merged").len(), 1, "it is in release now");
+}
+
 #[test]
 fn a_stale_answer_to_the_list_before_has_another_made_and_the_line_is_not_done_before_it() {
     let mirrors = Fake::default();
