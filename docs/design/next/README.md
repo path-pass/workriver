@@ -774,6 +774,8 @@ line for it, other than a withdrawn or a failed one; a request taken with the sw
 system message in the intent's channel, once for each line and commit, which "mark read" settles. No agent is
 prompted. It says the line, the commit, the base and the machine, and that there is no yes for this commit. It
 does not say who merged: git does not know.
+- **It is looked at once for each list** the machine is given ([machines.md](machines.md) 5.2): a switch turned on
+  later, or a request that fails later, is seen at the next list.
 - **It misses** work put straight on the base; a squash or a rebase; a line closed, or a branch
   deleted or moved on, between the merge and the next look; a merge not fetched on that machine;
   what was merged before the first copy.

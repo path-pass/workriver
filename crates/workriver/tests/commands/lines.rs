@@ -856,6 +856,69 @@ fn a_merge_whose_line_changed_before_it_is_looked_at_is_not_told_of() {
     }
 }
 
+/// The machine says it once for each list. What could not be looked at waits for a pass that can;
+/// what was looked at is done until the next list, also where nobody was told.
+#[test]
+fn a_merge_that_could_not_be_looked_at_is_told_of_once_when_it_can_be() {
+    type Step<'a> = &'a dyn Fn(&Rig, &Fake);
+    let unreadable = |f: &Fake, why| f.0.lock().unwrap().unreadable = why;
+    let sql = |r: &Rig, sql| r.w.n.raw().execute_batch(sql).unwrap();
+    let cases: [(&str, Duration, Step, Step); 2] = [
+        ("the copy", AGAIN_AFTER, &|_, f| unreadable(f, Some(Reason::Locked)), &|_, f| unreadable(f, None)),
+        ("the record", Duration::from_secs(5), &|r, _| sql(r, "CREATE TRIGGER no_word BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'no message, by this test'); END;"),
+            &|r, _| sql(r, "DROP TRIGGER no_word")),
+    ];
+    for (name, wait, fails, works) in cases {
+        let r = Rig::new();
+        let (t, w) = (r.w.team("t"), &r.w);
+        let line = w.line(&t, &w.remote);
+        let mirrors = Fake::with(&w.remote);
+        mirrors.holds(&w.remote, &line, &pair('a'));
+        let mut peer = r.takes(A);
+        let mut says = |n| {
+            say(&mut peer, n, merged(&line, &pair('a').pair.head));
+            r.hears(&mut peer, A, &line, n);
+        };
+        let told = || w.n.posted("found_merged").len();
+        let reads = || mirrors.0.lock().unwrap().reads;
+        r.lists(&mirrors, later());
+        says(1);
+        fails(&r, &mirrors);
+        for _ in 0..2 { assert_eq!((r.lists(&mirrors, later()), told()), (Some(wait), 0), "{name}") }
+        works(&r, &mirrors);
+        assert_eq!((r.lists(&mirrors, later()), told()), (None, 1), "{name}");
+        let before = reads();
+        assert_eq!((r.lists(&mirrors, later()), told(), reads()), (None, 1, before), "{name}");
+    }
+}
+
+#[test]
+fn a_merge_that_was_looked_at_with_the_switch_off_is_told_of_by_the_next_list() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, &w.remote);
+    let mirrors = Fake::with(&w.remote);
+    mirrors.holds(&w.remote, &line, &pair('a'));
+    let mut peer = r.takes(A);
+    let mut says = |n| {
+        say(&mut peer, n, merged(&line, &pair('a').pair.head));
+        r.hears(&mut peer, A, &line, n);
+    };
+    let told = || w.n.posted("found_merged").len();
+    w.merges_need(projects::MergeYes::None);
+    r.lists(&mirrors, later());
+    says(1);
+    assert_eq!((r.lists(&mirrors, later()), told()), (None, 0));
+    w.merges_need(projects::MergeYes::User);
+    assert_eq!((r.lists(&mirrors, later()), told()), (None, 0));
+    // Another list, for another line: the machine looks at all of its lines again.
+    w.line(&t, &w.remote);
+    r.lists(&mirrors, later());
+    says(2);
+    r.lists(&mirrors, later());
+    assert_eq!(told(), 1);
+}
+
 type Meanwhile<'a> = Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>;
 
 /// Mirrors with something that happens once while they are looked at: `then` before the format is

@@ -82,8 +82,8 @@ pub(super) struct Given {
     stale: HashSet<LineId>,
     /// The mirrors it found missing, each with the number of the list it answered.
     missing: HashMap<RepositoryId, (u64, Format)>,
-    /// The open lines whose change it found in their base, each with that change's head, until the
-    /// next pass.
+    /// The open lines whose change it found in their base, each with that change's head, until a
+    /// pass has looked at it or another list is given.
     merged: HashMap<RepositoryId, HashMap<LineId, String>>,
     /// When the mirrors of the lines that are done were last looked for.
     looked: Option<SystemTime>,
@@ -212,14 +212,14 @@ impl Server {
         self.lines.done.lock().unwrap().retain(|_, done| done.end.at + KEPT_FOR > now);
         let takers: Vec<_> = self.bound.lock().unwrap().iter()
             .filter(|(_, b)| b.end.is_some() && b.opening.lines).map(|(id, b)| (id.clone(), b.opening.clone())).collect();
-        for (id, opening) in &takers {
+        let untold: Vec<_> = takers.iter().filter_map(|(id, opening)| {
             self.make_missing(id, opening, mirrors, now);
-            self.tell_merged(id, opening, mirrors);
-        }
+            self.tell_merged(id, opening, mirrors)
+        }).collect();
         takers.iter().filter_map(|(id, opening)| self.list(id, opening, mirrors, now).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "cannot read the lines of a machine");
             Some(RETRY)
-        })).min()
+        })).chain(untold).min()
     }
 
     fn rows(&self, id: &MachineId, now: SystemTime) -> Result<Vec<Rows>, Fault> {
@@ -395,21 +395,37 @@ impl Server {
     }
 
     /// Hands on what the machine found merged, where the copy here holds a change with that head:
-    /// whether the user is told is `merges`' to say (X26). Nothing is tried again here: the look
-    /// after the next list finds it again.
-    fn tell_merged(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors) {
-        let Some((parts, _)) = self.data.get() else { return };
-        for (repository, lines) in self.given(id, opening, |b| std::mem::take(&mut b.given.merged)).unwrap_or_default() {
-            let Ok(pairs) = mirrors.pairs(&repository) else { continue };
+    /// whether the user is told is `merges`' to say (X26). What could not be read or written stays
+    /// for the pass that is due after what this returns, as for a list. What was looked at is done:
+    /// the look after the next list finds it again.
+    fn tell_merged(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors) -> Option<Duration> {
+        let (parts, _) = self.data.get()?;
+        let mut found = self.given(id, opening, |b| std::mem::take(&mut b.given.merged))?;
+        let mut wait = None;
+        found.retain(|repository, lines| {
+            let Ok(pairs) = mirrors.pairs(repository) else {
+                wait = wait.or(Some(AGAIN_AFTER));
+                return true;
+            };
             let pairs: HashMap<_, _> = pairs.into_iter().collect();
-            for (line, commit) in lines {
-                let Some(Holds::Pair(Held { pair, .. })) = pairs.get(line.as_str()) else { continue };
-                if pair.head != commit || pair.base.as_ref().is_none_or(|base| *base == commit) { continue }
-                if let Err(e) = parts.merges.found_merged(id, &line, (&pair.of.branch, &pair.of.base), &commit) {
-                    tracing::warn!(error = ?e, machine = %id, %line, "a merge that was found could not be looked at");
-                }
-            }
-        }
+            lines.retain(|line, commit| {
+                let Some(Holds::Pair(Held { pair, .. })) = pairs.get(line.as_str()) else { return false };
+                if pair.head != *commit || pair.base.as_ref().is_none_or(|base| base == commit) { return false }
+                let Err(e) = parts.merges.found_merged(id, line, (&pair.of.branch, &pair.of.base), commit) else { return false };
+                tracing::warn!(error = ?e, machine = %id, %line, "a merge that was found could not be looked at");
+                // A refusal would be the same again.
+                let failed = matches!(e, crate::access::Error::Fault(_));
+                if failed { wait = Some(RETRY) }
+                failed
+            });
+            !lines.is_empty()
+        });
+        self.given(id, opening, |b| for (repository, lines) in found {
+            let queue = b.given.merged.entry(repository).or_default();
+            // What came meanwhile is newer.
+            for (line, commit) in lines { queue.entry(line).or_insert(commit); }
+        });
+        wait
     }
 
     /// The lines of `repository` still to copy among those that list `number` gave the machine on
