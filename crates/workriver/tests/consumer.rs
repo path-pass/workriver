@@ -21,7 +21,7 @@ use workriver::delivery::{self, Order, State, reason};
 use workriver::ids::{AgentId, ThingId};
 use workriver::work::Cause;
 use workriver_chat::{Recipient, Who};
-use workriver_sidecar::core::Input;
+use workriver_sidecar::core::{Input, Timer};
 use workriver_sidecar::protocol::{self as p, ToDaemon};
 use workriver_unit::Backend;
 
@@ -791,6 +791,59 @@ fn a_sweep_s_end_and_the_close_s_outcome_are_one_unit() {
     t.run();
     assert_eq!(t.state(&c).0, State::Effect, "the sweep is owed still, and started again");
     assert!(t.agent(&x).accounted());
+}
+
+/// sidecar.md 4.5, 8.2: the connection is lost while the harness cannot be used, or the service
+/// starts again, and the connection and the harness come back in either order. Back first, the
+/// agent is idle with the fact beside it; when the try works it is working and the fact is gone.
+/// Red: the `hello` says the failed turn still works, so the row stays `lost`, and the `usable`
+/// of a lost agent is not taken.
+#[test]
+fn a_connection_lost_while_the_harness_cannot_be_used_leaves_no_agent_lost_and_no_fact_behind() {
+    for (restart, back_first) in [(false, true), (true, true), (false, false), (true, false)] {
+        let which = format!("the service restarted: {restart}, the connection back first: {back_first}");
+        let t = up();
+        let x = t.x();
+        message(&t, "one");
+        expires(&t, &x);
+        if restart {
+            t.restart_quiet();
+        } else {
+            lose(&t, &x);
+            t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = true;
+        }
+        if back_first {
+            t.run();
+            let a = t.agent(&x);
+            assert_eq!((a.state, a.unusable_reason.as_deref()), (AgentState::Idle, Some("sign_in")), "{which}");
+        }
+        {
+            let mut cars = t.cars.borrow_mut();
+            let r = &mut cars.get_mut(&x).unwrap().r;
+            r.step(Input::Timer(Timer::Minute));
+            r.runs("h2");
+            r.harness(json!({"t": "output", "turn": "h2", "text": "at work"}));
+        }
+        t.run();
+        let a = t.agent(&x);
+        assert_eq!((a.state, a.turn, a.unusable_reason), (AgentState::Working, 2, None), "{which}");
+        t.no_failures();
+    }
+}
+
+/// The turn of the try that works is the row's own: a stop, which names the row's turn, reaches it.
+/// Red: the row idle in the turn before, and the stop `not_done`, `turn_ended`.
+#[test]
+fn a_stop_reaches_the_turn_that_follows_an_expired_sign_in() {
+    let t = up();
+    let x = t.x();
+    message(&t, "one");
+    expires(&t, &x);
+    tried(&t, &x);
+    let _ = t.ag().stop_turn(&t.crew.team.tl, &x, 1, t.agent(&x).turn).unwrap();
+    t.run();
+    let s: String = t.k.w.n.raw().query_row("SELECT thing_id FROM delivery WHERE kind = 'stop'", [], |r| r.get(0)).unwrap();
+    assert_eq!(t.state(&ThingId::parse(&s).unwrap()).0, State::Effect);
 }
 
 // ---- the turn ended only from an end the row records --------------------------------------
@@ -1973,6 +2026,21 @@ fn begins(t: &T, a: &AgentId) {
     let h = format!("h{turn}");
     t.cars.borrow_mut().get_mut(a).unwrap().r.runs(&h);
     t.line(a, json!({"t": "output", "turn": h, "text": "I wait for the user"}));
+}
+
+/// The turn that the message given to `a` began fails: the harness's sign-in has expired.
+fn expires(t: &T, a: &AgentId) {
+    t.run();
+    let h = format!("h{}", t.agent(a).turn);
+    t.cars.borrow_mut().get_mut(a).unwrap().r.runs(&h);
+    t.line(a, json!({"t": "unusable", "reason": "sign_in", "turn": h, "text": "expired"}));
+    t.line(a, json!({"t": "ended", "turn": h, "how": "failed"}));
+}
+
+/// That message tried again at the minute, and the harness works: up to its first output.
+fn tried(t: &T, a: &AgentId) {
+    t.cars.borrow_mut().get_mut(a).unwrap().r.step(Input::Timer(Timer::Minute));
+    begins(t, a);
 }
 
 /// `a`'s running turn ends; a message that waits begins the next at once.
@@ -4054,6 +4122,26 @@ fn x3_closes_a_finished_team_s_teamlead_once_its_turn_is_over_and_tells_the_mana
     t.handle(Event::Changed);
     t.run();
     assert_eq!((closes_by(&t, &lead).len(), w.n.posted("team_closed").len()), (1, 1));
+    t.no_failures();
+}
+
+/// X3 waits for the turn's end also when that turn follows an expired sign-in. Red: the teamlead
+/// shown idle and closed in the middle of it.
+#[test]
+fn x3_waits_for_the_end_of_the_turn_that_follows_an_expired_sign_in() {
+    let t = up();
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    expires(&t, &lead);
+    tried(&t, &lead);
+    finish(&t);
+    t.handle(Event::Changed);
+    t.run();
+    assert!(closes_by(&t, &lead).is_empty(), "its turn runs");
+    ends(&t, &lead);
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!(closes_by(&t, &lead), ["workriver"]);
     t.no_failures();
 }
 

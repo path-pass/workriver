@@ -917,8 +917,9 @@ fn a_try_that_fails_the_same_way_is_reverted_and_leaves_the_message_to_do() {
     assert_eq!(l.rows("unusable").len(), 1, "the same reason again is no news");
 }
 
-/// The model's first output in a try ends the note: the message `effect`, `usable`. Red: the
-/// note left standing after the model answered.
+/// The model's first output in a try ends the note: the message `effect`, `usable`. The failed
+/// turn leaves the agent idle and the try's is said to be working (4.5). Red: the note left
+/// standing after the model answered; the turn that works shown as idle.
 #[test]
 fn the_model_s_first_output_in_a_try_ends_the_note() {
     let mut l = rig(launch(None, None));
@@ -934,7 +935,7 @@ fn the_model_s_first_output_in_a_try_ends_the_note() {
     assert_eq!(l.state("p1"), "effect");
     assert_eq!(l.rows("usable").len(), 1);
     l.line(completed("t2", "completed"));
-    assert_eq!(state_rows(&l).last().map(String::as_str), Some("idle"));
+    assert_eq!(state_rows(&l), ["idle", "working", "idle", "working", "idle"]);
 }
 
 /// Row 1a of delivery.md section 10: a turn that failed "cannot be used now" with no output of
