@@ -143,10 +143,10 @@ fn result(gate: &Task, asked: &[Given], verdict: &Verdict) -> String {
 }
 
 /// What is next after the user's yes to a merge, and after a no; and what is said of a line that was
-/// dropped, for after either there is nothing to do: an earlier request for another commit goes on.
+/// dropped, for after either there is nothing to do: a request made before goes on.
 const AGREED: &str = "Next: close the line if it is open and request the merge (workriver guide merge). Merge that commit as it is, also when the target branch has moved. Take that in only on a conflict or where the repository demands it, and ask again then.";
 const NOT_AGREED: &str = "Next: do what the note asks. Only if the merge is still wanted, ask with a new merge gate; no merge of this commit on this line can be requested before a yes.";
-const DROPPED: &str = "The line is dropped: this commit will not be merged from it.";
+const DROPPED: &str = "The line is dropped: no merge of it can be requested any more.";
 
 /// What who is given the answer `message` of the gate `id` is told with it: its number, and what is
 /// next. `to_agent`: the one whose task the gate was put before goes on; else the teamlead, with the
