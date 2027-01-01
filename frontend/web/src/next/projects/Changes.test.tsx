@@ -39,9 +39,10 @@ it('marks a joiner inside a pictograph, which a rule about a path may turn on', 
   expect(lines('cat ©®', 'cat ©\u200d®')).toEqual(['-cat ©®', '+cat ©⟨U+200D⟩®'])
 })
 
-it('two texts with nothing in common are still drawn whole, and soon', () => {
-  const many = (c: string) => Array.from({ length: 5000 }, (_, k) => `${c}${k % 7}`).join('\n')
-  const from = performance.now()
-  expect(lines(many('a'), many('b'))).toHaveLength(10_000)
-  expect(performance.now() - from).toBeLessThan(10_000)
+// Comparing takes the square of what differs, so it ends at a limit (2000; these differ by 2004).
+// That it ended shows without a clock: the line both texts have is drawn in each, where a whole
+// comparison would keep it once.
+it('two texts too far apart to compare are drawn whole, the one and then the other', () => {
+  const side = (c: string) => [...Array<string>(501).fill(c), 'kept', ...Array<string>(501).fill(c)]
+  expect(lines(side('a').join('\n'), side('b').join('\n'))).toEqual([...side('a').map(l => `-${l}`), ...side('b').map(l => `+${l}`)])
 })
