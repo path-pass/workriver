@@ -11,7 +11,7 @@ use workriver::access::{self, Error, Role};
 use workriver::ids::{LineId, MergeRequestId, MessageId, RepositoryId, TaskId};
 use workriver::merges::{self, *};
 use workriver::projects::{self, MergeYes};
-use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewTask, Verdict};
+use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewLine, NewTask, Verdict};
 use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
@@ -787,7 +787,7 @@ fn x26_a_merge_without_a_yes_is_told_to_the_user_once() {
 fn x26_a_yes_or_a_standing_request_for_the_commit_is_enough() {
     let w = World::new();
     let t = w.team("one");
-    let (c, later) = (sha("c1"), sha("c2"));
+    let later = sha("c2");
     let gate = |line: &LineId, commit: &str| w.ask_to_merge(&t, line, commit).unwrap();
     let yes = |line: &LineId, commit: &str| w.answer(&gate(line, commit), Verdict::Done(None));
     // A request is made of a closed line, and a report counts of an open one.
@@ -800,30 +800,57 @@ fn x26_a_yes_or_a_standing_request_for_the_commit_is_enough() {
         id
     };
     let fail = |id: &MergeRequestId| w.merges().failed(&t.tl, id, "the target moved").unwrap();
-    type Step<'a> = &'a dyn Fn(&LineId);
+    type Step<'a> = &'a dyn Fn(&LineId, &str);
     let cases: [(&str, Step, bool); 12] = [
-        ("a yes", &|l| yes(l, &c), false),
-        ("a no, then a yes", &|l| { w.answer(&gate(l, &c), Verdict::Problem("not yet".into())); yes(l, &c) }, false),
-        ("a yes and a merge that failed", &|l| { yes(l, &c); fail(&request(l, &c)) }, false),
-        ("a yes for a later commit", &|l| yes(l, &later), true),
-        ("no answer yet", &|l| { gate(l, &c); w.pass() }, true),
-        ("a no", &|l| w.answer(&gate(l, &c), Verdict::Problem("not yet".into())), true),
-        ("a request outstanding", &|l| { request(l, &c); }, false),
-        ("a request done", &|l| w.merges().done(&t.tl, &request(l, &c), &sha("m1"), Way::MergeCommit).unwrap(), false),
-        ("one failed and one outstanding", &|l| { fail(&request(l, &c)); request(l, &c); }, false),
-        ("a request withdrawn", &|l| w.merges().withdraw(&t.tl, &request(l, &c)).unwrap(), true),
-        ("a request that failed", &|l| fail(&request(l, &c)), true),
-        ("a request for a later commit", &|l| { request(l, &later); }, true),
+        ("a yes", &|l, c| yes(l, c), false),
+        ("a no, then a yes", &|l, c| { w.answer(&gate(l, c), Verdict::Problem("not yet".into())); yes(l, c) }, false),
+        ("a yes and a merge that failed", &|l, c| { yes(l, c); fail(&request(l, c)) }, false),
+        ("a yes for a later commit", &|l, _| yes(l, &later), true),
+        ("no answer yet", &|l, c| { gate(l, c); w.pass() }, true),
+        ("a no", &|l, c| w.answer(&gate(l, c), Verdict::Problem("not yet".into())), true),
+        ("a request outstanding", &|l, c| { request(l, c); }, false),
+        ("a request done", &|l, c| w.merges().done(&t.tl, &request(l, c), &sha("m1"), Way::MergeCommit).unwrap(), false),
+        ("one failed and one outstanding", &|l, c| { fail(&request(l, c)); request(l, c); }, false),
+        ("a request withdrawn", &|l, c| w.merges().withdraw(&t.tl, &request(l, c)).unwrap(), true),
+        ("a request that failed", &|l, c| fail(&request(l, c)), true),
+        ("a request for a later commit", &|l, _| { request(l, &later); }, true),
     ];
-    for (name, step, told) in cases {
-        let line = w.line(&t, &w.remote);
-        step(&line);
+    for (i, (name, step, told)) in cases.into_iter().enumerate() {
+        let (line, c) = (w.line(&t, &w.remote), sha(&format!("d{i}")));
+        step(&line, &c);
         assert_eq!(found(&w, &line, &c).is_some(), told, "{name}");
     }
-    // A yes on another line is of that line, whatever commit both have.
-    let (one, two) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
-    yes(&one, &c);
-    assert!(found(&w, &two, &c).is_some());
+}
+
+/// X26: the yes is to this commit going into this base, so one on any line of the same repository and
+/// base is enough; a request on another line is not.
+#[test]
+fn x26_a_yes_for_the_commit_counts_from_any_line_of_the_same_repository_and_base() {
+    let w = World::new();
+    let (t, other) = (w.team("one"), w.team("two"));
+    let release = |t: &Team, repository: &RepositoryId| w.work().add_line(&t.tl, &t.intent, &NewLine { base: "release".into(), ..new_line(repository, "feat/y") }).unwrap();
+    type Step<'a> = &'a dyn Fn(&str);
+    let asked = |t: &Team, line: &LineId, commit: &str, verdict: Verdict| w.answer(&w.ask_to_merge(t, line, commit).unwrap(), verdict);
+    let yes = |t: &Team, line: &LineId, commit: &str| asked(t, line, commit, Verdict::Done(None));
+    let cases: [(&str, Step, bool); 7] = [
+        ("a yes on another line", &|c| yes(&t, &w.line(&t, &w.remote), c), false),
+        ("a yes on a line of another intent", &|c| yes(&other, &w.line(&other, &w.remote), c), false),
+        ("a yes for another base", &|c| yes(&t, &release(&t, &w.remote), c), true),
+        ("a yes in another repository", &|c| yes(&t, &w.line(&t, &w.local_here), c), true),
+        ("a yes for another commit", &|_| yes(&t, &w.line(&t, &w.remote), &sha("c9")), true),
+        ("a no on another line", &|c| asked(&t, &w.line(&t, &w.remote), c, Verdict::Problem("not yet".into())), true),
+        ("a request on another line", &|c| {
+            let line = closed_line(&w, &t, &w.remote);
+            w.merges_need(MergeYes::None);
+            w.merges().request(&t.tl, &line, "feat/x", c).unwrap();
+            w.merges_need(MergeYes::User);
+        }, true),
+    ];
+    for (i, (name, step, told)) in cases.into_iter().enumerate() {
+        let (line, c) = (w.line(&t, &w.remote), sha(&format!("d{i}")));
+        step(&c);
+        assert_eq!(found(&w, &line, &c).is_some(), told, "{name}");
+    }
 }
 
 /// X26: a report that does not count, for what was so when it came, is as none: the same one counts

@@ -655,6 +655,9 @@ pub trait Port: Backend {
     /// The merge gates of `line` that are not dropped, by number.
     /// Needs: read in a unit, no other unit adds, answers or drops one before it commits.
     fn merge_gates(&self, own: Own, view: &Self::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault>;
+    /// Whether a merge gate about `commit` has the user's yes, on any line of this repository and base.
+    /// Needs: read in a unit, no other unit answers one before it commits.
+    fn agreed_to_merge(&self, own: Own, view: &Self::View<'_>, repository: &RepositoryId, base: &str, commit: &str) -> Result<bool, Fault>;
     /// The implementation tasks of each of `lines`, by line, then number, then id.
     fn implementations_of(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.

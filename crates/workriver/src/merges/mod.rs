@@ -216,8 +216,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
 
     /// X26: `machine` found `commit` in the base of `line`: the head of the change the copy holds,
     /// which was found by `branch` and `base`. Tells the user, unless the line is no longer open,
-    /// that machine's and so defined; the project needs no yes; this commit of it has the user's yes,
-    /// or a request that was neither withdrawn nor failed; or it was said before.
+    /// that machine's and so defined; the project needs no yes; the user said yes to this commit
+    /// for this base; the line has a request for it that was neither withdrawn nor failed; or it was said before.
     pub fn found_merged(&self, machine: &MachineId, line: &LineId, (branch, base): (&str, &str), commit: &str) -> Result<Option<MessageId>, Error> {
         self.b.write(|unit| {
             let view = B::view(unit);
@@ -229,8 +229,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?.merge_yes == MergeYes::None {
                 return Ok(None);
             }
-            let gates = work::merge_gates(self.b, view, line)?;
-            if work::asked_to_merge(&gates, commit).is_some_and(|g| g.result == Some(GateResult::Done)) {
+            if work::agreed_to_merge(self.b, view, &l, commit)? {
                 return Ok(None);
             }
             let mut requests = self.b.requests(O, view, &intent.id)?;

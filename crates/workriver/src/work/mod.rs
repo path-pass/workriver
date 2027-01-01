@@ -3377,6 +3377,12 @@ pub(crate) fn merge_gates<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId
     b.merge_gates(O, view, line)
 }
 
+/// Whether the user said yes to merging `commit` into the base of `line`, there or on any other line of the
+/// same repository and base, for a module that authorizes its own row.
+pub(crate) fn agreed_to_merge<B: WorkStore>(b: &B, view: &B::View<'_>, line: &Line, commit: &str) -> Result<bool, Fault> {
+    b.agreed_to_merge(O, view, &line.repository, &line.base, commit)
+}
+
 /// Which of a line's merge gates ([`merge_gates`]) says how the user stands on merging `commit`: the last
 /// that asks about it, for none is made after one without an answer or with a yes (T5).
 pub(crate) fn asked_to_merge<'a>(gates: &'a [Task], commit: &str) -> Option<&'a Task> {

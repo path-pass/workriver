@@ -760,17 +760,18 @@ merge gate.** A gate can be made, and counts, on or off; a dropped one is as non
 
 **A merge that went around the request.** While the switch is on, the user is told once when a machine
 finds an open line's last copied change in the line's base ([machines.md](machines.md) 5.5) and the record
-has neither the user's yes for this line and commit nor a request for them, other than a withdrawn or a failed
-one; a request taken with the switch off counts as one. It is one system message in the intent's channel,
-once for each line and commit, which "mark read" settles. No agent is prompted. It says the line, the commit,
-the base and the machine, and that there is no yes for this commit. It does not say who merged: git does not know.
+has neither the user's yes to this commit for this repository and base, on whichever line, nor a request of this
+line for it, other than a withdrawn or a failed one; a request taken with the switch off counts as one. It is one
+system message in the intent's channel, once for each line and commit, which "mark read" settles. No agent is
+prompted. It says the line, the commit, the base and the machine, and that there is no yes for this commit. It
+does not say who merged: git does not know.
 - **It misses** work put straight on the base; a squash or a rebase; a line closed, or a branch
   deleted or moved on, between the merge and the next look; a merge not fetched on that machine;
   what was merged before the first copy.
-- **It speaks without need** when the user merged an open line's branch by hand; when the change went
-  in through another line's, or was another's from the start, for the branch was begun on it; when it was
-  merged while the switch was off, or before there was one; when the merge was never pushed, or was
-  taken back since; or when the yes is for a later commit.
+- **It speaks without need** when the user merged an open line's branch by hand; when the yes is for a later
+  commit, of this line or of another that the change went in with; when the branch was begun on others'
+  commits, which the base then took in; when the base is a branch of the team's own; when it was merged while
+  the switch was off, or before there was one; or when the merge was never pushed, or was taken back since.
 
 ## 6. Permissions
 

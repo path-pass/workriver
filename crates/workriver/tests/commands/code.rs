@@ -277,20 +277,23 @@ fn a_line_left_behind_keeps_the_code_that_arrived_and_names_no_machine() {
 }
 
 /// A merge as git has it, from the agent's turn to the user's message, by what each service does
-/// by itself. Of two lines with one commit, the one the user said yes to needs no message.
+/// by itself. Of three lines with one commit, the two into the base the user said yes for need no message.
 #[test]
 fn a_merge_without_the_users_yes_is_found_in_git_and_told_once() {
     let b = Both::new(true);
     let w = &b.r.w;
-    let (asked, line) = (b.line(), b.line());
+    let (asked, stacked) = (b.line(), b.line());
+    let line = w.work().add_line(&b.t.tl, &b.t.intent, &crate::work::NewLine { base: "release".into(), ..node::world::new_line(&w.remote, "feat/x") }).unwrap();
+    sh(&b.place(), &["branch", "-q", "release", "main"]);
     let head = commit(&b.place(), "one");
     b.start();
-    for l in [&asked, &line] { b.arrives(l, &head) }
+    for l in [&asked, &stacked, &line] { b.arrives(l, &head) }
     let gate = w.ask_to_merge(&b.t, &asked, &head).unwrap();
     w.answer(&gate, crate::work::Verdict::Done(None));
     assert!(w.n.posted("found_merged").is_empty());
     sh(&b.place(), &["checkout", "-q", "main"]);
     sh(&b.place(), &["merge", "-q", "--no-ff", "--no-edit", "feat/x"]);
+    sh(&b.place(), &["branch", "-qf", "release", "main"]);
     b.turn_ends();
     b.until("the user is told", || !w.n.posted("found_merged").is_empty());
     // The line goes on; what it then brings has its own answer.
@@ -298,9 +301,9 @@ fn a_merge_without_the_users_yes_is_found_in_git_and_told_once() {
     let next = commit(&b.place(), "two");
     b.turn_ends();
     b.arrives(&line, &next);
-    sh(&b.place(), &["branch", "-qf", "main", "feat/x"]);
+    for base in ["main", "release"] { sh(&b.place(), &["branch", "-qf", base, "feat/x"]); }
     b.turn_ends();
-    b.until("each line's new commit is told of", || w.n.posted("found_merged").len() == 3);
+    b.until("each line's new commit is told of", || w.n.posted("found_merged").len() == 4);
     let told: Vec<_> = w.n.posted("found_merged").into_iter().map(|m| (m.record.unwrap(), m.text.contains(&head), m.text.contains(&next))).collect();
     assert_eq!(told[0], (line.to_string(), true, false));
     assert!(told[1..].iter().all(|(_, first, second)| !first && *second), "{told:?}");
