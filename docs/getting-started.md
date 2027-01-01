@@ -147,6 +147,9 @@ and click **Sign in**. You'll see **Add your first project**.
 **Write down what always holds.** Click **…** beside the project name, then **Project rules**.
 There are three texts, each on its own tab and saved by itself. What you save reaches the agents
 by itself, also after the manager was replaced and when you delegate without a word to it.
+Agents are given the rules to work by, and nothing stops one that does not keep them: what
+workriver does enforce is in the table under
+[What agents can do](security.md#what-agents-can-do).
 
 - **Rules for everyone**: read by the manager, the teamleads and the workers, but not by reviewers
   that work blind. For what all must keep to: what may not be in a public repository, how to
