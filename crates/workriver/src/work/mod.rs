@@ -956,6 +956,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.usable(row, i.target_machine()?, r)?;
             nonempty("the base", &new.base)?;
             own_branch(row, &new.branch, &new.base, true)?;
+            plain_names(row, Some(&new.branch), Some(&new.base))?;
             let line = Line {
                 id: LineId::new(),
                 intent: intent.clone(),
@@ -1042,6 +1043,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             nonempty("the base", &line.base)?;
             // A branch kept as it is is not named again.
             own_branch(row, &line.branch, &line.base, edit.branch.is_some())?;
+            plain_names(row, edit.branch.as_deref(), edit.base.as_deref())?;
             line.worktree = edit.worktree.clone().or(line.worktree);
             self.b.update_line(O, unit, &line)?;
             Ok(())
@@ -2613,6 +2615,25 @@ fn own_branch(row: &Row, branch: &str, base: &str, named: bool) -> Result<(), Er
 pub fn is_spike(branch: &str) -> bool {
     branch.starts_with("spike/")
 }
+/// T2: a branch and a base, where they are written: they stand in the record the user decides a merge
+/// by, and no sentence can stand there as one. 255 bytes is what git can keep as a file's name.
+fn plain_names(row: &Row, branch: Option<&str>, base: Option<&str>) -> Result<(), Error> {
+    for (what, name) in [("branch", branch), ("base", base)] {
+        let name = name.unwrap_or_default();
+        let why = if name.contains(char::is_whitespace) {
+            "has white space"
+        } else if name.contains(char::is_control) || clean(name) != name {
+            "has a control character"
+        } else if name.len() > 255 {
+            "is longer"
+        } else {
+            continue;
+        };
+        return Err(Error::Invalid(format!("{row}: the {what} is a name with no white space and no control character, of at most 255 bytes; this one {why}").into()));
+    }
+    Ok(())
+}
+
 
 /// A task as R7 returns it, with what is recorded of it: its findings, evidence and notes.
 #[derive(Clone, Debug, PartialEq, Eq)]

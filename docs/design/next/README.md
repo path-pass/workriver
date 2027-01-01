@@ -600,6 +600,12 @@ branch and its base ([data.md](data.md) `line`), and that branch
   `fix/<name>` for a fix, `chore/<name>` for the rest, `spike/<name>` for an experiment
   that is never merged); `<branch>` does not".
 
+**Both, where they are written, are names and nothing else**: no white space of any kind, no control
+character nor one that hides or turns text, at most 255 bytes, which is what git can keep as a file's name.
+They stand in the record a merge is decided by (section 5.6), where a sentence in one would read as the
+record's. Refused with "the branch is a name with no white space and no control character, of at most 255
+bytes; this one has white space" (the base alike). A line that has such a name already goes on.
+
 The prefix is the kind of the work, and nothing else records one. **A spike is a line whose
 branch is `spike/…`.** One thing differs for it: `merge request` is refused (section 5.6).
 It ends as every line does, by `line close` with a handoff, which for a spike says what was
