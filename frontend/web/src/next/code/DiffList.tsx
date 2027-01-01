@@ -21,7 +21,7 @@ import { Button } from '@/ui/primitives/button'
 import { CopyButton } from '@/ui/CopyButton'
 import { useRefusalWords } from '../app/frames'
 import { useOpenBox } from '../chat/openBox'
-import { MARK_TONE, TINT, WORD_TONE } from '../lib/diffTone'
+import { MARK, MARK_TONE, TINT, WORD_TONE } from '../lib/diffTone'
 import { NO_EOL } from '../lib/patch'
 import type { FilePatch } from '../api/wire'
 import type { ReadingState } from './reading'
@@ -36,7 +36,6 @@ import { marks, type Words } from './words'
 export const ROW_PX = 20
 
 const STATUS_TONE: Record<string, string> = { A: 'text-[color:var(--add)]', D: 'text-[color:var(--del)]' }
-const MARK = { insert: '+', delete: '-', context: ' ' } as const
 
 /** How many digits the widest line number has, so the gutters fit it. */
 function digits(rows: readonly Row[]): number {

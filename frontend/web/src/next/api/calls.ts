@@ -7,7 +7,7 @@ import type * as Sent from './wire'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, CommitLinked, CommitNow, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineCode, LineNow, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
-  DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
+  DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, ProjectRules, RulesIn, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskDropIn, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, UnlinkIn, WaitingItem, WholeFile,
 } from './wire'
 
@@ -168,6 +168,11 @@ export const beginnings = async (ids: string[]): Promise<Message[]> => {
 }
 
 // --- writes: W1 to W3, W5, W6 (a project), W8 to W17 (an intent) ---
+
+/** R2b: a project's three texts of rules; W2b and W2d, each answered with the three after it. */
+export const rules = (project: string) => http().get<ProjectRules>(`/api/projects/${enc(project)}/rules`)
+export const saveRules = (project: string, r: RulesIn): Promise<Receipt<ProjectRules>> => http().post(`/api/projects/${enc(project)}/rules`, r)
+export const answerRules = (suggestion: string, accept: boolean): Promise<Receipt<ProjectRules>> => http().post(`/api/rules/${enc(suggestion)}/${accept ? 'accept' : 'decline'}`)
 
 type ProjectReceipt = Receipt<ProjectNow>
 type RepositoryReceipt = Receipt<RepositoryNow>

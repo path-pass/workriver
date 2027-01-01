@@ -94,6 +94,7 @@ test("a failed read keeps a project's settings and a delegation being written", 
   const { stays } = await harborOf(page, d)
   await enter(page, d, 'harbor')
   const dialog = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Project menu' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   await stays('try again', dialog.getByRole('region', { name: 'General' }).getByLabel('Title'))
   await page.keyboard.press('Escape')

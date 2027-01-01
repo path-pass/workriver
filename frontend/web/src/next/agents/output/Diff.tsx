@@ -9,11 +9,9 @@
 import { Fragment, memo, useMemo, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
-import { MARK_TONE, TINT } from '../../lib/diffTone'
+import { MARK, MARK_TONE, TINT } from '../../lib/diffTone'
 import { NO_EOL, readPatch, type PatchFile } from '../../lib/patch'
 import { LARGE, Plain } from './text'
-
-const MARK = { insert: '+', delete: '-', context: ' ' } as const
 
 /** A file's name: both when they differ and neither is /dev/null (a move), else the one that is not. */
 const namesOf = ({ from = '', to = '' }: PatchFile) => (from === '/dev/null' ? [to] : to === '/dev/null' || to === from ? [from] : [from, to])
