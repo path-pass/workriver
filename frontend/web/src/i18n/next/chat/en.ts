@@ -167,6 +167,7 @@ const en = {
       team: 'a team finished',
       intent: 'the intent ended',
       todo: 'a to-do started',
+      rules: 'a change of the rules',
       merge_request: 'a merge asked',
       merge_result: 'a merge ended',
       agent: 'an agent',

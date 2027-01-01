@@ -1,13 +1,13 @@
 //! The SQLite adapter of `projects`' port, in the store (code.md 4.1 rule 2): what of
 //! `projects` names SQL, a table or a column. It creates and registers the project stream's tables `machine`,
-//! `project`, `repository` and `todo` (data.md 6.1).
+//! `project`, `repository`, `todo` and `project_rules` (data.md 6.1).
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::Fault;
 
-use crate::projects::store::{AddedBy, Machine, MachineState, MergeYes, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use crate::projects::store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TodoId};
 
 const MACHINE: Table = Table {
     name: "machine",
@@ -19,8 +19,8 @@ const PROJECT_V1: Table = Table {
     columns: &["id", "created_at", "updated_at", "title", "state", "manager_harness", "manager_model", "lead_harness", "lead_model", "start_try"],
     key: &["id"],
 };
-/// `project` from [`merge_yes`] on.
-pub const PROJECT: Table = Table {
+/// `project` from schema version 3 on.
+const PROJECT: Table = Table {
     name: "project",
     columns: &["id", "created_at", "updated_at", "title", "state", "manager_harness", "manager_model", "lead_harness", "lead_model", "start_try", "merge_yes"],
     key: &["id"],
@@ -35,12 +35,36 @@ const TODO: Table = Table {
     columns: &["id", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
     key: &["id"],
 };
+const PROJECT_RULES: Table = Table {
+    name: "project_rules",
+    columns: &["id", "created_at", "updated_at", "project_id", "audience", "no", "text", "state", "agent_id", "message_id"],
+    key: &["id"],
+};
 
 /// The tables `projects` registers at schema version 1.
 pub const V1: &[Table] = &[MACHINE, PROJECT_V1, REPOSITORY, TODO];
 
-/// The tables of `projects` as they are now: what its notices are about.
-pub const TABLES: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO];
+/// The tables at schema version 2.
+pub const V2: &[Table] = &[MACHINE, PROJECT_V1, REPOSITORY, TODO, PROJECT_RULES];
+
+/// The tables as they are now, at schema version 3: whose commits [`Port::watch`] tells of.
+pub const TABLES: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES];
+
+/// Schema version 2 of `projects`' tables: a project's rules.
+pub fn v2(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE project_rules(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            project_id TEXT NOT NULL, audience TEXT NOT NULL CHECK (audience IN ('everyone', 'leads', 'manager')),
+            no INTEGER NOT NULL, text TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('proposed', 'in_force', 'past', 'declined', 'outdated')),
+            agent_id TEXT, message_id TEXT,
+            UNIQUE (project_id, audience, no),
+            CHECK ((agent_id IS NULL) = (message_id IS NULL)));
+         CREATE UNIQUE INDEX project_rules_in_force ON project_rules(project_id, audience) WHERE state = 'in_force';
+         CREATE UNIQUE INDEX project_rules_proposed ON project_rules(project_id, audience) WHERE state = 'proposed';",
+    )
+}
 
 /// Schema version 1 of `projects`' tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -70,9 +94,9 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     )
 }
 
-/// The schema version that gives a project whose yes a merge needs: the user's, in every project
-/// there is.
-pub fn merge_yes(conn: &Connection) -> SqlResult<()> {
+/// Schema version 3 of `projects`' tables: whose yes a merge in a project needs. It is the user's
+/// in every project there is.
+pub fn v3(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch("ALTER TABLE project ADD COLUMN merge_yes TEXT NOT NULL DEFAULT 'user' CHECK (merge_yes IN ('user', 'none'))")
 }
 
@@ -126,6 +150,57 @@ fn project_state(s: ProjectState) -> &'static str {
     match s {
         ProjectState::Open => "open",
         ProjectState::Archived => "archived",
+    }
+}
+
+// --- project_rules ---
+
+const RULES_COLUMNS: &str = "id, project_id, audience, no, text, state, agent_id, message_id, updated_at";
+
+type RulesRow = (String, String, String, i64, String, String, Option<String>, Option<String>, String);
+
+fn rules_row(r: &Row<'_>) -> SqlResult<RulesRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+}
+
+fn rules(row: RulesRow) -> Result<Rules, Fault> {
+    let (id_, project, of, no, text, state, agent, message, updated_at) = row;
+    let of = match of.as_str() {
+        "everyone" => Audience::Everyone,
+        "leads" => Audience::Leads,
+        "manager" => Audience::Manager,
+        _ => return Err(broken("project_rules", "an audience")),
+    };
+    let state = match state.as_str() {
+        "proposed" => RulesState::Proposed,
+        "in_force" => RulesState::InForce,
+        "past" => RulesState::Past,
+        "declined" => RulesState::Declined,
+        "outdated" => RulesState::Outdated,
+        _ => return Err(broken("project_rules", "a state")),
+    };
+    let suggested = agent
+        .zip(message)
+        .map(|(a, m)| Ok::<_, Fault>(Suggested { agent: id("project_rules", &a, AgentId::parse)?, message: id("project_rules", &m, MessageId::parse)? }))
+        .transpose()?;
+    Ok(Rules { id: id("project_rules", &id_, RulesId::parse)?, project: id("project_rules", &project, ProjectId::parse)?, audience: of, no, text, state, suggested, updated_at })
+}
+
+fn audience(a: Audience) -> &'static str {
+    match a {
+        Audience::Everyone => "everyone",
+        Audience::Leads => "leads",
+        Audience::Manager => "manager",
+    }
+}
+
+fn rules_state(s: RulesState) -> &'static str {
+    match s {
+        RulesState::Proposed => "proposed",
+        RulesState::InForce => "in_force",
+        RulesState::Past => "past",
+        RulesState::Declined => "declined",
+        RulesState::Outdated => "outdated",
     }
 }
 
@@ -439,6 +514,37 @@ impl Port for Sqlite {
         view.conn().query_row("SELECT count(*) FROM todo WHERE project_id = ?1 AND state = 'archived'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
+    fn insert_rules(&self, _: Own, unit: &mut Unit<'_>, r: &Rules) -> Result<(), Fault> {
+        let (agent, message) = r.suggested.as_ref().map(|s| (s.agent.as_str(), s.message.as_str())).unzip();
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO project_rules(id, created_at, updated_at, project_id, audience, no, text, state, agent_id, message_id) VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
+                params![r.id.as_str(), r.project.as_str(), audience(r.audience), r.no, r.text, rules_state(r.state), agent, message],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn set_rules_state(&self, _: Own, unit: &mut Unit<'_>, id: &RulesId, state: RulesState) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE project_rules SET updated_at = {NOW}, state = ?2 WHERE id = ?1"), params![id.as_str(), rules_state(state)]).map_err(fault)?;
+        one(n, "project_rules")
+    }
+
+    fn rules(&self, _: Own, view: &View<'_>, id: &RulesId) -> Result<Option<Rules>, Fault> {
+        let row = view.conn().query_row(&format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE id = ?1"), [id.as_str()], rules_row).optional().map_err(fault)?;
+        row.map(rules).transpose()
+    }
+
+    fn standing_rules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault> {
+        let mut st = view.conn().prepare_cached(&format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE project_id = ?1 AND state IN ('in_force', 'proposed')")).map_err(fault)?;
+        let rows = st.query_map([project.as_str()], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(rules).collect()
+    }
+
+    fn last_rules(&self, _: Own, view: &View<'_>, project: &ProjectId, of: Audience) -> Result<i64, Fault> {
+        view.conn().query_row("SELECT coalesce(max(no), 0) FROM project_rules WHERE project_id = ?1 AND audience = ?2", [project.as_str(), audience(of)], |r| r.get(0)).map_err(fault)
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, raised| {
             if Table::any_changed(TABLES, tables) || raised.of::<crate::access::store::Change>().next().is_some() {
@@ -452,44 +558,37 @@ impl Port for Sqlite {
 mod tests {
     use super::*;
 
-    /// A file of version 1, with what was written in it, opens as the newest: nothing of it is
-    /// changed, and every project it has, archived or not, asks the user before a merge.
+    /// Every project in a file of an earlier version, archived or not, asks the user before a
+    /// merge once the file is upgraded, and is otherwise as it was.
     #[test]
-    fn a_file_of_the_first_version_is_upgraded_with_what_is_in_it() {
-        use crate::store::{Schema, Version, schema};
+    fn every_project_of_an_earlier_file_asks_the_user_before_a_merge() {
+        use crate::store::{Error, schema::schema_at};
         use workriver_unit::Backend;
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workriver.sqlite");
-        let first = Schema::new(vec![Version { tables: schema::tables(), step: schema::v1 }]).unwrap();
-        drop(Sqlite::open(&path, &first).unwrap());
-        let ids: Vec<String> = (0..2).map(|_| workriver_unit::new_id()).collect();
-        let rows = |c: &Connection| -> Vec<String> {
-            c.prepare("SELECT id || created_at || updated_at || title || state || manager_harness || ifnull(manager_model, '-') || lead_harness || lead_model || start_try FROM project ORDER BY id").unwrap()
-                .query_map([], |r| r.get(0)).unwrap().map(SqlResult::unwrap).collect()
-        };
-        let conn = Connection::open(&path).unwrap();
-        for (id, state) in ids.iter().zip(["open", "archived"]) {
-            conn.execute("INSERT INTO project VALUES (?1, 't1', 't2', 'one', ?2, 'claude', NULL, 'codex', 'm', 3)", [id.as_str(), state]).unwrap();
-        }
-        let before = rows(&conn);
-        drop(conn);
+        for version in [1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("workriver.sqlite");
+            drop(Sqlite::open(&path, &schema_at(version)).unwrap());
+            let conn = Connection::open(&path).unwrap();
+            let projects = [(workriver_unit::new_id(), "open", ProjectState::Open), (workriver_unit::new_id(), "archived", ProjectState::Archived)];
+            for (id, state, _) in &projects {
+                conn.execute("INSERT INTO project VALUES (?1, 't1', 't2', 'one', ?2, 'claude', NULL, 'codex', 'm', 3)", [id.as_str(), state]).unwrap();
+            }
+            drop(conn);
 
-        let db = Sqlite::open_main(dir.path()).unwrap();
-        assert_eq!(db.schema_version(), 2);
-        for id in &ids {
-            let id = ProjectId::parse(id).unwrap();
-            let project = db.read(|v| crate::projects::project(&db, v, &id)).unwrap().unwrap();
-            assert_eq!((project.merge_yes, project.start_try), (MergeYes::User, 3));
+            let db = Sqlite::open_main(dir.path()).unwrap();
+            for (id, _, state) in projects {
+                let id = ProjectId::parse(&id).unwrap();
+                let found = db.read(|v| crate::projects::project(&db, v, &id)).unwrap().unwrap();
+                let model = |harness: &str, model: Option<&str>| Model { harness: harness.into(), model: model.map(Into::into) };
+                let wanted = Project { id, title: "one".into(), state, manager: model("claude", None), lead: model("codex", Some("m")), start_try: 3, merge_yes: MergeYes::User };
+                assert_eq!(found, wanted, "from version {version}");
+            }
+            drop(db);
+            // The table holds the two words, and the program before does not open the file.
+            assert!(Connection::open(&path).unwrap().execute("UPDATE project SET merge_yes = 'x'", []).is_err());
+            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 3, .. })));
         }
-        drop(db);
-        let conn = Connection::open(&path).unwrap();
-        assert_eq!(rows(&conn), before);
-        // The table holds the two words.
-        assert!(conn.execute("UPDATE project SET merge_yes = 'x'", []).is_err());
-        // An older program does not open it.
-        drop(conn);
-        assert!(Sqlite::open(&path, &first).is_err());
     }
 
     #[test]

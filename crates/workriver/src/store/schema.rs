@@ -1,12 +1,12 @@
-//! The data service's main file (data.md 6.1), version by version. The projects
+//! The schema versions of the data service's main file (data.md 5 and 6.1). The projects
 //! adapter registers the last command on the machine row here. The machine
 //! service opens its own unversioned record separately (data.md 6.3).
 
 use super::{Schema, Step, Table, Version};
 
 /// The owners' tables at schema version 1, one line an owner: what each registers with the
-/// store and its step, run in this order.
-const MODULES: &[(&[Table], Step)] = &[
+/// store and its step, run in this order. Released: it is not edited.
+const V1: &[(&[Table], Step)] = &[
     (super::access::V1, super::access::v1),
     (super::projects::V1, super::projects::v1),
     (super::work::V1, super::work::v1),
@@ -18,30 +18,49 @@ const MODULES: &[(&[Table], Step)] = &[
     (super::delivery::V1, super::delivery::v1),
 ];
 
-/// The tables the owners register at version 1.
-pub fn tables() -> Vec<Table> {
-    MODULES.iter().flat_map(|(t, _)| t.iter().copied()).collect()
+fn version_1() -> Version {
+    Version {
+        tables: V1.iter().flat_map(|(t, _)| t.iter().copied()).collect(),
+        step: |conn| V1.iter().try_for_each(|(_, step)| step(conn)),
+    }
 }
 
-/// Version 1's step of every owner, in [`MODULES`]' order.
-pub fn v1(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    MODULES.iter().try_for_each(|(_, step)| step(conn))
+/// Version 2 adds a project's rules. An owner it changes gives its tables as they are at it;
+/// the others keep version 1's.
+fn version_2() -> Version {
+    Version {
+        tables: [
+            super::access::V1, super::projects::V2, super::work::V1, super::merges::V1, super::agents::V1,
+            super::inputs::V1, super::files::V1, super::chat::V1, super::delivery::V1,
+        ].concat(),
+        step: super::projects::v2,
+    }
 }
 
-/// The tables of `before`, with `now` in the place of the one of its name.
-fn with(before: Vec<Table>, now: Table) -> Vec<Table> {
-    before.into_iter().map(|t| if t.name == now.name { now } else { t }).collect()
+/// Version 3 adds whose yes a merge in a project needs.
+fn version_3() -> Version {
+    Version {
+        tables: [
+            super::access::V1, super::projects::TABLES, super::work::V1, super::merges::V1, super::agents::V1,
+            super::inputs::V1, super::files::V1, super::chat::V1, super::delivery::V1,
+        ].concat(),
+        step: super::projects::v3,
+    }
 }
 
-/// The owners' schema: each change is the next version, and none is edited once released.
+fn versions() -> Vec<Version> {
+    vec![version_1(), version_2(), version_3()]
+}
+
+/// The owners' schema.
 pub fn schema() -> Schema {
-    let first = tables();
-    let merge_yes = with(first.clone(), super::projects::PROJECT);
-    Schema::new(vec![
-        Version { tables: first, step: v1 },
-        Version { tables: merge_yes, step: super::projects::merge_yes },
-    ])
-    .expect("the owners' schema is well formed")
+    Schema::new(versions()).expect("the owners' schema is well formed")
+}
+
+/// The owners' schema as a program knew it whose newest version is `version`.
+#[cfg(test)]
+pub fn schema_at(version: usize) -> Schema {
+    Schema::new(versions().into_iter().take(version).collect()).unwrap()
 }
 
 #[test]
@@ -49,17 +68,18 @@ fn account_and_sessions_are_registered() {
     let dir = tempfile::tempdir().unwrap();
     let db = || super::Sqlite::open_main(dir.path());
     let account = Table { name: "account", columns: &["id", "created_at", "name", "password_hash"], key: &["id"] };
-    assert!(tables().contains(&account));
+    let tables = version_1().tables;
+    assert!(tables.contains(&account));
     let session = Table { name: "session", columns: &["id", "created_at", "used_at", "ended_at", "end_reason"], key: &["id"] };
-    assert!(tables().contains(&session));
+    assert!(tables.contains(&session));
     drop(db().unwrap());
     drop(db().unwrap());
 
     // Open the previous unreleased shape, which did not include the account.
     let old = tempfile::tempdir().unwrap();
     let previous = Schema::new(vec![Version {
-        tables: tables().into_iter().filter(|t| !matches!(t.name, "account" | "session")).collect(),
-        step: |conn| { for (_, step) in &MODULES[1..] { step(conn)?; } Ok(()) },
+        tables: tables.into_iter().filter(|t| !matches!(t.name, "account" | "session")).collect(),
+        step: |conn| { for (_, step) in &V1[1..] { step(conn)?; } Ok(()) },
     }]).unwrap();
     drop(super::Sqlite::open(&old.path().join("workriver.sqlite"), &previous).unwrap());
     let db = || super::Sqlite::open_main(old.path());
@@ -67,59 +87,146 @@ fn account_and_sessions_are_registered() {
     assert!(error.to_string().contains("account") || error.to_string().contains("session"), "{error}");
 }
 
+/// The SQL SQLite keeps of a file: tables, indexes, triggers and views, in a fixed order.
+/// Implicit indexes have no SQL of their own. Their constraints are in the table SQL.
+#[cfg(test)]
+fn sql_of(file: &std::path::Path) -> String {
+    let conn = rusqlite::Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut stmt = conn.prepare(
+        "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type <> 'table', type, name"
+    ).unwrap();
+    stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|sql| sql.unwrap() + ";\n").collect()
+}
+
+/// `actual` is the SQL kept in the fixture `name`, byte for byte.
+#[cfg(test)]
+fn assert_kept(name: &str, actual: &str, hint: &str) {
+    let path = fixture(name);
+    let saved = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}. {hint}", path.display()));
+    if saved != actual {
+        let same = saved.split_inclusive('\n').zip(actual.split_inclusive('\n')).take_while(|(a, b)| a == b).count();
+        panic!("{} differs at line {}. {hint}", path.display(), same + 1);
+    }
+}
+
+#[cfg(test)]
+fn fixture(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/store/__fixtures__").join(name)
+}
+
 /// Freeze what SQLite actually created, including constraints and indexes that
-/// the store does not check at open (data.md section 5): the first of each file, and each
-/// version of the main one since.
+/// the store does not check at open (data.md section 5).
 #[test]
 fn first_schema_is_kept() {
-    use std::{fs, path::Path};
-    use rusqlite::{Connection, OpenFlags};
-
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
-    fs::create_dir(data.join("agents")).unwrap();
-    let first = Schema::new(vec![Version { tables: tables(), step: v1 }]).unwrap();
-    drop(super::Sqlite::open(&data.join("first.sqlite"), &first).unwrap());
-    drop(super::Sqlite::open_main(data).unwrap());
+    std::fs::create_dir(data.join("agents")).unwrap();
+    drop(super::Sqlite::open(&data.join("workriver.sqlite"), &Schema::new(vec![version_1()]).unwrap()).unwrap());
     drop(super::output::Output::open(data).unwrap());
     drop(super::machine::Record::open(data).unwrap());
     drop(workriver_sidecar::file::Writer::open(&data.join("sidecar.sqlite"), 1).unwrap());
-
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/store/__fixtures__");
-    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_1").as_deref() == Ok("1");
-    if save {
-        fs::create_dir_all(&fixtures).unwrap();
-    }
     for (name, file) in [
-        ("main-schema-1", "first.sqlite"),
-        ("main-schema-2", "workriver.sqlite"),
-        ("output-schema-1", "output.sqlite"),
-        ("machine-schema-1", "agents/machine.sqlite"),
-        ("sidecar-schema-1", "sidecar.sqlite"),
+        ("main", "workriver.sqlite"),
+        ("output", "output.sqlite"),
+        ("machine", "agents/machine.sqlite"),
+        ("sidecar", "sidecar.sqlite"),
     ] {
-        let conn = Connection::open_with_flags(data.join(file), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        // Implicit indexes have no SQL of their own. Their constraints are in the table SQL.
-        let mut stmt = conn.prepare(
-            "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type <> 'table', type, name"
-        ).unwrap();
-        let mut actual = String::new();
-        for sql in stmt.query_map([], |r| r.get::<_, String>(0)).unwrap() {
-            actual.push_str(&sql.unwrap());
-            actual.push_str(";\n");
-        }
-        let path = fixtures.join(format!("{name}.sql"));
-        if save {
-            fs::write(&path, &actual).unwrap();
-            continue;
-        }
-        let hint = "Keep the first schema. Add a new version or sidecar format (data.md section 5). \
-            Only for an intentional change before cutover, regenerate with \
-            WORKRIVER_SAVE_SCHEMA_1=1 cargo test -j 6 -p workriver --lib first_schema_is_kept";
-        let saved = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}. {hint}", path.display()));
-        if saved != actual {
-            let same = saved.split_inclusive('\n').zip(actual.split_inclusive('\n')).take_while(|(a, b)| a == b).count();
-            panic!("{} differs at line {}. {hint}", path.display(), same + 1);
-        }
+        assert_kept(&format!("{name}-schema-1.sql"), &sql_of(&data.join(file)), "It is released. Add a new version or sidecar format (data.md section 5).");
     }
-    assert!(!save, "Saved the schema snapshots. Unset WORKRIVER_SAVE_SCHEMA_1 and rerun the test.");
+}
+
+/// The main file's second version. Until it is released a change may still edit it; then it is
+/// kept as the first.
+#[test]
+fn second_schema_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("workriver.sqlite");
+    drop(super::Sqlite::open(&file, &schema_at(2)).unwrap());
+    let actual = sql_of(&file);
+    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_2").as_deref() == Ok("1");
+    if save {
+        std::fs::write(fixture("main-schema-2.sql"), &actual).unwrap();
+    }
+    assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_2 and rerun the test.");
+    assert_kept("main-schema-2.sql", &actual, "Before its release only, save it again with \
+        WORKRIVER_SAVE_SCHEMA_2=1 cargo test -p workriver --lib second_schema_is_kept");
+}
+
+/// The main file's third version, as a new directory gets it. Until it is released a change
+/// may still edit it; then it is kept as the first.
+#[test]
+fn third_schema_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+    let actual = sql_of(&dir.path().join("workriver.sqlite"));
+    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_3").as_deref() == Ok("1");
+    if save {
+        std::fs::write(fixture("main-schema-3.sql"), &actual).unwrap();
+    }
+    assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_3 and rerun the test.");
+    assert_kept("main-schema-3.sql", &actual, "Before its release only, save it again with \
+        WORKRIVER_SAVE_SCHEMA_3=1 cargo test -p workriver --lib third_schema_is_kept");
+}
+
+/// A main file at `version`, made from the kept SQL alone, with a row in every table.
+#[cfg(test)]
+fn released_file(file: &std::path::Path, version: usize) {
+    let conn = rusqlite::Connection::open(file).unwrap();
+    conn.execute_batch(&std::fs::read_to_string(fixture(&format!("main-schema-{version}.sql"))).unwrap()).unwrap();
+    conn.execute("INSERT INTO meta VALUES ('schema_version', ?1)", [version.to_string()]).unwrap();
+    // The rows are to come through as they are, so they need not be ones an owner writes.
+    conn.pragma_update(None, "ignore_check_constraints", true).unwrap();
+    for t in &versions()[version - 1].tables {
+        let values: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| {
+            let integer: bool = conn.query_row("SELECT type = 'INTEGER' FROM pragma_table_info(?1) WHERE name = ?2", [t.name, c], |r| r.get(0)).unwrap();
+            if integer { i.to_string() } else { format!("'{} {c}'", t.name) }
+        }).collect();
+        conn.execute(&format!("INSERT INTO \"{}\" VALUES ({})", t.name, values.join(", ")), []).unwrap();
+    }
+}
+
+/// Every row of the tables of `version`, in the columns they have at it, with its table's name.
+#[cfg(test)]
+fn rows_of(file: &std::path::Path, version: usize) -> Vec<String> {
+    let conn = rusqlite::Connection::open(file).unwrap();
+    versions()[version - 1].tables.iter().flat_map(|t| {
+        let columns = t.columns.iter().map(|c| format!("quote(\"{c}\")")).collect::<Vec<_>>().join(" || ', ' || ");
+        conn.prepare(&format!("SELECT '{0}: ' || {columns} FROM \"{0}\"", t.name)).unwrap()
+            .query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>()
+    }).collect()
+}
+
+#[test]
+fn a_released_file_is_upgraded_with_its_rows_as_they_were() {
+    for version in [1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workriver.sqlite");
+        released_file(&file, version);
+        let before = rows_of(&file, version);
+        assert_eq!(before.len(), versions()[version - 1].tables.len());
+        assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+        assert_eq!(rows_of(&file, version), before);
+        assert_kept("main-schema-3.sql", &sql_of(&file), "An upgraded file is as a new one.");
+    }
+}
+
+#[test]
+fn a_step_that_fails_leaves_the_released_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("workriver.sqlite");
+    released_file(&file, 1);
+    let before = rows_of(&file, 1);
+    // The whole step is done, then fails.
+    let failing = Schema::new(vec![version_1(), Version {
+        step: |conn| { (version_2().step)(conn)?; conn.execute_batch("the disk is full") },
+        ..version_2()
+    }]).unwrap();
+    let Err(error) = super::Sqlite::open(&file, &failing) else { panic!("a failed step was taken") };
+    assert!(error.to_string().contains("disk"), "{error}");
+    assert_kept("main-schema-1.sql", &sql_of(&file), "The step is rolled back.");
+    assert_eq!(rows_of(&file, 1), before);
+    // The program before opens it, and the next start of this one runs the step.
+    assert_eq!(super::Sqlite::open(&file, &Schema::new(vec![version_1()]).unwrap()).unwrap().schema_version(), 1);
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+    assert_eq!(rows_of(&file, 1), before);
 }

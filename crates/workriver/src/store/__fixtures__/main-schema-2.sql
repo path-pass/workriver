@@ -96,7 +96,15 @@ CREATE TABLE project(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,
             manager_harness TEXT NOT NULL, manager_model TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
-            start_try INTEGER NOT NULL, merge_yes TEXT NOT NULL DEFAULT 'user' CHECK (merge_yes IN ('user', 'none')));
+            start_try INTEGER NOT NULL);
+CREATE TABLE project_rules(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            project_id TEXT NOT NULL, audience TEXT NOT NULL CHECK (audience IN ('everyone', 'leads', 'manager')),
+            no INTEGER NOT NULL, text TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('proposed', 'in_force', 'past', 'declined', 'outdated')),
+            agent_id TEXT, message_id TEXT,
+            UNIQUE (project_id, audience, no),
+            CHECK ((agent_id IS NULL) = (message_id IS NULL)));
 CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since));
@@ -183,6 +191,8 @@ CREATE UNIQUE INDEX message_pos ON message(project_id, ifnull(intent_id, ''), po
 CREATE INDEX message_shown ON message(project_id, intent_id, thread_root, author, recipient) WHERE thread_root IS NOT NULL AND (author = 'human' OR recipient IS NULL OR recipient = 'human');
 CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
 CREATE INDEX note_task ON note(task_id, id);
+CREATE UNIQUE INDEX project_rules_in_force ON project_rules(project_id, audience) WHERE state = 'in_force';
+CREATE UNIQUE INDEX project_rules_proposed ON project_rules(project_id, audience) WHERE state = 'proposed';
 CREATE UNIQUE INDEX repository_name ON repository(project_id, name);
 CREATE UNIQUE INDEX sweep_machine ON sweep(machine_id, no);
 CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';

@@ -373,6 +373,33 @@ fn move_once() {
     );
 }
 
+/// A suggestion of the rules that the machine the manager left still keeps comes after the
+/// manager's next one: it is refused, and the next one stands.
+#[test]
+fn a_kept_suggestion_of_the_rules_does_not_push_a_newer_one_aside() {
+    let pair = Pair::new();
+    let r = &pair.r;
+    let suggest = |mut head: Value, after: i64, text: &str| {
+        head["path"] = json!(format!("/api/projects/{}/rules/propose", r.w.project));
+        r.send(&head, &json!({"audience":"leads","after":after,"text":text,"why":"it helps"}).to_string(), 200)
+    };
+    assert!(suggest(r.head(1), 0, "the first")["recorded"].is_object());
+    let mut kept = r.head(2);
+    kept["kept"] = json!(true);
+    r.life("closed", true);
+    pair.to(B);
+    pair.start(B, 2);
+    r.life("running", false);
+    let mut there = r.head(1);
+    (there["machine"], there["table"], there["generation"]) = (json!(B), json!(pair.table), json!(2));
+    assert!(suggest(there, 1, "from the new machine")["recorded"].is_object());
+    let refused = suggest(kept, 1, "from the machine it left");
+    assert!(refused["refused"].as_str().unwrap().contains("is number 2, not 1"), "{refused}");
+    assert_eq!(r.rows("SELECT text FROM project_rules WHERE state='proposed'"), [[Cell::Text("from the new machine".into())]]);
+    // The manager is told, as of any kept command that was refused.
+    assert_eq!(r.rows("SELECT count(*) FROM message WHERE text LIKE '%Check command 2 on here.%'"), [[Cell::Integer(1)]]);
+}
+
 /// Replacing a boundary would give A's first start to B. Counting
 /// processes instead of claims would forget B's failed second start.
 #[test]

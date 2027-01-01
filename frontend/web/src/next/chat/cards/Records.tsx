@@ -94,6 +94,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       )
     // One line each, the service's sentence: its ids (the successor, the agent) are chips.
     case 'intent':
+    case 'rules':
       return <MessageText m={m} />
     case 'todo':
       return (

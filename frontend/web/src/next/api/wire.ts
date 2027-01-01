@@ -132,6 +132,11 @@ export type Attachment = { id: AttachmentId, name: string, mime: string, size: n
 export type AttachmentId = string;
 
 /**
+ * Which of a project's three texts of rules: whom workriver gives it to.
+ */
+export type Audience = "everyone" | "leads" | "manager";
+
+/**
  * Who wrote a message.
  */
 export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "system" };
@@ -1209,6 +1214,15 @@ export type ProjectNow = { project: Project, start_try?: number, };
  */
 export type ProjectOne = { project: Project, manager: Agent, repositories?: Array<Repository>, };
 
+/**
+ * R2b: a project's three texts of rules, for everyone, for running the work, for the manager.
+ */
+export type ProjectRules = { items: Array<Rules>, 
+/**
+ * The most bytes a text takes as JSON, its quotes and escapes counted.
+ */
+most: number, };
+
 export type ProjectState = "open" | "archived";
 
 /**
@@ -1277,12 +1291,16 @@ notice?: AgentNotice, question?: QuestionCard, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
  */
-export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key in string]: FindingCard }, todos: { [key in string]: TodoCard }, approvals: { [key in string]: Approval }, };
+export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key in string]: FindingCard }, todos: { [key in string]: TodoCard }, 
+/**
+ * The user's alone.
+ */
+rules: { [key in string]: RulesCard }, approvals: { [key in string]: Approval }, };
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1360,6 +1378,79 @@ export type Resolution = { "kind": "intent", name: string, id: string, title: st
  * its spelling on the wire, one arm per role.
  */
 export type Role = "manager" | "teamlead" | "worker";
+
+/**
+ * One of a project's three texts of rules (R2b): the version in force, and the suggestion that
+ * waits for the user.
+ */
+export type Rules = { audience: Audience, 
+/**
+ * 0: this text was never in force. A text the user emptied keeps its number.
+ */
+version: number, text: string, 
+/**
+ * When that version came in force; none at version 0.
+ */
+since: string | null, suggestion: RulesSuggestion | null, };
+
+/**
+ * What a card draws of a suggested change of the project's rules, past ones too: which of the
+ * three texts it is for. Whether it still waits is R2b's (`projects/{id}/rules`).
+ */
+export type RulesCard = { audience: Audience, };
+
+/**
+ * A version of one of a project's texts of rules, a suggestion too (data.md 6.1).
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type RulesId = string;
+
+export type RulesIn = { audience: Audience, 
+/**
+ * The version the user started from, 0 for none.
+ */
+on: number, 
+/**
+ * The whole text. An empty one takes the rules away.
+ */
+text: string, };
+
+export type RulesProposeIn = { audience: Audience, 
+/**
+ * The newest number of that text the manager knows of, a suggestion's too; 0 for none.
+ */
+after: number, text: string, 
+/**
+ * The text of the message to the user.
+ */
+why: string, };
+
+/**
+ * What W2c made.
+ */
+export type RulesProposed = { id: RulesId, 
+/**
+ * The suggestion's number, its text's newest.
+ */
+no: number, 
+/**
+ * The manager's message to the user that carries it.
+ */
+message: string, };
+
+export type RulesSuggestion = { id: RulesId, 
+/**
+ * The version it becomes when it is accepted.
+ */
+no: number, text: string, 
+/**
+ * Who suggested it.
+ */
+agent: string, 
+/**
+ * Its message, with the reason, in the project's channel.
+ */
+message: string, };
 
 /**
  * What a delivery says (page.md section 9), as codes: the dictionaries hold the words.

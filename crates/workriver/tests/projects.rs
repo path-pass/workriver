@@ -1,9 +1,11 @@
 //! `projects` through its outward functions over the real SQLite backend: permissions.md
-//! W1-W3, W5-W7, W18, and the reads R1, R2, R2a, R3, R21, each
+//! W1-W3, W5-W7, W18, and the reads R1, R2, R2a, R3, R21 (the rules' are in `projects/rules.rs`), each
 //! allowed in its state, refused for other principals, outside its scope and outside its
 //! state; and data.md 2's writer of each record (README 9.1 items 7, 8, 25, 31).
 
 mod node;
+#[path = "projects/rules.rs"]
+mod rules;
 
 use std::path::Path;
 

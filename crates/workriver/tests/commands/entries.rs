@@ -98,6 +98,19 @@ fn todo_start_and_answer_roll_back_together() {
     r.one("SELECT count(*) FROM intent", &[]);
 }
 
+/// A suggestion of the rules whose answer was lost, given again as a new command.
+#[test]
+fn a_suggestion_of_the_rules_given_again_makes_no_second_one() {
+    let r = Rig::new();
+    let path = format!("/api/projects/{}/rules/propose", r.w.project);
+    let body = json!({"audience":"leads","after":0,"text":"one","why":"it helps"});
+    assert_eq!(r.json(&r.w.manager.id, &path, body.clone())["no"], 1);
+    let again = r.twice(&r.command(&r.w.manager.id, &path), &body.to_string(), "application/json", 1);
+    assert!(again["refused"].as_str().unwrap().contains("is number 1, not 0"), "{again}");
+    r.one("SELECT count(*) FROM project_rules", &[]);
+    r.one("SELECT count(*) FROM message", &[]);
+}
+
 #[test]
 fn delivery_returns_one_set_of_findings() {
     let r = Rig::new();
@@ -203,7 +216,7 @@ fn ordinary_page_writes_keep_their_identity_during_and_after_a_panic() {
 fn parse_failures_and_user_only_operations_never_enter_a_business_unit() {
     let r = Rig::new();
     let w = &r.w;
-    for path in [format!("/api/projects/{}/todos", w.project), format!("/api/intents/{}/edit", new_id()),
+    for path in [format!("/api/projects/{}/todos", w.project), format!("/api/projects/{}/rules/propose", w.project), format!("/api/intents/{}/edit", new_id()),
                  format!("/api/tasks/{}/deliver", new_id()), POST.to_owned()] {
         let a = r.twice(&r.command(&w.manager.id, &path), "{", "application/json", 0);
         assert_ne!(a["refused"], "no such route", "{path}");
@@ -212,6 +225,7 @@ fn parse_failures_and_user_only_operations_never_enter_a_business_unit() {
     for route in ["chat/read", "messages/{}/take-back", "projects", "projects/{}/edit", "projects/{}/archive",
                   "projects/{}/start-again", "projects/{}/repositories", "repositories/{}/edit", "repositories/{}/remove",
                   "machines", "machines/{}/remove", "machines/{}/harnesses", "machines/{}/sweep", "approvals/{}/answer",
+                  "projects/{}/rules", "rules/{}/accept", "rules/{}/decline",
                   "tasks/{}/answer", "codes", "sign-in", "sign-out"] {
         let path = format!("/api/{}", route.replace("{}", w.project.as_str()));
         let a = r.twice(&r.command(&w.manager.id, &path), "{}", "application/json", 0);
@@ -265,6 +279,11 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM todo t JOIN intent i ON t.intent_id=i.id JOIN message c ON c.record_id=t.id
            WHERE t.id=?1 AND t.added_by=?2 AND t.state='started' AND i.id=?3 AND i.no=?4 AND i.goal='goal' AND c.id=?5",
           &[&todo, m.as_str(), &id(start["intent"].clone()), &start["no"].to_string(), &id(start["card"].clone())]);
+
+    let rules = call("W2c", m, "projects/{}/rules/propose", p.as_str(), json!({"audience":"leads","after":0,"text":"our rules","why":"they help"}));
+    r.one("SELECT count(*) FROM project_rules r JOIN message c ON r.message_id=c.id WHERE r.id=?1 AND r.no=?2 AND c.id=?3 AND r.state='proposed'
+           AND r.text='our rules' AND r.agent_id=?4 AND c.author=?4 AND c.text='they help' AND c.record_kind='rules' AND c.record_id=r.id",
+          &[&id(rules["id"].clone()), &rules["no"].to_string(), &id(rules["message"].clone()), m.as_str()]);
 
     let new = json!({"title":"intent","goal":"test"});
     let i = id(call("W8", m, "projects/{}/intents", p.as_str(), new.clone()));
@@ -370,5 +389,5 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let expected = access::rows().iter().filter(|row| matches!(row.section, Section::TeamMachine | Section::UserAndManagers)
         && row.allowed.iter().any(|(who, _)| *who != Who::User)).map(|row| row.id).collect::<BTreeSet<_>>();
     assert_eq!(seen, expected);
-    assert_eq!(paths.len(), 43, "{paths:?}");
+    assert_eq!(paths.len(), 44, "{paths:?}");
 }

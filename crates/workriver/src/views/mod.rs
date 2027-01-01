@@ -31,10 +31,10 @@ use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment, Owner};
-use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
-use crate::projects::{self, Machine, ProjectView, Repository, Todo};
+use crate::projects::{self, Audience, Machine, ProjectView, Repository, Todo};
 use intent::Again;
 use crate::work::{self, Intent, Line, RecordKind, Standing, TaskDetail, TaskState, Team};
 
@@ -571,6 +571,8 @@ pub struct Records {
     pub findings: Read<work::Finding>,
     /// By R21; it names the intent it became.
     pub todos: Read<Todo>,
+    /// By R2b, the user's: which text of the project's rules each is a version of.
+    pub rules: Read<Audience>,
     /// By R10, each with its answers.
     pub approvals: Read<ApprovalParts>,
     /// The tasks read for their findings alone, by R7 as those of cards are: no card names one,
@@ -612,6 +614,7 @@ impl Records {
                 })
             }
             RecordKind::Todo => once(&mut self.todos, id, || card(message, projects::show_todo(b, view, c, &TodoId::parse(id).map_err(bad)?))),
+            RecordKind::Rules => once(&mut self.rules, id, || card(message, projects::rules_audience(b, view, c, &RulesId::parse(id).map_err(bad)?))),
             RecordKind::Approval => once(&mut self.approvals, id, || {
                 card(message, inputs::show_approval(b, view, c, &ApprovalId::parse(id).map_err(bad)?))?.map(|request| approval_parts(b, view, c, request)).transpose()
             }),
