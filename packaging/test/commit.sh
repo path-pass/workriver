@@ -27,6 +27,7 @@ GH
 chmod +x "$tmp/bin/gh"
 
 commit=4512a80b00000000000000000000000000000000
+asks='formats=$("$program" check-data --data "$data") || status=$?'
 bad=0 count=0
 # Each of RUNS is BRANCH:RESULT, the oldest first; RESULT is that of its job `whole-suite`, or
 # `running` (the job has not ended) or `none` (the run ended before the job was made).
@@ -44,7 +45,7 @@ t() { # NAME WANT EVENT REF COMMIT RUNS [INSTALLER [TAGS]]: WANT is the version,
         esac >"$ANSWERS/jobs-$i"
     done
     (IFS=, && echo "{\"workflow_runs\":[${all[*]-}]}") >"$ANSWERS/runs"
-    echo "${7-\"\$program\" check-data --data \"\$data\"}" >"$ANSWERS/install.sh"
+    echo "${7-$asks}" >"$ANSWERS/install.sh"
     [[ ${8-} == unread ]] || echo "[${8-}]" >"$ANSWERS/tags"
     : >"$tmp/out"
     said=$(PATH=$tmp/bin:$PATH GH_REPO=o/r GITHUB_RUN_NUMBER=12 GITHUB_OUTPUT=$tmp/out GITHUB_SHA=$commit COMMIT=$5 \
@@ -74,12 +75,15 @@ t 'cancelled while it waited' no $dispatch $main $commit main:none
 t 'no run' no $dispatch $main $commit ''
 t 'green on a release branch only' no $dispatch $main $commit release/0.3:success
 t 'an installer that does not ask' no $dispatch $main $commit main:success 'echo installed'
-t 'one that names it in a line of comment' no $dispatch $main $commit main:success '    # check-data was here'
-t 'one that names it in a comment behind a command' no $dispatch $main $commit main:success 'true # check-data'
-t 'one that asks, with a comment behind it' $trial $dispatch $main $commit main:success 'x=$("$program" check-data --data "$data") # why'
-t 'a number that is tagged' no $dispatch $main $commit main:success check-data '{"ref":"refs/tags/v0.3.0"}'
-t 'a number of which only v0.3.0-rc.1 is tagged' $trial $dispatch $main $commit main:success check-data '{"ref":"refs/tags/v0.3.0-rc.1"}'
-t 'tags that cannot be read' no $dispatch $main $commit main:success check-data unread
+t 'one that names it in a line of comment' no $dispatch $main $commit main:success "    # $asks"
+t 'one that names it in a comment behind a command' no $dispatch $main $commit main:success "true # $asks"
+t 'one that names it in what it prints' no $dispatch $main $commit main:success 'echo "ask it by: check-data --data $data"'
+t 'one that asks the other question alone' no $dispatch $main $commit main:success '"$program" check-data --data "$data" --stopped'
+t 'one that asks, with a comment behind it' $trial $dispatch $main $commit main:success "$asks # why"
+t 'the installer as it is here' $trial $dispatch $main $commit main:success "$(<"$here/../install.sh")"
+t 'a number that is tagged' no $dispatch $main $commit main:success "$asks" '{"ref":"refs/tags/v0.3.0"}'
+t 'a number of which only v0.3.0-rc.1 is tagged' $trial $dispatch $main $commit main:success "$asks" '{"ref":"refs/tags/v0.3.0-rc.1"}'
+t 'tags that cannot be read' no $dispatch $main $commit main:success "$asks" unread
 t 'a tag, green on main' 0.3.0 push $tag '' main:success
 t 'a tag, green on main, a release branch under way' 0.3.0 push $tag '' 'main:success release/0.3:running'
 t 'a tag, red on main, green on a release branch' no push $tag '' 'main:failure release/0.3:success'

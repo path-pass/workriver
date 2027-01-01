@@ -31,7 +31,8 @@ fi
 
 file() { api "contents/$1?ref=$commit" -H 'Accept: application/vnd.github.raw'; }
 installer=$(file packaging/install.sh)
-grep -q check-data <<<"$(sed -E 's/(^|[[:space:]])#.*//' <<<"$installer")" ||
+# The call as it is made there: a message or a comment can name the command too.
+grep -qF '$("$program" check-data --data "$data")' <<<"$(sed -E 's/(^|[[:space:]])#.*//' <<<"$installer")" ||
     stop "the installer of $commit does not ask before the format of the data changes"
 
 version=$(file Cargo.toml | sed -nE 's/^version = "(.+)"$/\1/p')
