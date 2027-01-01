@@ -141,8 +141,9 @@ pub struct Changed {
 }
 
 /// The line's commits with what each changed, and no patch (R17): what a task made is read from
-/// them. `at` is where this reading is, as [`line`]'s.
+/// them. `at` is where this reading is, as [`line`]'s; `pair`, which pair it is of, as [`Listed`]'s.
 pub struct Commits {
+    pub pair: String,
     pub at: DiffAt,
     pub commits: Vec<(Named, Changed)>,
     pub more_commits: bool,
@@ -150,7 +151,7 @@ pub struct Commits {
 
 pub fn commits(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &LineId) -> Result<Commits, Error> {
     let code = b.read(|v| code(b, v, c, id))?;
-    let (_, from, to) = code.ends(mirrors)?;
+    let (pair, from, to) = code.ends(mirrors)?;
     let repo = &code.copy(mirrors)?;
     let (commits, more_commits) = code.newest(repo, &from, &to)?;
     let each = scan::what_each_changed(repo, &commits).map_err(|e| code.unreadable(e))?;
@@ -162,7 +163,7 @@ pub fn commits(b: &Sqlite, c: &Caller<'_, Sqlite>, mirrors: &Copies<'_>, id: &Li
         room -= paths.len();
         (n, Changed { files: count, add, del, paths })
     });
-    Ok(Commits { commits: commits.collect(), at: DiffAt { from, to, given: 0 }, more_commits })
+    Ok(Commits { pair, commits: commits.collect(), at: DiffAt { from, to, given: 0 }, more_commits })
 }
 
 /// The full id of the commit of `task`'s line whose id begins with `begins`, for its link (T21,

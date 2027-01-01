@@ -2320,8 +2320,10 @@ fn the_commits_of_a_line_say_what_each_changed() {
     git(&r.dir, &["switch", "-q", "main"]);
     copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff?patches=no", fx.line.as_str());
+    let held = ok(get(s.port, &format!("/api/lines/{}/code", fx.line.as_str()), &user))["copy"]["pair"].clone();
     for token in [&user, &fx.teamlead, &fx.worker] {
         let d = ok(get(s.port, &path, token));
+        assert!(held.is_string() && d["pair"] == held, "which code it is of: {held}, {}", d["pair"]);
         assert_eq!((&d["files"]["items"], d.get("paths"), d.get("reading").is_some(), &d["more_commits"]), (&json!([]), None, true, &json!(false)), "{d}");
         assert_eq!(hashes(&d), [merge.as_str(), &r.c2, &r.c1]);
         let did: Vec<_> = d["commits"].as_array().unwrap().iter().map(|c| c["changed"].clone()).collect();
