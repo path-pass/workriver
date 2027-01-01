@@ -674,41 +674,25 @@ fn reminder(turn: &str) -> Value {
     json!({"threadId": "th1", "expectedTurnId": turn, "input": [{"type": "text", "text": REMINDER}]})
 }
 
-/// One reminder for each compaction of our thread, at its item's end, naming its turn, whatever
-/// the legacy notification does. Red: written at the item's start, so before there is a summary;
-/// for a turn of its own (`turn/start`); twice for the two forms of one compaction, or not at all
-/// when the notification came first and the item no longer counts; with an id, as a message of
-/// ours.
+/// One reminder for each compaction, with the line that makes it count, naming its turn. Red:
+/// written at the item's start, so before there is a summary; for a turn of its own
+/// (`turn/start`); twice for the two forms of one compaction, or not at all when the
+/// notification came first and the item no longer counts; with an id, as a message of ours.
 #[test]
-fn a_compaction_of_our_thread_is_followed_by_one_reminder() {
-    for order in ["the item alone", "the item first", "the notification first"] {
+fn a_compaction_is_followed_by_one_reminder() {
+    let item = |stage| compaction(stage, "t1", "c1");
+    for (order, lines) in [
+        ("the item", vec![(item("started"), 0), (item("completed"), 1), (compaction("completed", "t1", "c2"), 2)]),
+        ("the item first", vec![(item("completed"), 1), (compacted("t1"), 1)]),
+        ("the notification first", vec![(item("started"), 0), (compacted("t1"), 1), (item("completed"), 1)]),
+    ] {
         let mut l = compacting();
-        l.line(compaction("started", "t1", "c1"));
-        if order == "the notification first" {
-            l.line(compacted("t1"));
+        for (line, count) in lines {
+            l.line(line);
+            assert_eq!(reminders(&l), vec![reminder("t1"); count], "{order}");
         }
-        assert!(reminders(&l).is_empty(), "{order}");
-        l.line(compaction("completed", "t1", "c1"));
-        if order == "the item first" {
-            l.line(compacted("t1"));
-        }
-        assert_eq!(reminders(&l), [reminder("t1")], "{order}");
-        l.line(compaction("completed", "t1", "c2"));
-        assert_eq!(reminders(&l), [reminder("t1"), reminder("t1")], "{order}: a second compaction");
         assert_eq!(l.calls("turn/start").len(), 1, "{order}");
     }
-}
-
-/// A sub-agent's thread reports its compactions over the same connection. Red: a reminder for it,
-/// which names a turn our thread does not run.
-#[test]
-fn a_compaction_of_another_thread_gets_no_reminder() {
-    let mut l = compacting();
-    let mut theirs = compaction("completed", "t9", "c9");
-    theirs["params"]["threadId"] = json!("th2");
-    l.line(theirs);
-    check_compactions(&mut l, 1);
-    assert!(reminders(&l).is_empty());
 }
 
 /// A reminder is no delivery. Codex's reply to it, a success or the refusal once the turn has

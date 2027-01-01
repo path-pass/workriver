@@ -28,7 +28,7 @@ mod wire;
 
 use serde_json::{Value, json};
 
-use super::{Adapter, Command, Environment, Fact, HarnessRequest, Out, Requests, Span, other};
+use super::{Adapter, COMPACTED, Command, Environment, Fact, HarnessRequest, Out, Requests, Span, other};
 use crate::launch::{Guide, Launch};
 use wire::{Call, Frame};
 
@@ -86,8 +86,8 @@ impl Codex {
         if let Some(facts) = items::delta(method, params) {
             return facts;
         }
-        match method {
-            "item/started" | "item/completed" => self.item(method == "item/started", params, native, out),
+        let facts = match method {
+            "item/started" | "item/completed" => self.item(method == "item/started", params, native),
             "error" => self.error(params),
             "thread/compacted" => self.turns.compacted(params, turns::Compaction::Legacy).into_iter().collect(),
             "serverRequest/resolved" => self.resolved(params),
@@ -96,7 +96,13 @@ impl Codex {
             // (4.1). `account/rateLimits/updated` decides nothing (8.2).
             "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "item/reasoning/summaryPartAdded" | "item/autoApprovalReview/started" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
             _ => vec![other(native.clone())],
+        };
+        if facts.iter().any(|f| matches!(f, Fact::Compacted)) {
+            // No id of ours: its echo is no message's (5.4).
+            let sentence = json!({"threadId": params["threadId"], "expectedTurnId": params["turnId"], "input": [{"type": "text", "text": COMPACTED}]});
+            self.calls.call("turn/steer", sentence, Call::Remind, out);
         }
+        facts
     }
 }
 
