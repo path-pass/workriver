@@ -280,6 +280,14 @@ docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
         grep "is a link, and workriver takes none" /tmp/said
         grep "Nothing is changed" /tmp/said
     done
+    # A database that is a link itself: the copy would hold the link alone, and there is no question.
+    for file in workriver.sqlite output.sqlite; do
+        : > ~/elsewhere && ln -s ~/elsewhere ~/disk/data/$file
+        ! echo yes | ~/workriver/3/install.sh --data ~/disk/data > /tmp/asked 2> /tmp/said
+        grep "$file is a link.*Nothing is changed" /tmp/said
+        [[ $(</tmp/asked) != *"Go on?"* ]]
+        rm ~/disk/data/$file
+    done
     # Above the directory, `..` is of what a link leads to, as the services take it, and not of the
     # folder that holds the link, where another workriver may have its data, or nothing is.
     mkdir -p ~/physical/child && ln -s physical/child ~/link

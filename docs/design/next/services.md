@@ -794,7 +794,8 @@ output of every agent of every machine.
     itself, only this account can enter or change.
   - run again, goes on with an install that stopped. From a newer version it upgrades: the link
     moves, the services start again. It asks first when the machine service runs, since that
-    machine's agents start again; without a `y` nothing is changed.
+    machine's agents start again; without a `y` nothing is changed. Where the format of the data
+    changes, the question of the next point takes the place of this one.
   - before its first write asks the new program, by `check-data --data DIR`, whether that version
     would change the format of the data ([data.md](data.md) section 5). The answer is the exit
     status: 0 no, or no data yet; 3 yes; anything else, a program that was killed too, that it
@@ -802,12 +803,12 @@ output of every agent of every machine.
     that the older version cannot open the data after that, and gives the commands to stop
     workriver and to copy the directory. It takes `yes` in full: a `y`, which an agent may send for
     the restart, never stands for the change of the data. The user makes the copy, not the installer
-    (the user, 2027-01-01). `check-data --stopped` is another question: 0 only when nobody holds the
-    lock of either service or of any agent. Neither makes a directory, a lock or a database, or
-    changes a record. A service leaves its log (`-wal`) at every stop: where one is, SQLite may write
-    its own index of it (`-shm`), which holds no record. Without a log nothing is written at all. The
-    way back, for a workriver on one computer only, is in
-    [the recovery skill](../../../skills/workriver-recover/SKILL.md).
+    (the user, 2027-01-01). If one of the two databases is a link, the script stops before the
+    question: a copy would hold the link alone. `check-data --stopped` is another question: 0 only
+    when nobody holds the lock of either service or of any agent. Neither makes a directory, a lock
+    or a database, or changes a record. SQLite may make or rewrite its two side files (`-wal`,
+    `-shm`); what it writes there holds no record. The way back, for a workriver on one computer
+    only, is in [the recovery skill](../../../skills/workriver-recover/SKILL.md).
   - takes the data directory from `--data`, an absolute path; else from the installed unit; else
     it is `~/workriver-data`. **Stated limit**: macOS has no unit, so who has the data elsewhere
     there gives `--data` at every run. A run without it stops when the link `bin` is there and

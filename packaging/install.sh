@@ -101,6 +101,10 @@ main() {
         3) # The copy is of the real path: of a link, cp takes the link alone. Without -P, cd takes
             # `link/..` for the folder that holds the link, and that is not where the services go.
             real=$(cd -P "$data" && pwd -P) || die "$data cannot be entered. Nothing is changed."
+            for file in workriver.sqlite output.sqlite; do
+                [ ! -L "$real/$file" ] ||
+                    die "This version changes the format of the data, and $real/$file is a link. A copy of the directory would hold the link alone, and there would be no way back. Nothing is changed."
+            done
             from=${formats#*: version }
             copy=$real-database-${from%%[!0-9]*}-$(date +%Y%m%d-%H%M%S)
             cp='cp -Rp' stop='systemctl --user stop workriver-machine workriver-data'
