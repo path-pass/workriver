@@ -599,6 +599,13 @@ A pull request that gets another target, by hand or from GitHub when its base is
 line with a new gate. Before the gate it needs a run for that target, also when GitHub still shows
 the old green: close it and open it again, or push.
 
+Who wants the same commit tested with a newer `main`, which no merge asks for, closes the pull
+request and opens it again, then looks that the parents of `refs/pull/N/merge` are the newest `main`
+and the head. That this makes a new test merge was seen, GitHub does not promise it. Draft and back
+runs the suite too, but on the old one:
+[GitHub makes another](https://github.blog/changelog/2026-02-19-changes-to-test-merge-commit-generation-for-pull-requests/)
+only after a push to the branch, when the merge base changes, or when the old one is over 12 hours old.
+
 A change under `.github/` or `packaging/` has a security review, and its gate says what it changes
 in what is checked and in the jobs' rights: whoever changes the workflow changes what the check
 means.
