@@ -169,7 +169,7 @@ export const beginnings = async (ids: string[]): Promise<Message[]> => {
 
 // --- writes: W1 to W3, W5, W6 (a project), W8 to W17 (an intent) ---
 
-type ProjectReceipt = Receipt<ProjectNow>
+export type ProjectReceipt = Receipt<ProjectNow>
 type RepositoryReceipt = Receipt<RepositoryNow>
 export const addProject = (p: ProjectIn): Promise<ProjectReceipt> => http().post('/api/projects', p)
 export const editProject = (id: string, p: ProjectEditIn): Promise<ProjectReceipt> => http().post(`/api/projects/${enc(id)}/edit`, p)
