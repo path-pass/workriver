@@ -35,7 +35,7 @@ fn databases_by(data: &Path, main: &Schema, output: &Schema) -> Databases {
         main: found(&path, main),
         output: found(&data.join("output.sqlite"), output),
         // It only helps the reader: a database that cannot say it is unusable above, if at all.
-        last_used_by: read(&path, |conn| Ok(projects::last_version(conn)?)).unwrap_or_default(),
+        last_used_by: read::read_only(&path).and_then(|conn| projects::last_version(&conn)).unwrap_or_default(),
     }
 }
 
@@ -54,38 +54,20 @@ fn version(path: &Path, schema: &Schema) -> Result<Option<i64>> {
     if !path.try_exists()? {
         return Ok(None);
     }
-    read(path, |conn| {
-        if local::not_begun(conn)? {
-            return Ok(None);
-        }
-        match database::stored(conn, schema)? {
-            0 => Err(Error::BadMeta(local::VERSION_KEY)),
-            version => Ok(Some(version)),
-        }
-    })
-}
-
-/// A service leaves its log (`-wal`) at every stop, and what it committed last may be in the log
-/// alone: with one beside it, SQLite reads both, and may write its index of the log (`-shm`), which
-/// holds no record. Without one all is in the file itself: that is read, and nothing is written.
-/// The log is looked for again after the read: a service may have started meanwhile.
-fn read<T>(path: &Path, f: impl Fn(&rusqlite::Connection) -> Result<T>) -> Result<T> {
-    let log = path.with_extension("sqlite-wal");
-    if !log.try_exists()? {
-        let found = read::immutable(path).map_err(Error::from).and_then(|conn| f(&conn));
-        if !log.try_exists()? {
-            return found;
-        }
+    let conn = read::read_only(path)?;
+    if local::not_begun(&conn)? {
+        return Ok(None);
     }
-    f(&read::read_only(path)?)
+    match database::stored(&conn, schema)? {
+        0 => Err(Error::BadMeta(local::VERSION_KEY)),
+        version => Ok(Some(version)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::ffi::OsString;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::Found::*;
     use super::*;
@@ -122,11 +104,6 @@ mod tests {
     fn by(versions: usize, data: &Path) -> (Found, Found) {
         let d = databases_by(data, &schema(versions, false), &schema(versions, false));
         (d.main, d.output)
-    }
-
-    /// Every name in `data` and its bytes.
-    fn all(data: &Path) -> BTreeMap<OsString, Vec<u8>> {
-        fs::read_dir(data).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name(), fs::read(e.path()).unwrap())).collect()
     }
 
     #[test]
@@ -192,22 +169,9 @@ mod tests {
         assert_eq!(by(2, tmp.path()).1, Newer { at: 99, newest: 2 });
     }
 
-    /// With no log all is in the files, and looking at them leaves no trace.
-    #[test]
-    fn without_a_log_a_look_leaves_every_name_and_every_byte() {
-        let tmp = tempfile::tempdir().unwrap();
-        // What a URI would read as its own.
-        let data = tmp.path().join("50% #1?mode=rw");
-        fs::create_dir(&data).unwrap();
-        for f in [MAIN, OUTPUT] { make(&data, f, 2); }
-        let before = all(&data);
-        assert!(!before.keys().any(|name| name.to_str().unwrap().ends_with("-wal")), "invalid control: {:?}", before.keys());
-        assert_eq!(by(2, &data), (Newest(2), Newest(2)));
-        assert!(all(&data) == before, "{:?} became {:?}", before.keys(), all(&data).keys());
-    }
-
     /// Beside a service that runs, and after one that has ended, what was committed last counts,
-    /// though it is in the log only. The database and the log keep their bytes.
+    /// though it is in the log only; also where the file is a link, and the log is beside what it
+    /// leads to. The databases and the log keep their bytes.
     #[test]
     fn with_a_log_beside_it_the_newest_version_in_the_log_is_read() {
         let tmp = tempfile::tempdir().unwrap();
@@ -220,9 +184,11 @@ mod tests {
         assert!(before[0] == old, "invalid control: the log is in the file already");
         let ended = tempfile::tempdir().unwrap();
         for f in [MAIN, log, OUTPUT] { fs::copy(tmp.path().join(f), ended.path().join(f)).unwrap(); }
-        for at in [tmp.path(), ended.path()] {
-            assert_eq!(by(2, at), (Newest(2), Older { at: 1, newest: 2 }));
-            assert!(records(at) == before, "{}", at.display());
+        let linked = tempfile::tempdir().unwrap();
+        for f in [MAIN, OUTPUT] { symlink(ended.path().join(f), linked.path().join(f)).unwrap(); }
+        for (at, real) in [(&tmp, &tmp), (&linked, &ended), (&ended, &ended)] {
+            assert_eq!(by(2, at.path()), (Newest(2), Older { at: 1, newest: 2 }));
+            assert!(records(real.path()) == before);
         }
         drop(running);
     }

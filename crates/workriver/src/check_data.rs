@@ -1,9 +1,8 @@
 //! `workriver check-data`: what the installer asks a new version before it takes the old one's
 //! place (packaging/install.sh), and by what a copy of the data is made and put back
 //! (skills/workriver-recover). The answer is the exit status, and its words are for the person who
-//! reads them. It makes no directory, no lock and no database, and no record in them changes. Where
-//! a service left its log (`-wal`), SQLite may write its own index of it (`-shm`); without a log
-//! nothing is written at all.
+//! reads them. It makes no directory, no lock and no database, and no record in them changes. SQLite
+//! may make or rewrite its two side files (`-wal`, `-shm`); what it writes there holds no record.
 use std::io::ErrorKind;
 use std::path::Path;
 
