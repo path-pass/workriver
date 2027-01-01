@@ -67,6 +67,10 @@ id!(EvidenceId: "evidence id");
 id!(NoteId: "note id");
 id!(MergeRequestId: "merge request id");
 id!(
+    /// A version of one of a project's texts of rules, a suggestion too (data.md 6.1).
+    RulesId: "rules id"
+);
+id!(
     /// A request of an agent's start, asked of the user (inputs.md 2.3).
     ApprovalId: "approval id"
 );

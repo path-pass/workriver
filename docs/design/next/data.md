@@ -149,28 +149,32 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
 
 ## 5. Schema changes
 
-**From the day `next` replaces `main`, keep the first schema of each file unchanged.**
+**The first schema of each file is released: it stays as it is**, and so does every later one
+once it is released.
 Every schema change needs a new version or sidecar format. Removing an allowed value
 or narrowing its range counts too, even if only the reader changes. It could leave old
 rows unreadable.
 
-The test `first_schema_is_kept` creates all four files with the production code in a
-temporary directory. It compares all non-null SQL from `sqlite_schema` (tables, indexes,
+The test `first_schema_is_kept` creates all four files at version 1 with the production code
+in a temporary directory. It compares all non-null SQL from `sqlite_schema` (tables, indexes,
 triggers and views) in a fixed order, byte for byte, with
 `crates/workriver/src/store/__fixtures__/*-schema-1.sql`.
 This catches changes to types, constraints and indexes that the data service's checks
 at open (section 4 item 4) would miss. It cannot detect a change to a reader alone.
+`second_schema_is_kept` does the same for the main file at version 2, with
+`main-schema-2.sql`.
 
-**Before that cutover only**, an intentional change may still edit the first schema.
-Recreate any affected development databases. Run this command to regenerate the four
-SQL files.
+**Until a version is released**, a change may still edit its step. Recreate any affected
+development databases, and write its SQL file again:
 
 ```sh
-WORKRIVER_SAVE_SCHEMA_1=1 cargo test -j 6 -p workriver --lib first_schema_is_kept
+WORKRIVER_SAVE_SCHEMA_2=1 cargo test -p workriver --lib second_schema_is_kept
 ```
 
-The test deliberately fails after saving all four snapshots. It skips comparison
-during regeneration. Review the SQL changes, unset `WORKRIVER_SAVE_SCHEMA_1` and rerun the test.
+The test deliberately fails after saving the file. Review the SQL changes, unset
+`WORKRIVER_SAVE_SCHEMA_2` and run the test again. Version 1's files have no such switch.
+
+**The main file is at version 2**, which added `project_rules` (section 6.1).
 
 ### Main, output and machine databases
 
@@ -180,16 +184,20 @@ registered tables ([code.md](code.md) sections 4.1 and 4.5). The machine service
 no version today. On its first upgrade, treat SQLite's default `PRAGMA user_version` of
 0 as version 1.
 
-The first change after cutover takes four steps for each affected database in this group.
+A change takes four steps for each affected database in this group. N is the new version.
 
-1. Write the step from version 1 to version 2, including any conversion of old values.
-   Revisit automatic backup with the user then. There is none today.
-2. Register version 2's tables. In the main store, separate each owner's version 1
-   registration (`V1`) from the current list of tables that trigger page notifications.
-3. Save the new `*-schema-2.sql` and check both versions at their respective steps.
-   Keep the version 1 SQL and its creation step intact.
-4. Test an upgrade by creating a version 1 file, writing data, upgrading and reading
-   the data back. A new store runs the same steps starting at version 1.
+1. Write the step from the version before to N, including any conversion of old values.
+   No backup is made before it: the user decided so for version 2
+   ([services.md](services.md) U19). A step that fails leaves the file at the version it had,
+   and the next start runs it again.
+   There is no way back by the program: an older one refuses a newer file (`SchemaTooNew`).
+2. Register version N's tables. In the main store an owner whose tables change has its
+   released registration (`V1`) and the current one (`TABLES`), whose commits tell the page;
+   `store/schema.rs` lists which of the two each version takes.
+3. Save the new `*-schema-N.sql` and check every version at its own step. Keep the SQL of the
+   versions before and their steps intact.
+4. Test the upgrade by filling every table of a file made from the released SQL, upgrading and
+   reading every row back. A new store runs the same steps starting at version 1.
 
 ### Sidecar files
 
@@ -251,6 +259,41 @@ deliveries, moved in the unit that writes a delivery's row ([delivery.md](delive
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
 | `start_try` INTEGER | Raised by the user's `project start-again`. The manager's `agent.launch_try` is the request last taken up |
+
+**`project_rules`** `+u` — one version of one of a project's three texts of rules: what the
+user wants its agents to keep to. What a row holds never changes after it is written, but for
+its state.
+
+| Column | |
+|---|---|
+| `project_id` | |
+| `audience` | Which of the three texts, by who is given it: `everyone` (the manager, the teamleads and their ordinary workers), `leads` (the manager and the teamleads) or `manager` |
+| `no` INTEGER | 1, 2, 3 … for that text of the project, over all its rows, suggestions included: the version the user and the agents see, so the versions in force can skip one. Unique in the project and audience |
+| `text` | Empty when the user took the rules away, which is a version as any other |
+| `state` | `proposed` / `in_force` / `past` / `declined` / `outdated`. At most one row of a project and audience is `in_force`, and at most one `proposed` (two partial unique indexes) |
+| `agent_id?`, `message_id?` | The manager that suggested it, and the message that carries the suggestion: both or neither. None for a text the user wrote |
+
+```
+the user saves:       (new) ------------> in_force --> past       (by the next one in force)
+the manager suggests: (new) --> proposed --> in_force             (the user accepts)
+                                         --> declined             (the user declines)
+                                         --> outdated             (another text came in force, or a newer suggestion)
+```
+
+- **The three are apart**: each has its own numbers, its own version in force and its own open
+  suggestion. A change is to one of them.
+- **Version 0** means that the text was never in force, and nothing else. A text the user emptied
+  keeps its number, so an old window or an old command cannot pass for a fresh one.
+- **Length.** At most 16 KiB as JSON, quotes and escapes included: the bound of a body in a
+  brief ([agents-cli.md](agents-cli.md) section 6), by the same constant, so that a brief shows
+  each whole.
+- **One normal form**, before a text is compared and measured: line ends and the separators
+  U+0085, U+2028 and U+2029 become `\n`; other control characters go, but for the tab; the
+  characters that hide or reorder text go, by the function that takes them out of a message
+  (`clean` of the chat crate); white space at the end goes, and a text that shows nothing is the
+  empty one. So the stored text, the one the user reads and the one a brief prints are the same.
+- The row in force is ended before the next one takes its place; it is in force since its
+  `updated_at`. The history is kept. The page does not show it.
 
 **`repository`** `+u` — one of a project's repositories. **A project has a list of them**; a
 project with one repository is a list of one, with no special case. **[one-way]**

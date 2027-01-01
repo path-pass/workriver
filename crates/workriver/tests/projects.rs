@@ -4,6 +4,8 @@
 //! state; and data.md 2's writer of each record (README 9.1 items 7, 8, 25, 31).
 
 mod node;
+#[path = "projects/rules.rs"]
+mod rules;
 
 use std::path::Path;
 

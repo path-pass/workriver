@@ -1,7 +1,7 @@
 //! `projects` (code.md 4.3): the project-level records and commands.
 //!
-//! It owns `machine`, `project`, `repository` and `todo`, all the project stream's (data.md 2
-//! and 6.1). Its commands are permissions.md W1-W3, W5-W7, W18 and W18a. Its reads are R1's
+//! It owns `machine`, `project`, `repository`, `todo` and `project_rules`, all the project
+//! stream's (data.md 2 and 6.1). Its commands are permissions.md W1-W3, W5-W7, W18 and W18a. Its reads are R1's
 //! open projects, R2, R2a, R3's machines and R21, and the reads other modules call with their
 //! own unit or view.
 //!
@@ -12,7 +12,7 @@
 
 pub(crate) mod store;
 
-pub use store::{AddedBy, Machine, MachineState, Model, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
+pub use store::{AddedBy, Audience, Machine, MachineState, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
 
 use store::{Own, Port};
 
