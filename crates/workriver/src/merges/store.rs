@@ -80,6 +80,10 @@ pub trait Port: Backend {
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).
     fn unsettled(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<bool, Fault>;
 
+    /// A request of `line` for `commit`, `requested` with no result: any, when there are several.
+    /// Needs: read in a unit, no other unit adds or ends one before it commits (T5).
+    fn outstanding(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, line: &LineId, commit: &str) -> Result<Option<MergeRequestId>, Fault>;
+
     /// Writes a result.
     fn insert_result(&self, own: Own, unit: &mut Self::Unit<'_>, result: &MergeResult) -> Result<(), Fault>;
     /// The result recorded for `request`.

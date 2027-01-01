@@ -991,8 +991,14 @@ fn earlier_rows(data: &Path) -> BTreeMap<String, String> {
             ("finding", "state") => "CASE WHEN state = 'revised' THEN 'accepted' WHEN state IN ('scheduled', 'done') THEN 'deferred' ELSE state END".to_string(),
             // One picked was last written when it was put off.
             ("finding", "updated_at") => "CASE WHEN state IN ('scheduled', 'done') THEN decided_at ELSE updated_at END".to_string(),
-            // The pick is told among the kinds before it: each delivery after it is one further on.
-            ("delivery", "no") => "no - (SELECT COUNT(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE d.no < delivery.no AND m.record_kind = 'intent' AND m.text LIKE 'The user picked %')".to_string(),
+            // The pick and the yes to a merge are told among the kinds before them: each delivery after one is one further on.
+            ("delivery", "no") => "no - (SELECT COUNT(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE d.no < delivery.no
+                AND (m.record_kind = 'intent' AND m.text LIKE 'The user picked %' OR m.record_id IN (SELECT id FROM task WHERE subkind = 'merge')))".to_string(),
+            // A merge request names its line's own branch; the generator had made one up of the line's id.
+            ("merge_request", "branch") => "'feat/' || substr(line_id, 31)".to_string(),
+            ("message", "text") => "coalesce((SELECT replace(text, 'branch ' || r.branch || ' ', 'branch feat/' || substr(r.line_id, 31) || ' ') FROM merge_request r WHERE r.id = record_id), text)".to_string(),
+            // The posts of a merge gate come before some of those read.
+            ("chat_read", "upto") => "upto - (SELECT COUNT(*) FROM message m WHERE m.intent_id = chat_read.intent_id AND m.pos <= upto AND m.record_id IN (SELECT id FROM task WHERE subkind = 'merge'))".to_string(),
             (t, n) if GONE_COLUMNS.iter().any(|(x, gone, _)| (*x, *gone) == (t, n)) => "NULL".to_string(),
             _ => format!("\"{n}\""),
         }).collect::<Vec<_>>().join(", ");
@@ -1237,6 +1243,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     assert_eq!(mix.iter().map(|(k, s, n)| (k.as_str(), s.as_deref(), *n)).collect::<Vec<_>>(), [
         ("design", None, 1),
         ("gate", Some("decide"), 2),
+        ("gate", Some("merge"), 4),
         ("gate", Some("test"), 5),
         ("implement", None, 40),
         ("review", Some("architecture-review"), 2),
@@ -1363,7 +1370,12 @@ fn has_shape(data: &Path, want: &Shape) {
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped'"), 2);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped' AND dropped_by = 'human' AND dropped_at > created_at AND dropped_why <> ''"), 1);
     assert_eq!(n("SELECT COUNT(*) FROM task WHERE state = 'dropped' AND dropped_by <> 'human' AND dropped_at > created_at AND dropped_why <> ''"), 1);
-    assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND state <> 'waiting'"), 4);
+    assert_eq!(n("SELECT COUNT(*) FROM task WHERE kind = 'gate' AND subkind <> 'merge' AND state <> 'waiting'"), 4);
+    // Each merge requested was agreed to, for its commit and from its line's own branch.
+    let agreed = "SELECT COUNT(*) FROM merge_request r JOIN line l ON l.id = r.line_id AND l.branch = r.branch
+        JOIN task t ON t.line_id = r.line_id AND t.subkind = 'merge' AND t.reviewed_sha = r.head_sha AND t.result = 'done'";
+    let all = n("SELECT COUNT(*) FROM merge_request");
+    assert_eq!((n(agreed), n("SELECT COUNT(*) FROM task WHERE subkind = 'merge'")), (all, all));
     // Every kind is among them, and every reviewer.
     assert_eq!(n("SELECT COUNT(DISTINCT kind) FROM task"), 6);
     assert_eq!(n("SELECT COUNT(DISTINCT subkind) FROM task WHERE kind = 'review'"), 3);
@@ -1442,7 +1454,7 @@ fn has_shape(data: &Path, want: &Shape) {
     if let Some(large) = want.large {
         let have: (i64, i64, i64) = c
             .query_row(
-                "SELECT (SELECT COUNT(*) FROM line l WHERE l.intent_id = i.id), (SELECT COUNT(*) FROM task t WHERE t.intent_id = i.id),
+                "SELECT (SELECT COUNT(*) FROM line l WHERE l.intent_id = i.id), (SELECT COUNT(*) FROM task t WHERE t.intent_id = i.id AND t.subkind IS NOT 'merge'),
                         (SELECT COUNT(*) FROM finding f JOIN task t ON t.id = f.task_id WHERE t.intent_id = i.id)
                  FROM intent i ORDER BY 2 DESC LIMIT 1",
                 [],
@@ -1546,8 +1558,8 @@ fn the_demo_has_inputs_of_every_kind() {
         WHERE m.record_kind = 'delivery_failed' AND m.recipient = 'human' AND d.kind IN ('answer', 'stop')
           AND m.void_at IS NULL AND m.pos > coalesce(r.upto, 0) ORDER BY 1"),
         ["answer request_ended", "stop cannot_read"]);
-    // Gates: both results, and the refusals.
-    assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer ORDER BY 1"), [
+    // Gates: both results, and the refusals; beside the yes to each merge.
+    assert_eq!(rows("SELECT result || ' ' || progress || coalesce(' ' || reason, '') FROM gate_answer WHERE task_id NOT IN (SELECT id FROM task WHERE subkind = 'merge') ORDER BY 1"), [
         "answered confirmed",
         "done confirmed",
         "done not_accepted already_answered",

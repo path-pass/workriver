@@ -769,6 +769,11 @@ fn tasks_in_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
 }
 
+/// A line's merge gates that are not dropped.
+fn merge_gates_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE line_id = ?1 AND kind = 'gate' AND subkind = 'merge' AND state <> 'dropped' ORDER BY no, id")
+}
+
 /// An intent's task by its number.
 fn task_by_no_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND no = ?2")
@@ -1407,6 +1412,10 @@ impl Port for Sqlite {
         all(view, REVIEWS_OF, [pairs], task_row, task)
     }
 
+    fn merge_gates(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+        all(view, &merge_gates_sql(), [line.as_str()], task_row, task)
+    }
+
     fn implementations_of(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault> {
         all(view, IMPLEMENTATIONS_OF, [json(lines)], task_row, task)
     }
@@ -1483,13 +1492,14 @@ mod tests {
     #[test]
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
-        let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
+        let (intents_in, tasks_in, task_by_no, merge_gates) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql(), merge_gates_sql());
         let (held_in, delegated_in, findings_in, all_intents) = (held_in_sql(), delegated_in_sql(), findings_in_sql(), all_intents_sql());
         type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
             ("implementations_of", IMPLEMENTATIONS_OF, vec![&one], false),
+            ("merge_gates", &merge_gates, vec![&"l"], false),
             ("intents", INTENTS, vec![&"p", &1], true),
             ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),

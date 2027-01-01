@@ -1620,7 +1620,11 @@ options?: Array<GateOption>,
 /**
  * A gate: the task it is put before.
  */
-blocks?: string | null, };
+blocks?: string | null, 
+/**
+ * A `merge` gate: the full id of the commit it asks about.
+ */
+commit?: string | null, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 
@@ -1647,7 +1651,11 @@ name?: string,
 /**
  * To its teamlead: a delivered review that no gate comes after.
  */
-no_gate_after?: boolean, names?: Names, };
+no_gate_after?: boolean, 
+/**
+ * To its teamlead: a merge gate for a merge that needs no yes of the user's.
+ */
+yes_not_needed?: boolean, names?: Names, };
 
 /**
  * A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the

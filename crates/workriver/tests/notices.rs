@@ -15,7 +15,7 @@ use node::deliver::thing;
 use node::world::*;
 use workriver::access::Role;
 use workriver::merges::Way;
-use workriver::projects::{self, Source};
+use workriver::projects::{self, MergeYes, Source};
 use workriver::work::Kind;
 use workriver_chat::{Recipient, Who};
 use workriver::store::{Sqlite, Table};
@@ -123,6 +123,7 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
     let t = w.team("one");
     let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
+    w.merges_need(MergeYes::None);
     let commits = Commits::new(w.n.b);
     let notices = heard(|f| workriver::merges::watch(w.n.b, f));
     holds(

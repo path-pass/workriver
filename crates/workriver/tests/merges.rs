@@ -8,10 +8,10 @@ mod node;
 use node::world::*;
 use node::*;
 use workriver::access::{Error, Role};
-use workriver::ids::{LineId, MergeRequestId, RepositoryId};
+use workriver::ids::{LineId, MergeRequestId, RepositoryId, TaskId};
 use workriver::merges::{self, *};
-use workriver::projects;
-use workriver::work::{Delivery, Kind, NewTask};
+use workriver::projects::{self, MergeYes};
+use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewTask, Verdict};
 use workriver_unit::Backend;
 
 fn not_allowed<T: std::fmt::Debug>(r: Result<T, Error>) {
@@ -29,6 +29,13 @@ fn shown(w: &World, c: &Calling, id: &MergeRequestId) -> MergeView {
     w.n.b.read(|v| merges::show(w.n.b, v, c, id)).unwrap()
 }
 
+/// A project that needs no yes of the user's: the tests of the request itself.
+fn world() -> World {
+    let w = World::new();
+    w.merges_need(MergeYes::None);
+    w
+}
+
 /// What the request shows.
 fn shows(v: MergeView) -> Shows {
     v.shows
@@ -43,7 +50,7 @@ fn closed_line(w: &World, t: &Team, repository: &RepositoryId) -> LineId {
 
 #[test]
 fn both_merge_commits_need_full_ids() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
     let m = w.merges();
@@ -61,7 +68,7 @@ fn both_merge_commits_need_full_ids() {
 
 #[test]
 fn both_merge_commits_take_40_or_64_hex_digits() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
     for length in [40, 64] {
@@ -77,7 +84,7 @@ fn both_merge_commits_take_40_or_64_hex_digits() {
 
 #[test]
 fn the_whole_path_request_done_and_who_writes_what() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
     let id = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
@@ -106,7 +113,7 @@ fn the_whole_path_request_done_and_who_writes_what() {
 
 #[test]
 fn who_may_do_what_of_a_merge() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
     let (_, wc) = w.worker(&t, &workriver::projects::Model { harness: "codex".into(), model: None });
@@ -135,7 +142,7 @@ fn who_may_do_what_of_a_merge() {
 
 #[test]
 fn a_request_needs_a_closed_line_and_a_commit() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let open = w.line(&t, &w.remote);
     invalid(w.merges().request(&t.tl, &open, "feat/x", &sha("a1")), "not closed");
@@ -145,7 +152,7 @@ fn a_request_needs_a_closed_line_and_a_commit() {
 
 #[test]
 fn t12_a_spike_is_never_requested_for_a_merge() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let requests = || w.n.raw().query_row("SELECT COUNT(*) FROM merge_request", [], |r| r.get::<_, i64>(0)).unwrap();
     // A spike line, closed: refused whatever branch the request names.
@@ -163,9 +170,9 @@ fn t12_a_spike_is_never_requested_for_a_merge() {
 
 #[test]
 fn a_withdrawn_request_is_withdrawn_once_and_takes_no_result() {
-    let w = World::new();
+    let w = world();
     let u = w.team("two");
-    let b = w.merges().request(&u.tl, &closed_line(&w, &u, &w.remote), "feat/b", &sha("b1")).unwrap();
+    let b = w.merges().request(&u.tl, &closed_line(&w, &u, &w.remote), "feat/x", &sha("b1")).unwrap();
     w.merges().withdraw(&u.tl, &b).unwrap();
     assert_eq!(shown(&w, &w.mc, &b).request.state, RequestState::Withdrawn);
     invalid(w.merges().withdraw(&u.tl, &b), "withdrawn");
@@ -174,18 +181,18 @@ fn a_withdrawn_request_is_withdrawn_once_and_takes_no_result() {
 
 #[test]
 fn two_intents_one_merges_first_the_other_takes_it_in_and_requests_again() {
-    let w = World::new();
+    let w = world();
     let one = w.team("one");
     let two = w.team("two");
     let line_two = closed_line(&w, &two, &w.remote);
-    let r1 = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/one", &sha("o1")).unwrap();
-    let r2 = w.merges().request(&two.tl, &line_two, "feat/two", &sha("t1")).unwrap();
+    let r1 = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/x", &sha("o1")).unwrap();
+    let r2 = w.merges().request(&two.tl, &line_two, "feat/x", &sha("t1")).unwrap();
     let _ = w.merges().done(&one.tl, &r1, &sha("o2"), Way::FastForward).unwrap();
     // The team takes the trunk in on its line and makes a new request for a new commit.
     w.work().reopen_line(&two.tl, &line_two).unwrap();
     let _ = w.work().close_line(&two.tl, &line_two, "rebased").unwrap();
     w.merges().withdraw(&two.tl, &r2).unwrap();
-    let r3 = w.merges().request(&two.tl, &line_two, "feat/two", &sha("t2")).unwrap();
+    let r3 = w.merges().request(&two.tl, &line_two, "feat/x", &sha("t2")).unwrap();
     let _ = w.merges().done(&two.tl, &r3, &sha("t3"), Way::MergeCommit).unwrap();
     let all = w.n.b.read(|v| merges::of_intent(w.n.b, v, &two.tl, &two.intent)).unwrap();
     assert_eq!(all.iter().map(|v| (v.request.state, v.result.as_ref().map(|r| r.outcome.clone()))).collect::<Vec<_>>(), vec![
@@ -196,11 +203,11 @@ fn two_intents_one_merges_first_the_other_takes_it_in_and_requests_again() {
 
 #[test]
 fn an_intents_requests_in_two_repositories_show_together() {
-    let w = World::new();
+    let w = world();
     let one = w.team("one");
     // An intent with requests in two repositories; one merged while the other failed.
-    let a = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/a", &sha("a1")).unwrap();
-    let b = w.merges().request(&one.tl, &closed_line(&w, &one, &w.local_here), "feat/b", &sha("b1")).unwrap();
+    let a = w.merges().request(&one.tl, &closed_line(&w, &one, &w.remote), "feat/x", &sha("a1")).unwrap();
+    let b = w.merges().request(&one.tl, &closed_line(&w, &one, &w.local_here), "feat/x", &sha("b1")).unwrap();
     let _ = w.merges().done(&one.tl, &a, &sha("a2"), Way::FastForward).unwrap();
     let _ = w.merges().failed(&one.tl, &b, "the tests fail on the trunk").unwrap();
     let together = w.n.b.read(|v| merges::of_intent(w.n.b, v, &w.user, &one.intent)).unwrap();
@@ -215,7 +222,7 @@ fn an_intents_requests_in_two_repositories_show_together() {
 /// none do not; what they found counts with the line's findings.
 #[test]
 fn tests_run_on_a_requests_commit_are_told_from_its_reviews() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = w.line(&t, &w.remote);
     let (worker, wc) = w.worker(&t, &model("codex", None));
@@ -242,7 +249,7 @@ fn tests_run_on_a_requests_commit_are_told_from_its_reviews() {
 
 #[test]
 fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them() {
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = w.line(&t, &w.remote);
     let other = w.line(&t, &w.remote);
@@ -289,7 +296,7 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
 #[test]
 fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     // Code review P2 (T5/T11/R9).
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = w.line(&t, &w.remote);
     let (reviewer, rc) = w.worker(&t, &model("codex", None));
@@ -307,7 +314,7 @@ fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {
     let _ = w.work().start_task(&t.tl, &second).unwrap();
     let _ = w.work().deliver(&t.tl, &second, &note("fixed")).unwrap();
     let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
-    let r = w.merges().request(&t.tl, &line, "b", &sha("c1")).unwrap();
+    let r = w.merges().request(&t.tl, &line, "feat/x", &sha("c1")).unwrap();
     assert_eq!(shows(shown(&w, &w.mc, &r)).findings, FindingCounts { accepted: 1, ..FindingCounts::default() });
 }
 
@@ -327,7 +334,7 @@ fn bulk_requests(w: &World, t: &Team, line: &LineId, n: usize) {
 #[test]
 fn a_requests_summary_is_read_for_its_commit_alone() {
     // Review 2, P2-4: a long line, twenty requests for successive commits.
-    let w = World::new();
+    let w = world();
     let t = w.team("one");
     let line = w.line(&t, &w.remote);
     let (worker, wc) = w.worker(&t, &model("codex", None));
@@ -356,7 +363,7 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
 /// request's id.
 #[test]
 fn a_projects_requests_are_by_rank_then_request() {
-    let w = World::new();
+    let w = world();
     for n in 0..200 {
         w.intent(&format!("empty {n}"));
     }
@@ -364,9 +371,9 @@ fn a_projects_requests_are_by_rank_then_request() {
     let high = w.team("high");
     let low = w.team("low");
     // The low-ranked intent's request is made first.
-    let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "q", &sha("q1")).unwrap();
-    let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "a", &sha("a1")).unwrap();
-    let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "b", &sha("b1")).unwrap();
+    let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "feat/x", &sha("q1")).unwrap();
+    let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "feat/x", &sha("a1")).unwrap();
+    let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "feat/x", &sha("b1")).unwrap();
     let read = w.n.b.read(|v| workriver::views::project_merges(w.n.b, v, &w.mc, &w.project)).unwrap();
     assert_eq!(read.into_iter().map(|m| m.merge.request.id).collect::<Vec<_>>(), vec![a, b, q]);
     // R9: the project's manager and the user; a teamlead is refused.
@@ -380,7 +387,7 @@ fn a_projects_requests_are_by_rank_then_request() {
 /// statements for requests of five intents, on five lines, as for one.
 #[test]
 fn a_projects_list_reads_its_lines_together_however_many() {
-    let w = World::new();
+    let w = world();
     let measure = |w: &World| w.n.b.read(|v| Ok::<_, Error>(statements(v, || drop(workriver::views::project_merges(w.n.b, v, &w.mc, &w.project).unwrap())))).unwrap();
     let one = |w: &World, name: &str| {
         let t = w.team(name);
@@ -388,7 +395,7 @@ fn a_projects_list_reads_its_lines_together_however_many() {
         let (worker, wc) = w.worker(&t, &model("codex", None));
         w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
         let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
-        w.merges().request(&t.tl, &line, name, &sha(&format!("{name}1"))).unwrap();
+        w.merges().request(&t.tl, &line, "feat/x", &sha(&format!("{name}1"))).unwrap();
     };
     one(&w, "first");
     let alone = measure(&w);
@@ -411,18 +418,292 @@ fn a_projects_list_reads_its_lines_together_however_many() {
 /// The table's merges row at equal ranks: by the request's id, whichever intent it is of.
 #[test]
 fn at_equal_ranks_requests_are_by_their_id() {
-    let w = World::new();
+    let w = world();
     let x = w.team("x");
     let y = w.team("y");
     w.work().rank_intent(&w.mc, &x.intent, 5).unwrap();
     w.work().rank_intent(&w.mc, &y.intent, 5).unwrap();
-    let x1 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x1", &sha("x1")).unwrap();
-    let y1 = w.merges().request(&y.tl, &closed_line(&w, &y, &w.remote), "y1", &sha("y1")).unwrap();
-    let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", &sha("x2")).unwrap();
+    let x1 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "feat/x", &sha("x1")).unwrap();
+    let y1 = w.merges().request(&y.tl, &closed_line(&w, &y, &w.remote), "feat/x", &sha("y1")).unwrap();
+    let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "feat/x", &sha("x2")).unwrap();
     let mut want = vec![x1, y1, x2];
     want.sort();
     let seen = w.n.b.read(|v| workriver::views::project_merges(w.n.b, v, &w.mc, &w.project)).unwrap();
     assert_eq!(seen.into_iter().map(|m| m.merge.request.id).collect::<Vec<_>>(), want);
+}
+
+// --- the user's yes ---
+
+/// The whole text of a refusal.
+fn why<T: std::fmt::Debug>(r: Result<T, Error>) -> String {
+    match r {
+        Err(Error::Invalid(why)) => why.text().to_string(),
+        other => panic!("{other:?} is not refused as invalid"),
+    }
+}
+
+fn no_of(w: &World, line: &LineId) -> i64 {
+    w.n.b.read(|v| work::show_line(w.n.b, v, &w.user, line)).unwrap().no
+}
+
+fn drop_gate(w: &World, t: &Team, gate: &TaskId) {
+    w.work().drop_task(&t.tl, gate, "not needed").unwrap();
+}
+
+/// T12 where nobody asked the user of `commit`.
+fn never_asked(w: &World, line: &LineId, commit: &str) -> String {
+    format!("T12: this project needs the user's yes, and the user has not been asked about merging {commit} on line {}. Ask with a merge gate: workriver guide merge. If that guide names none, update workriver on this machine", no_of(w, line))
+}
+
+#[test]
+fn a_request_without_the_users_yes_says_what_is_there_and_what_to_do() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = closed_line(&w, &t, &w.remote);
+    let no = no_of(&w, &line);
+    let (one, two) = (sha("c1"), sha("c2"));
+    let request = |branch: &str, commit: &str| w.merges().request(&t.tl, &line, branch, commit);
+    let asked = |commit: &str| why(request("feat/x", commit));
+    assert_eq!(asked(&one), never_asked(&w, &line, &one));
+    // No answer yet, whatever the gate waits for: a task under way, one that was dropped, the user.
+    let unanswered = |gate: &TaskId| format!("T12: gate {gate} asks about {one} and has no answer yet: workriver task show {gate}. Request the merge only after a yes");
+    let review = w.task(&t, Kind::Review, Some(&line));
+    let after = NewTask { subkind: Some("merge".into()), commit: Some(one.clone()), after: vec![review.clone()], ..new_task_on(Some(line.clone()), Kind::Gate, "merge it?") };
+    let gate = w.work().add_task(&t.tl, &t.intent, &after).unwrap();
+    w.pass();
+    assert_eq!(asked(&one), unanswered(&gate));
+    drop_gate(&w, &t, &review);
+    w.pass();
+    assert_eq!(asked(&one), unanswered(&gate));
+    // A dropped gate is as none.
+    drop_gate(&w, &t, &gate);
+    assert_eq!(asked(&one), never_asked(&w, &line, &one));
+    let first = w.ask_to_merge(&t, &line, &one).unwrap();
+    w.pass();
+    assert_eq!(asked(&one), unanswered(&first));
+    w.answer(&first, Verdict::Problem("name it better".into()));
+    assert_eq!(asked(&one), format!("T12: the user said no to merging {one} on line {no}, in gate {first}: workriver task show {first}. Do what the note asks; only if the merge is still wanted, ask with a new merge gate: workriver guide merge"));
+    // The no holds until a yes to a new gate.
+    let second = w.ask_to_merge(&t, &line, &one).unwrap();
+    assert_eq!(asked(&one), unanswered(&second));
+    w.answer(&second, Verdict::Done(None));
+    assert_eq!(asked(&two), format!("T12: the user's yes in gate {second} is for another commit of line {no}, not for {two}. Ask about {two}: workriver guide merge"));
+    assert_eq!(why(request("feat/y", &one)), format!("T12: feat/y is not the branch of line {no}, which is feat/x"));
+    assert!(w.n.posted("merge_requested").is_empty());
+    // The yes is for that commit, also after a try that failed.
+    for _ in 0..2 {
+        let id = request("feat/x", &one).unwrap();
+        w.merges().failed(&t.tl, &id, "the target moved").unwrap();
+    }
+}
+
+/// What the table says of a line and a commit: whether a request is taken and whether another gate
+/// is made, under each state of the switch and turned to it with the gate already there.
+#[test]
+fn the_switch_decides_only_where_the_line_has_no_gate_for_the_commit() {
+    use MergeYes::{None as Off, User as On};
+    for (before, now) in [(On, On), (Off, Off), (On, Off), (Off, On)] {
+        let w = World::new();
+        let t = w.team("one");
+        w.merges_need(before);
+        let free = now == Off;
+        let states: [(&str, &[&str], bool, bool); 7] = [
+            ("none", &[], free, true),
+            ("to do", &["ask"], false, false),
+            ("waiting", &["ask", "wait"], false, false),
+            ("a no", &["ask", "no"], false, true),
+            ("a yes", &["ask", "yes"], true, false),
+            ("dropped", &["ask", "wait", "drop"], free, true),
+            ("dropped after a no", &["ask", "no", "ask", "drop"], false, true),
+        ];
+        // Two lines of each: a request taken would stand in a gate's way, and a gate in a request's.
+        let mut made = Vec::new();
+        for (name, steps, taken, another) in states {
+            let lines = [0, 1].map(|_| closed_line(&w, &t, &w.remote));
+            for line in &lines {
+                let mut gate = None;
+                for step in steps {
+                    match *step {
+                        "ask" => gate = Some(w.ask_to_merge(&t, line, &sha(name)).unwrap()),
+                        "wait" => w.pass(),
+                        "no" => w.answer(gate.as_ref().unwrap(), Verdict::Problem("not yet".into())),
+                        "yes" => w.answer(gate.as_ref().unwrap(), Verdict::Done(None)),
+                        _ => drop_gate(&w, &t, gate.as_ref().unwrap()),
+                    }
+                }
+            }
+            made.push((name, lines, taken, another));
+        }
+        w.merges_need(now);
+        for (name, [one, two], taken, another) in made {
+            let request = w.merges().request(&t.tl, &one, "feat/x", &sha(name));
+            assert_eq!(request.is_ok(), taken, "{before:?} then {now:?}, {name}: {request:?}");
+            let gate = w.ask_to_merge(&t, &two, &sha(name));
+            assert_eq!(gate.is_ok(), another, "{before:?} then {now:?}, {name}: {gate:?}");
+        }
+    }
+}
+
+/// An answer is for one line, and only a merge gate asks for it.
+#[test]
+fn a_yes_on_another_line_or_in_another_gate_does_not_count() {
+    let w = World::new();
+    let t = w.team("one");
+    let (one, two) = (closed_line(&w, &t, &w.remote), closed_line(&w, &t, &w.remote));
+    let c = sha("c1");
+    let gate = w.ask_to_merge(&t, &one, &c).unwrap();
+    w.answer(&gate, Verdict::Done(None));
+    for kind in ["test", "decide", "deploy"] {
+        let gate = w.work().add_task(&t.tl, &t.intent, &NewTask { subkind: Some(kind.into()), text: format!("merge {c}?"), ..new_task_on(Some(two.clone()), Kind::Gate, "merge it?") }).unwrap();
+        w.answer(&gate, Verdict::Done(Some("yes, merge it".into())));
+    }
+    assert_eq!(why(w.merges().request(&t.tl, &two, "feat/x", &c)), never_asked(&w, &two, &c));
+    // Switched off, a no on one line says nothing of another.
+    let said_no = w.ask_to_merge(&t, &one, &sha("c2")).unwrap();
+    w.answer(&said_no, Verdict::Problem("no".into()));
+    w.merges_need(MergeYes::None);
+    w.merges().request(&t.tl, &two, "feat/x", &sha("c2")).unwrap();
+}
+
+/// A request already made goes on when the switch is turned on, and so does one of a line opened again;
+/// a line that is over takes no new one.
+#[test]
+fn what_was_requested_goes_on_and_a_dropped_line_takes_nothing() {
+    let w = world();
+    let t = w.team("one");
+    let (one, two) = (closed_line(&w, &t, &w.remote), closed_line(&w, &t, &w.remote));
+    let done = w.merges().request(&t.tl, &one, "feat/x", &sha("c1")).unwrap();
+    let withdrawn = w.merges().request(&t.tl, &two, "feat/x", &sha("c1")).unwrap();
+    w.merges_need(MergeYes::User);
+    assert_eq!(why(w.merges().request(&t.tl, &one, "feat/x", &sha("c1"))), never_asked(&w, &one, &sha("c1")));
+    w.work().reopen_line(&t.tl, &one).unwrap();
+    w.merges().done(&t.tl, &done, &sha("m1"), Way::MergeCommit).unwrap();
+    w.merges().withdraw(&t.tl, &withdrawn).unwrap();
+    // Dropped while its gate waits: the yes that follows opens nothing.
+    let gate = w.ask_to_merge(&t, &one, &sha("c2")).unwrap();
+    w.pass();
+    w.work().drop_line(&t.tl, &one, "another way").unwrap();
+    w.answer(&gate, Verdict::Done(None));
+    let no = no_of(&w, &one);
+    assert_eq!(why(w.merges().request(&t.tl, &one, "feat/x", &sha("c2"))), format!("T12: line {no} is Dropped, not closed"));
+    assert_eq!(why(w.ask_to_merge(&t, &one, &sha("c3"))), format!("T5: line {no} is dropped: nothing of it is to be merged"));
+}
+
+#[test]
+fn t5_a_merge_gate_that_cannot_be_asked_is_refused_and_says_why() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let no = no_of(&w, &line);
+    let c = sha("c1");
+    let ask = |new: NewTask| w.work().add_task(&t.tl, &t.intent, &new);
+    let merge = |commit: Option<&str>| NewTask { subkind: Some("merge".into()), commit: commit.map(Into::into), ..new_task_on(Some(line.clone()), Kind::Gate, "merge it?") };
+    assert_eq!(why(ask(merge(None))), "T5: a merge gate names the commit it asks about: --commit SHA, the full id");
+    for bad in ["abc123", "HEAD", "feat/x", &"A".repeat(40), &"a".repeat(41), &format!("{}\n", "a".repeat(40))] {
+        assert_eq!(why(ask(merge(Some(bad)))), "the commit to merge must be a full id (40 or 64 lowercase hex digits)", "{bad}");
+    }
+    for (kind, subkind) in [(Kind::Gate, Some("test")), (Kind::Gate, Some("decide")), (Kind::Gate, Some("deploy")), (Kind::Review, None), (Kind::Implement, None)] {
+        let new = NewTask { commit: Some(c.clone()), subkind: subkind.map(Into::into), ..new_task_on(Some(line.clone()), kind, "x") };
+        assert_eq!(why(ask(new)), "T5: only a merge gate takes --commit", "{kind:?} {subkind:?}");
+    }
+    let choice = |id: &str| GateOption { id: id.into(), label: id.into(), needs_note: false };
+    invalid(ask(NewTask { options: vec![choice("yes"), choice("no")], ..merge(Some(&c)) }), "options are for a decide gate");
+    let spike = w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "spike/try")).unwrap();
+    assert_eq!(why(w.ask_to_merge(&t, &spike, &c)), "T5: spike/try is a spike's branch; a spike is never merged");
+    let held = w.task(&t, Kind::Implement, Some(&line));
+    assert_eq!(why(ask(NewTask { line: None, blocks: Some(held), ..merge(Some(&c)) })), "T5a: a merge gate is not put before a task: give it --line");
+    // One question at a time of one commit, and none after a yes.
+    let gate = w.ask_to_merge(&t, &line, &c).unwrap();
+    for _ in 0..2 {
+        assert_eq!(why(w.ask_to_merge(&t, &line, &c)), format!("T5: gate {gate} already asks about {c} on line {no}: workriver task show {gate}. To ask in another way, drop it first"));
+        w.pass();
+    }
+    w.ask_to_merge(&t, &line, &sha("c2")).unwrap();
+    w.answer(&gate, Verdict::Done(None));
+    let said_yes = format!("T5: the user already said yes to merging {c} on line {no}, in gate {gate}. Request the merge, unless a request for it is open already");
+    assert_eq!(why(w.ask_to_merge(&t, &line, &c)), said_yes);
+    let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
+    w.merges().request(&t.tl, &line, "feat/x", &c).unwrap();
+    assert_eq!(why(w.ask_to_merge(&t, &line, &c)), said_yes);
+}
+
+/// A no never stands beside a live request, whichever of the two was written first.
+#[test]
+fn a_merge_gate_and_a_request_for_one_commit_are_never_both_open() {
+    let w = world();
+    let t = w.team("one");
+    let line = closed_line(&w, &t, &w.remote);
+    let no = no_of(&w, &line);
+    let c = sha("c1");
+    let request = || w.merges().request(&t.tl, &line, "feat/x", &c);
+    let open = |id: &MergeRequestId| assert_eq!(why(w.ask_to_merge(&t, &line, &c)), format!("T5: merge request {id} for {c} on line {no} has no result. Withdraw it before you ask: workriver merge withdraw {id}"));
+    // The request first: an older one too, when a later one is over.
+    let (older, later) = (request().unwrap(), request().unwrap());
+    w.merges().withdraw(&t.tl, &later).unwrap();
+    open(&older);
+    w.ask_to_merge(&t, &line, &sha("c2")).unwrap();
+    w.merges().failed(&t.tl, &older, "the target moved").unwrap();
+    // The gate first.
+    let gate = w.ask_to_merge(&t, &line, &c).unwrap();
+    assert!(why(request()).contains("has no answer yet"));
+    drop_gate(&w, &t, &gate);
+    let withdrawn = request().unwrap();
+    open(&withdrawn);
+    w.merges().withdraw(&t.tl, &withdrawn).unwrap();
+    w.ask_to_merge(&t, &line, &c).unwrap();
+}
+
+#[test]
+fn only_the_teamlead_makes_a_merge_gate() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let (worker, wc) = w.worker(&t, &model("codex", None));
+    let u = w.team("two");
+    let merge = NewTask { subkind: Some("merge".into()), commit: Some(sha("c1")), ..new_task_on(Some(line.clone()), Kind::Gate, "merge it?") };
+    for c in [&wc, &w.mc, &w.user, &u.tl] {
+        not_allowed(w.work().add_task(c, &t.intent, &merge));
+    }
+    // What a worker may put before its own task is not one.
+    let task = w.task(&t, Kind::Implement, Some(&line));
+    let _ = w.work().assign(&t.tl, &task, &worker.id).unwrap();
+    let before = NewTask { line: None, blocks: Some(task), ..merge };
+    assert_eq!(why(w.work().add_task(&wc, &t.intent, &before)), "T5a: a merge gate is not put before a task: give it --line");
+}
+
+/// The yes is for what the user was shown: the line's branch and base stay while it has a merge gate.
+#[test]
+fn t2_a_line_with_a_merge_gate_keeps_its_branch_and_base() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let no = no_of(&w, &line);
+    let edit = |e: LineEdit| w.work().edit_line(&t.tl, &line, &e);
+    let branch = |b: &str| LineEdit { branch: Some(b.into()), ..LineEdit::default() };
+    let base = |b: &str| LineEdit { base: Some(b.into()), ..LineEdit::default() };
+    let kept = |gate: &TaskId| {
+        for e in [branch("feat/y"), base("release"), LineEdit { title: Some("another".into()), ..base("release") }] {
+            assert_eq!(why(edit(e)), format!("T2: line {no} has merge gate {gate}, so its branch and base stay as the user was shown them. For another target make a new line; a gate without an answer can be dropped"));
+        }
+        edit(LineEdit { title: Some("a better title".into()), worktree: Some("/srv/w".into()), ..base("main") }).unwrap();
+        edit(branch("feat/x")).unwrap();
+        let l = w.n.b.read(|v| work::show_line(w.n.b, v, &w.user, &line)).unwrap();
+        assert_eq!((l.title.as_str(), l.branch.as_str(), l.base.as_str()), ("a better title", "feat/x", "main"));
+    };
+    let gate = w.ask_to_merge(&t, &line, &sha("c1")).unwrap();
+    kept(&gate);
+    w.pass();
+    kept(&gate);
+    drop_gate(&w, &t, &gate);
+    edit(base("release")).unwrap();
+    edit(base("main")).unwrap();
+    let gate = w.ask_to_merge(&t, &line, &sha("c1")).unwrap();
+    w.answer(&gate, Verdict::Done(None));
+    kept(&gate);
+    let _ = w.work().close_line(&t.tl, &line, "the line's handoff").unwrap();
+    kept(&gate);
+    w.work().reopen_line(&t.tl, &line).unwrap();
+    kept(&gate);
 }
 
 /// README 9.1 item 12. The entry tests check the command tree, its help and all embedded guides.

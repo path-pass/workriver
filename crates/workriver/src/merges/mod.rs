@@ -19,8 +19,8 @@ use workriver_unit::{Backend, Fault};
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
 use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId};
-use crate::projects::{Here, Model, ProjectsStore};
-use crate::work::{self, FindingState, Intent, LineState, WorkStore};
+use crate::projects::{self, Here, MergeYes, Model, ProjectsStore};
+use crate::work::{self, FindingState, GateResult, Intent, Line, LineState, WorkStore};
 
 /// `merges`' storage port, as a bound: every backend that implements the port has it. Its
 /// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
@@ -104,7 +104,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     }
 
     /// T12 `merge request`: the teamlead; the team working; the line closed (so it has a
-    /// handoff); never a spike (its line's branch or the one named).
+    /// handoff); never a spike (its line's branch or the one named); the user's yes where
+    /// [`Merges::agreed`] asks for it; the branch the line's own.
     /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
     /// manager in the intent's channel. Returns the request.
     pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<MergeRequestId, Error> {
@@ -126,6 +127,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if let Some(spike) = [l.branch.as_str(), branch].into_iter().find(|b| work::is_spike(b)) {
                 return Err(Error::Invalid(format!("{row}: {spike} is a spike's branch; a spike is never merged").into()));
             }
+            self.agreed(view, row, &l, &intent, head_sha)?;
+            if branch != l.branch {
+                return Err(Error::Invalid(format!("{row}: {branch} is not the branch of line {}, which is {}", l.no, l.branch).into()));
+            }
             let request = MergeRequest {
                 id: MergeRequestId::new(),
                 line: line.clone(),
@@ -140,6 +145,24 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
             Ok(request.id)
         })
+    }
+
+    /// T12: whether the user stands in the way of merging `commit` of `line`. The line's gate for
+    /// that commit says it; only without one does the project say whether a yes is needed.
+    fn agreed(&self, view: &B::View<'_>, row: &Row, line: &Line, intent: &Intent, commit: &str) -> Result<(), Error> {
+        let gates = work::merge_gates(self.b, view, &line.id)?;
+        let no = line.no;
+        let why = match work::asked_to_merge(&gates, commit).map(|g| (&g.id, g.result)) {
+            Some((_, Some(GateResult::Done))) => return Ok(()),
+            Some((gate, None)) => format!("gate {gate} asks about {commit} and has no answer yet: workriver task show {gate}. Request the merge only after a yes"),
+            Some((gate, Some(_))) => format!("the user said no to merging {commit} on line {no}, in gate {gate}: workriver task show {gate}. Do what the note asks; only if the merge is still wanted, ask with a new merge gate: workriver guide merge"),
+            None if found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?.merge_yes == MergeYes::None => return Ok(()),
+            None => match gates.iter().rfind(|g| g.result == Some(GateResult::Done)) {
+                Some(gate) => format!("the user's yes in gate {} is for another commit of line {no}, not for {commit}. Ask about {commit}: workriver guide merge", gate.id),
+                None => format!("this project needs the user's yes, and the user has not been asked about merging {commit} on line {no}. Ask with a merge gate: workriver guide merge. If that guide names none, update workriver on this machine"),
+            },
+        };
+        Err(Error::Invalid(format!("{row}: {why}").into()))
     }
 
     /// T13 `merge withdraw`: the teamlead; `requested`, with no result.
@@ -333,6 +356,12 @@ pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Cal
 /// Whether an intent has a merge request with no result and not withdrawn (`team finish`, README 5.2 condition 5).
 pub fn unsettled<B: MergesStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
     b.unsettled(O, view, intent)
+}
+
+/// A request of `line` for `commit`, neither withdrawn nor with a result: no merge gate is made beside
+/// it (T5).
+pub(crate) fn outstanding<B: MergesStore>(b: &B, view: &B::View<'_>, line: &Line, commit: &str) -> Result<Option<MergeRequestId>, Fault> {
+    b.outstanding(O, view, &line.intent, &line.id, commit)
 }
 
 /// Calls `f` after every committed change to `merges`' records, outside the unit: `node`

@@ -288,6 +288,42 @@ fn a_review_that_no_gate_comes_after_says_so() {
     quiet(&read);
 }
 
+/// A merge gate from the command line: what its text is to say, which commit it asks about, and, where the
+/// project needs no yes and the user said no to none, that it is not needed.
+#[test]
+fn a_merge_gate_names_its_commit_and_says_where_no_yes_is_needed() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more: &[&str], code| lead(&[&["task","add",fx.team.intent.as_str(),"--line",fx.line.as_str(),"--title","Merge it","--text","what changes","--kind","gate","--gate"],more].concat(),code);
+    let needs = |yes: &str| { ok(post(s.port,&format!("/api/projects/{}/edit",fx.w.project),&user,&json!({"merge_yes":yes}))); };
+    let help = lead(&["task","add","--help"],0).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("In a merge gate's text say what changes for the user, what was checked, what could go wrong, the pull request's link if there is one, and what you recommend"),"{help}");
+
+    let (one,two) = (sha("c1"),sha("c2"));
+    let told = "This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.\n";
+    let out = add(&["merge","--commit",&one],0);
+    let gate = made(&out,"task ");
+    assert_eq!(out,format!("task {gate} todo\n{told}"));
+    let show = lead(&["task","show",&gate],0);
+    assert!(show.contains(&format!("\nAsks about commit: \"{one}\"\n")) && !show.contains("Reviewed commit") && !show.contains("needs no yes"),"{show}");
+    let row = ok(get(s.port,&format!("/api/tasks/{gate}"),&user));
+    assert_eq!((&row["task"]["subkind"],&row["task"]["reviewed_sha"],row.get("yes_not_needed")),(&json!("merge"),&json!(one),None));
+    // No other gate is for a commit, nor a merge gate for none.
+    assert!(add(&["test","--commit",&one],1).contains("T5: only a merge gate takes --commit"));
+    assert!(add(&["merge"],1).contains("T5: a merge gate names the commit it asks about: --commit SHA, the full id"));
+
+    // After a no the next is needed, switched off as well, and for that commit alone.
+    task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
+    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"problem","text":"not yet"})));
+    let out = add(&["merge","--commit",&one],0);
+    assert_eq!(out,format!("task {} todo\n",made(&out,"task ")));
+    assert!(add(&["merge","--commit",&two],0).ends_with(told));
+    needs("user");
+    let out = add(&["merge","--commit",&sha("c3")],0);
+    assert_eq!(out,format!("task {} todo\n",made(&out,"task ")));
+}
+
 #[test]
 fn blind_review() {
     let (fx,s,user) = served_up();
@@ -453,7 +489,7 @@ fn a_task_of_each_kind_from_the_command_line() {
         assert!(text.contains(shown),"{text}");
         assert!(text.contains(&format!(" by {}",fx.team.lead.id)) && text.contains("\nMade: ") && !text.contains("\nStarted: "),"{text}");
     }
-    assert!(add(&["--kind","gate"],1).contains("a gate needs its kind: deploy, test or decide"));
+    assert!(add(&["--kind","gate"],1).contains("a gate needs its kind: deploy, test, decide or merge"));
     assert!(add(&["--kind","design","--reviewer","code-review"],2).contains("--reviewer is for --kind review"));
     assert!(add(&["--kind","review","--gate","test"],2).contains("--gate is for --kind gate"));
     let t = made(&add(&["--kind","tests"],0),"task ");

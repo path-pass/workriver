@@ -5,8 +5,10 @@
 
 use super::store::Kind;
 
-/// The gate that asks the user to decide: the one sub-kind that carries rules.
+/// The gate that asks the user to decide. This sub-kind and the next carry rules.
 pub(crate) const DECIDE: &str = "decide";
+/// The gate that asks for the yes to a merge, of one full commit of its line.
+pub(crate) const MERGE: &str = "merge";
 
 impl Kind {
     pub const ALL: [Kind; 6] = [Kind::Implement, Kind::Review, Kind::Tests, Kind::Gate, Kind::Design, Kind::Research];
@@ -15,7 +17,7 @@ impl Kind {
     pub fn subkinds(self) -> &'static [&'static str] {
         match self {
             Kind::Review => &["code-review", "security-review", "architecture-review"],
-            Kind::Gate => &["deploy", "test", DECIDE],
+            Kind::Gate => &["deploy", "test", DECIDE, MERGE],
             Kind::Implement | Kind::Tests | Kind::Design | Kind::Research => &[],
         }
     }

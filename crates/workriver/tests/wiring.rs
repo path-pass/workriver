@@ -16,6 +16,7 @@ use workriver::access::chat::{self, Channel, Place, Scope};
 use workriver::access::{Action, Error, Facts, Target, authorize};
 use workriver::ids::{AgentId, IntentId, MessageId, TaskId};
 use workriver::merges::Way;
+use workriver::projects::MergeYes;
 use workriver::work::{self, Delivery, Kind, Level, NewTask, Others, Task, TaskDetail, TeamState};
 use workriver::delivery::{self as wd, State, Statement, What};
 use workriver_chat::{Author, Message, Recipient};
@@ -363,6 +364,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
     let _ = w.work().close_line(&tl, &line, "the line's handoff").unwrap();
+    w.merges_need(MergeYes::None);
     let request = w.merges().request(&tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     let _ = w.merges().done(&tl, &request, &sha("bbb222"), Way::MergeCommit).unwrap();
@@ -461,6 +463,7 @@ fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
     // its delivery row.
     let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
+    w.merges_need(MergeYes::None);
     let _ = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
@@ -485,6 +488,7 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     let t = w.team("first");
     let line = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
+    w.merges_need(MergeYes::None);
     let _ = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
     let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap();

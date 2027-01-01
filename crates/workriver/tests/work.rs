@@ -9,7 +9,7 @@ use node::world::*;
 use node::*;
 use workriver::access::{Caller, Error, Role};
 use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, MessageId, TaskId};
-use workriver::projects::{self, Here, Model, NewProject};
+use workriver::projects::{self, Here, MergeYes, Model, NewProject};
 use workriver::views::brief;
 use workriver::work::{self, *};
 use workriver_unit::Backend;
@@ -795,8 +795,8 @@ fn t5_a_task_is_of_a_kind_and_a_review_and_a_gate_of_a_kind_of_their_own() {
     ] {
         assert_eq!(stored(&add(kind, given, false).unwrap()), (kind, kept.map(str::to_string)));
     }
-    invalid(add(Kind::Gate, None, false), "a gate needs its kind: deploy, test or decide");
-    invalid(add(Kind::Gate, Some("code-review"), false), "a gate's kind is deploy, test or decide, not \"code-review\"");
+    invalid(add(Kind::Gate, None, false), "a gate needs its kind: deploy, test, decide or merge");
+    invalid(add(Kind::Gate, Some("code-review"), false), "a gate's kind is deploy, test, decide or merge, not \"code-review\"");
     invalid(add(Kind::Review, Some("decide"), false), "a review's kind is code-review, security-review or architecture-review, not \"decide\"");
     for kind in [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests] {
         invalid(add(kind, Some("test"), false), "only a review or a gate has a kind of its own");
@@ -2081,6 +2081,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // A merge request with no result and not withdrawn.
     let code = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
+    w.merges_need(MergeYes::None);
     let request = w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")).unwrap();
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "merge request");
     w.merges().withdraw(&t.tl, &request).unwrap();
@@ -3401,10 +3402,11 @@ fn only_a_decide_gate_offers_options() {
     let w = World::new();
     let t = w.team("one");
     let kinds = [Kind::Implement, Kind::Review, Kind::Design, Kind::Research, Kind::Tests];
-    let all = kinds.map(|k| (k, None)).into_iter().chain(["test", "deploy"].map(|s| (Kind::Gate, Some(s.to_string()))));
+    let all = kinds.map(|k| (k, None)).into_iter().chain(["test", "deploy", "merge"].map(|s| (Kind::Gate, Some(s.to_string()))));
     let reviewed = w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Implement, "reviewed")).unwrap();
     for (kind, subkind) in all {
-        let new = NewTask { subkind, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..w.new_task(&t, kind, "x") };
+        let commit = (subkind.as_deref() == Some("merge")).then(|| sha("a"));
+        let new = NewTask { subkind, commit, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..w.new_task(&t, kind, "x") };
         let says = "options are for a decide gate: --kind gate --gate decide --option ID=LABEL";
         invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { options: two_options(), ..new.clone() }), says);
         let made = w.work().add_task(&t.tl, &t.intent, &new).unwrap();

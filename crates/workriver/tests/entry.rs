@@ -287,6 +287,8 @@ impl Fx {
     /// first team, the worker).
     fn with(extra: impl FnOnce(&World, &Team, &(workriver::access::AgentRef, Calling))) -> Fx {
         let w = World::new();
+        // What the tests do with a merge request needs no yes: what asks for one turns it on.
+        w.merges_need(projects::MergeYes::None);
         let team = w.team("first");
         let other = w.team("second");
         let line = w.own_line(&team);
@@ -295,10 +297,10 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", &sha("a1")).unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/x", &sha("a1")).unwrap();
         let other_line = w.line(&other, &w.remote);
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", &sha("q1")).unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/x", &sha("q1")).unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         // X17, in a pass.
@@ -808,10 +810,10 @@ fn the_user_alone_turns_whether_a_merge_needs_their_yes() {
         let c = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         c.query_row("SELECT merge_yes FROM project WHERE id = ?1", [fx.w.project.as_str()], |r| r.get(0)).unwrap()
     };
-    refused_but(&fx, &s, &user, &path, &json!({"merge_yes": "none"}), &["the user"], "W2");
-    assert_eq!(stored(), "user");
+    refused_but(&fx, &s, &user, &path, &json!({"merge_yes": "user"}), &["the user"], "W2");
+    assert_eq!(stored(), "none");
     refused_in_state(post(s.port, &path, &user, &json!({"merge_yes": "teamlead"})), "one of user, none");
-    for to in ["none", "user"] {
+    for to in ["user", "none"] {
         ok(post(s.port, &path, &user, &json!({"merge_yes": to})));
         assert_eq!(stored(), to);
     }
@@ -3239,7 +3241,7 @@ fn t12_to_t13a_merges_through_http() {
     refused_in_state(post(s.port, &path, tl, &json!({})), "is withdrawn");
     // T12 merge request: the closed line again; never an open line.
     let path = format!("/api/lines/{}/merge-requests", fx.line.as_str());
-    let new = json!({"branch": "feat/a", "head_sha": sha("a2")});
+    let new = json!({"branch": "feat/x", "head_sha": sha("a2")});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T12");
     let r = ok(post(s.port, &path, tl, &new));
     let b = r["merge_request"]["id"].as_str().unwrap().to_string();

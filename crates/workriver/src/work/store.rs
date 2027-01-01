@@ -649,6 +649,9 @@ pub trait Port: Backend {
     fn todo_gates_on(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<TaskId>, Fault>;
     /// The delivered reviews of each (line, commit) pair: the reviews of those commits alone.
     fn reviews_of(&self, own: Own, view: &Self::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault>;
+    /// The merge gates of `line` that are not dropped, by number.
+    /// Needs: read in a unit, no other unit adds, answers or drops one before it commits.
+    fn merge_gates(&self, own: Own, view: &Self::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault>;
     /// The implementation tasks of each of `lines`, by line, then number, then id.
     fn implementations_of(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.

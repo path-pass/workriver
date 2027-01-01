@@ -7,6 +7,7 @@ fn whole_path_dry() {
     let (fx,s,user) = served_up();
     let port = machine_port(&fx,&s);
     let p = fx.w.project.as_str();
+    ok(post(s.port,&format!("/api/projects/{p}/edit"),&user,&json!({"merge_yes":"user"})));
     let me = fx.w.n.me.as_str();
     let project = projects::project_dir(&fx.data.canonicalize().unwrap(),&fx.w.project);
     let docs = TempDir::new().unwrap();
@@ -120,7 +121,16 @@ fn whole_path_dry() {
     for (l,repo,base,sha) in [(&line,fx.w.remote.as_str(),app.as_path(),&candidate),
         (&manual,local_id,docs.path(),&written)] {
         lead(&["line","close",l,"--text","Ready for main"]);
-        let q = made(&lead(&["merge","request",l,"--branch","feat/report","--sha",sha]),"merge request ");
+        // The user's word on the trial is no yes to a merge: that is asked of this very commit.
+        let request = ["merge","request",l,"--branch","feat/report","--sha",sha];
+        let refused = run(&mut agent(port,&token,&request),1);
+        assert!(refused.starts_with("refused: T12: this project needs the user's yes, and the user has not been asked about merging "),"{refused}");
+        let yes = made(&lead(&["task","add",&i,"--line",l,"--kind","gate","--gate","merge","--commit",sha,
+            "--title","Merge the report","--text","The export has a heading. Checked against the manual. I recommend yes."]),"task ");
+        task_until(&s,&user,&yes,"merge gate open",|t|t["state"]=="waiting");
+        ok(post(s.port,&format!("/api/tasks/{yes}/answer"),&user,&json!({"result":"done"})));
+        assert!(lead(&["task","show",&yes]).contains(&format!("task {yes} answered done")));
+        let q = made(&lead(&request),"merge request ");
         let received = manager(&channel);
         assert!(received.contains(&format!("about merge_request {q}")));
         assert!(received.contains(&format!("Merge request: branch feat/report at {sha}.")));
