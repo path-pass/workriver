@@ -167,7 +167,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
           <span>
             {kindName(intents.t, task)}: <span className="text-ink">{title}</span>
           </span>
-          <span>· {task.agent === null ? t('card.notAssigned') : <>{t('card.assignedTo')} <AgentName id={task.agent} /></>}</span>
+          {task.kind !== 'gate' && <span>· {task.agent === null ? t('card.notAssigned') : <>{t('card.assignedTo')} <AgentName id={task.agent} /></>}</span>}
           <Link to={open}>{t('card.gate.see')}</Link>
         </Head>
       )

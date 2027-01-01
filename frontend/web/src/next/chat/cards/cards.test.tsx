@@ -126,8 +126,16 @@ describe("a task's events", () => {
     const m = of(f.threads.done, 'task')
     await click('see it')
     expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id } })
-    await draw(of(f.threads.gate, 'task'))
+    const made = of(f.threads.done, 'task')
+    await draw({ ...made, record: { ...made.record!, task: { ...made.record!.task!, agent: null } } })
     expect(text()).toContain('not assigned')
+  })
+
+  it('a gate, which is nobody\'s: its card does not say "not assigned"', async () => {
+    await draw(of(f.threads.gate, 'task'))
+    expect(text()).toContain('see it')
+    expect(text()).not.toContain('·')
+    expect(text()).not.toContain('not assigned')
   })
 
   it('assigned: to whom', async () => {
