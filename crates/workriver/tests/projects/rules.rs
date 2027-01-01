@@ -55,6 +55,15 @@ fn states(w: &World, a: Audience) -> Vec<String> {
     st.query_map([w.project.as_str(), audience.as_str().unwrap()], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
 }
 
+/// What every version of one text holds, oldest first: its text and, of a suggestion, who wrote
+/// it and its message.
+fn held(w: &World, a: Audience) -> Vec<(String, Option<String>, Option<String>)> {
+    let raw = w.n.raw();
+    let mut st = raw.prepare("SELECT text, agent_id, message_id FROM project_rules WHERE project_id = ?1 AND audience = ?2 ORDER BY no").unwrap();
+    let audience = serde_json::to_value(a).unwrap();
+    st.query_map([w.project.as_str(), audience.as_str().unwrap()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+}
+
 /// Refused with this code, and with this number when one is named.
 fn refused<T: std::fmt::Debug>(r: Result<T, Error>, code: &str, no: Option<i64>) {
     match r {
@@ -150,8 +159,11 @@ fn w2c_and_w2d_the_manager_suggests_and_the_user_answers() {
         for accept in [true, false] {
             refused(answer(&w, &first.id, accept), "projects.rules_outdated", None);
         }
+        w.n.raw().execute("UPDATE project_rules SET created_at = '2020-01-01T00:00:00.000Z', updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1", [second.id.as_str()]).unwrap();
         assert_eq!(answer(&w, &second.id, true).unwrap(), w.project);
         assert_eq!(of(&w, a), now(3, "three", None), "the versions in force skip one");
+        let since = w.n.b.read(|v| projects::project_rules(w.n.b, v, &w.user, &w.project)).unwrap().into_iter().find_map(|r| r.in_force).unwrap().updated_at;
+        assert!(!since.starts_with("2020"), "in force since it was accepted, not since it was suggested: {since}");
         for accept in [true, false] {
             refused(answer(&w, &second.id, accept), "projects.rules_answered", None);
         }
@@ -179,6 +191,10 @@ fn w2c_and_w2d_the_manager_suggests_and_the_user_answers() {
         for accept in [true, false] {
             refused(answer(&w, &last.id, accept), "projects.not_open", None);
         }
+        // Whatever became of a version, it holds what it was written with.
+        let users = |text: &str| (text.to_string(), None, None);
+        let suggested = |text: &str, p: &Proposed| (text.to_string(), Some(w.manager.id.to_string()), Some(p.message.to_string()));
+        assert_eq!(held(&w, a), [users("one"), suggested("two", &first), suggested("three", &second), suggested("four", &third), suggested("five", &fourth), users("the user's"), suggested("seven", &last)]);
     }
 }
 
@@ -383,22 +399,25 @@ fn to_teamlead(a: Audience, no: i64) -> String {
     format!("{} {more}", changed(a, no))
 }
 
-/// One notice: to whom, where, under which message, its text.
-type Told = (String, Option<IntentId>, Option<String>, String);
+/// One notice: to whom, where, under which message, the number of the version that is its record,
+/// its text.
+type Told = (String, Option<IntentId>, Option<String>, i64, String);
 
 fn notices(w: &World) -> Vec<Told> {
-    posted(w).into_iter().filter(|m| m.author == "system").map(|m| (m.recipient.unwrap(), m.intent, m.root.map(|r| r.to_string()), m.text)).collect()
+    let raw = w.n.raw();
+    let no = |id: Option<String>| raw.query_row("SELECT no FROM project_rules WHERE id = ?1", [id], |r| r.get(0)).expect("a notice's record is a version");
+    posted(w).into_iter().filter(|m| m.author == "system").map(|m| (m.recipient.unwrap(), m.intent, m.root.map(|r| r.to_string()), no(m.record), m.text)).collect()
 }
 
 #[test]
 fn the_manager_is_told_of_each_change_and_answer() {
     for a in ALL {
         let w = World::new();
-        let manager = |under: Option<&Proposed>, text: String| -> Told { ("manager".into(), None, under.map(|p| p.message.to_string()), text) };
+        let manager = |under: Option<&Proposed>, no: i64, text: String| -> Told { ("manager".into(), None, under.map(|p| p.message.to_string()), no, text) };
         let mut told = Vec::new();
 
         save(&w, a, 0, "one").unwrap();
-        told.push(manager(None, changed(a, 1) + to_manager(a)));
+        told.push(manager(None, 1, changed(a, 1) + to_manager(a)));
         assert_eq!(notices(&w), told);
 
         let p = suggest(&w, a, 1, "two").unwrap();
@@ -408,17 +427,17 @@ fn the_manager_is_told_of_each_change_and_answer() {
             (p.message.clone(), w.manager.id.as_str(), Some("user"), None, None, "why it helps", Some(p.id.as_str())));
 
         save(&w, a, 1, "three").unwrap();
-        told.push(manager(None, changed(a, 3) + to_manager(a) + " Your suggestion was not answered and no longer stands."));
+        told.push(manager(None, 3, changed(a, 3) + to_manager(a) + " Your suggestion was not answered and no longer stands."));
         assert_eq!(notices(&w), told);
 
         let p = suggest(&w, a, 3, "four").unwrap();
         answer(&w, &p.id, true).unwrap();
-        told.push(manager(Some(&p), format!("The user accepted your change: this project's {} are version 4 now. Run `workriver brief` to read them.{}", named(a), to_manager(a))));
+        told.push(manager(Some(&p), 4, format!("The user accepted your change: this project's {} are version 4 now. Run `workriver brief` to read them.{}", named(a), to_manager(a))));
         assert_eq!(notices(&w), told);
 
         let p = suggest(&w, a, 4, "five").unwrap();
         answer(&w, &p.id, false).unwrap();
-        told.push(manager(Some(&p), format!("The user declined your change. This project's {} stay as they were.", named(a))));
+        told.push(manager(Some(&p), 5, format!("The user declined your change. This project's {} stay as they were.", named(a))));
         assert_eq!(notices(&w), told);
     }
 }
@@ -471,7 +490,7 @@ fn the_teamleads_at_work_are_told_of_what_they_read() {
                 assert_eq!(told, []);
                 continue;
             }
-            let mut want: Vec<Told> = [at_work, stopped.intent, failed, cut_off, not_started].map(|i| ("teamlead".into(), Some(i), None, to_teamlead(a, 1))).into();
+            let mut want: Vec<Told> = [at_work, stopped.intent, failed, cut_off, not_started].map(|i| ("teamlead".into(), Some(i), None, 1, to_teamlead(a, 1))).into();
             let mut told = told;
             told.sort();
             want.sort();

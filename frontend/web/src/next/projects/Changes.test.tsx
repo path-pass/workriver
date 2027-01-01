@@ -37,6 +37,7 @@ it('an empty text has no line', () => {
 
 it('marks a joiner inside a pictograph, which a rule about a path may turn on', () => {
   expect(lines('cat ©®', 'cat ©\u200d®')).toEqual(['-cat ©®', '+cat ©⟨U+200D⟩®'])
+  expect(lines('cat ©\u200d®\nrm ©\u200d®', 'cat ©\u200d®\nrm ©®')).toEqual([' cat ©⟨U+200D⟩®', '-rm ©⟨U+200D⟩®', '+rm ©®'])
 })
 
 // Comparing takes the square of what differs, so it ends at a limit (2000; these differ by 2004).
