@@ -115,7 +115,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       )
     // As text, not Markdown: it holds the names of a branch and a machine.
     case 'found_merged':
-      return r.merged ? <div className="min-w-0 break-words text-xs">{visible(foundMerged(r.merged))}</div> : <MessageText m={m} />
+      return <div className="min-w-0 break-words text-xs">{visible(r.merged ? foundMerged(r.merged) : m.text)}</div>
     case 'agent':
       return (
         <>

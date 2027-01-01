@@ -310,9 +310,9 @@ describe("a merge without the user's yes", () => {
     expect(text()).toContain('In a`b` without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine **shop**⟨U+202E⟩.')
   })
 
-  it("is the service's line when its facts are not there", async () => {
-    await draw(said())
-    expect(text()).toContain("the service's line")
+  it("is the service's line when its facts are not there, as text too", async () => {
+    await draw({ ...said(), text: 'line 2, seen on machine **shop**\u202e' })
+    expect(text()).toContain('line 2, seen on machine **shop**⟨U+202E⟩')
   })
 })
 
