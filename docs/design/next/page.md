@@ -671,8 +671,8 @@ the present page's panel: the same order, words and marks, on what the new recor
     them; else "The commits between them cannot be shown." The sentence keeps the room of the longest, and commits
     that arrive later wait behind "list changed" (section 10). They belong to one comparison: another end is another
     list, drawn at once, and when the copy lists the two no more they go and leave their room, so that the answer does
-    not move. **On a line that was dropped** the gate can still be answered, and both answers say that nothing of the
-    line will be merged. **An answer that came when the gate no longer waited** (`not_waiting`) says beside that that
+    not move. **On a line that was dropped** the gate can still be answered, and both answers say that this commit will
+    not be merged from it: an earlier request for another of its commits goes on (README 5.6). **An answer that came when the gate no longer waited** (`not_waiting`) says beside that that
     the team did not get it, and that to stop the merge the user tells the team in the conversation. While it waits,
     "No longer needed" is not offered: a gate dropped is as none (README 5.6), and a no is there for it.
   - **What is written is kept by task** while the page is open: closing the panel or picking

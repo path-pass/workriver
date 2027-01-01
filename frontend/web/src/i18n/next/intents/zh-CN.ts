@@ -124,7 +124,7 @@ const zh: OneForm<typeof en> = {
     follows: {
       done: '团队可以请求把这个提交合并进 {{base}}，失败了可以再试；只限这个提交，不包括别的。',
       problem: '团队不能请求合并它，直到你在新的关卡里同意。要写备注，teamlead 会收到。',
-      dropped: '这条线已放弃，它的改动不会合并。',
+      dropped: '这条线已放弃，不会从它合并这个提交。',
     },
     needWhy: '选「不同意」要写备注，teamlead 会收到。',
     byLead: 'teamlead 写的',

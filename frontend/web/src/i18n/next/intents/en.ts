@@ -128,7 +128,7 @@ const en = {
     follows: {
       done: 'The team may request the merge of exactly this commit into {{base}}, also after a failed try, and of no other.',
       problem: 'The team may not, until you say yes to a new gate. The teamlead gets your note, which is needed.',
-      dropped: 'The line is dropped: nothing of it will be merged.',
+      dropped: 'The line is dropped: this commit will not be merged from it.',
     },
     needWhy: 'A no needs a note: it goes to the teamlead.',
     byLead: 'The teamlead’s',

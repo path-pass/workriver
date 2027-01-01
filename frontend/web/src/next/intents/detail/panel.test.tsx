@@ -1019,9 +1019,9 @@ describe('a merge gate', () => {
     expect(host.querySelector('[data-gate-form] [role=alert]')!.textContent).toBe('A no needs a note: it goes to the teamlead.')
   })
 
-  it('on a line that was dropped, neither answer has a merge follow from it', async () => {
+  it('on a line that was dropped, both answers say that this commit is not merged from it', async () => {
     await draw(gate({ dropped: true }), { commits: copy([commit(asked)]) })
-    const says = 'The line is dropped: nothing of it will be merged.'
+    const says = 'The line is dropped: this commit will not be merged from it.'
     expect([...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)).toEqual([`Yes ${says}`, `No ${says}`])
   })
 

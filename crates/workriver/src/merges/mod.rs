@@ -264,7 +264,7 @@ pub struct Asked {
     pub base: String,
     /// The repository's name.
     pub repository: String,
-    /// The line was dropped: nothing of it will be merged, whatever the answer.
+    /// The line was dropped: this commit will not be merged from it, whatever the answer.
     pub dropped: bool,
     pub shows: Shows,
     pub before: Option<Agreed>,
