@@ -44,6 +44,12 @@ Run the new release's install command, with the same `--data` if you used one. T
 Ctrl+C in both windows and run both start commands again. Until then the old version keeps
 running.
 
+**If an update changes the format of the data**, the installer says so and asks before it
+changes anything. The older version cannot open the data after that. To be able to go back,
+answer `n`, make the copy with the command it prints, and run the install command again. Going
+back loses everything recorded after the copy, and works only while no other machine has joined:
+start an agent yourself with the skill [workriver-recover](../skills/workriver-recover/SKILL.md).
+
 **To stop**, press Ctrl+C in the window of `workriver machine`, then in the other. Agents
 keep running and can still commit. They continue their conversations when you start both
 services again. To end them too, run this once both services have stopped. It ends the
@@ -150,7 +156,9 @@ below on the Mac, with the `--data` that you start `serve` with.
 
 **Wait until agents are idle before updating.** A restart discards any turn in progress.
 
-1. Run the new release's install command on Linux first. Enter `y` when prompted.
+1. Run the new release's install command on Linux first. Enter `y` when prompted. If it says
+   that the format of the data changes, there is no way back to the older version once a
+   machine has joined.
 2. Reload the page and click **Copy the upgrade command** on the Mac's card.
    Stop the Mac's machine service with Ctrl+C, paste the upgrade command there and
    run the start command it prints. If the protocol changed, update all machines

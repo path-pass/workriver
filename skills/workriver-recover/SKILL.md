@@ -1,6 +1,6 @@
 ---
 name: workriver-recover
-description: Help a user of the rewritten workriver when the page says the data is older than what machines have applied, a machine's record is older, or an agent's file is older. Explain what can be kept and what only the user can do.
+description: Help a user of the rewritten workriver when the page says the data is older than what machines have applied, a machine's record is older, or an agent's file is older. Explain what can be kept and what only the user can do. Also to go back to the version before an upgrade that changed the format of the data, with the copy made before it.
 ---
 
 # When workriver's records disagree
@@ -9,7 +9,8 @@ For an agent the user starts by hand. Read the reason with the user.
 Explain what each choice costs. Leave any decision to close an agent,
 remove a machine or replace data to the user.
 
-**Move nothing and end nothing by hand.** Stopping the services leaves agents
+**Move nothing and end nothing by hand**, except in the last part, "Go back
+to the version before an upgrade". Stopping the services leaves agents
 running. A dev server, watcher or background build an agent left running can
 keep changing project files. Workriver's sweep can find such a command only
 by the marker in its environment. If the marker is gone or unreadable, the
@@ -41,14 +42,15 @@ needs.
 ## When work assignments are paused
 
 **On one computer with no other copy, (a) and (b) are unavailable today.**
-Keep the directory as it is. The user can still read everything and copy
+Whoever has a copy from before an upgrade: see the last part. Keep the
+directory as it is. The user can still read everything and copy
 out work they cannot afford to lose. They can run `git push` in their own
 terminal. For a remote URL, push from the agent's worktree under the data
 directory's `repos/<project id>/`. For a local path, push from the repository
 at that path. This needs nothing from workriver.
 
 Explain these choices in order. Workriver offers no procedure here
-for restoring files or moving a machine.
+for restoring files, except in the last part, or for moving a machine.
 
 ### (a) Put back the newer files
 
@@ -77,3 +79,107 @@ directory. With separate service directories a fresh start needs two
 new directories. The old machine's `repos/` holds the agents' unpushed work. The user must
 register every project and join every machine again. This cannot get the
 user back to work yet. Password sign-in comes in C3.
+
+## Go back to the version before an upgrade
+
+Only with a copy that the installer's command made: `DATA-database-N-TIME`
+beside the data directory DATA, with `data` in it. **Only for a workriver on
+one computer.** If machines have joined it, say so, change nothing and let the
+user decide. Say first that a mended newer version, if one is near, loses
+nothing.
+
+**Lost is** all that was recorded after the copy: messages, tasks, decisions,
+agents. Code stays in `COPY/aside`; the user first pushes what they need, as
+above. **The user decides** whether to go back, when the agents may end, and
+later what is deleted. You delete nothing.
+
+### First: which copy, and which versions
+
+Look for the note of a going back that was cut: `ls PARENT/*/going-back`,
+PARENT being the folder that holds DATA. **If there is one**, COPY is its
+folder, and it names the rest. Take all from it and go to the steps: what
+`~/workriver/bin` names, and which versions are there, can be different by
+now. If there are two, stop.
+
+**If there is none**, find these out:
+
+- COPY: the copy's folder. The user confirms it by the date of its
+  `data/workriver.sqlite`.
+- DATA: COPY without `-database-N-TIME`. It is a directory and no link
+  itself: workriver takes none there. A link above it is no matter.
+- SPELLING: the same directory as workriver was set up with it, which
+  `serve` compares: `socket` in `COPY/data/workriver.json` without
+  `/api.sock`. `[ SPELLING -ef DATA ]` must succeed.
+- NEW: the program to leave, `workriver` in the folder that
+  `readlink ~/workriver/bin` names.
+- OLD: the program to go back to, `~/workriver/VERSION/BUILD/workriver`,
+  BUILD as in NEW. `NEW check-data --data COPY/data` says at its end
+  `last used by workriver VERSION`; if it does not, ask the user. Another
+  version that fits is not it. The user confirms it. If it is not in
+  `~/workriver` any more, they unpack its package there again, without running
+  it.
+
+Write the note before anything else. Here and below write every name out in
+full, in single quotes, and `'\''` for a `'` in it:
+
+```sh
+printf '%s\n' 'DATA=…' 'SPELLING=…' 'NEW=…' 'OLD=…' >'COPY/note' && mv 'COPY/note' 'COPY/going-back'
+```
+
+**OLD fits X** when `workriver.json`, `workriver.sqlite` and `output.sqlite`
+are files in X and `OLD check-data --data X` ends with status 0. The status
+alone is not enough: it is 0 also where no data is. 0.2.0 and 0.2.1, and no
+other, lack the command. They fit when the three files are there and
+`NEW check-data --data X` says `version 1` of both databases.
+
+### The steps
+
+Look: `ls -la PARENT COPY; readlink ~/workriver/bin`. **Begin at 4 or 5 if all
+that stands before it is so, else at 1.** If a command fails, or you see
+anything but what stands here, stop and say what is where. An `aside` that is
+there when a step does not expect it is from another time: never move anything
+into it, and never clear it.
+
+1. **Stop all.**
+   - Before: COPY has `data` and no `aside`, DATA is there. `WORKRIVER_AGENT`
+     is not set in your shell: this step would end you.
+   - Linux: `systemctl --user disable --now workriver-machine workriver-data`.
+     Mac: the user presses Ctrl+C in the windows of `serve` and `machine`,
+     starts `machine` alone once more and stops it, which ends the agents.
+     Nothing is started before step 5 is done: the new version would change
+     the old data too.
+   - After: `NEW check-data --data DATA --stopped` ends with status 0. If it
+     goes on naming something, the user restarts the computer. On Linux
+     `systemctl --user is-enabled UNIT` says `disabled` of each of the two,
+     asked one by one.
+2. **Copy the copy.** If COPY has `ready` already, go on at 3.
+   - `[ -d COPY/data ] && [ ! -L COPY/data ] && mkdir COPY/part-TIME && cp -cRp COPY/data COPY/part-TIME/data && [ ! -e COPY/ready ] && [ ! -L COPY/ready ] && mv COPY/part-TIME/data COPY/ready`,
+     on Linux with `-Rp`. TIME is now. What a cut left in a `part-` stays and
+     does not count; if the name is taken, take a later time.
+   - After: OLD fits `COPY/ready`.
+3. **Put the present data aside.**
+   - Before: COPY has `ready` and no `aside`, and OLD fits `COPY/ready`.
+   - `[ -d COPY/ready ] && [ ! -L COPY/ready ] && [ -d DATA ] && [ ! -L DATA ] && [ ! -e COPY/aside ] && [ ! -L COPY/aside ] && mv DATA COPY/aside`
+   - After: COPY has `ready` and `aside`, and DATA is not there.
+4. **Put the old data in place.**
+   - Before: as after 3. `NEW check-data --data COPY/aside --stopped` ends
+     with status 0.
+   - `[ -d COPY/ready ] && [ ! -L COPY/ready ] && [ -d COPY/aside ] && [ ! -L COPY/aside ] && [ ! -e DATA ] && [ ! -L DATA ] && mv COPY/ready DATA`
+   - After: COPY has `aside` and no `ready`, and OLD fits DATA.
+5. **Install the old version.**
+   - Before: as after 4. `~/workriver/bin` names OLD's folder already, or
+     `NEW check-data --data DATA --stopped` ends with status 0.
+   - `~/workriver/VERSION/install.sh --data SPELLING </dev/null`, VERSION
+     being OLD's. It is done already if what stands after it is so.
+   - After: `~/workriver/bin` names OLD's folder. On Linux
+     `systemctl --user is-enabled UNIT` says `enabled` and
+     `systemctl --user is-active UNIT` says `active`, of each of
+     `workriver-data` and `workriver-machine`, asked one by one: asked
+     together, one that is so is enough for success.
+6. **Start.** Linux has done it. On a Mac the user runs, each in its window,
+   `~/workriver/bin/workriver serve --data SPELLING` and
+   `~/workriver/bin/workriver machine --data SPELLING`.
+   - With the user: the page shows what was there at the copy, the machine's
+     card the old version. An agent may still speak of work that is gone.
+   - Then `mv COPY/going-back COPY/went-back`. COPY stays, with all that is in
+     it, until the user has worked with the old version and deletes it.
