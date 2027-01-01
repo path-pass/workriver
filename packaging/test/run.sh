@@ -168,10 +168,11 @@ on hub "$(get 3 | sed 's/ && [^&]*$//')"
 next=/home/me/workriver/3/install.sh
 for says in 1 2 137; do
     on hub "echo $says > ~/says"
-    refuses hub 'or cannot tell. Nothing is changed' "echo y | $next"
+    refuses hub 'or cannot tell. Nothing is changed' "echo yes | $next"
 done
 on hub 'rm ~/says'
 refuses hub 'Nothing is changed' "echo n | $next"
+refuses hub 'takes yes in full. Nothing is changed' "echo y | $next"
 refuses hub 'changes the format of the data in /home/me/workriver-data:' "$next </dev/null"
 printed() { # sets what it prints to stop workriver, and to copy the data
     said=$(on hub "$next </dev/null" 2>/dev/null) || :
@@ -197,8 +198,8 @@ printed
 said=$(on hub "$copy" 2>&1) || fail "the copy: $said"
 [[ $said == *$'\nThe copy is complete.' ]] || fail "the copy: $said"
 uncopied 'a third copy by the same name'
-on hub 'cd ~/workriver-data-database-1-*/data && for f in workriver.json workriver.sqlite output.sqlite; do cmp $f ~/workriver-data/$f; done && test "$(find . | sort)" = "$(cd ~/workriver-data && find . | sort)"' || fail 'the copy is another'
-said=$(on hub "echo y | $next" 2>&1) || fail "after the copy: $said"
+on hub 'cd ~/workriver-data-database-1-*/data && for f in workriver.json workriver.sqlite output.sqlite; do cmp $f ~/workriver-data/$f || exit 1; done && test "$(find . | sort)" = "$(cd ~/workriver-data && find . | sort)"' || fail 'the copy is another'
+said=$(on hub "echo yes | $next" 2>&1) || fail "after the copy: $said"
 [[ $(on hub 'readlink ~/workriver/bin') == /home/me/workriver/3/* ]] || fail "after the copy: $said"
 within 60 'a version that changes the format of the data is installed after a copy, with the agent back' idle 3
 said=$(on hub "$next </dev/null" 2>/dev/null) || :
@@ -275,11 +276,26 @@ docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
     cmp "$1"/data-database-1-*/data/workriver.json ~/disk/data/workriver.json
     ln -s "$1/data" ~/last
     for last in ~/last ~/last/; do
-        ! echo y | ~/workriver/3/install.sh --data $last 2> /tmp/said
+        ! echo yes | ~/workriver/3/install.sh --data $last 2> /tmp/said
         grep "is a link, and workriver takes none" /tmp/said
         grep "Nothing is changed" /tmp/said
     done
+    # Above the directory, `..` is of what a link leads to, as the services take it, and not of the
+    # folder that holds the link, where another workriver may have its data, or nothing is.
+    mkdir -p ~/physical/child && ln -s physical/child ~/link
+    for data in ~/physical/data ~/data; do
+        ~/workriver/3/linux-*/real init --data $data --name here && echo $data > $data/marker
+    done
+    for other in there gone; do
+        ! ~/workriver/3/install.sh --data ~/link/../data < /dev/null > /tmp/said
+        sh -c "$(grep "^  .* --stopped && " /tmp/said)" | tail -n 1 | grep -x "The copy is complete."
+        grep -x ~/physical/data ~/physical/data-database-1-*/data/marker
+        [ "$(echo ~/data-database-*)" = "$HOME/data-database-*" ]
+        rm -r ~/physical/data-database-* && rm -rf ~/data
+    done
+    ! echo yes | ~/workriver/3/install.sh --data ~/gone 2> /tmp/said
+    grep "gone cannot be entered. Nothing is changed" /tmp/said
     test ! -e ~/workriver/bin
-    echo y | ~/workriver/3/install.sh --data ~/disk/data > /tmp/said
+    echo yes | ~/workriver/3/install.sh --data ~/disk/data > /tmp/said
     [[ $(</tmp/said) != *"keeps its version"* ]]' - "/home/me/it's a \$disk" < "$tmp/3.tar.gz" >"$tmp/said" 2>&1 || fail "data behind a link: $(cat "$tmp/said")"
 ok 'the copy of data behind a link is of the real directory'

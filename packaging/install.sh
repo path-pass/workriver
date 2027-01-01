@@ -35,7 +35,7 @@ END
 }
 
 main() {
-    here=$(cd "$(dirname "$0")" && pwd -P)
+    here=$(cd -P "$(dirname "$0")" && pwd -P)
     top=$(dirname "$here") units=$HOME/.config/systemd/user ssh='' join='' given=''
     bin=$top/bin installed=$units/workriver-machine.service
     data=$(sed -n 's/^ExecStart=.* --data \([^"]*\)"$/\1/p' "$installed" 2>/dev/null) || :
@@ -52,7 +52,7 @@ main() {
     done
 
     # Everything that can refuse comes before anything is written.
-    [ "$top" = "$(cd "$HOME/workriver" 2>/dev/null && pwd -P)" ] || die "Unpack this package in ~/workriver and run it there, not in $top. Nothing is installed."
+    [ "$top" = "$(cd -P "$HOME/workriver" 2>/dev/null && pwd -P)" ] || die "Unpack this package in ~/workriver and run it there, not in $top. Nothing is installed."
     case $data in /*) ;; *) die "--data takes an absolute path, not $data" ;; esac
     case $bin$data in *[!A-Za-z0-9/._-]*) die "use paths of letters, digits and / . _ - only, not $bin and $data" ;; esac
     case ${ssh:+s}${join:+j} in s | j) die "--ssh and --join go together" ;; esac
@@ -94,18 +94,21 @@ main() {
     [ -L "$bin" ] || [ ! -e "$bin" ] || die "$bin is not this workriver's link. Nothing is installed."
     # Only the new program knows whether it would change the format of the data, which no older one
     # can open then. It answers by its status: silence, or a program that was killed, is no answer.
-    question='' status=0
+    question='' yes=y status=0
     formats=$("$program" check-data --data "$data") || status=$?
     case $status in
         0) ;;
-        3) # The copy is of the real path: of a link, cp takes the link alone.
-            real=$(cd "$data" && pwd -P) from=${formats#*: version }
+        3) # The copy is of the real path: of a link, cp takes the link alone. Without -P, cd takes
+            # `link/..` for the folder that holds the link, and that is not where the services go.
+            real=$(cd -P "$data" && pwd -P) || die "$data cannot be entered. Nothing is changed."
+            from=${formats#*: version }
             copy=$real-database-${from%%[!0-9]*}-$(date +%Y%m%d-%H%M%S)
             cp='cp -Rp' stop='systemctl --user stop workriver-machine workriver-data'
             [ "$(uname -s)" != Darwin ] || cp='cp -cRp' # a clone: it takes no room
             [ -n "$units" ] || stop='Press Ctrl+C in the windows of `serve` and `machine`. Start `machine` alone once more and stop it: that ends the agents.'
             [ "$(readlink "$bin")" != "$here/$build" ] || formats="$formats
 This version is installed here already; this change is still to come."
+            yes=yes # in full: the `y` that lets the agents start again is never this one
             question="This version changes the format of the data in $real:
 $formats
 A workriver that knows only the old format cannot open them then. The only way back is a copy made before, and going
@@ -116,10 +119,10 @@ To make a copy, answer n and stop workriver, on joined machines too:
 Then run this. It says what still runs; if it goes on saying so, restart the computer and stop workriver again.
   $program check-data --data $(quoted "$real") --stopped && mkdir -m 700 $(quoted "$copy") && $cp $(quoted "$real") $(quoted "$copy/unfinished") && mv $(quoted "$copy/unfinished") $(quoted "$copy/data") && echo \"The copy is complete.\"
 If it stops before \"The copy is complete.\", nothing of yours has changed: paste nothing more until you know why.
-After it, paste the command that brought you here once more, and answer y. Keep the copy. To go back, start an agent
+After it, paste the command that brought you here once more, and answer yes. Keep the copy. To go back, start an agent
 yourself with the skill workriver-recover. It can go back on one computer only, not when machines have joined it.
 
-Answer y once you have seen \"The copy is complete.\", or if you want no copy. " ;;
+Answer yes, in full, once you have seen \"The copy is complete.\", or if you want no copy. " ;;
         *) die "${formats:+$formats
 }This version cannot open the data in $data, or cannot tell. Nothing is changed." ;;
     esac
@@ -127,9 +130,13 @@ Answer y once you have seen \"The copy is complete.\", or if you want no copy. "
         question='The agents on this machine start again: a turn that is running is lost. '
     fi
     if [ -n "$question" ]; then
-        printf '%sGo on? [y/N] ' "$question"
+        printf '%sGo on? [%s/N] ' "$question" "$yes"
         read -r answer || answer=''
-        [ "$answer" = y ] || die "Nothing is changed. Paste the command again when you are ready."
+        case $answer in
+            "$yes") ;;
+            y) die "This question takes yes in full. Nothing is changed. Paste the command again when you are ready." ;;
+            *) die "Nothing is changed. Paste the command again when you are ready." ;;
+        esac
     fi
 
     new='' upgrade=''
