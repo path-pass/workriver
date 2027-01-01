@@ -186,7 +186,7 @@ const zhCN: OneForm<typeof en> = {
     team: '团队已完成，交接：',
     merge_request: '请求合并。',
     merge_result: '合并已结束。',
-    found_merged: '{{base}} 里有你没同意过的提交 {{commit}}：线 {{branch}} 的改动，在机器 {{machine}} 上看到的。',
+    found_merged: '没经你同意就进了 {{base}}：提交 {{commit}}，线 {{branch}} 的改动，在机器 {{machine}} 上看到的。',
     merges: '合并',
     openIntent: '打开这个意图',
     openAgent: '打开这个 agent',

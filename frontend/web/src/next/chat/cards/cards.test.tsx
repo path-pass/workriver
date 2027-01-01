@@ -291,7 +291,7 @@ describe("a merge without the user's yes", () => {
 
   it.each([
     ['en', 'In main without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine shop-server.'],
-    ['zh-CN', 'main 里有你没同意过的提交 3f9c2a71：线 feat/x 的改动，在机器 shop-server 上看到的。'],
+    ['zh-CN', '没经你同意就进了 main：提交 3f9c2a71，线 feat/x 的改动，在机器 shop-server 上看到的。'],
     ['ja', 'あなたの同意なしで main に入っています：コミット 3f9c2a71。ライン feat/x の変更で、マシン shop-server で確認しました。'],
   ])('is said in %s', async (lang, words) => {
     const previous = i18n.language
