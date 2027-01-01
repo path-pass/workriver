@@ -688,8 +688,8 @@ restart of a machine and of a service, the upgrade, and an agent that is back af
 no TERM (its control: a unit without `KillSignal=SIGKILL`). It also holds the question before the
 format of the data changes, with the copy that the printed commands make, which commits
 `release.yml` builds (`commit.sh`), and the text a run ends with (`pack.sh`). It needs docker and
-nothing else, so it also runs on a Mac with a program built for Linux. Its image has the Ubuntu of
-the job's `runs-on`.
+`jq` and nothing else, so it also runs on a Mac with a program built for Linux. Its image has the
+Ubuntu of the job's `runs-on`.
 
 On Linux the Playwright specs and the product-path case run in one image,
 `.github/e2e/Dockerfile`: Playwright's own image, pinned by version and
@@ -740,11 +740,14 @@ A release is made only on the user's word. Its page, and the address in the comm
 it, are there only when the user presses Publish. The package itself can be had before: anyone
 signed in to GitHub can download a run's artifacts for the one day they are kept (a trial's: seven).
 
-1. Choose the commit: one of `main` whose own run has a green `whole-suite` (section 6) and whose
-   number has no tag. What is merged after it does not disturb the release.
+1. Choose the commit: one of `main` whose own run has a green `whole-suite` (section 6), whose
+   number has no tag, and which has `packaging/commit.sh`: GitHub takes the workflow of the tagged
+   commit, and an older one refuses nothing. The one exception is a mend of 0.2.1, looked at by hand
+   (below). What is merged after the commit does not disturb the release.
 2. Ask with a gate that names the commit, that run, the number, what is new, and whether the
-   database or the sidecar's protocol changes. If one does, the gate and the release's text say that
-   there is no way back once agents have worked on, and how to make a copy of the data before.
+   database or the sidecar's protocol changes. If the database does, the gate says what the
+   installer will: the older version cannot open the data then, and the only way back is a copy made
+   before, which loses all that is recorded after it.
 3. After the yes, tag the commit and push the tag: `git tag v0.3.0 <commit>`,
    `git push origin v0.3.0`.
 4. `.github/workflows/release.yml` refuses a tag that is not `v` and that version, a commit without
@@ -752,11 +755,9 @@ signed in to GitHub can download a run's artifacts for the one day they are kept
    data changes (`packaging/commit.sh`). It builds the page and the three programs, checks them, and
    leaves a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that
    installs it, and whether the sidecar's protocol differs from that of the release published last.
-5. The user reads the draft and presses Publish. Until then the command in it does not work.
-   Whoever asks them to says: leave the box for a pre-release as the draft has it. A pre-release is
-   never `releases/latest`; if there is no other release that answers 404, and the skill
-   `workriver-install` stops. The mark can be changed after Publish too, also on an immutable
-   release (GitHub's "Immutable releases").
+5. The user reads the draft and presses Publish. Until then the command in it does not work. A
+   release marked as a pre-release is not `releases/latest`, so `workriver-install` does not take it,
+   and stops when there is no other.
 
 **A `release/x.y`** is made in two cases only:
 
