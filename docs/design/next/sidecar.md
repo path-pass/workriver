@@ -3474,7 +3474,8 @@ Only `harness.json` names the harness left behind, with no independent check of 
   service: it is a read the agent's machine answers, only while it can be reached
   ([services.md](services.md) 6.4, 8.2). The page offers it as "the harness's own frame"
   on a row, and shows it as text. `agent read` and the page use the same read.
-- Live: the `head` notice says the file grew; the machine service sends the rows above
+- Live: the output's `head` notice says the file grew (one sent for the background may name
+  no new `seq`, 3.3); the machine service sends the rows above
   that start's output position (file, generation and `seq`, independent of
   `agent_position` in 3.5). Earlier starts send their own remaining rows.
   The data service announces a later position on commit and the page reads after the
@@ -5770,4 +5771,4 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 | Idle reminders, 10 and 30 minutes | The reminder messages | They are periods of nothing happening: a time is what they are | runtime.md section 6, the user's; not changed here |
 | The first frame within 10 s; ping every 15 s; reconnect 250 ms to 5 s; a refused sidecar trying again every 60 s; the consumer's pause after a panic | Nothing, but a delay | — | Internal, **[two-way]** |
 | The login shell's PATH within 5 s; the model list within 10 s | A machine service that starts with its own PATH; an empty model list | No: a program that hangs gives no event | **Kept** (2.1, 5.8) |
-| `head` at most every 200 ms; output rows committed every 100 ms | How live the output is | They are rates, not limits | Kept (perf.md item 14) |
+| The output's `head` at most every 200 ms (one for the background comes beside it, 3.3); output rows committed every 100 ms | How live the output is | They are rates, not limits | Kept (perf.md item 14) |
