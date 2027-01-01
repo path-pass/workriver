@@ -157,6 +157,7 @@ const zhCN: OneForm<typeof en> = {
       team: '团队已完成',
       intent: '意图已结束',
       todo: '待办已开始',
+      rules: '规矩的修改',
       merge_request: '请求合并',
       merge_result: '合并已结束',
       agent: '一个 agent',

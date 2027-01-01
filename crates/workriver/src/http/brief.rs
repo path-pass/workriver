@@ -339,7 +339,7 @@ fn a_full_reply_head_is_never_cut() {
 struct BriefBody { text: String, cut: bool }
 
 fn body(s: &str) -> BriefBody {
-    let (text,cut) = short::prefix(s,16*1024,false);
+    let (text,cut) = short::prefix(s,projects::BRIEF_TEXT_MOST,false);
     BriefBody { text: text.into(), cut }
 }
 

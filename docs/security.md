@@ -22,6 +22,8 @@ sent with the request, never from an id or a name in it.
 These are done on the page. The service refuses any agent that asks for them.
 
 - Create, change or archive a project and its repositories; move or restart its manager
+- Put a project's rules in force, which its agents are given to work by. Its manager can only
+  suggest a change, and nothing changes until you accept it
 - Add or remove a machine or a harness
 - Answer a gate, or an agent's request for approval, and see the whole request
 - Choose who decides an intent's findings, and change a decision already made
@@ -36,7 +38,7 @@ account can run it too.
 
 | Agent | Can | Cannot |
 |---|---|---|
-| **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Write in its channels | Read the code view or an agent's live output |
+| **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Suggest a change of the project's rules. Write in its channels | Read the code view or an agent's live output |
 | **Teamlead** | Run its own intent: lines, tasks, findings, merges, and its workers | Reach another intent, except to read one that its own replaces or was split from |
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
 | **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |

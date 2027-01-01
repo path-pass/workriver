@@ -5,7 +5,7 @@
 
 use workriver_unit::{Backend, Fault};
 
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TodoId};
 
 /// The witness of a call from inside `projects`.
 #[derive(Clone, Copy)]
@@ -166,6 +166,56 @@ pub struct Todo {
     pub updated_at: String,
 }
 
+/// Which of a project's three texts of rules: whom workriver gives it to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Audience {
+    /// The manager, the teamleads and their ordinary workers.
+    Everyone,
+    /// The manager and the teamleads: how the work is run.
+    Leads,
+    Manager,
+}
+
+/// What became of one version of a text of rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RulesState {
+    /// The manager suggests it, and the user has not answered.
+    Proposed,
+    InForce,
+    /// It was in force.
+    Past,
+    Declined,
+    /// A suggestion another text took the place of before it was answered.
+    Outdated,
+}
+
+/// A suggestion's author, and the message that carries it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggested {
+    pub agent: AgentId,
+    pub message: MessageId,
+}
+
+/// One version of one of a project's texts of rules. Only its state changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rules {
+    pub id: RulesId,
+    pub project: ProjectId,
+    pub audience: Audience,
+    /// From 1, over every row of that text, suggestions too.
+    pub no: i64,
+    /// Empty when the user took the rules away.
+    pub text: String,
+    pub state: RulesState,
+    /// None: the user wrote it.
+    pub suggested: Option<Suggested>,
+    /// Since when it is in this state, as the store wrote it (RFC 3339); empty in a row not
+    /// written yet.
+    pub updated_at: String,
+}
+
 pub trait Port: Backend {
     fn insert_project(&self, own: Own, unit: &mut Self::Unit<'_>, project: &Project) -> Result<(), Fault>;
     /// Writes every field of a project that is here.
@@ -210,6 +260,19 @@ pub trait Port: Backend {
     fn archived_todos(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Todo>, Fault>;
     /// How many of a project's to-dos are archived.
     fn archived_count(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<i64, Fault>;
+
+    fn insert_rules(&self, own: Own, unit: &mut Self::Unit<'_>, rules: &Rules) -> Result<(), Fault>;
+    /// Needs: the version in force is ended before another is put in its place, and so is an open
+    /// suggestion (a text has one of each at the most).
+    fn set_rules_state(&self, own: Own, unit: &mut Self::Unit<'_>, id: &RulesId, state: RulesState) -> Result<(), Fault>;
+    /// Needs: read in a unit, it cannot change before that unit commits (the state check).
+    fn rules(&self, own: Own, view: &Self::View<'_>, id: &RulesId) -> Result<Option<Rules>, Fault>;
+    /// A project's versions in force and open suggestions, of its three texts.
+    /// Needs: read in a unit, they cannot change before that unit commits (the number check).
+    fn standing_rules(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault>;
+    /// The highest number of one text, 0 with none.
+    /// Needs: read in a unit, no other unit takes the next before it commits.
+    fn last_rules(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, audience: Audience) -> Result<i64, Fault>;
 
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
