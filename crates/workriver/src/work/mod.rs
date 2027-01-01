@@ -2060,8 +2060,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.picked = verdict.picked().map(str::to_string);
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
-        let said = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
-        let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
+        let text = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
         let to = match self.held(B::view(unit), &task)? {
             // A stopped one would not read it.
             Some(held) => self.waiting(B::view(unit), &intent, &held)?.filter(|a| a.life != Life::Stopped).map(|a| a.agent),

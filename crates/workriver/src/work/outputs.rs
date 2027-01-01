@@ -111,14 +111,28 @@ pub(super) fn asked<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Res
 }
 
 /// What the message of a gate's answer says: what was answered, by numbers and by the option's id,
-/// never by a title or an option's words, which an agent wrote.
+/// never by a title or an option's words, which an agent wrote; then the user's note, which a merge
+/// gate's answer names as such.
 pub(super) fn answered(gate: &Task, asked: &[Given], verdict: &Verdict) -> String {
+    let said = result(gate, asked, verdict);
+    let whose = if is_merge(gate) { "The user's note:\n" } else { "" };
+    verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{whose}{note}"))
+}
+
+fn is_merge(gate: &Task) -> bool {
+    gate.subkind.as_deref() == Some(kinds::MERGE)
+}
+
+fn result(gate: &Task, asked: &[Given], verdict: &Verdict) -> String {
     let id = &gate.id;
     let which = asked.iter().filter_map(|g| g.output.as_ref()).map(|o| format!("d{} v{}", o.doc, o.version)).collect::<Vec<_>>().join(", ");
     let about = if which.is_empty() { String::new() } else { format!(", which asked about {which}") };
     let its = if which.is_empty() { format!("gate {id}") } else { format!("{which} in gate {id}") };
     let comma = if which.is_empty() { "" } else { "," };
     let done = verdict.result() == GateResult::Done;
+    if let (true, Some(commit)) = (is_merge(gate), &gate.reviewed_sha) {
+        return format!("The user {} to merge {commit} on line {}, in gate {id}.", if done { "agreed" } else { "did not agree" }, gate.line);
+    }
     match verdict.picked() {
         Some(options::OTHER) => format!("The user answered gate {id}{about}{comma} with none of its options: Other (`other`), with a note saying what to do instead."),
         Some(option) => format!("The user answered gate {id}{about}{comma} with option `{option}`; its words: `workriver task show {id}`."),
@@ -128,12 +142,21 @@ pub(super) fn answered(gate: &Task, asked: &[Given], verdict: &Verdict) -> Strin
     }
 }
 
+/// What is next after the user's yes to a merge, and after a no.
+const AGREED: &str = "Next: close the line if it is open and request the merge (workriver guide merge). Merge that commit as it is, also when the target branch has moved. Take that in only on a conflict or where the repository demands it, and ask again then.";
+const NOT_AGREED: &str = "Next: do what the note asks. Only if the merge is still wanted, ask with a new merge gate; no merge of this commit on this line can be requested before a yes.";
+
 /// What who is given the answer `message` of the gate `id` is told with it: its number, and what is
 /// next. `to_agent`: the one whose task the gate was put before goes on; else the teamlead, with the
-/// command that adds a task working from it and from what the gate asked about.
+/// command that adds a task working from it and from what the gate asked about, or with what a yes or
+/// a no to a merge lets it do.
 pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, message: &MessageId, to_agent: bool) -> Result<String, Fault> {
     let gate = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?;
     let number = numbered(b, view, message)?;
+    if is_merge(&gate) {
+        let next = if gate.result == Some(GateResult::Done) { AGREED } else { NOT_AGREED };
+        return Ok(format!("{number} {next}"));
+    }
     if let (Some(held), true) = (&gate.blocks, to_agent) {
         return Ok(format!("{number} The gate was put before task {held}. {} If you cannot, tell your teamlead why.", super::go_on(held)));
     }
