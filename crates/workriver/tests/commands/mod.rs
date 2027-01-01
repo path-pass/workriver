@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use workriver_unit::{Backend, Fault, new_id};
 use crate::{access, http, projects, work, node as daemon};
 use crate::link::server::Server;
-use node::world::{World, model};
+use node::world::{Team, World, model};
 
 pub(crate) struct Rig {
     data: daemon::DataDir,
@@ -151,6 +151,15 @@ impl Rig {
         let id: String = c.query_row("SELECT id FROM message WHERE text=?1", [text], |r| r.get(0)).unwrap();
         assert_eq!(answer["recorded"], id);
         id
+    }
+
+    /// A blind worker of `t` on a review, and the review's thread.
+    fn blind(&self, t: &Team) -> (access::AgentRef, String) {
+        let w = &self.w;
+        let first = w.task(t, work::Kind::Implement, None);
+        let review = w.work().add_task(&t.tl, &t.intent, &work::NewTask { blind: true, reviews: Some(first), ..w.new_task(t, work::Kind::Review,"review") }).unwrap();
+        let (a, _) = w.blind_worker(t, &review, &model("claude", None));
+        (a, w.n.b.read(|v| work::blind_task(w.n.b, v, &review)).unwrap().thread_root.to_string())
     }
 
     fn notices(&self, seq: i64, agent: &str, thread: Option<&str>) -> i64 {
@@ -335,17 +344,13 @@ fn building_the_page_router_does_not_install_commands() {
 #[test]
 fn blind_refusal_stays_in_the_review_thread() {
     let r = Rig::new();
-    let t = r.w.team("team");
-    let first = r.w.task(&t, work::Kind::Implement, None);
-    let review = r.w.work().add_task(&t.tl, &t.intent, &work::NewTask { blind: true, reviews: Some(first), ..r.w.new_task(&t, work::Kind::Review,"review") }).unwrap();
-    let (a, _) = r.w.blind_worker(&t, &review, &model("claude", None));
-    let root = r.w.n.b.read(|v| work::blind_task(r.w.n.b, v, &review)).unwrap().thread_root;
+    let (a, root) = r.blind(&r.w.team("team"));
     let mut h = r.head(1);
     h["agent"] = json!(a.id);
     h["kept"] = json!(true);
     for _ in 0..2 {
         assert!(r.send(&h, &r.post(), 200)["refused"].is_string());
-        assert_eq!(r.notices(1, a.id.as_str(), Some(root.as_str())), 1);
+        assert_eq!(r.notices(1, a.id.as_str(), Some(&root)), 1);
     }
     assert_eq!(r.state(), (1, 0, 0));
 }
