@@ -1428,11 +1428,21 @@ word and stays one here: nothing below it may be built on.
 The adapter keeps each `commandExecution` item of its own thread from `item/started` until
 `item/completed` of the same id, in the order they started. The item completes when the
 command ends, in whatever turn or in none, and an interrupt does not end the command (M25). A
-sub-agent's items come over the same connection under its own `threadId` and are not taken.
+sub-agent's commands are not taken (below).
 The text is `commandActions[0].command` when there is exactly one action, else `command`. An
 id that is no string of at most 128 bytes is not kept (the longest measured has 41), and of
 more than 256 open commands the oldest is dropped (Codex runs 64 at most). Had an item no end,
 its command would be shown until the agent's next start; every end measured completes it.
+
+**A sub-agent's frames are not our turn's.** The frames of a sub-agent the model opened come
+over the same connection, each under the sub-agent's own `threadId` (M26). The adapter looks
+at it once, as a frame comes in. A frame of another thread than ours starts, ends and names no
+turn of ours, and nothing in it is said of ours: no usage, diff, error, compaction, echo, model
+output or background command. Its items and deltas are rows like ours. A request of it opens,
+blocks and is answered like ours, since Codex waits for it, but it names no harness turn (4.5):
+the end of the sub-agent's turn is not read. So the agent is idle at its own turn's end while a
+sub-agent works on, and a stop ends our turn and not the sub-agent's (M26). A frame that names
+no thread, or comes before "up", is read as ours.
 
 ### 5.3 One effect, and which prompt goes into a running turn
 
