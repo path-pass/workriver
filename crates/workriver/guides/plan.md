@@ -13,7 +13,7 @@ workriver agent start "$I" "$NAME" --harness "$HARNESS_NAME" --dir "$DIR"
 workriver task assign "$T" "$A"
 workriver task add "$I" --line "$L" --kind design --title "$TITLE" --file "$JOB"
 workriver output list "$I"
-workriver task add "$I" --line "$L" --kind gate --gate decide --title "$TITLE" --input "$O" --file "$CHECK"
+workriver task add "$I" --line "$L" --kind gate --gate decide --title "$TITLE" --after "$REVIEW" --input "$O" --file "$CHECK"
 workriver task add "$I" --line "$L" --kind gate --gate decide --title "$TITLE" --after "$T" --file "$CHECK" --option now=Release --option wait=Wait --require-note wait
 workriver task add "$I" --line "$L" --kind gate --gate test --title "$TITLE" --after "$REVIEW" --file "$CHECK"
 workriver agent show "$A"

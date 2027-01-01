@@ -375,6 +375,9 @@ fn the_users_gate_follows_the_review() {
     assert!(gate.contains(r#"--after "$REVIEW""#),"{gate}");
     let choice = plan.lines().find(|line| line.contains("--option now=")).unwrap();
     assert!(choice.contains(r#"--after "$T""#),"{choice}");
+    // What a gate is given to read sets no order: without --after it opens while the review still runs.
+    let document = plan.lines().find(|line| line.contains("--gate decide") && line.contains(r#"--input "$O""#)).unwrap();
+    assert!(document.contains(r#"--after "$REVIEW""#),"{document}");
     let review = run(&mut cli(&["guide","review"]),0);
     assert!(review.contains("For the user's check of a change, make a gate after the review."));
 }
