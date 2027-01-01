@@ -787,7 +787,7 @@ describe('a merge gate', () => {
   const commit = (hash: string, subject = `subject ${hash[0]}`): Commit => ({ hash, subject, author: 'a', date: '', task: null })
   const shows = (o: object = {}) => ({ implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 }, ...o })
   const gate = (merge: object = {}, o: object = {}) =>
-    whole({ kind: 'gate', subkind: 'merge', state: 'waiting', agent: null, text: 'I recommend: yes, because', reviewed_sha: asked, merge: { branch: 'feat/a', base: 'main', repository: 'shop-server', shows: shows(), ...merge }, ...o } as unknown as Partial<TaskDetail>)
+    whole({ kind: 'gate', subkind: 'merge', state: 'waiting', agent: null, text: 'I recommend: yes, because', reviewed_sha: asked, merge: { branch: 'feat/a', base: 'main', repository: 'shop-server', dropped: false, shows: shows(), ...merge }, ...o } as unknown as Partial<TaskDetail>)
   /** What the flow read of the line's copy: the newest first. */
   const copy = (items: Commit[], o: object = {}): Commits => new Map([['l1', { items, more: false, to: items[0]?.hash, pair: 'p1', ...o }]]) as Commits
   const held = (o: object = {}): LineCode => ({ line: 'l1', copy: { state: 'held', pair: 'p1', current: true }, machine: { id: 'm', name: 'nas', link: { state: 'connected' } }, ...o }) as LineCode
@@ -949,7 +949,7 @@ describe('a merge gate', () => {
     expect(fact('reviewed')!.textContent).toBe('Code review i14#2 · Tests i14#3 (this commit)')
     expect(fact('findings')!.textContent).toBe('0 open · 3 accepted, all handled · 1 rejected (the whole line)')
     await again(of([ran(3, 'tests')], { open: 1, accepted: 3, unhandled: 3 }))
-    expect(fact('reviewed')!.textContent).toBe('no review of this commit · Tests i14#3 task 3 (this commit)')
+    expect(fact('reviewed')!.textContent).toBe('no review of this commit · Tests i14#3 (this commit)')
     expect(fact('findings')!.textContent).toBe('1 open · 3 accepted, 2 not handled (the whole line)')
     await again(of([]))
     expect(fact('reviewed')!.textContent).toBe('no review of this commit')
@@ -982,6 +982,12 @@ describe('a merge gate', () => {
     await press(radio(1))
     await press(host.querySelector('[data-gate-form] [type=submit]'))
     expect(host.querySelector('[data-gate-form] [role=alert]')!.textContent).toBe('A no needs a note: it goes to the teamlead.')
+  })
+
+  it('on a line that was dropped, neither answer has a merge follow from it', async () => {
+    await draw(gate({ dropped: true }), { commits: copy([commit(asked)]) })
+    const says = 'The line is dropped: nothing of it will be merged.'
+    expect([...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)).toEqual([`Yes ${says}`, `No ${says}`])
   })
 
   it.each([['done', 'Yes'], ['problem', 'No']] as const)('answered %s, its head, its answer and its output say %s', async (result, word) => {

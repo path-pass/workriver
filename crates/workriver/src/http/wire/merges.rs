@@ -98,6 +98,8 @@ pub struct MergeAsked {
     pub branch: String,
     pub base: String,
     pub repository: String,
+    /// The line was dropped: nothing of it will be merged, whatever the answer.
+    pub dropped: bool,
     pub shows: Shows,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -119,6 +121,7 @@ impl From<&merges::Asked> for MergeAsked {
             branch: a.branch.clone(),
             base: a.base.clone(),
             repository: a.repository.clone(),
+            dropped: a.dropped,
             shows: Shows::from(&a.shows),
             before: a.before.as_ref().map(|b| MergeAgreed { gate: b.gate.clone(), no: b.no, commit: b.commit.clone() }),
         }

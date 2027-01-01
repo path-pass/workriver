@@ -264,6 +264,8 @@ pub struct Asked {
     pub base: String,
     /// The repository's name.
     pub repository: String,
+    /// The line was dropped: nothing of it will be merged, whatever the answer.
+    pub dropped: bool,
     pub shows: Shows,
     pub before: Option<Agreed>,
 }
@@ -363,6 +365,7 @@ pub fn asked<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     let given = |g: &work::Task| g.result == Some(GateResult::Done) && gate.answer.as_ref().is_none_or(|own| g.answer.as_ref() < Some(own));
     let before = work::merge_gates(b, view, &gate.line)?.into_iter().filter(given).max_by(|x, y| x.answer.cmp(&y.answer));
     Ok(Some(Asked {
+        dropped: line.state == LineState::Dropped,
         branch: line.branch,
         base: line.base,
         repository,

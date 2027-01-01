@@ -142,9 +142,11 @@ fn result(gate: &Task, asked: &[Given], verdict: &Verdict) -> String {
     }
 }
 
-/// What is next after the user's yes to a merge, and after a no.
+/// What is next after the user's yes to a merge, and after a no; and what is said of a line that was
+/// dropped, for after either there is nothing to do.
 const AGREED: &str = "Next: close the line if it is open and request the merge (workriver guide merge). Merge that commit as it is, also when the target branch has moved. Take that in only on a conflict or where the repository demands it, and ask again then.";
 const NOT_AGREED: &str = "Next: do what the note asks. Only if the merge is still wanted, ask with a new merge gate; no merge of this commit on this line can be requested before a yes.";
+const DROPPED: &str = "The line is dropped: nothing of it will be merged.";
 
 /// What who is given the answer `message` of the gate `id` is told with it: its number, and what is
 /// next. `to_agent`: the one whose task the gate was put before goes on; else the teamlead, with the
@@ -154,7 +156,12 @@ pub fn answered_with<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId, messa
     let gate = b.task(O, view, id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message} answers the gate {id}, which is not here")))?;
     let number = numbered(b, view, message)?;
     if is_merge(&gate) {
-        let next = if gate.result == Some(GateResult::Done) { AGREED } else { NOT_AGREED };
+        let line = b.line(O, view, &gate.line)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the gate {id} is on the line {}, which is not here", gate.line)))?;
+        let next = match gate.result {
+            _ if line.state == LineState::Dropped => DROPPED,
+            Some(GateResult::Done) => AGREED,
+            _ => NOT_AGREED,
+        };
         return Ok(format!("{number} {next}"));
     }
     if let (Some(held), true) = (&gate.blocks, to_agent) {

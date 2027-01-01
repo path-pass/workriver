@@ -942,7 +942,11 @@ export type MergeAgreed = { gate: TaskId, no: number, commit: string, };
  * its repository's name; what a request for its commit shows; and the last yes the user gave on the line
  * before they answered it, which is for another commit.
  */
-export type MergeAsked = { branch: string, base: string, repository: string, shows: Shows, before?: MergeAgreed, };
+export type MergeAsked = { branch: string, base: string, repository: string, 
+/**
+ * The line was dropped: nothing of it will be merged, whatever the answer.
+ */
+dropped: boolean, shows: Shows, before?: MergeAgreed, };
 
 /**
  * How a merge went in.

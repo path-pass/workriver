@@ -754,7 +754,8 @@ merge gate.** A gate can be made, and counts, on or off; a dropped one is as non
   merged as it is.** The target is taken in again only on a conflict or where the repository demands it,
   which makes a new commit, and so a new question.
 - **Taking a yes back** is telling the team, which withdraws the request; nothing enforces it. Ending an
-  open line (W41) only stops new requests. A dropped line gets no merge gate and no request.
+  open line (W41) only stops new requests. A dropped line gets no merge gate and no request; one that
+  waits there can still be answered, and its form and the answer to the team say that nothing of the line will be merged.
 - **It holds the request, not git.** A team that merges without a request is not stopped: only the
   permissions of the repository's host can do that.
 
