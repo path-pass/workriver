@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Edge } from '@xyflow/react'
 import '@/i18n'
 import '@/i18n/next'
-import type { IntentOne, Line, MergeRequest, TaskRow } from '../api/wire'
+import type { Agent, IntentOne, Line, MergeRequest, TaskRow } from '../api/wire'
 import { look, shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
 import { Refused } from '../api/client'
@@ -92,20 +92,20 @@ let layout: LayoutState = { kind: 'waiting' }
 const edgeWords = { role: 'dependency', label: (a: TaskRow, b: TaskRow, main: boolean) => `${taskName(14, b)} after ${taskName(14, a)}${main ? ' (main)' : ''}` }
 
 /** The flow's graph as Graph draws it, without React Flow: the picture's nodes and edges, the layout's line beside. */
-function Probe({ tasks, pickedLine = null }: { tasks: TaskRow[]; pickedLine?: string | null }) {
+function Probe({ tasks, pickedLine = null, agents = [] }: { tasks: TaskRow[]; pickedLine?: string | null; agents?: Agent[] }) {
   const shape = useMemo(() => shapeOf(tasks), [tasks])
   const { picture, state, retry } = useLaidOut(shape)
   const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache })
-  ;({ nodes: drawn, edges: lines } = drawingOf(picture, tasks, { intentNo: 14, branchOf: l => `feat/${l}`, agents: new Map(), picked: null, pickedLine, nodeRole: 'task' }, edgeWords, caches.current))
+  ;({ nodes: drawn, edges: lines } = drawingOf(picture, tasks, { intentNo: 14, branchOf: l => `feat/${l}`, agents: new Map(agents.map(a => [a.id, a])), picked: null, pickedLine, nodeRole: 'task' }, edgeWords, caches.current))
   layout = state
   return <LayoutLine state={state} retry={retry} />
 }
 
-function draw(fake: Layouter, tasks: TaskRow[], pickedLine: string | null = null) {
+function draw(fake: Layouter, tasks: TaskRow[], pickedLine: string | null = null, agents: Agent[] = []) {
   act(() =>
     root.render(
       <LayouterContext.Provider value={() => fake}>
-        <Probe tasks={tasks} pickedLine={pickedLine} />
+        <Probe tasks={tasks} pickedLine={pickedLine} agents={agents} />
       </LayouterContext.Provider>,
     ),
   )
@@ -192,6 +192,30 @@ describe('a node says its kind (page.md 5.1)', () => {
     // A check run since: that node alone is drawn again.
     draw(fake, [task(1, { kind: 'review', subkind: 'security-review' }), task(2, { kind: 'design' }), task(3, { state: 'delivered' })])
     expect([drawn[1] === before[1], drawn[2] === before[2], drawn[2]!.data.untested]).toEqual([true, false, false])
+  })
+})
+
+describe("the agent's mark on a node (page.md 5.1)", () => {
+  const agent = (state: Agent['state']) => ({ id: 'w', name: 'worker-1', state }) as Agent
+  const of = (...states: TaskRow['state'][]) => states.map((state, k) => task(k + 1, { state, agent: 'w' }))
+  const marks = async (tasks: TaskRow[], live: Agent[]) => {
+    const fake = new Fake()
+    draw(fake, tasks, null, live)
+    await fake.answer()
+    return drawn.map(n => n.data.agent)
+  }
+  const still = { name: 'worker-1', working: false }
+
+  it('of one agent at work, only the task under way flashes; one not started has its mark, a done one none', async () => {
+    expect(await marks(of('delivered', 'doing', 'todo'), [agent('working')])).toEqual([null, { name: 'worker-1', working: true }, still])
+  })
+
+  it('an agent that is not at work flashes nowhere', async () => {
+    expect(await marks(of('delivered', 'doing', 'todo'), [agent('idle')])).toEqual([null, still, still])
+  })
+
+  it('a task that ended has none, its agent open or closed', async () => {
+    for (const live of [[agent('working')], [agent('idle')], []]) expect(await marks(of('delivered', 'answered', 'dropped'), live)).toEqual([null, null, null])
   })
 })
 

@@ -524,7 +524,8 @@ everywhere (section 3.4).
   violet for waiting for the user, neutral for not started, a dropped task as today.
   On it: **its name `i14#5`** in mono, **its kind** (the icon and the word, below), its title
   (two lines at most), and **its line**: the
-  branch under the title, quiet, cut from the left when long (`…/offline-ui`). The agent's mark on a node with an agent; a blind task says
+  branch under the title, quiet, cut from the left when long (`…/offline-ui`). The agent's mark on a node with an agent, until the task
+  is done or dropped; it flashes only on a task under way whose agent is working. A blind task says
   "blind", beside the branch. A review's node has its reviewer's short word ("Code", "Sec.", "Arch."), never cut; hover and
   focus show the whole name. Delivered implement work with no check run has the present small mark, "No tests run",
   at its corner. Nothing else: the rest of a task is in its panel (5.1a).
@@ -570,8 +571,9 @@ everywhere (section 3.4).
   the nodes in view from the first draw on (it draws every node whose handles it has not
   measured). The wheel moves the graph both ways; pinch zooms. An address that names
   a task whose node is not wholly in view centres it. The agent's mark on a node is drawn
-  for an agent among the intent's live agents (the agents read, R12); a task whose agent is
-  closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
+  for an agent among the intent's live agents (the agents read, R12), on a task that is not done
+  or dropped; a task whose agent is closed shows none, and a done one shows none though its agent
+  is open. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
 - **The lines.** Solid is the main prerequisite, the first of the row's `after`, but never a gate put before the task (the gate's `blocks`); dashed is any other prerequisite or a line for a review, finding or input alone. That is all a dash
   says. The state of the work a line leads into is its colour and weight, as in the present page: under way, amber
