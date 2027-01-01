@@ -8,8 +8,8 @@ interface Node {
   data?: { hProperties: { className: string } }
 }
 
-/** A stop with what closes after it; one of `.?!` counts before a space or at the end only. */
-const STOP = /[。？！][。？！.?!]*[”’」』）】》"')\]]*|[.?!]+[”’"')\]]*(?=\s|$)/g
+/** A stop with what closes after it; one of `.?!` counts before a space or at the end only. A run of them is tried once, from its start. */
+const STOP = /[。？！][。？！.?!]*[”’」』）】》"')\]]*|(?<![.?!])[.?!]+[”’"')\]]*(?=\s|$)/g
 /** Less is no heading ("e.g.", "好的！"): the search goes on. */
 const LEAST = 12
 /** A paragraph without a stop is the heading whole, up to this many characters. */

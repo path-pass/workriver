@@ -38,3 +38,10 @@ it('a link in it is a link, also where its address stands two paragraphs later',
   const { first, rest, links } = drawn('See [the plan][1] before you start. Then begin.\n\nA second paragraph.\n\n[1]: https://example.invalid/plan')
   expect([first, rest, links]).toEqual(['See the plan before you start.', ['Then begin.', 'A second paragraph.'], ['https://example.invalid/plan']])
 })
+
+it('a long run of stops that ends nothing is read once, not once a stop', () => {
+  const text = '.'.repeat(60_000) + 'x'
+  const start = performance.now()
+  expect(drawn(text)).toMatchObject({ first: undefined, rest: [text] })
+  expect(performance.now() - start).toBeLessThan(2000)
+})
