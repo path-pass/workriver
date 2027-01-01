@@ -512,10 +512,11 @@ goes on after a compaction says to run `workriver brief`: a reminder, which can 
 all (sidecar.md 5.4).
 `workriver guide manager|teamlead|worker` prints the file the start gave.
 
-What the user changed while an agent was not running needs no notice of its own: the guide has it
-run `workriver brief`, and the brief has the rules as they are then. So a manager that takes over
-on another harness or machine has the newest, as does a teamlead started for an intent the user
-delegated with no brief.
+An agent that was not running while the user changed something needs no notice to have the newest:
+the guide has it run `workriver brief`, and the brief has the rules as they are then. That holds for
+a manager that takes over on another harness or machine, and for a teamlead started for an intent
+the user delegated with no brief. A stopped teamlead whose intent takes work gets the notice of the
+rules all the same ([chat.md](chat.md) section 7).
 
 ## 6. The brief
 
