@@ -308,7 +308,8 @@ the intents are the list under it.
   elsewhere still shows and the number says whose it is (the user, 2026-12-02: yes for
   now). Esc on the left column also goes back.
   - The project's name as the column's title (larger than a row's title, 17 px against
-    13 px) and its menu "⋯" (settings, W2, W2a, W3, W5: title, the manager's and the teamlead's
+    13 px) and its menu "⋯" with two entries: **the project's rules** (below) and, under it,
+    its settings (W2, W2a, W3, W5: title, the manager's and the teamlead's
     default harness and model, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
     `active` one; changed only while the manager is closed or stopped, [services.md](services.md) 6.5),
     repositories, archive). Starting the manager again is not in it: it is the manager's action, on the
@@ -362,6 +363,38 @@ the intents are the list under it.
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
+
+**A project's rules** (`projects/RulesWindow.tsx`, `RulesTabs.tsx`): three texts the user writes, each
+for certain readers ([data.md](data.md) 6.1), in a window wider than the settings', opened from
+the menu "⋯" or from a suggestion's card (8.1).
+
+- **Three tabs**: "Everyone", "Running the work", "The manager". Each has one line on who reads it
+  and what belongs there; its version and since when, "none yet" when it was never in force; the
+  text in a field; that it is not kept from any agent, and that no password or token belongs in
+  it; the room left once less than a tenth is, counted as the service counts it; and Save, for
+  that text alone. A tab says when a suggestion waits in it and when what is written in it is not
+  saved. The window opens on the tab it was asked for, else on the first. Its top stays where it
+  is and it grows downwards, so the tabs do not move under the pointer.
+- **A draft for each text** (`projects/rules.ts`), by project and audience: the version it was
+  started from, and the text. The page keeps them while it is open, so neither another tab nor
+  closing the window loses one. An emptied text is a draft too; one that is again the text in force
+  is none. "Discard my changes" takes one away. What is typed while a save is on its way stays.
+- **A suggestion stands above the field**: who suggested it, a link to its message, every line of
+  both texts in the code view's colours, never folded or cut, and below its end Accept, Decline
+  and Edit. Both sides are drawn by `visibleStrict`; the field has the text without marks. Edit puts
+  the suggested text into the field, but never in the place of a draft.
+- **Nothing is answered that was not read.** A tab keeps the suggestion it was opened with, drawn
+  against the text it was opened with. When another suggestion, another text in force or an answer
+  from elsewhere is read, the change stays as it is, a line beside the buttons says that it no
+  longer stands, Accept and Decline are off, and a button opens the present one. One that comes
+  while the tab shows none is drawn when the user asks for it. An answer names the one drawn.
+  After a button that draws one, the keyboard is at its beginning, and the second click of a
+  double click answers nothing. What is read moves nothing in the window.
+- **A save from an older window is refused** (`projects.rules_changed`): the line says so, the
+  user's text stays in the field, and "show the present text" draws the present text against it
+  by the same lines. The next save then takes the place of the version shown.
+- The rules are read once for the window and the cards, and only while one of them is open
+  (`RulesHome`).
 
 **Colour means state; violet marks where you act** (the user, 2026-12-02, asked what the
 two fills of the left column meant, then: «这两个颜色都不需要»; and 2026-12-03, to the
@@ -1798,8 +1831,8 @@ record kind has no part in it.
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, an addition to one, a line closed, a team
 finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
-request, a notice), one kind to one drawing, whoever is its author. Where what happened is only
-in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
+request, a notice, a suggested change of the project's rules), one kind to one drawing,
+whoever is its author. Where what happened is only in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
 sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
 words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
 shows its task and finding as they are now. A notice to the user that something did not get
@@ -1817,6 +1850,8 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
+| A suggested change of the project's rules (`rules`, by the manager, to you) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. How it ended is said in its thread, not on the card |
+| A change of the rules, to the manager or a teamlead (`rules`, by workriver) | Its sentence (chat.md) |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
@@ -2102,7 +2137,7 @@ later; the conversation, an agent's output and the flow each need a design of th
   confirm, by its identity, one of a list of the agent's start before (5.3), or a harness it has no
   more, and the question says so in its place and sends nothing. It never takes another target instead.
 
-A menu "⋯" (an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
+A menu "⋯" (a project's, an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
 opened with until it closes, whatever is read meanwhile; its place follows its button. One thing
 of an item is live: it is disabled while a write is on its way. An act no longer allowed is sent
 all the same and refused in place.
@@ -2112,6 +2147,8 @@ all the same and refused in place.
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
 | W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
+| W2b | Save one of the project's three texts of rules | Left, level two's head, "⋯" → the project's rules (section 4) | — | In place; from an older version refused, with the way to the present text |
+| W2d | Accept or decline a suggested change of one | The same window, under the whole change; never on a card | — | In place; refused once it was answered or another text took its place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line; refused for a removed machine (below) |
@@ -2309,6 +2346,7 @@ not designs of this file.
 | `GET /api/projects/{id}/intents?state=ended` | R4 | Ended intents | Whole | `intent` |
 | `GET /api/projects/{id}/intents?state=under_way` | R4 | Intents under way (draft, delegated) in rank order, without needs-you numbers: the agents' `intent list` ([agents-cli.md](agents-cli.md) 2.3); the page reads the sidebar | Whole | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
+| `GET /api/projects/{id}/rules` | R2b | The three texts of rules, for everyone, for running the work, for the manager: each with its version in force, its text and since when, and the suggestion that waits, with its text, its agent and its message; and the most bytes a text takes | Whole | `projects` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
 | `GET /api/projects/{id}/put-off` | R21 | The findings put off in every intent of the project, `deferred` or `scheduled`: the findings (`items`), each with its review's name and its intent's id, by level, then the longest put off; each of those intents once (`intents`): number, title, whether it can be given work (`takes`) | Whole | `intent(project_id)`, `task(intent_id)`, `finding(task_id)` |
