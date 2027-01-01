@@ -4295,9 +4295,12 @@ fn counter_s8() -> Vec<Counter> {
 /// (DOC: "a message such as a task notification can follow a result and start another turn"):
 /// a model request with no prompt of ours, a `result` of its own, and no echo of a prompt of
 /// ours in it. The sub-agent half (`Agent`) is not scripted here.
+/// And what an idle agent's line stands on (sidecar.md 5B.1): `background_tasks_changed`, each
+/// time the whole list. The call has no description: the CLI puts the whole command there.
 fn s9_background(case: &Case) {
+    const COMMAND: &str = "sleep 2; echo bg-done";
     let q = Queue::new();
-    q.call(tool("toolu_bg", "Bash", json!({"command": "sleep 2; echo bg-done", "description": "scripted", "run_in_background": true})), "STARTED IN THE BACKGROUND").push(says("NOTICED THE BACKGROUND END"));
+    q.call(tool("toolu_bg", "Bash", json!({"command": COMMAND, "run_in_background": true})), "STARTED IN THE BACKGROUND").push(says("NOTICED THE BACKGROUND END"));
     let r = rig(case, &q);
     let mut c = r.up(case, &product(&new_session()));
     let (one, res) = c.turn("Start the background command.");
@@ -4306,10 +4309,12 @@ fn s9_background(case: &Case) {
         .wait(res + 1, Duration::from_secs(15), |f| ty(f) == "result")
         .map(|(i, _)| i);
     std::thread::sleep(Duration::from_secs(1));
-    let frames = c.frames()[res + 1..].to_vec();
+    let all = c.frames();
+    let frames = all[res + 1..].to_vec();
     let more = r.stream.main_calls().len() - calls;
     c.close(Duration::from_secs(10));
     case.points(judge_s9(&frames, more, later.is_some(), &one));
+    case.points(judge_s9_list(&all, res, COMMAND));
     common(case, &r.stream);
 }
 
@@ -4340,6 +4345,39 @@ fn judge_s9(frames: &[Value], more: usize, result: bool, ours: &str) -> Vec<Poin
                 ),
             ),
     ]
+}
+
+const S9_RUNS: &str = "the last list before the result has the command alone, a local_bash described by the whole command";
+const S9_ENDED: &str = "the last list, after the command's end, is empty";
+
+/// `result`: where the turn's result is. A list that is not one is seen otherwise, not empty.
+fn judge_s9_list(frames: &[Value], result: usize, command: &str) -> Vec<Point> {
+    let last = |frames: &[Value]| {
+        let f = frames.iter().rfind(|f| ty(f) == "system" && s_at(f, "/subtype") == "background_tasks_changed")?;
+        Some(f["tasks"].as_array().map(|tasks| {
+            tasks.iter().map(|t| (s_at(t, "/task_type").to_owned(), s_at(t, "/description").to_owned(), t.get("ambient") == Some(&json!(true)))).collect::<Vec<_>>()
+        }))
+    };
+    vec![
+        Point::new(S9_RUNS).part("the list", Seen::eq(last(&frames[..result]), Some(vec![("local_bash".to_owned(), command.to_owned(), false)]))),
+        Point::new(S9_ENDED).part("the list", Seen::eq(last(&frames[result..]), Some(vec![]))),
+    ]
+}
+
+fn counter_s9_list() -> Vec<Counter> {
+    let list = |tasks: Value| json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+    let base = move || vec![list(json!([{"task_id": "b1", "task_type": "local_bash", "description": "sleep 2"}])), fr_result("success", false, json!([]), None, (1, 1)), list(json!([]))];
+    rows_of("s9", base, |f: &Vec<Value>| judge_s9_list(f, 1, "sleep 2"), vec![
+        ch(S9_RUNS, "no list", Verdict::Unknown, |f: &mut Vec<Value>| f[0] = json!({"type": "system", "subtype": "task_started"})),
+        ch(S9_RUNS, "a list that is not one", NotFound, |f: &mut Vec<Value>| f[0]["tasks"] = json!({"b1": {}})),
+        ch(S9_RUNS, "empty", NotFound, |f: &mut Vec<Value>| f[0]["tasks"] = json!([])),
+        ch(S9_RUNS, "another type", NotFound, |f: &mut Vec<Value>| f[0]["tasks"][0]["task_type"] = json!("shell")),
+        ch(S9_RUNS, "no description", NotFound, |f: &mut Vec<Value>| f[0]["tasks"][0]["description"] = json!("")),
+        ch(S9_RUNS, "ambient", NotFound, |f: &mut Vec<Value>| f[0]["tasks"][0]["ambient"] = json!(true)),
+        ch(S9_ENDED, "still there", NotFound, |f: &mut Vec<Value>| f[2]["tasks"] = f[0]["tasks"].clone()),
+        ch(S9_ENDED, "a list that is not one", NotFound, |f: &mut Vec<Value>| f[2]["tasks"] = Value::Null),
+        ch(S9_ENDED, "no list", Verdict::Unknown, |f: &mut Vec<Value>| drop(f.pop())),
+    ])
 }
 
 fn counter_s9() -> Vec<Counter> {
@@ -7117,6 +7155,7 @@ fn counters() -> Vec<Counter> {
         counter_s7(),
         counter_s8(),
         counter_s9(),
+        counter_s9_list(),
         counter_s10(),
         counter_s11(),
         counter_s13(),

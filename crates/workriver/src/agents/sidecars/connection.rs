@@ -247,7 +247,7 @@ impl Sidecars {
                     }
                     #[cfg(feature = "stand-in")]
                     let head = match &event {
-                        Event::Frame { frame: ToDaemon::Head { head }, .. } => Some(*head),
+                        Event::Frame { frame: ToDaemon::Head { head, .. }, .. } => Some(*head),
                         _ => None,
                     };
                     hello = true;

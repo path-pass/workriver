@@ -235,7 +235,7 @@ impl Machine {
                 }
             };
             #[cfg(feature = "stand-in")]
-            if let Up::Frame { frame: workriver_sidecar::protocol::ToDaemon::Head { head }, .. } = &up {
+            if let Up::Frame { frame: workriver_sidecar::protocol::ToDaemon::Head { head, .. }, .. } = &up {
                 self.tap(&format!("take {head}"));
             }
             if let Some(tx) = link {

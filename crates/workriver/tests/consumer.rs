@@ -3320,7 +3320,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
             }
             // "The output grew": no event row, nothing recorded.
             ToDaemon::Head { .. } => {
-                frame(ToDaemon::Head { head: at + 1 });
+                frame(ToDaemon::Head { head: at + 1, background: None });
                 assert_eq!((t.position(&x).map(|p| p.1).unwrap_or(0), t.agent(&x)), (at, before.clone()), "{what}");
             }
             ToDaemon::Closed { outcome, .. } => {
@@ -3573,7 +3573,7 @@ fn others(d: &agents::Daemon) {
 }
 
 fn poisoned(d: &agents::Daemon) {
-    d.put(Event::Frame { conn: POISON, frame: ToDaemon::Head { head: 0 } });
+    d.put(Event::Frame { conn: POISON, frame: ToDaemon::Head { head: 0, background: None } });
 }
 
 fn hung(t: &T) -> Vec<std::time::Instant> {
@@ -4262,7 +4262,7 @@ fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
     *t.m.reads.lock().unwrap() = Some(tx);
     let mut d = agents::Daemon::start(t.ag());
     // An unbound frame makes the consumer end that connection.
-    d.put(Event::Frame { conn: agents::Conn(777), frame: ToDaemon::Head { head: 1 } });
+    d.put(Event::Frame { conn: agents::Conn(777), frame: ToDaemon::Head { head: 1, background: None } });
     let mut consumer = None;
     let mut observation = None;
     let mut deadline = None;
@@ -4731,7 +4731,7 @@ fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lif
     assert!(t.consumer.borrow().bound(&x).is_none());
     // Admission on the data side is by the current connection. The
     // sidecar itself waits for the give before sending its reports.
-    let head = Event::Frame { conn, frame: ToDaemon::Head { head: 0 } };
+    let head = Event::Frame { conn, frame: ToDaemon::Head { head: 0, background: None } };
     let handled = t.consumer.borrow_mut().handle(&t.ag(), head, t.clock.get());
     assert!(handled.failures.is_empty());
     t.after(handled);

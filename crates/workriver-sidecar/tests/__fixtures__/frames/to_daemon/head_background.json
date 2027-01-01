@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "head",
+  "params": {
+    "head": 64,
+    "background": {
+      "text": "Wait five seconds",
+      "count": 2
+    }
+  }
+}

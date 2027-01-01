@@ -2096,3 +2096,101 @@ fn the_table_has_codex() {
     let first: Value = serde_json::from_slice(&out.writes[0]).unwrap();
     assert_eq!(first["method"], "initialize");
 }
+
+// ---- what runs in the background --------------------------------------------------------
+
+/// A command's item, as 0.179.0 sends it.
+fn command(id: impl Into<Value>, actions: &[&str]) -> Value {
+    let actions: Vec<Value> = actions.iter().map(|c| json!({"type": "unknown", "command": c})).collect();
+    json!({"type": "commandExecution", "id": id.into(), "command": "/bin/zsh -c 'the whole line'", "status": "inProgress", "commandActions": actions})
+}
+
+/// Up, and turn `t1` started.
+fn in_a_turn() -> Lines {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.line(started("t1"));
+    l
+}
+
+fn shown(l: &mut Lines) -> Option<(String, u32)> {
+    l.r.in_background()
+}
+
+/// A command still open when its turn ends runs in the background until its item completes,
+/// whatever the turn then (measured: an interrupted turn's goes on too). Red: an item dropped
+/// with its turn; an end found by its turn.
+#[test]
+fn a_command_open_past_its_turn_is_shown_until_its_item_completes() {
+    for how in ["completed", "interrupted"] {
+        let mut l = in_a_turn();
+        for (id, text) in [("c1", "sleep 9"), ("c2", "make all"), ("c3", "ls")] {
+            l.line(item("started", "t1", command(id, &[text])));
+        }
+        assert_eq!(shown(&mut l), None, "its turn runs");
+        l.line(item("completed", "t1", command("c3", &["ls"])));
+        l.line(completed("t1", how));
+        assert_eq!(shown(&mut l), Some(("sleep 9".into(), 2)), "{how}");
+        l.line(started("t2"));
+        l.line(item("completed", "t1", command("c1", &["sleep 9"])));
+        l.line(completed("t2", "completed"));
+        assert_eq!(shown(&mut l), Some(("make all".into(), 1)));
+        let mut declined = command("c2", &["make all"]);
+        declined["status"] = json!("declined");
+        l.line(item("completed", "t2", declined));
+        assert_eq!(shown(&mut l), None, "over, whatever its status");
+    }
+}
+
+/// The text is the one action's command, else the line that runs. Red: the shell's line shown
+/// where Codex says what is in it.
+#[test]
+fn a_command_s_text_is_its_one_action_s() {
+    for (actions, want) in [(vec!["sleep 9"], "sleep 9"), (vec![], "/bin/zsh -c 'the whole line'"), (vec!["cat a", "grep b"], "/bin/zsh -c 'the whole line'")] {
+        let mut l = in_a_turn();
+        l.line(item("started", "t1", command("c1", &actions)));
+        l.line(completed("t1", "completed"));
+        assert_eq!(shown(&mut l), Some((want.into(), 1)), "{actions:?}");
+    }
+}
+
+/// Only our own thread's commands, each once, and only under an id that can be kept: one that
+/// is no text, or longer than 128 bytes, is left out, its row written as ever. Measured of
+/// 0.179.0: a sub-agent's items come on our connection under its own thread. Red: any of these
+/// counted; an id cut and kept.
+#[test]
+fn a_command_of_another_thread_or_of_an_unusable_id_is_not_shown() {
+    let mut l = in_a_turn();
+    let long = "c".repeat(129);
+    let mut others = vec![item("started", "t1", command("k1", &["a sub-agent's"])), item("started", "t1", command("k2", &["no thread"])), item("started", "t1", command(7, &["a number"])), item("started", "t1", command(long.clone(), &["long"]))];
+    others[0]["params"]["threadId"] = json!("th2");
+    others[1]["params"].as_object_mut().unwrap().remove("threadId");
+    let n = others.len();
+    for o in others {
+        l.line(o);
+    }
+    l.line(completed("t1", "completed"));
+    assert_eq!(shown(&mut l), None);
+    assert_eq!(l.rows("tool").len(), n, "their rows stay");
+    // The same id from another thread ends nothing of ours, and a repeated start is one command.
+    l.line(started("t2"));
+    l.line(item("started", "t2", command("c".repeat(128), &["ours"])));
+    l.line(item("started", "t2", command("c".repeat(128), &["ours again"])));
+    let mut end = item("completed", "t2", command("c".repeat(128), &["ours"]));
+    end["params"]["threadId"] = json!("th2");
+    l.line(end);
+    l.line(completed("t2", "completed"));
+    assert_eq!(shown(&mut l), Some(("ours".into(), 1)));
+}
+
+/// What an end that never came could leave is bounded: 256 commands, the oldest dropped first.
+/// Red: no bound; the newest dropped.
+#[test]
+fn at_most_256_open_commands_are_kept() {
+    let mut l = in_a_turn();
+    for i in 0..258 {
+        l.line(item("started", "t1", command(format!("c{i}"), &[&format!("sleep {i}")])));
+    }
+    l.line(completed("t1", "completed"));
+    assert_eq!(shown(&mut l), Some(("sleep 2".into(), 256)));
+}

@@ -7,12 +7,17 @@ use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 pub type Entry = (&'static str, &'static str, Verdict);
 
 /// All three versions gave the same verdicts on the original 31 scripted cases on macOS.
-/// Automatic compaction, the session file at start and a resume with another model were measured
-/// only on 2.1.354.
+/// Automatic compaction, the session file at start, a resume with another model and the list of
+/// background tasks were measured only on 2.1.354.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("2.1.340", &[V2_1_340]),
     ("2.1.346", &[V2_1_340]),
-    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE, RESUMED_MODEL]),
+    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE, RESUMED_MODEL, BACKGROUND]),
+];
+
+const BACKGROUND: &[Entry] = &[
+    ("s9_background", "the last list before the result has the command alone, a local_bash described by the whole command", Found),
+    ("s9_background", "the last list, after the command's end, is empty", Found),
 ];
 
 const SESSION_FILE: &[Entry] = &[

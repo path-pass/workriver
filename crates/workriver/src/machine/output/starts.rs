@@ -325,7 +325,7 @@ fn the_first_row_during_comparison_gets_its_own_turn() {
         first.call_once(|| {
             write(&path,2,vec![row(2,98,"launch")]);
             let mut connections = HashMap::from([(Conn(1),(agent.clone(),2))]);
-            m.notice(&mut connections,&Event::Frame { conn:Conn(1),frame:ToDaemon::Head { head:98 } });
+            m.notice(&mut connections,&Event::Frame { conn:Conn(1),frame:ToDaemon::Head { head:98,background:None } });
         });
         None
     })).is_ok());

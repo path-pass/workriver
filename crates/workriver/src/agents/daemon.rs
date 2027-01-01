@@ -369,7 +369,7 @@ impl Handle {
     /// Return after the consumer handled this head and published its notices.
     #[cfg(feature = "stand-in")]
     pub async fn head_handled(&self, conn: Conn, head: u64) -> bool {
-        self.settling(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head } }).await == Ok(true)
+        self.settling(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head, background: None } }).await == Ok(true)
     }
 
     /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the

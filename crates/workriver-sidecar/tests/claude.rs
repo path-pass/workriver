@@ -427,6 +427,81 @@ fn what_the_adapter_does_not_know_is_an_other_row() {
     assert!(x.rows("turn").is_empty(), "a lifecycle not ours begins nothing");
 }
 
+// ---- what runs in the background --------------------------------------------------------
+
+/// A frame of the list, as 2.1.354 sends it at each change: whole, each time.
+fn list(tasks: Value) -> Value {
+    json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks, "uuid": "u", "session_id": "s"})
+}
+
+fn shell(description: &str) -> Value {
+    json!({"task_id": "b1", "run_id": "r1", "task_type": "local_bash", "description": description, "start_time": 1})
+}
+
+/// Each list replaces the one before it, and its frame stays the one row it was. Red: the list
+/// added to the one before; a list with no command that leaves the last one; the row lost.
+#[test]
+fn the_list_of_background_tasks_says_what_runs_now() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    for (tasks, want) in [
+        (json!([shell("Wait five seconds")]), Some(("Wait five seconds", 1))),
+        (json!([shell("Wait five seconds"), shell("Build it")]), Some(("Wait five seconds", 2))),
+        (json!([shell("Build it")]), Some(("Build it", 1))),
+        (json!([]), None),
+    ] {
+        x.line(list(tasks.clone()));
+        assert_eq!(x.r.in_background(), want.map(|(t, n)| (t.to_owned(), n)), "{tasks}");
+    }
+    assert_eq!(x.rows("other").len(), 4);
+}
+
+/// Only shell commands count, and none the harness runs for itself (`ambient`); not a
+/// sub-agent, nor a workflow. Red: any entry counted.
+#[test]
+fn only_shell_commands_of_the_list_count() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let of = |kind: &str| json!({"task_id": "a1", "task_type": kind, "description": "not a command"});
+    let mut ambient = shell("the harness's own");
+    ambient["ambient"] = json!(true);
+    x.line(list(json!([of("local_agent"), ambient.clone(), of("local_workflow"), shell("Build it"), json!("no entry"), shell("Test it")])));
+    assert_eq!(x.r.in_background(), Some(("Build it".into(), 2)));
+    x.line(list(json!([of("local_agent"), ambient])));
+    assert_eq!(x.r.in_background(), None);
+}
+
+/// The text is the first that an entry has. Measured of 2.1.354: a command the model gave no
+/// description has the whole command as its `description`. Entries with no text count; when
+/// none has one, nothing is shown. Red: the first entry's text taken though blank.
+#[test]
+fn the_first_text_of_the_list_is_shown_and_every_command_counted() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let mut nameless = shell("");
+    nameless.as_object_mut().unwrap().remove("description");
+    x.line(list(json!([shell("  \n "), nameless.clone(), shell("sleep 5; echo done")])));
+    assert_eq!(x.r.in_background(), Some(("sleep 5; echo done".into(), 3)));
+    x.line(list(json!([shell(" "), nameless])));
+    assert_eq!(x.r.in_background(), None);
+}
+
+/// A list that cannot be read is not an empty one: the log says so, with nothing of the frame,
+/// and what runs is not known. Red: no word of it; the frame's words in the log.
+#[test]
+fn an_unreadable_list_of_background_tasks_is_logged_and_shows_nothing() {
+    let logs = |effects: &[Effect]| effects.iter().filter_map(|e| match e { Effect::Log(t) => Some(t.clone()), _ => None }).collect::<Vec<_>>();
+    for bad in [json!("marker-7f3a"), json!({"marker-7f3a": 1}), Value::Null] {
+        let mut x = rig(launch(None, None, None));
+        x.up();
+        assert!(logs(&x.line(list(json!([shell("Build it")])))).is_empty());
+        assert!(x.r.in_background().is_some());
+        let said = logs(&x.line(list(bad.clone())));
+        assert!(matches!(&said[..], [t] if t.contains("background") && !t.contains("marker-7f3a")), "{said:?}");
+        assert_eq!(x.r.in_background(), None, "{bad}");
+    }
+}
+
 // ---- turns ------------------------------------------------------------------------------
 
 /// A prompt is one `user` frame with a UUID of its own write and `priority: "later"` (5A.3 row
