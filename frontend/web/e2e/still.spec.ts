@@ -171,7 +171,9 @@ test('a command in a script read from the right stays between its marks, before 
   await s.open([{ name: ME, id: s.real, ...idle, leftovers: 2, background: { text: name, count: 3 } }], undefined, `&agent=${s.real}`)
   const facts = page.locator('[data-state-block] [data-facts]')
   await expect(facts).toContainText(name)
-  const left = (what: string) => facts.evaluate((e, what) => {
+  // Places from left to right say the order on one line only, and the font decides where a line breaks.
+  await facts.evaluate(e => { e.style.whiteSpace = 'nowrap' })
+  const place = (what: string) => facts.evaluate((e, what) => {
     const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const at = n.textContent!.indexOf(what)
@@ -179,13 +181,18 @@ test('a command in a script read from the right stays between its marks, before 
       const r = document.createRange()
       r.setStart(n, at)
       r.setEnd(n, at + 1)
-      return r.getBoundingClientRect().x
+      const box = r.getBoundingClientRect()
+      return { left: box.x, middle: box.y + box.height / 2 }
     }
     throw new Error(`no ${what}`)
   }, what)
   // once: the places at one instant, after the words came.
-  const [open, last, close, behind] = [await left('“'), await left(name.at(-1)!), await left('”'), await left('2 processes')]
-  expect([open, last, close, behind]).toEqual([open, last, close, behind].toSorted((a, b) => a - b))
+  const places = [await place('“'), await place(name.at(-1)!), await place('”'), await place('2 processes')]
+  const middles = places.map(p => p.middle)
+  // Letters of two fonts on a line differ by less than half of its 16 px.
+  expect(Math.max(...middles) - Math.min(...middles), 'all four stand on one line').toBeLessThan(8)
+  const lefts = places.map(p => p.left)
+  expect(lefts).toEqual(lefts.toSorted((a, b) => a - b))
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
