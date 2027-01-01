@@ -1977,7 +1977,7 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 | 13, a failed turn's prompt | **The failed prompt is in the next model request** (s6, all four). A prompt whose process was killed while the model was awaited stays in the resumed session, followed by an assistant text the stand-in did not script (f6) | "Not measured" becomes MEASURED: it stays. No operation that removes it was looked for | — |
 | 15, compaction | (s13) `/compact` gives `system/compact_boundary`, a Messages request that asks for the summary, and a `success` result | DOC becomes MEASURED, scripted | A compaction the CLI starts by itself |
 | 16, `leave` | (s11, through the host's own close: the input closed, TERM 1 s later if it still runs, KILL 2 s after that) **A command running: the closed input did not end the CLI within 1 s; TERM did** (the host sent TERM alone; status 143), and the command's process did not outlive it. A request open, or idle: it ended at the closed input, before TERM. **Every Bash command runs in a session of its own** (not the CLI's); **a `nohup` background child outlives the CLI**, in its own session | 6.1 steps 4 and 5 as they stand give the close with a command running: TERM ends it. The background child is a leftover: 6.3 and 6.4 as they stand are where it is seen; whether its environment can name its session there was not readable on macOS | Linux. A sub-agent's process |
-| 17, the guide | (s3) The system prompt ends with the guide in a new session and after resumes. **A resume with a changed `--append-system-prompt` keeps the old guide; the new one is sent nowhere.** A guide before a prompt's text reaches the model. Live (l1, haiku): after a resume with the guide argument the model answered with the guide's word | 5.1's third row (the guide before the next prompt while the recorded hash differs) is what reaches the model with a new guide: MEASURED that the argument at a resume does not. Whether the adapter takes that row is N3.1's | After a compaction |
+| 17, the guide | (s3) The system prompt ends with the guide in a new session and after resumes. **A resume with a changed `--append-system-prompt` keeps the old guide until the session's next automatic compaction; from then on every request holds the new one, and after a resume without the argument none** (s16, 2.1.346 and 2.1.354). A guide before a prompt's text reaches the model. Live (l1, haiku): after a resume with the guide argument the model answered with the guide's word | 5.1's third row (the guide before the next prompt while the recorded hash differs) is what reaches the model with a new guide before a compaction: MEASURED that the argument at a resume does not. The argument is given at a resume too, for after one (5B.1) | Whether a model follows its guide after a compaction |
 
 **Where live differed from the scripted stream**: the outside host asked without the
 rig's three (scripted: `/api/hello` at the base URL; live: a host other than the API);
@@ -2000,8 +2000,9 @@ deltas, the plain command, the guide after a resume) was as the stream.
    the handshake). A session that took no input cannot be resumed (f2). A kill at
    `started` can still leave no file to resume (5B.2). `runs_version` from the handshake; the
    model: open (5A.3, row 2).
-5. **The guide**: the argument at a resume is not sent when it changed (s3); a guide
-   before a prompt's text reaches the model. After a compaction: not measured.
+5. **The guide**: a changed argument at a resume is not sent (s3) until the next
+   automatic compaction; after it the model is sent the argument's guide, or none when
+   none was given (s16). A guide before a prompt's text reaches the model.
 6. **`Resolved`**: `control_cancel_request` carrying the request's id (rows 10 and 11).
    An error reply to an `elicitation` is a cancel at the server; no reply to an answer
    was seen (`AnswerRefused`: none).
@@ -2023,8 +2024,8 @@ deltas, the plain command, the guide after a resume) was as the stream.
 
 A subscription login (its limits, classifier, sign-in), Linux (but for l4b's one live
 run), `auto` without the rig's three variables (but for l1's plain command inside the project), any version but 2.1.340, a classifier's denial, whether a classifier is asked at all, `rate_limit_event`, a quota run out, a resume failing after its
-first input, a guide after a compaction, sub-agents (requests, notices, inputs under
-them), what names a turn, and every model but the two named in 5A.1.
+first input, whether a model follows its guide after a compaction, sub-agents (requests,
+notices, inputs under them), what names a turn, and every model but the two named in 5A.1.
 
 The N3 plan's proposed changes to the design text were **not applied** here. N3.1 (5B)
 took three: `--session-id` and the mode in runtime.md 8; Claude's removal list (none, 5B.1);
@@ -2044,7 +2045,7 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 
 | What | The adapter | Rests on |
 |---|---|---|
-| The command | `<harness_path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --permission-mode auto`, then `--model <m>` when the launch names one. A start: `--append-system-prompt <the guide's text>` (when the launch has a guide) and `--session-id <id>`. A resume: `--resume <launch.resume>` alone: no guide argument (s3: a changed one is sent nowhere) and no `--session-id` (f2: it needs `--fork-session` with `--resume`). The mode is `auto` always, with no per-project setting (the user's decision) | 5A.3 rows 1, 2, 17 |
+| The command | `<harness_path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --permission-mode auto`, then `--model <m>` when the launch names one and `--append-system-prompt <the guide's text>` when it has a guide. A start: `--session-id <id>`. A resume: `--resume <launch.resume>` and no `--session-id` (f2: it needs `--fork-session` with `--resume`). The guide is given at a resume for the session's next compaction: without it the model is sent none from then on (s16). The mode is `auto` always, with no per-project setting (the user's decision) | 5A.3 rows 1, 2, 17 |
 | What `command` removes | Nothing (`remove` is empty). The CLI replaces each of the five per-session names it inherits with its own (f4: started with another session's values, the turn completed); the 22 names s10 found in the tool's shell are the CLI's own additions, not inherited; 2.4's four `WORKRIVER_*` and `PATH` must reach the tool's shell, and do (s10). There is nothing whose removal a measurement asks for | 5A.3 row 1 |
 | The session id | At a start a new UUID (`uuid::Uuid::now_v7`, the crate and feature already in the lock), made once with the adapter; at a resume `launch.resume`. The CLI refuses an id that is no UUID (f2) | 5A.3 row 2 |
 | `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and, if the launch names a model, its `resolvedModel` in the list of `models` (matched by `value`) or the full name as given. With no model in the launch, the model is unknown at this point. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
@@ -2067,9 +2068,10 @@ the fourth turn gave `system/compact_boundary` with `compact_metadata.trigger` s
 
 **5.6's three answers, for Claude.** A message begun and not yet started (its `started` not
 read) is begun, never written again (delivery.md R5); the CLI does not run a UUID again
-(s2). The guide: at a resume it is never an argument; the core's table (5.1) puts it before
-the next prompt. A turn's end is only its `result`: a crash before it leaves the message as
-5.6 says for every harness.
+(s2). The guide: the argument of a resume reaches the model only from the next compaction
+on; until then the core's table (5.1) puts a changed guide before the next prompt. A
+turn's end is only its `result`: a crash before it leaves the message as 5.6 says for
+every harness.
 
 ### 5B.2 When a Claude session can be resumed
 
@@ -3756,7 +3758,7 @@ probe ahead of N3 measured something of a question, the row says so and 10.1 has
 | Claude's interrupt names no turn. When the sidecar's view lags, it can hit the next turn Claude started by itself. What is reported then? **Measured (10.1, row 4): four interrupts had a receipt; no field naming a turn was found at the top level of three requests, and the top-level fields of the main `result` whose name holds "turn" were counts. The fields were picked by name. Open** | A stop's delivery claims no turn's end: it is done at the interrupt's write (4.5) |
 | A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took. Answered (5B.1): `--session-id` of ours, and "up" is the handshake's answer** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
 | What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Answered (5B.7)**: the answer is a reply, complete at its write; `control_cancel_request` and the CLI's echo of our answer say that the request is over; nothing refuses a reply | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (the decision of 2026-12-06 on answers) |
-| How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Open** | A resumed session may hold an old guide |
+| How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Answered (5B.1)**: a changed one goes before the next message, and the resume's argument holds from the next compaction on | A resumed session may hold an old guide |
 | Which of Claude's errors mean that it cannot be used now, and whether it has a read for any of them (8.2). **Answered in 5B.4** | The note, the once-a-minute look and `hello.unusable` are the core's; the reason and the read are the adapter's |
 | What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | When a stop is begun is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop stays to do. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it. **Measured (10.1, row 4): no field naming a turn at the top level of three requests; the main `result`'s top-level fields whose name holds "turn" were counts; the fields were picked by name, and nothing else was looked at. Open** |
 | How Claude is asked to exit, and what its normal exit leaves (6.1 step 4, for Codex: the closed input, and the exit probe). **Measured (10.1, row 10): a closed input alone ended it with status 0 in seven runs, within 0.13 s when idle and after 2.6 to 3.9 s with a command running or an approval pending. Open** | `leave` is the adapter's. The close ends what is tied whatever the answer; the answer says what the page should expect to see `alive` |
@@ -3817,10 +3819,12 @@ writes, the `prompt` row carries the hash, and only that message's `effect` make
 hash the session's recorded guide.
 
 What row 8 adds: in three resumes of Claude the answers did not follow the guide given
-with the resume. It does not say what the resumed session holds. Whether Claude's
-adapter takes 5.1's third row is N3's to decide (the fifth question below).
+with the resume. It does not say what the resumed session holds. Learnt since (5A.3
+row 17): the start's guide until its next automatic compaction, then the one of the
+resume's argument, or none. So Claude's adapter takes 5.1's third row and gives the
+guide at a resume too (5B.1).
 
-Two things an existing rule gives, if it does:
+Two things an existing rule gives:
 
 - **Which message carries the guide is the existing order's to say**, and nothing new:
   the next message begun ([delivery.md](delivery.md) section 5). The restart message of

@@ -8,11 +8,11 @@ pub type Entry = (&'static str, &'static str, Verdict);
 
 /// All three versions gave the same verdicts on the original 31 scripted cases on macOS.
 /// Automatic compaction, the session file at start and a resume with another model were measured
-/// only on 2.1.354.
+/// only on 2.1.354, the guide after a resume and a compaction on 2.1.346 too.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("2.1.340", &[V2_1_340]),
-    ("2.1.346", &[V2_1_340]),
-    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE, RESUMED_MODEL]),
+    ("2.1.346", &[V2_1_340, RESUMED_GUIDE]),
+    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE, RESUMED_MODEL, RESUMED_GUIDE]),
 ];
 
 const SESSION_FILE: &[Entry] = &[
@@ -29,6 +29,15 @@ const RESUMED_MODEL: &[Entry] = &[
     ("s15_a_resume_with_another_model", "S15 a resume that names none runs what the session last ran", Found),
     ("s15_a_resume_with_another_model", "every request: a key sent is the made-up one", Found),
     ("s15_a_resume_with_another_model", "every request: no Authorization header", Found),
+];
+
+const RESUMED_GUIDE: &[Entry] = &[
+    ("s16_the_guide_after_a_resume_and_a_compaction", "S16 a resume with another guide: until the compaction every request holds the start's alone", Found),
+    ("s16_the_guide_after_a_resume_and_a_compaction", "S16 a resume with another guide: after the compaction every request holds the resume's alone", Found),
+    ("s16_the_guide_after_a_resume_and_a_compaction", "S16 a resume without the argument: until the compaction every request holds the start's alone", Found),
+    ("s16_the_guide_after_a_resume_and_a_compaction", "S16 a resume without the argument: after the compaction no request holds a guide", Found),
+    ("s16_the_guide_after_a_resume_and_a_compaction", "every request: a key sent is the made-up one", Found),
+    ("s16_the_guide_after_a_resume_and_a_compaction", "every request: no Authorization header", Found),
 ];
 
 const COMPACTION: &[Entry] = &[
@@ -1085,7 +1094,7 @@ const V2_1_340: &[Entry] = &[
     ("p2_stop", "P2 a stop while a block streams: the interrupt written, the turn ended interrupted, the stop takes effect, the message took effect", Found),
     ("p2_stop", "every request: a key sent is the made-up one", Found),
     ("p2_stop", "every request: no Authorization header", Found),
-    ("p3_resume", "P3 the second generation resumes the session: --resume with no guide and no --session-id, up on it, resumed, no guide", Found),
+    ("p3_resume", "P3 the second generation resumes the session: --resume with the guide and no --session-id, up on it, resumed, no guide", Found),
     ("p3_resume", "P3 the model's call after the resume holds the first generation's prompt", Found),
     ("p3_resume", "every request: a key sent is the made-up one", Found),
     ("p3_resume", "every request: no Authorization header", Found),

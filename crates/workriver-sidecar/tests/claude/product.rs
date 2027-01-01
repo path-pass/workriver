@@ -280,8 +280,8 @@ const P3_WORD: &str = "P3-PELICAN";
 
 /// P3, Real. A start with a message, closed; a second generation asked to resume the session,
 /// with the same guide, and a message. Expected (5B.1, 5B.2): the second command names the
-/// session with `--resume` and gives no guide and no `--session-id`; up on that session,
-/// resumed, with no guide; the model's call for the second message holds the first's prompt.
+/// session with `--resume` and gives the guide and no `--session-id`; up on that session,
+/// resumed, reporting no guide; the model's call for the second message holds the first's prompt.
 pub fn p3_resume(case: &Case) {
     let q = Queue::new();
     q.push(says("NOTED P3"));
@@ -303,7 +303,7 @@ pub fn p3_resume(case: &Case) {
     crate::common(case, &s);
 }
 
-const P3_UP: &str = "P3 the second generation resumes the session: --resume with no guide and no --session-id, up on it, resumed, no guide";
+const P3_UP: &str = "P3 the second generation resumes the session: --resume with the guide and no --session-id, up on it, resumed, no guide";
 const P3_HELD: &str = "P3 the model's call after the resume holds the first generation's prompt";
 
 pub fn judge_p3(session: &str, g: &Got, call: &[(String, String)]) -> Vec<Point> {
@@ -313,9 +313,9 @@ pub fn judge_p3(session: &str, g: &Got, call: &[(String, String)]) -> Vec<Point>
         Some(l) => up
             .trigger("up", Seen::Yes(String::new()))
             .part("--resume of the session", Seen::eq(flag(&a, "--resume"), session))
-            .part("no guide, no session id", Seen::is(Some(flag(&a, "--append-system-prompt").is_none() && flag(&a, "--session-id").is_none()), format!("{a:?}")))
+            .part("the guide, no session id", Seen::is(Some(flag(&a, "--append-system-prompt") == Some(GUIDE) && flag(&a, "--session-id").is_none()), format!("{a:?}")))
             .part("up on the session, resumed", Seen::eq(Some((l["session"].as_str(), l["resumed"].as_bool())), (Some(session), Some(true))))
-            .part("no guide", Seen::is(Some(l.get("guide").is_none()), "")),
+            .part("no guide reported", Seen::is(Some(l.get("guide").is_none()), "")),
         None => none(up, "up"),
     };
     let held = Point::new(P3_HELD);
@@ -738,11 +738,14 @@ pub fn counters() -> Vec<crate::Counter> {
     let ok = json!({"session": "s-1", "resumed": true});
     let word = vec![("user".to_owned(), format!("Remember the word {P3_WORD}."))];
     let v = |g: &Got, call: &[(String, String)], n: &str| judge_p3("s-1", g, call).into_iter().find(|p| p.name == n).unwrap().verdict();
-    let base = p3(&["--resume", "s-1"], ok.clone());
+    let resumed = ["--append-system-prompt", GUIDE, "--resume", "s-1"];
+    let base = p3(&resumed, ok.clone());
     let m = v(&base, &word, P3_UP);
-    c("p3", P3_UP, "the guide given to the resume", m, v(&p3(&["--append-system-prompt", "G", "--resume", "s-1"], ok.clone()), &word, P3_UP), NotFound);
-    c("p3", P3_UP, "a new session", m, v(&p3(&["--session-id", "s-2"], json!({"session": "s-2", "resumed": false})), &word, P3_UP), NotFound);
-    c("p3", P3_UP, "up resumed with a guide", m, v(&p3(&["--resume", "s-1"], json!({"session": "s-1", "resumed": true, "guide": "g"})), &word, P3_UP), NotFound);
+    c("p3", P3_UP, "no guide given to the resume", m, v(&p3(&["--resume", "s-1"], ok.clone()), &word, P3_UP), NotFound);
+    c("p3", P3_UP, "another guide given to the resume", m, v(&p3(&["--append-system-prompt", "G", "--resume", "s-1"], ok.clone()), &word, P3_UP), NotFound);
+    c("p3", P3_UP, "a session id beside it", m, v(&p3(&[&resumed[..], &["--session-id", "s-2"]].concat(), ok.clone()), &word, P3_UP), NotFound);
+    c("p3", P3_UP, "a new session", m, v(&p3(&["--append-system-prompt", GUIDE, "--session-id", "s-2"], json!({"session": "s-2", "resumed": false})), &word, P3_UP), NotFound);
+    c("p3", P3_UP, "up resumed with a guide", m, v(&p3(&resumed, json!({"session": "s-1", "resumed": true, "guide": "g"})), &word, P3_UP), NotFound);
     let m = v(&base, &word, P3_HELD);
     c("p3", P3_HELD, "the conversation lost", m, v(&base, &[("user".to_owned(), "What was the word?".to_owned())], P3_HELD), NotFound);
     c("p3", P3_HELD, "no call", m, v(&base, &[], P3_HELD), Unknown);
