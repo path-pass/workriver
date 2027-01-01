@@ -789,7 +789,6 @@ that ran and returned an error adds only to the number issued.
 | Whether Claude Code's safety check allows `brief` and `chat post` under a subscription sign-in | Open. The user chose an API key for 9.3 |
 | Whether a session follows its start guide after a compaction | Open. The user dropped the compaction prompt |
 | How often Codex's automatic review denies a workriver command | Record both counts in 9.3. One rehearsal describes that run alone |
-| How a changed guide reaches a resumed Claude session (sidecar.md 10.1, row 8) | Before the first upgrade with running agents |
 | An agent whose shell start-up file replaces `PATH` or a `WORKRIVER_` name | The behaviour test (W34), after the cutover |
 | Whether a model keeps 36-character ids straight across a long session | Open. Section 9.3 covers a single short task |
 
