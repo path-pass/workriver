@@ -182,7 +182,8 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
     setBeside(mine(done.value))
   }
 
-  const left = most - new TextEncoder().encode(JSON.stringify(text)).length
+  // The service stores and measures a text without the white space at its end.
+  const left = most - new TextEncoder().encode(JSON.stringify(text.trimEnd())).length
   const version = { no: now.version, when: now.since === null ? '' : when(Date.parse(now.since)) }
   return (
     <div className="flex flex-col gap-3 pr-1 pb-1">

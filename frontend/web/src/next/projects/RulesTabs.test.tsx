@@ -103,6 +103,10 @@ describe('the tabs', () => {
     expect(panel().textContent).toContain('8% of the room is left')
     await type('x'.repeat(104))
     expect(panel().textContent).toContain('6% too long')
+    // One that just fits, and what is not stored of it: the white space at its end.
+    await type('x'.repeat(98) + '\n')
+    expect(panel().textContent).toContain('0% of the room is left')
+    expect(field().value).toBe('x'.repeat(98) + '\n')
   })
 })
 
