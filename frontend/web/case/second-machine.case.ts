@@ -180,9 +180,9 @@ test('fix search, delegated from the page, is done in the second machine’s dir
 
   // The worker asks; nothing is run until the user allows it here.
   const come = right.getByRole('button', { name: /^\d+ new$/ })
-  const needs = async (kind: string) => {
+  const needs = async (kind: string, of = '') => {
     await right.getByRole('tab', { name: 'Needs you' }).click()
-    const row = right.locator(`[data-row="${kind}"]`)
+    const row = right.locator(`[data-row="${kind}"]${of}`)
     await expect(come.or(row).first()).toBeVisible()
     if (await come.isVisible()) await come.click()
     await row.getByRole('button').first().click()
@@ -198,8 +198,12 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   expect(c.ran()).toContain('$ sh check.sh\nfound: the river case')
   expect(check()).toEqual(before)
 
+  const answer = page.locator('[data-task-panel] [data-gate-form]').getByRole('button', { name: 'Submit' })
   await needs('gate')
-  await page.locator('[data-task-panel] [data-gate-form]').getByRole('button', { name: 'Submit' }).click()
+  await answer.click()
+  await needs('gate', ':has([data-commit])')
+  await expect(page.locator('[data-task-panel] [data-fact="merge"]')).toHaveText('feat/fix-search into main (search)')
+  await answer.click()
   await left.getByRole('button', { name: /ended \(1\)/ }).click()
   await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
 
@@ -338,8 +342,11 @@ test.describe('one repository, a team on each of two machines', () => {
       await open('i1', 'Flow')
       await tell('Deliver it.')
       await expect(left.locator('[data-intent="i1"]')).toContainText('Needs you')
-      await middle.getByRole('button', { name: /^i1#2 / }).click()
-      await middle.locator('[data-task-panel]').getByRole('button', { name: 'Submit' }).click()
+      // The change, and then its merge.
+      for (const gate of [/^i1#2 /, /^i1#3 /]) {
+        await middle.getByRole('button', { name: gate }).click()
+        await middle.locator('[data-task-panel]').getByRole('button', { name: 'Submit' }).click()
+      }
       await left.getByRole('button', { name: /ended \(1\)/ }).click()
       await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
       expect(await c.gitOn('a', '--git-dir', c.remote, 'log', '-1', '--format=%s', 'main')).toBe('Add first.txt')

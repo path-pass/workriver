@@ -8,7 +8,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { hands } from './hands.ts'
-import type { Agent, IntentLine, IntentOne, Machine, ProjectLine, ProjectMerge } from '../src/next/api/wire'
+import type { Agent, IntentLine, IntentOne, Machine, ProjectLine, ProjectMerge, TaskRow } from '../src/next/api/wire'
 import type { Story } from './fixture'
 
 process.umask(0o077)
@@ -454,17 +454,21 @@ async function outage() {
   log('C HEAD unchanged ' + sha)
 }
 const merges = async (): Promise<ProjectMerge[]> => (await api('projects/' + (await notes()).id + '/merges')).items
+/** The user's word to gate `no` of intent `n` once it waits, unless it is given: OK, or Yes to a merge, which is picked at first. */
+async function pass(n: number, no: number) {
+  const state = async () => (await api('intents/' + (await intent(n)).id + '/tasks')).items.find((t: TaskRow) => t.no === no)?.state
+  await poll('gate i' + n + '#' + no + ' waits', async () => ['waiting', 'answered'].includes(await state()))
+  if (await state() === 'answered') return
+  await open(n)
+  await page.getByRole('tab', { name: 'Flow' }).click()
+  await page.getByRole('button', { name: new RegExp('^i' + n + '#' + no + ' ') }).click()
+  const panel = page.locator('[data-task-panel]')
+  await panel.getByRole('button', { name: 'Submit' }).click()
+  await panel.locator('[data-answer="confirmed"]').waitFor()
+}
 async function gates() {
-  for (const n of [1, 2]) {
-    const id = (await intent(n)).id
-    if (!(await api('needs')).gates.some((g: { intent: string }) => g.intent === id)) continue
-    await open(n)
-    await page.getByRole('tab', { name: 'Flow' }).click()
-    await page.getByRole('button', { name: new RegExp('^i' + n + '#2 ') }).click()
-    const panel = page.locator('[data-task-panel]')
-    await panel.getByRole('button', { name: 'Submit' }).click()
-    await panel.locator('[data-answer="confirmed"]').waitFor()
-  }
+  // What was made, and then its merge.
+  for (const n of [1, 2]) for (const no of [2, 3]) await pass(n, no)
   for (const h of ['B', 'C'] as const) waitFile(h, 'merged')
   assert.equal((await merges()).length, 2)
 }
@@ -472,6 +476,8 @@ async function race() {
   on('B', 'touch case/push')
   await poll('B pushed', async () => (await merges()).some(m => m.intent_no === 1 && m.result))
   on('C', 'touch case/push')
+  // Its push is refused. What it made of both is another commit, which the user is asked about again.
+  await pass(2, 4)
   await poll('one refusal, two merges', async () => (await merges()).filter(m => m.result).length === 3)
   const done = await merges()
   for (const m of done) log('merge ' + m.id + ' intent ' + m.intent_no + ' ' + m.head_sha + ' ' + JSON.stringify(m.result))
