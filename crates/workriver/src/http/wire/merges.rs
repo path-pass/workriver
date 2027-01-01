@@ -86,8 +86,8 @@ impl From<&merges::Shows> for Shows {
 }
 
 /// What a merge gate shows beside what it asks: what would go into what, by its line's branch and base and
-/// its repository's name; what a request for its commit shows; and the last yes the line had before it,
-/// which is for another commit.
+/// its repository's name; what a request for its commit shows; and the last yes the user gave on the line
+/// before they answered it, which is for another commit.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct MergeAsked {

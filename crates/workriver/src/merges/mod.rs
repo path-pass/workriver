@@ -254,7 +254,7 @@ pub struct Shows {
 }
 
 /// What a merge gate shows beside what it asks: what would go into what, what a request for its commit
-/// shows, and the last yes the line had before it, which is for another commit.
+/// shows, and the last yes the user gave on the line before they answered it, which is for another commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
     /// Of the line, which keeps both while it has a merge gate (T2).
@@ -357,7 +357,9 @@ pub fn asked<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     authorize(&c.principal(view)?, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
     let line = found("line", &gate.line, work::line(b, view, &gate.line)?)?;
     let repository = found("repository", &line.repository, projects::repository(b, view, &line.repository)?)?.name;
-    let before = work::merge_gates(b, view, &gate.line)?.into_iter().rfind(|g| g.no < gate.no && g.result == Some(GateResult::Done));
+    // An answer's id is made when it is given, so their order is the answers'.
+    let given = |g: &work::Task| g.result == Some(GateResult::Done) && gate.answer.as_ref().is_none_or(|own| g.answer.as_ref() < Some(own));
+    let before = work::merge_gates(b, view, &gate.line)?.into_iter().filter(given).max_by(|x, y| x.answer.cmp(&y.answer));
     Ok(Some(Asked {
         branch: line.branch,
         base: line.base,

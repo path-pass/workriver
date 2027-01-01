@@ -706,6 +706,23 @@ fn a_merge_gate_shows_what_a_request_for_its_commit_does_and_the_yes_before_it()
     assert_eq!(asked(&w.user, &first).unwrap().shows, shows(shown(&w, &w.user, &request)));
 }
 
+/// The yes before a gate is the last one the user gave before they answered it, or up to now while it has no
+/// answer, whichever gate was made first.
+#[test]
+fn the_yes_before_a_gate_goes_by_when_it_was_given() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let [one, two, open] = ["c1", "c2", "c3"].map(|c| w.ask_to_merge(&t, &line, &sha(c)).unwrap());
+    let before = |gate: &TaskId| w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, gate)).unwrap().0.merge.unwrap().before.map(|b| b.gate);
+    w.answer(&two, Verdict::Done(None));
+    assert_eq!([&one, &two, &open].map(before), [Some(two.clone()), None, Some(two.clone())]);
+    w.answer(&one, Verdict::Done(None));
+    assert_eq!([&one, &two, &open].map(before), [Some(two.clone()), None, Some(one.clone())]);
+    w.answer(&open, Verdict::Problem("no".into()));
+    assert_eq!([&one, &two, &open].map(before), [Some(two), None, Some(one)]);
+}
+
 /// What the user says yes to is in the gate's own read: the line's branch and base as they stood when it
 /// was made, for from then on they stay, and the repository by its name.
 #[test]
