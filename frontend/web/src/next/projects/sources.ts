@@ -25,6 +25,8 @@ export interface ProjectRow {
 
 /** Level two: one project, its manager, its intents under way, and the machines' names. */
 export interface ProjectLevel {
+  /** When this read began, by the page's count ([tick]). */
+  began: number
   project: Project
   manager: Agent
   intents: IntentLine[]
@@ -35,9 +37,17 @@ export interface ProjectLevel {
   othersNeed?: number
 }
 
+/**
+ * The page's count of its reads of a project, each as it begins, and of its saves in one, each as it is
+ * answered: what the one with the higher number says is the newer.
+ */
+let count = 0
+export const tick = () => ++count
+
 export async function projectLevel(id: string): Promise<ProjectLevel> {
+  const began = tick()
   const [{ project, manager }, side, m] = await together([calls.project(id), calls.sidebar(id), calls.machines()])
-  return { project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items }
+  return { began, project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items }
 }
 
 /** Only the picked row reads its teamlead for the chip. */
