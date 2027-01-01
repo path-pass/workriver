@@ -1,7 +1,7 @@
 // A project's rules over the page (page.md 4): one read of them for the cards and the
 // window, one window, opened from the left column's menu or a card, and the drafts, kept here
 // while the page is open.
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import * as calls from '../api/calls'
@@ -40,13 +40,16 @@ function RulesWindow({ project, audience, live, drafts, close }: { project: stri
   const title = useProjects().data?.items.find(p => p.id === project)?.title
   const agents = useAgents(project)
   const open = useOpenMessage()
+  // Closed to go to a message, the keyboard is not taken back from there.
+  const left = useRef(false)
   const message = useOpening(async id => {
     await open(id)
+    left.current = true
     close()
   })
   return (
     <Dialog open onOpenChange={o => !o && close()}>
-      <DialogContent closeLabel={t('form.close')} aria-describedby={undefined} className="top-[7.5vh] flex max-h-[85vh] translate-y-0 flex-col sm:max-w-3xl">
+      <DialogContent closeLabel={t('form.close')} aria-describedby={undefined} onCloseAutoFocus={e => left.current && e.preventDefault()} className="top-[7.5vh] flex max-h-[85vh] translate-y-0 flex-col sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{title === undefined ? t('rules.menu') : t('rules.title', { project: visible(title) })}</DialogTitle>
         </DialogHeader>

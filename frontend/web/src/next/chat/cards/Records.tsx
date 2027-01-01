@@ -44,7 +44,9 @@ function Head({ children }: { children: ReactNode }) {
 function Link({ to, work = true, children }: { to: Address | (() => void); work?: boolean; children: ReactNode }) {
   const show = useContext(ShowWork)
   return (
-    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={() => {
+    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={e => {
+      // WebKit gives a button that is pressed no focus, and a window it opens could not give it back.
+      e.currentTarget.focus()
       if (typeof to === 'function') to()
       else go(to)
       if (work) show()

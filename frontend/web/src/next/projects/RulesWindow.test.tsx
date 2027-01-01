@@ -162,7 +162,7 @@ describe('the window', () => {
     await press('Edit')
     svc.written = { written: { project: 'p' }, not_read: {} }
     await press('Save')
-    expect(dialog()!.textContent).not.toContain('not saved')
+    expect(picked()).not.toContain('not saved')
     expect(dialog()!.querySelector('[data-changes]')).toBeNull()
   })
 

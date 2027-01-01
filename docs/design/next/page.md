@@ -373,8 +373,9 @@ the menu "⋯" or from a suggestion's card (8.1).
   text in a field; that it is not kept from any agent, and that no password or token belongs in
   it; the room left once less than a tenth is, counted as the service counts it; and Save, for
   that text alone. A tab says when a suggestion waits in it and when what is written in it is not
-  saved. The window opens on the tab it was asked for, else on the first. Its top stays where it
-  is and it grows downwards, so the tabs do not move under the pointer.
+  saved; the room of both words is kept beside it while they say nothing. The window opens on the
+  tab it was asked for, else on the first. Its top stays where it is and it grows downwards. So the
+  tabs do not move under the pointer. In a narrow window they take more lines, and none is hidden.
 - **A draft for each text** (`projects/rules.ts`), by project and audience: the version it was
   started from, and the text. The page keeps them while it is open, so neither another tab nor
   closing the window loses one. An emptied text is a draft too (`lib/text-drafts` would drop it, and
@@ -2322,8 +2323,10 @@ implementation or review is required for screen readers, ARIA, assistive technol
 or contrast conformance.
 
 Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
-not only colour; the moving dot is still under "reduce motion". A card's buttons are
-reached by Tab in the harness's order.
+not only colour; the moving dot is still under "reduce motion". Closed, a window gives the focus
+back to what had it when it opened, one opened from a menu to the menu's button
+(`ui/primitives/dialog.tsx`, `ui/ActionMenu.tsx`); the window of the rules not when it closed to go
+to a message. A card's buttons are reached by Tab in the harness's order.
 A tooltip is only read: a press or the pointer over it goes to what lies under it, since one that
 the focus opened stays as long as the focus does, over the controls beside its own.
 
