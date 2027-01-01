@@ -16,7 +16,7 @@ const ja: OneForm<typeof en> = {
     filter: 'ブランチで絞り込む',
     close: '閉じる',
     none: 'ラインはまだありません。',
-    state: { working: '作業中', waiting: '待ち', ready: 'マージ可能', readyClose: '終了可能', closed: '完了', dropped: '中止' },
+    state: { working: '作業中', waiting: '待ち', unreviewed: '作業完了・レビューなし', ready: 'マージ可能', readyClose: '終了可能', closed: '完了', dropped: '中止' },
     merged: 'マージ済み {{sha}}',
     failed: 'マージ失敗',
     withdrawn: '取り下げ',

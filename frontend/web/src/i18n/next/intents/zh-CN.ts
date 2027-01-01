@@ -16,7 +16,7 @@ const zh: OneForm<typeof en> = {
     filter: '按分支筛选',
     close: '关闭',
     none: '还没有线。',
-    state: { working: '进行中', waiting: '等待中', ready: '可以合并', readyClose: '可以结束', closed: '已关闭', dropped: '已放弃' },
+    state: { working: '进行中', waiting: '等待中', unreviewed: '做完了，没有审查过', ready: '可以合并', readyClose: '可以结束', closed: '已关闭', dropped: '已放弃' },
     merged: '已合并 {{sha}}',
     failed: '合并失败',
     withdrawn: '已撤回',

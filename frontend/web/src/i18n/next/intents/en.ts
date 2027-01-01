@@ -16,7 +16,7 @@ const en = {
     filter: 'Filter by branch',
     close: 'close',
     none: 'No lines yet.',
-    state: { working: 'working', waiting: 'waiting', ready: 'ready to merge', readyClose: 'ready to close', closed: 'closed', dropped: 'dropped' },
+    state: { working: 'working', waiting: 'waiting', unreviewed: 'done, not reviewed', ready: 'ready to merge', readyClose: 'ready to close', closed: 'closed', dropped: 'dropped' },
     merged: 'merged {{sha}}',
     failed: 'failed',
     withdrawn: 'withdrawn',
