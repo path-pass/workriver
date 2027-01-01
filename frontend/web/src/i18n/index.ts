@@ -67,9 +67,9 @@ function formatters(lang: string) {
   const spans = { minute: span('minute'), hour: span('hour'), day: span('day') }
   return {
     num: (n: number) => nf.format(n),
-    /** Formats the data's `YYYY-MM-DD HH:mm` strings; anything unparseable is shown as it is. */
+    /** Formats a time of the record (ISO 8601); anything unparseable is shown as it is. */
     date: (s: string, time = true) => {
-      const d = new Date(s.replace(' ', 'T'))
+      const d = new Date(s)
       return Number.isNaN(d.getTime()) ? s : (time ? minute : day).format(d)
     },
     /** How long since `since` (milliseconds), in its largest whole unit: 5m, 3h, 2d (5分, 3時間, 2日). */

@@ -89,12 +89,12 @@ function tones(c: AudioContext) {
 }
 
 /** Plays the sound now; whether it played. A context the browser holds back is asked to go
- *  on, but a sound that cannot play now is dropped, not played late. For new rows, the tabs
- *  are asked right before it plays (claim): only a tab that can play takes them. */
-export async function chime(once?: string[], now: () => number = Date.now): Promise<boolean> {
+ *  on, but a sound that cannot play now is dropped, not played late. The tabs are asked right
+ *  before it plays (claim): only a tab that can play takes the rows. */
+export async function chime(once: string[], now: () => number = Date.now): Promise<boolean> {
   const c = audio()
   if (c && c.state !== 'running') await Promise.race([c.resume().catch(() => {}), new Promise(r => setTimeout(r, 200))])
-  if (!c || c.state !== 'running' || (once && !claim(once, now()))) return false
+  if (!c || c.state !== 'running' || !claim(once, now())) return false
   tones(c)
   return true
 }

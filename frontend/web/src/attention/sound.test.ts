@@ -112,13 +112,13 @@ describe('the sound', () => {
     vi.resetModules()
     const held = fake('suspended', false)
     const blocked = await import('./sound')
-    expect(await blocked.chime()).toBe(false)
+    expect(await blocked.chime(['gate:u1:2@1'])).toBe(false)
     expect(held).toEqual([])
 
     vi.resetModules()
     const notes = fake('suspended', true)
     const allowed = await import('./sound')
-    expect(await allowed.chime()).toBe(true)
+    expect(await allowed.chime(['gate:u1:2@1'])).toBe(true)
     expect(notes).toEqual([660, 880])
   })
 
@@ -143,6 +143,6 @@ describe('the sound', () => {
 
   it('without Web Audio, says it could not', async () => {
     vi.stubGlobal('AudioContext', undefined)
-    expect(await chime()).toBe(false)
+    expect(await chime(['gate:u1:2@1'])).toBe(false)
   })
 })
