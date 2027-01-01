@@ -7,8 +7,8 @@ mod node;
 
 use node::world::*;
 use node::*;
-use workriver::access::{Error, Role};
-use workriver::ids::{LineId, MergeRequestId, RepositoryId, TaskId};
+use workriver::access::{self, Error, Role};
+use workriver::ids::{LineId, MergeRequestId, MessageId, RepositoryId, TaskId};
 use workriver::merges::{self, *};
 use workriver::projects::{self, MergeYes};
 use workriver::work::{self, Delivery, GateOption, Kind, LineEdit, NewTask, Verdict};
@@ -739,6 +739,123 @@ fn t2_a_line_with_a_merge_gate_keeps_its_branch_and_base() {
     kept(&gate);
     w.work().reopen_line(&t.tl, &line).unwrap();
     kept(&gate);
+}
+
+/// What this machine reports of an open line: `commit` in the line's base, by the definition a
+/// test's line has.
+fn found(w: &World, line: &LineId, commit: &str) -> Option<MessageId> {
+    w.merges().found_merged(&w.n.me, line, ("feat/x", "main"), commit).unwrap()
+}
+
+/// X26: one message for each line and commit, to the user alone, where the line is; read, it needs
+/// the user no more.
+#[test]
+fn x26_a_merge_without_a_yes_is_told_to_the_user_once() {
+    let w = World::new();
+    let t = w.team("one");
+    let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
+    let (no, c) = (no_of(&w, &line), sha("c1"));
+    let id = found(&w, &line, &c).expect("it is told");
+    for _ in 0..2 {
+        assert_eq!(found(&w, &line, &c), None, "once");
+    }
+    let posted = w.n.posted("found_merged");
+    let m = &posted[0];
+    assert_eq!((posted.len(), &m.id, m.intent.as_ref(), &m.root, m.author.as_str(), m.recipient.as_deref(), m.record.as_deref()), (1, &id, Some(&t.intent), &None, "system", Some("user"), Some(line.as_str())));
+    let machine: String = w.n.raw().query_row("SELECT name FROM machine WHERE id = ?1", [w.n.me.as_str()], |r| r.get(0)).unwrap();
+    assert_eq!(m.text, format!("The user has not said yes to merging commit {c}, but it is in the base main: the last copied change of line {no}, found on machine {machine}."));
+    let (said, orders): (String, i64) = w.n.raw().query_row("SELECT said, (SELECT count(*) FROM delivery WHERE thing_id = message.id) FROM message WHERE id = ?1", [id.as_str()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(FoundMerged::of(&said), Some(FoundMerged { line: no, branch: "feat/x".into(), commit: c.clone(), base: "main".into(), machine }));
+    assert_eq!(orders, 0, "nobody is prompted");
+    // Another commit of the line, and the same one of another line, are each another merge.
+    assert!(found(&w, &line, &sha("c2")).is_some() && found(&w, &other, &c).is_some());
+
+    let unread = || {
+        let scope = access::chat::scope(&access::Principal::workriver()).map(|s| workriver_chat::Scope { who: workriver_chat::Who::Human, ..s }).unwrap();
+        (w.n.b.read(|v| w.n.chat.unread(v, &scope, &[w.project.clone()].into())).unwrap().iter().map(|u| u.count).sum::<u32>(), scope)
+    };
+    let (waiting, scope) = unread();
+    assert_eq!(waiting, 3);
+    let last: i64 = w.n.raw().query_row("SELECT max(pos) FROM message WHERE intent_id = ?1", [t.intent.as_str()], |r| r.get(0)).unwrap();
+    w.n.b.write(|u| w.n.chat.mark_read(u, &scope, workriver_chat::Place::main(workriver_chat::Channel::Intent(t.intent.clone())), last)).unwrap();
+    assert_eq!((unread().0, found(&w, &line, &c)), (0, None), "read, it is not said again");
+}
+
+/// X26: what the user and the team said of the line and the commit: a yes, or a request that is
+/// neither withdrawn nor failed, also one from while no yes was needed.
+#[test]
+fn x26_a_yes_or_a_standing_request_for_the_commit_is_enough() {
+    let w = World::new();
+    let t = w.team("one");
+    let (c, later) = (sha("c1"), sha("c2"));
+    let gate = |line: &LineId, commit: &str| w.ask_to_merge(&t, line, commit).unwrap();
+    let yes = |line: &LineId, commit: &str| w.answer(&gate(line, commit), Verdict::Done(None));
+    // A request is made of a closed line, and a report counts of an open one.
+    let request = |line: &LineId, commit: &str| {
+        let _ = w.work().close_line(&t.tl, line, "the line's handoff").unwrap();
+        w.merges_need(MergeYes::None);
+        let id = w.merges().request(&t.tl, line, "feat/x", commit).unwrap();
+        w.merges_need(MergeYes::User);
+        w.work().reopen_line(&t.tl, line).unwrap();
+        id
+    };
+    let fail = |id: &MergeRequestId| w.merges().failed(&t.tl, id, "the target moved").unwrap();
+    type Step<'a> = &'a dyn Fn(&LineId);
+    let cases: [(&str, Step, bool); 12] = [
+        ("a yes", &|l| yes(l, &c), false),
+        ("a no, then a yes", &|l| { w.answer(&gate(l, &c), Verdict::Problem("not yet".into())); yes(l, &c) }, false),
+        ("a yes and a merge that failed", &|l| { yes(l, &c); fail(&request(l, &c)) }, false),
+        ("a yes for a later commit", &|l| yes(l, &later), true),
+        ("no answer yet", &|l| { gate(l, &c); w.pass() }, true),
+        ("a no", &|l| w.answer(&gate(l, &c), Verdict::Problem("not yet".into())), true),
+        ("a request outstanding", &|l| { request(l, &c); }, false),
+        ("a request done", &|l| w.merges().done(&t.tl, &request(l, &c), &sha("m1"), Way::MergeCommit).unwrap(), false),
+        ("one failed and one outstanding", &|l| { fail(&request(l, &c)); request(l, &c); }, false),
+        ("a request withdrawn", &|l| w.merges().withdraw(&t.tl, &request(l, &c)).unwrap(), true),
+        ("a request that failed", &|l| fail(&request(l, &c)), true),
+        ("a request for a later commit", &|l| { request(l, &later); }, true),
+    ];
+    for (name, step, told) in cases {
+        let line = w.line(&t, &w.remote);
+        step(&line);
+        assert_eq!(found(&w, &line, &c).is_some(), told, "{name}");
+    }
+    // A yes on another line is of that line, whatever commit both have.
+    let (one, two) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
+    yes(&one, &c);
+    assert!(found(&w, &two, &c).is_some());
+}
+
+/// X26: a report that does not count, for what was so when it came, is as none: the same one counts
+/// once it is so no more.
+#[test]
+fn x26_a_report_that_does_not_count_uses_up_nothing() {
+    let w = World::new();
+    let t = w.team("one");
+    let c = sha("c1");
+    let edit = |l: &LineId, e: LineEdit| w.work().edit_line(&t.tl, l, &e).unwrap();
+    let base = |b: &str| LineEdit { base: Some(b.into()), ..LineEdit::default() };
+    let branch = |b: &str| LineEdit { branch: Some(b.into()), ..LineEdit::default() };
+    let elsewhere = |l: &LineId, m: &str| { w.n.raw().execute("UPDATE intent SET machine_id = ?2 WHERE id = (SELECT intent_id FROM line WHERE id = ?1)", [l.as_str(), m]).unwrap(); };
+    type Step<'a> = &'a dyn Fn(&LineId);
+    let cases: [(&str, Step, Step); 5] = [
+        ("the switch is off", &|_| w.merges_need(MergeYes::None), &|_| w.merges_need(MergeYes::User)),
+        ("the line is closed", &|l| { let _ = w.work().close_line(&t.tl, l, "the line's handoff").unwrap(); }, &|l| w.work().reopen_line(&t.tl, l).unwrap()),
+        ("another base", &|l| edit(l, base("release")), &|l| edit(l, base("main"))),
+        ("another branch", &|l| edit(l, branch("feat/y")), &|l| edit(l, branch("feat/x"))),
+        ("another machine's", &|l| elsewhere(l, B), &|l| elsewhere(l, A)),
+    ];
+    for (name, before, after) in cases {
+        let line = w.line(&t, &w.remote);
+        before(&line);
+        assert_eq!(found(&w, &line, &c), None, "{name}");
+        after(&line);
+        assert!(found(&w, &line, &c).is_some(), "no more: {name}");
+    }
+    let dropped = w.line(&t, &w.remote);
+    w.work().drop_line(&t.tl, &dropped, "another way").unwrap();
+    assert_eq!(found(&w, &dropped, &c), None);
+    assert!(w.merges().found_merged(&w.n.me, &LineId::new(), ("feat/x", "main"), &c).is_err(), "no such line");
 }
 
 /// README 9.1 item 12. The entry tests check the command tree, its help and all embedded guides.

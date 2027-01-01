@@ -27,7 +27,7 @@ pub struct Msg {
     pub id: MessageId,
     /// Which of the posts of `work` and `merges` wrote it: `task_made`, `assigned`,
     /// `delivered`, `gate_waits`, `finding`, `line_closed`, `team_finished`,
-    /// `intent_ended`, `delegated`, `team_closed`, `merge_requested`, `merge_result`, and
+    /// `intent_ended`, `delegated`, `team_closed`, `merge_requested`, `merge_result`, `found_merged`, and
     /// `inputs`' `approval` (a request's card), and `question` (an agent's); read from its record's kind, its recipient and
     /// (an intent's notices) its sentence; `text` for a message with no record.
     pub kind: String,
@@ -64,6 +64,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("intent"), _) => "intent_ended",
         (Some("merge_request"), _) => "merge_requested",
         (Some("merge_result"), _) => "merge_result",
+        (Some("found_merged"), _) => "found_merged",
         (Some("delivery_failed"), _) => "delivery_failed",
         (Some("approval"), _) => "approval",
         (Some("question"), _) => "question",

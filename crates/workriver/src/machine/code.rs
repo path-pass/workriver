@@ -130,7 +130,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn arrived(&self) -> Outcome { Outcome::Arrived { line: self.line.clone(), ended: self.ended.clone() } }
+    fn arrived(&self, merged: Option<String>) -> Outcome { Outcome::Arrived { line: self.line.clone(), ended: self.ended.clone(), merged } }
 }
 
 /// An answer with the number of the list it is by. **It is made where what it says was checked,
@@ -421,7 +421,7 @@ impl Code {
         for (l, seen) in job.lines.iter().zip(look.lines) {
             let pair = match l.last.clone().unwrap_or(seen) {
                 Seen::Pair(pair) => pair,
-                Seen::NoBranch => { self.say(job, l, Some(Seen::NoBranch), l.arrived()); continue }
+                Seen::NoBranch => { self.say(job, l, Some(Seen::NoBranch), l.arrived(None)); continue }
                 Seen::Failed(reason) => { self.say(job, l, None, Outcome::Failed { line: l.line.clone(), reason }); continue }
             };
             let past = match self.past(job, l, &pair) {
@@ -471,7 +471,9 @@ impl Code {
         if l.lost { return Next::Nothing }
         if !pair.replaces(held, past) {
             l.pause = None;
-            return Next::Say(state.tell(job, asked, Some(Seen::Pair(pair.clone())), asked.arrived()));
+            // What is held stays, though the pair empties it: it was merged.
+            let merged = held.filter(|held| pair.empties(held)).map(|held| held.head.clone());
+            return Next::Say(state.tell(job, asked, Some(Seen::Pair(pair.clone())), asked.arrived(merged)));
         }
         if job.format.is_none() {
             if std::mem::replace(named, true) { return Next::Nothing }
@@ -519,7 +521,7 @@ impl Code {
                 let held = Holds::Pair(Held { id, pair });
                 let lost = overtaken && l.held != held;
                 l.held = held;
-                ((!lost).then(|| asked.arrived()), lost)
+                ((!lost).then(|| asked.arrived(None)), lost)
             }
             Pushed::Stale => {
                 again(&mut l.pause, &Reason::Other { detail: "the copy is not as it was last known here".into() }, now, true);

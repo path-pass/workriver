@@ -344,7 +344,7 @@ fn acting(p: &Principal<'_>) -> Result<Acting, Error> {
 }
 
 /// workriver itself, the author of a system message: no turn.
-fn system() -> Result<Poster, Error> {
+pub(crate) fn system() -> Result<Poster, Error> {
     Ok(Poster { scope: chat::scope(&Principal::workriver())? })
 }
 
