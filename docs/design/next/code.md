@@ -753,6 +753,10 @@ signed in to GitHub can download a run's artifacts for the one day they are kept
    leaves a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that
    installs it, and whether the sidecar's protocol differs from that of the release published last.
 5. The user reads the draft and presses Publish. Until then the command in it does not work.
+   Whoever asks them to says: leave the box for a pre-release as the draft has it. A pre-release is
+   never `releases/latest`; if there is no other release that answers 404, and the skill
+   `workriver-install` stops. The mark can be changed after Publish too, also on an immutable
+   release (GitHub's "Immutable releases").
 
 **A `release/x.y`** is made in two cases only:
 
