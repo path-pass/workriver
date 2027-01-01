@@ -38,7 +38,7 @@ const draw = (p: Project) => act(async () => root.render(
   </LiveContext.Provider>,
 ))
 async function settings(manager: Model = { harness: 'codex', model: null }, at: typeof row = placed) {
-  project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null } }
+  project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null }, merge_yes: 'user' }
   row = at
   root = createRoot(document.createElement('div'))
   await draw(project)
@@ -105,6 +105,58 @@ it('W2 sends only what was changed since it opened or was last saved: not a mode
   await save()
   expect(editProject).toHaveBeenCalledTimes(5)
   expect(editProject).toHaveBeenLastCalledWith('p', { title: 'Second' })
+})
+
+// The switch of the user's yes. It shows what is recorded, so a press that is refused moves nothing.
+const ON = 'Each new merge request needs your yes in a merge gate. Requests already made go on.'
+const OFF = 'New merge requests without a merge gate do not need your yes, but a version you said no to still does. Requests already made go on. A merge gate still waiting for you blocks its merge; the team may drop the gate.'
+const dialogs = () => [...document.querySelectorAll('[role="dialog"]')]
+const general = () => dialogs()[0]!.querySelector('[aria-label="General"]')!
+const mergeYes = () => [...general().querySelectorAll('label')].find(l => l.textContent === 'Merges need your yes')!.querySelector<HTMLButtonElement>('[role="switch"]')!
+const shown = () => ({ on: mergeYes().getAttribute('aria-checked') === 'true', says: [ON, OFF].filter(s => general().textContent!.includes(s)) })
+const press = (b: HTMLButtonElement) => act(async () => b.click())
+const answer = (name: string) => press([...dialogs()[1]!.querySelectorAll('button')].find(b => b.textContent === name)!)
+async function recorded(merge_yes: Project['merge_yes']) {
+  await settings()
+  await draw({ ...project, merge_yes })
+  vi.mocked(editProject).mockClear()
+}
+
+it('turning on that a merge needs your yes is saved by the press, with no question', async () => {
+  await recorded('none')
+  expect(shown()).toEqual({ on: false, says: [OFF] })
+  await press(mergeYes())
+  expect(dialogs()).toHaveLength(1)
+  expect(editProject).toHaveBeenCalledExactlyOnceWith('p', { merge_yes: 'user' })
+  await draw({ ...project, merge_yes: 'user' })
+  expect(shown()).toEqual({ on: true, says: [ON] })
+})
+
+it('turning it off asks once: cancelled, nothing is sent; confirmed, it is saved', async () => {
+  await recorded('user')
+  expect(shown()).toEqual({ on: true, says: [ON] })
+  await press(mergeYes())
+  expect(dialogs()[1]!.textContent).toContain('Turn off "Merges need your yes"?' + OFF)
+  await answer('Cancel')
+  expect(dialogs()).toHaveLength(1)
+  expect(editProject).not.toHaveBeenCalled()
+  expect(shown()).toEqual({ on: true, says: [ON] })
+  await press(mergeYes())
+  await answer('Turn off')
+  expect(dialogs()).toHaveLength(1)
+  expect(editProject).toHaveBeenCalledExactlyOnceWith('p', { merge_yes: 'none' })
+})
+
+it.each(['user', 'none'] as const)('a refused change of whose yes a merge needs is said where it was asked, and the switch stays (%s)', async was => {
+  await recorded(was)
+  const before = shown()
+  vi.mocked(editProject).mockRejectedValueOnce(new Refused(422, { kind: 'invalid', code: 'made.up', message: 'made up', params: {} }))
+  await press(mergeYes())
+  if (was === 'user') await answer('Turn off')
+  const asked = was === 'user' ? dialogs()[1]! : general()
+  expect(asked.querySelector('[role="alert"]')?.textContent).toContain('made up')
+  expect(shown()).toEqual(before)
+  expect(mergeYes().disabled).toBe(false)
 })
 
 it.each([
@@ -354,7 +406,7 @@ it.each(['lead', 'supersede', 'split', 'new intent', 'new project'] as const)('a
     id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
     machine: null, brief: null, lead: saved, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
   }
-  const of: Project = { id: 'p', title: 'First', state: 'open', manager: saved, lead: saved }
+  const of: Project = { id: 'p', title: 'First', state: 'open', manager: saved, lead: saved, merge_yes: 'user' }
   root = createRoot(document.createElement('div'))
   await act(async () => root.render(
     <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>

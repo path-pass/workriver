@@ -1,13 +1,14 @@
 // A project's settings (page.md 4, level two's "⋯"; W2, W2a, W3, W5): its title, its manager's and
-// teamleads' default harness and model; its repositories (add, edit the source, remove: asks
-// once); archive (asks once). Each is its own write, one at a time, its refusal in place
-// (api/act.ts). Starting the manager again is not
-// here: it is the manager's line's. The repositories are an addition of the project's read
-// (R2a): when the answer leaves them out, nothing of them is drawn (rule 1).
+// teamleads' default harness and model, and whether a merge needs the user's yes; its repositories
+// (add, edit the source, remove: asks once); archive (asks once). Each is its own write, one at a
+// time, its refusal in place (api/act.ts). Starting the manager again is not here: it is the
+// manager's line's. The repositories are an addition of the project's read (R2a): when the answer
+// leaves them out, nothing of them is drawn (rule 1).
 import { useState } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
+import { Switch } from '@/ui/primitives/switch'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import type { Agent, Machine, Model, Project, Repository, Source } from '../api/wire'
@@ -70,7 +71,36 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
           {t('form.save')}
         </Button>
       </div>
+      <MergeYes project={project} />
     </section>
+  )
+}
+
+/** W2, by the press: whether a merge needs the user's yes, as it is recorded. Turning it off asks once: a merge cannot be taken back. */
+function MergeYes({ project }: { project: Project }) {
+  const { t } = useProjectsText()
+  const [asking, setAsking] = useState(false)
+  const w = useAct()
+  const on = project.merge_yes === 'user'
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center justify-between gap-3 text-sm">
+        <span>{t('settings.mergeYes.label')}</span>
+        <Switch checked={on} disabled={w.busy} onCheckedChange={yes => (yes ? void w.run(() => calls.editProject(project.id, { merge_yes: 'user' })) : setAsking(true))} />
+      </label>
+      <p className="text-xs text-ink-2">{t(on ? 'settings.mergeYes.on' : 'settings.mergeYes.off')}</p>
+      {w.error !== null && <RefusalLine error={w.error} />}
+      {asking && (
+        <ActDialog
+          open
+          onOpenChange={o => !o && setAsking(false)}
+          title={t('settings.mergeYes.title')}
+          ask={t('settings.mergeYes.off')}
+          submit={t('settings.mergeYes.submit')}
+          onSubmit={() => calls.editProject(project.id, { merge_yes: 'none' })}
+        />
+      )}
+    </div>
   )
 }
 

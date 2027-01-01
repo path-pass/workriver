@@ -47,6 +47,48 @@ test('W2: edit a project', async ({ page, d }) => {
   await expect(page.locator('[data-level="two"] h2')).toHaveText('harbor two')
 })
 
+// The switch of the user's yes: a press saves it, and what it shows is what the service recorded.
+for (const width of [1440, 420])
+  test(`W2: whether a merge needs the user's yes, in a page ${width} px wide`, async ({ page, d }) => {
+    const path = `/api/projects/${(await project(d, 'harbor')).id}`
+    const recorded = async () => (await d.api.get<{ project: { merge_yes: string } }>(path)).project.merge_yes
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, d)
+    // Not read yet, the project has no settings to open, so no position is shown.
+    let letGo!: () => void
+    const held = new Promise<void>(ok => (letGo = ok))
+    await page.route(u => u.pathname === path, async r => (await held, r.continue()))
+    // Narrow, one part shows at a time, and the address just gone to shows the work.
+    const projects = async () => { if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(0).click() }
+    await projects()
+    await page.locator('[data-level="one"] [data-project="harbor"] .row-main').click()
+    await projects()
+    const settings = page.getByRole('button', { name: 'Project settings' })
+    await expect(page.locator('[data-level="two"]')).toBeVisible()
+    await expect(settings).toHaveCount(0)
+    letGo()
+    await settings.click()
+    const yes = page.getByRole('region', { name: 'General' }).getByRole('switch', { name: 'Merges need your yes' })
+    const ask = page.getByRole('dialog', { name: 'Turn off "Merges need your yes"?' })
+    await expect(yes).toBeChecked()
+    await yes.click()
+    await expect(ask).toBeInViewport({ ratio: 1 })
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+    await expect(ask).toHaveCount(0)
+    await expect(yes).toBeChecked()
+    expect(await recorded()).toBe('user')
+    await yes.click()
+    await ask.getByRole('button', { name: 'Turn off' }).click()
+    await expect(ask).toHaveCount(0)
+    await expect(yes).not.toBeChecked()
+    expect(await recorded()).toBe('none')
+    await yes.click()
+    await expect(yes).toBeChecked()
+    await expect(ask).toHaveCount(0)
+    expect(await recorded()).toBe('user')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+
 test('W3: add, edit and remove a repository', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await page.getByRole('button', { name: 'Project settings' }).click()

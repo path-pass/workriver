@@ -160,6 +160,13 @@ const zhCN: OneForm<typeof en> = {
     general: '常规',
     repositories: '仓库',
     noRepositories: '还没有仓库。',
+    mergeYes: {
+      label: '合并前必须经你同意',
+      on: '新申请的合并，要先在「合并」关卡里得到你的同意。已经申请的照常进行。',
+      off: '没有「合并」关卡的新申请不需要你同意，但你答过「不同意」的，仍要等你同意。已经申请的照常进行。还在等你回答的「合并」关卡会拦住那次合并，团队可以放弃它。',
+      title: '关掉「合并前必须经你同意」？',
+      submit: '关掉',
+    },
   },
   todos: {
     roadmap: '路线图',
