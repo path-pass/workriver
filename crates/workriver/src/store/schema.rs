@@ -114,8 +114,9 @@ fn first_schema_is_kept() {
     }
 }
 
-/// The main file's second version, as a new directory gets it. Until it is released a change
-/// may still edit it; then it is kept as the first.
+/// The main file's second version, as a new directory gets it. Until it is in the
+/// branch `main` a change may still edit it; then it is kept as the first, since a trial version
+/// made from there may have taken a user's file through it (data.md section 5).
 #[test]
 fn second_schema_is_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -126,7 +127,7 @@ fn second_schema_is_kept() {
         std::fs::write(fixture("main-schema-2.sql"), &actual).unwrap();
     }
     assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_2 and rerun the test.");
-    assert_kept("main-schema-2.sql", &actual, "Before its release only, save it again with \
+    assert_kept("main-schema-2.sql", &actual, "Only before it is in the branch `main`, save it again with \
         WORKRIVER_SAVE_SCHEMA_2=1 cargo test -p workriver --lib second_schema_is_kept");
 }
 
