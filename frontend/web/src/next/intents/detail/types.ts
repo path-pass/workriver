@@ -71,6 +71,7 @@ export interface Note {
 
 /** A check run on a piece of work: the command and its result, e.g. "12 passed". */
 export interface Evidence {
+  id: string;
   command: string;
   /** Not there when the agent did not say it. */
   result?: 'passed' | 'failed';

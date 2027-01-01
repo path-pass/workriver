@@ -849,6 +849,23 @@ describe('a merge gate', () => {
     expect(input().querySelectorAll('.prose-fold')).toHaveLength(2)
   })
 
+  it('its checks are the teamlead’s: in that part, whole, above the answer, and one that comes while it is open waits with the additions; another gate’s stay under its form', async () => {
+    const check = (id: string, command: string) => ({ id, task: ID(1), by: 'lead', command, result: 'green', outcome: 'passed' })
+    const one = check('e1', `workriver: whole suite ${'of this commit '.repeat(20)}`), o = { notes: [note(0, 'see the pull request')] }
+    await draw(gate({}, { ...o, evidence: [one] } as never), { commits: copy([commit(asked)]) })
+    const lead = input().querySelector('[data-of-lead]')!
+    expect(lead.querySelector('.check')!.textContent).toBe(`Passed${one.command}green`)
+    expect([lead.querySelector('.truncate'), output().querySelector('.check')]).toEqual([null, null])
+    await again(gate({}, { ...o, evidence: [one, check('e2', 'a second')] } as never))
+    expect([...lead.querySelectorAll('.check')].map(c => c.hasAttribute('data-held'))).toEqual([false, true])
+    expect(input().querySelector('[data-came]')!.textContent).toBe('1 new addition')
+    await press(input().querySelector('[data-came]'))
+    expect(input().querySelectorAll('[data-held], [data-came]')).toHaveLength(0)
+    act(() => root.render(null))
+    await draw(gate({}, { subkind: 'test', merge: undefined, evidence: [one] } as never))
+    expect([input().querySelector('.check'), output().querySelectorAll('.check').length]).toEqual([null, 1])
+  })
+
   const cut = { machine: { id: 'm', name: 'nas', link: { state: 'cut_off', since_ms: 0 } } }
   const failed = { failed: { kind: 'timed_out', machine: 'nas' } }
   it.each<[string, Commits | undefined, unknown, string, boolean]>([

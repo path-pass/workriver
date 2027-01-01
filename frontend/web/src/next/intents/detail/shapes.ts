@@ -105,7 +105,7 @@ export function unitOf(t: TaskDetail, a: Around): { unit: Unit; n: Task } {
       long: t.delivery_long,
       version: t.output,
       more: t.more,
-      evidence: t.evidence.map(e => ({ command: e.command, result: e.outcome ?? undefined, summary: e.result, files: e.files })),
+      evidence: t.evidence.map(e => ({ id: e.id, command: e.command, result: e.outcome ?? undefined, summary: e.result, files: e.files })),
     },
   }
   const others = (a.rows ?? []).filter(r => r.id !== t.id).map(r => ofRow(r, a))
