@@ -825,7 +825,8 @@ output of every agent of every machine.
     before it could be told; the line leaves nothing to which of the two ends first.
   - asks for the page's password in the run that wrote the always-on machine's settings; every
     other run prints the command that sets it.
-  - on macOS and without systemd prints the commands that start the services, and starts none.
+  - on macOS and without systemd prints the commands that start the services, and starts none. After
+    an upgrade it adds that what runs keeps its version until it is stopped and started again.
     On day one start the Mac's machine service from a terminal or a login item.
     Decide its normal startup arrangement after cutover (the user, 2026-12-13).
     The always-on Linux machine uses systemd.
