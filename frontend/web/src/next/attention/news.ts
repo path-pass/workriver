@@ -42,7 +42,7 @@ export function newsOf(n: AllNeeds, t: T, talk: () => void): News[] {
           title: t('notify.approval', { agent: visible(a.agent_name) }),
           body: visible(a.approval.summary),
           // Its card, where it is answered; when the card cannot be read, "needs you", where its row is.
-          open: () => void openMessage(a.approval.card).catch(() => go({ kind: 'home', right: 'needs' })).then(talk),
+          open: () => void openMessage(a.approval.card).catch(() => (go({ kind: 'home', right: 'needs' }), true)).then(went => went && talk()),
         }
       }
       case 'stopped':

@@ -4,11 +4,11 @@
 import { useMemo, useState } from 'react'
 import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
-import { useAct } from '../../api/act'
 import * as calls from '../../api/calls'
 import type { OutputItem } from '../../api/wire'
 import type { OutputRead, OutputRow } from '../../api/harness'
 import { RefusalLine, useRefusalWords } from '../../app/frames'
+import { useOpening } from '../../app/openMessage'
 import { TONE } from '../../app/roles'
 import type { Opened } from '../../chat/opened'
 import { useMinute } from '../../lib/clock'
@@ -127,19 +127,19 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
 /** What the agent was given, and the message it came from. */
 function Prompt({ id, text, onMessage }: { id: unknown; text: string; onMessage: RowsProps['onMessage'] }) {
   const { t } = useAgentsText()
-  const act = useAct()
+  const opening = useOpening(onMessage)
   const m = promptMessage(id)
   return (
     <div className="flex flex-col gap-0.5">
       <p className="flex gap-1.5 text-xs text-ink-2">
         <span>{t('out.prompt')}</span>
         {m && (
-          <button type="button" className="underline decoration-dotted underline-offset-2" onClick={() => void act.run(() => onMessage(m))} data-message-link={m}>
+          <button type="button" className="underline decoration-dotted underline-offset-2" onClick={() => opening.open(m)} data-message-link={m}>
             {t('out.message')}
           </button>
         )}
       </p>
-      {act.error !== null && <RefusalLine error={act.error} />}
+      {opening.refused !== null && <RefusalLine error={opening.refused} />}
       <Plain text={text} lines={3} />
     </div>
   )

@@ -702,6 +702,38 @@ test("the message an agent is held at opens in its task's thread, beside the out
   await openedBeside(page, held.id, await threadOf(d, i.id, 11), held.waits!.held!.message)
 })
 
+test('narrow, a message asked for in "work" and not read when another part is picked does not open; asked for again, its conversation is shown', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const agent = await until(i, 'worker-2', a => a.waits?.held != null)
+  const m = agent.waits!.held!.message
+  await page.setViewportSize({ width: 800, height: 900 })
+  await signIn(page, d)
+  await page.goto(`${d.origin}/p/${i.project}/i/${i.id}?view=agents&agent=${agent.id}`)
+  const [projects, work, conversation] = [0, 1, 2].map(k => page.locator('[data-width="narrow"] > nav button').nth(k))
+  const link = page.locator('[data-state-block] [data-act="heldLink"]')
+  await work!.click()
+  let letGo!: () => void
+  const held = new Promise<void>(ok => (letGo = ok))
+  await page.route(`**/api/messages/${m}`, async r => (await held, r.continue()))
+  const asked = page.waitForRequest(`**/api/messages/${m}`)
+  await link.click()
+  await asked
+  await projects!.click()
+  const root = await threadOf(d, i.id, 11)
+  const read = page.waitForResponse(r => r.url().endsWith(`/api/messages/${m}`))
+  letGo()
+  await (await read).finished()
+  // The read of the thread's first message, were it to follow, and the move after it.
+  await page.waitForTimeout(500)
+  await expect(projects!).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL(new RegExp(`view=agents&agent=${agent.id}$`))
+  await work!.click()
+  await link.click()
+  await expect(conversation!).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator(`[data-message="${m}"][data-at]`)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`view=agents&agent=${agent.id}&thread=${root}#m-${m}$`))
+})
+
 const processTest = startedTeamlead(14, running).extend({ seeded: processSeed })
 
 processTest('only the list with the unreadable part is marked incomplete', async ({ page, d, started: { i, lead } }) => {

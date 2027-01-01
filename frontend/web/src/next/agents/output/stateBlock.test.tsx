@@ -23,10 +23,12 @@ const agent = (held: string | null, more: Partial<Agent> = {}): Agent => ({
 let root: Root, host: HTMLDivElement
 let opened: string[]
 let refusal: Error | null
+let hanging: Promise<void> | undefined
 const acted = new Acted(() => {})
 beforeEach(() => {
   opened = []
   refusal = null
+  hanging = undefined
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -38,6 +40,7 @@ afterEach(() => {
 const open = async (m: string) => {
   if (refusal) throw refusal
   opened.push(m)
+  await hanging
 }
 const draw = (a: Agent) =>
   act(() =>
@@ -81,7 +84,7 @@ it('says every fact whole; Escape in it gives the focus back to the name', () =>
   expect(document.activeElement).toBe(host.querySelector('[data-pick]'))
 })
 
-it('a held message that cannot be opened: the reason is first among the facts, until one opens', async () => {
+it('a held message that cannot be opened: the reason is first among the facts, until one is asked for again', async () => {
   draw(agent('m7'))
   refusal = new Refused(404, { kind: 'missing', code: 'chat.not_found', params: {}, message: 'no such message' })
   await act(async () => control('heldLink')!.click())
@@ -93,4 +96,14 @@ it('a held message that cannot be opened: the reason is first among the facts, u
   await act(async () => control('heldLink')!.click())
   expect(facts().querySelector('[role="alert"]')).toBeNull()
   expect(opened).toEqual(['m7'])
+})
+
+it('the link opens the one it is drawn with now, also while the one before is still being read', async () => {
+  draw(agent('m7'))
+  hanging = new Promise(() => {})
+  await act(async () => control('heldLink')!.click())
+  draw(agent('m8'))
+  act(() => control('redrawLink')!.click())
+  await act(async () => control('heldLink')!.click())
+  expect(opened).toEqual(['m7', 'm8'])
 })

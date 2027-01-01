@@ -33,7 +33,7 @@ const f = fx as unknown as {
 }
 
 const { svc, record } = vi.hoisted(() => {
-  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, threadOf: null as string | null }
+  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, messageHeld: undefined as Promise<void> | undefined, threadOf: null as string | null }
   /** A call of the service the test answers, recorded with what it was asked. */
   const record =
     (name: string, answer: (...a: unknown[]) => unknown = () => ({})) =>
@@ -47,7 +47,8 @@ vi.mock('../api/calls', () => ({
   needs: record('needs', () => svc.needs),
   unreadAll: record('unreadAll', () => svc.pages.shift()),
   machines: record('machines', () => f.waits.machines),
-  message: record('message', id => {
+  message: record('message', async id => {
+    await svc.messageHeld
     if (svc.messageFails) throw new Error('not read')
     // The first message of the card's thread: the card of a task, whose own thread it then is.
     if (id === 'r1') return { message: { id, record: svc.threadOf && { kind: 'task', id: svc.threadOf } } }
@@ -59,7 +60,21 @@ vi.mock('../api/calls', () => ({
 vi.mock('../api/conversation', () => ({ markRead: record('markRead') }))
 const moved: unknown[] = []
 // Where a message is, and what stays beside it: route.test.ts.
-vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }) }))
+vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }) }))
+/** Holds the reads of a message until the answer is called. */
+function holdMessages() {
+  let letGo!: () => void
+  svc.messageHeld = new Promise(ok => (letGo = ok))
+  return () => act(async () => {
+    letGo()
+    await new Promise(ok => setTimeout(ok))
+  })
+}
+/** The user moves the page elsewhere, as the browser tells it. */
+const move = () => act(() => {
+  window.history.pushState(null, '', '/elsewhere')
+  window.dispatchEvent(new PopStateEvent('popstate'))
+})
 const told = vi.hoisted(() => ({ notified: [] as unknown[][], played: [] as unknown[][], closed: [] as string[], wanted: true }))
 vi.mock('@/attention/notice', () => ({
   notifyWanted: () => told.wanted,
@@ -95,8 +110,10 @@ beforeEach(() => {
   root = createRoot(host)
   svc.calls.splice(0)
   svc.messageFails = false
+  svc.messageHeld = undefined
   svc.threadOf = null
   localStorage.clear()
+  window.history.replaceState(null, '', '/')
   moved.splice(0)
   told.notified.splice(0)
   told.played.splice(0)
@@ -272,6 +289,25 @@ describe('the groups and their rows (7.2)', () => {
     const card = f.asks.card.message
     expect(svc.calls).toContainEqual(['message', a.approval.card])
     expect(moved).toEqual([{ message: card.id }])
+  })
+
+  it('a request clicked again while its card is still read, the page moved between: it opens, once', async () => {
+    await draw(asks(), f.asks.projects)
+    const letGo = holdMessages()
+    await act(async () => head(rows('approval')[0]!).click())
+    move()
+    await act(async () => head(rows('approval')[0]!).click())
+    await letGo()
+    expect(moved).toEqual([{ message: f.asks.card.message.id }])
+  })
+
+  it('a request whose card is still read when the list is left does not open', async () => {
+    await draw(asks(), f.asks.projects)
+    const letGo = holdMessages()
+    await act(async () => head(rows('approval')[0]!).click())
+    act(() => root.render(null))
+    await letGo()
+    expect(moved).toEqual([])
   })
 
   it('a request asked in the thread of its task: its card, as that task’s own', async () => {
@@ -652,6 +688,19 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     svc.messageFails = true
     o.open()
     await vi.waitFor(() => expect(moved).toEqual([{ kind: 'home', right: 'needs' }, 'the conversation']))
+  })
+
+  it.each([['opens', false], ['cannot be read', true]])("a click on a request's notification whose card %s only after the user moved on changes nothing", async (_, fails) => {
+    const before = waits()
+    await tell(before)
+    await tell({ ...before, approvals: [asks().approvals[0]!] })
+    const [, , , o] = told.notified[0]! as [string, string, string, { open: () => void }]
+    svc.messageFails = fails
+    const letGo = holdMessages()
+    o.open()
+    move()
+    await letGo()
+    expect(moved).toEqual([])
   })
 
   it('switched off: no sound, no notification, and the rows seen meanwhile are not news later', async () => {

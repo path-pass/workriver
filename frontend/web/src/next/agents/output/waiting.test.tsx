@@ -14,8 +14,8 @@ import { Waiting } from './Waiting'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ items: [] as unknown[] }))
-vi.mock('../../api/calls', () => ({ waiting: async () => svc.items }))
+const svc = vi.hoisted(() => ({ items: [] as unknown[], takeBack: async (_: string): Promise<void> => {} }))
+vi.mock('../../api/calls', () => ({ waiting: async () => svc.items, takeBack: (id: string) => svc.takeBack(id) }))
 
 const agent = { id: 'a1', waits: { held: null, waiting: 4 } } as Agent
 const item = (id: string, take_back: WaitingItem['take_back'], more: Partial<WaitingItem> = {}): WaitingItem => ({
@@ -83,5 +83,33 @@ describe('the waiting list', () => {
     await act(async () => row('m1').querySelector('button')!.click())
     expect(row('m1').querySelector('[role="alert"]')).toBeNull()
     expect(asked).toEqual(['m1', 'm1'])
+  })
+  it('a message being opened does not hold back its "take back"; each says its own refusal, and neither clears the other’s', async () => {
+    svc.items = [item('m1', 'offered')]
+    const no = (code: string) => new Refused(409, { kind: 'conflict', code, params: {}, message: `refused: ${code}` })
+    const taken: string[] = []
+    svc.takeBack = async id => {
+      taken.push(id)
+      throw no('take-back')
+    }
+    let refuse!: (e: Error) => void
+    await act(async () =>
+      root.render(
+        <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => x} onMessage={() => new Promise((_, no) => (refuse = no))} />
+        </LiveContext.Provider>,
+      ),
+    )
+    const words = () => host.querySelector<HTMLButtonElement>('li button')!
+    const take = () => host.querySelector<HTMLButtonElement>('[data-act="takeBack"]')!
+    const said = () => [...host.querySelectorAll('[role="alert"]')].map(x => /refused: ([a-z-]+)/.exec(x.textContent!)?.[1])
+    await act(async () => words().click())
+    expect(take().disabled).toBe(false)
+    await act(async () => take().click())
+    expect([taken, said()]).toEqual([['m1'], ['take-back']])
+    await act(async () => refuse(no('open')))
+    expect(said().sort()).toEqual(['open', 'take-back'])
+    await act(async () => words().click())
+    expect(said()).toEqual(['take-back'])
   })
 })

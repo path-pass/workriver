@@ -15,7 +15,7 @@ import { useLive } from '../api/useLive'
 import type { Message } from '../api/messages'
 import { RefusalLine } from '../app/frames'
 import { TONE } from '../app/roles'
-import { openMessage } from '../app/openMessage'
+import { useOpening } from '../app/openMessage'
 import { goToMessage } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
@@ -46,6 +46,14 @@ interface Naming {
   machines: ReadonlyMap<string, string>
 }
 
+/** What a row does besides leading to the middle. */
+interface Acts {
+  /** The user marked it read. */
+  read: (r: InboxRow) => void
+  /** Opens a message in the conversation; refused when it cannot. */
+  onMessage: (message: string) => Promise<void>
+}
+
 /** An id's page name, as the answer names it; the id itself when it is not here. */
 function nameOf(names: AllNeeds['names'], id: string): string {
   const n = names[id]
@@ -71,7 +79,7 @@ function Place({ project, thing }: { project: string; thing?: string }) {
   return <span className="unit"><span className="opacity-70"><span lang={contentLang(project)}>{visible(project)}</span>{thing && ' / '}</span>{thing && <span lang={contentLang(thing)}>{visible(thing)}</span>}</span>
 }
 
-function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnType<typeof useAct>): Drawn {
+function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage: (id: string) => void): Drawn {
   const { t, num, waited, lang } = useAttentionText()
   const chat = useChatText()
   const intents = useIntentText()
@@ -95,7 +103,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
         // What a question asks is on its card, whole.
         under: a.approval.kind === 'question' ? undefined : visible(a.approval.summary),
         // Its card is where the request is shown whole and answered.
-        open: () => void act.run(() => openMessage(a.approval.card)),
+        open: () => openMessage(a.approval.card),
       }
     }
     case 'stopped': {
@@ -200,11 +208,12 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
   }
 }
 
-function Row({ l, naming, read }: { l: Listed; naming: Naming; read: (r: InboxRow) => void }) {
+function Row({ l, naming, read, onMessage }: { l: Listed; naming: Naming } & Acts) {
   const { t, waited, when } = useAttentionText()
   const { row: r, settled } = l
   const act = useAct()
-  const d = useDrawn(r, naming, act)
+  const opening = useOpening(onMessage)
+  const d = useDrawn(r, naming, opening.open)
   return (
     <li data-row={r.kind} data-id={r.key.slice(r.key.indexOf(':') + 1)}>
       <div className="irow-pair flex items-center gap-1">
@@ -222,6 +231,7 @@ function Row({ l, naming, read }: { l: Listed; naming: Naming; read: (r: InboxRo
         </button>
         {r.kind === 'message' && !settled && <MarkRead m={r.message} act={act} done={() => read(r)} />}
       </div>
+      {opening.refused !== null && <RefusalLine error={opening.refused} />}
       {act.error !== null && <RefusalLine error={act.error} />}
     </li>
   )
@@ -248,7 +258,7 @@ type Folds = Partial<Record<Group, boolean>>
 const readFolds = (): Folds => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '{}') ?? {} } catch { return {} } }
 
 /** The rows in their groups, an empty group not drawn. Each group folds by its heading, which counts what waits. */
-export function InboxList({ rows, titles, names, read }: Omit<Naming, 'machines'> & { rows: Listed[]; read: (r: InboxRow) => void }) {
+export function InboxList({ rows, titles, names, ...acts }: Omit<Naming, 'machines'> & { rows: Listed[] } & Acts) {
   const { t, num } = useAttentionText()
   useMinute(rows.length > 0)
   // Read once for all the rows, and only for a sign-in's or a quota's: they have the machine's id without its name.
@@ -272,7 +282,7 @@ export function InboxList({ rows, titles, names, read }: Omit<Naming, 'machines'
             </CollapsibleTrigger>
           </h3>
           <CollapsibleContent asChild>
-            <ul className="flex flex-col gap-0.5">{mine.map(l => <Row key={l.row.key} l={l} naming={{ titles, names, machines }} read={read} />)}</ul>
+            <ul className="flex flex-col gap-0.5">{mine.map(l => <Row key={l.row.key} l={l} naming={{ titles, names, machines }} {...acts} />)}</ul>
           </CollapsibleContent>
         </section>
       </Collapsible>

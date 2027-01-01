@@ -34,7 +34,7 @@ vi.mock('../api/calls', () => ({
   machines: async () => ({ items: machines }),
 }))
 vi.mock('../agents/output/Output', () => ({ Output: () => null }))
-vi.mock('../app/route', () => ({ go: () => {} }))
+vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: () => {} }))
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {

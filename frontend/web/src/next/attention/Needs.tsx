@@ -3,6 +3,7 @@
 // changes only by the reader's act (lib/kept.ts): what arrives waits behind "N new".
 import { useState } from 'react'
 import { FailedRead, Placeholder } from '../app/frames'
+import { useOpenMessage } from '../app/openMessage'
 import { useKept } from '../lib/kept'
 import { InboxList } from './Inbox'
 import { inbox } from './select'
@@ -13,12 +14,13 @@ export function Needs() {
   const read = useNeeds()
   // Each opening of the list, the first when it is shown, another by its "N new".
   const [opened, setOpened] = useState(0)
+  const openMessage = useOpenMessage()
   if (read.data === undefined) return read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />
-  return <Opened key={opened} n={read.data} again={() => setOpened(o => o + 1)} />
+  return <Opened key={opened} n={read.data} again={() => setOpened(o => o + 1)} onMessage={openMessage} />
 }
 
 /** The list as it was opened (useKept): a new opening (`again`) is a new one, from the read as it is. */
-function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
+function Opened({ n, again, onMessage }: { n: AllNeeds; again: () => void; onMessage: (message: string) => Promise<void> }) {
   const { t } = useAttentionText()
   const [titles] = useState(n.project_titles)
   // What an agent asks without waiting (8.4) is answered on its card: no row here.
@@ -36,7 +38,7 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
           </button>
         )}
       </div>
-      <InboxList rows={rows.shown} titles={titles} names={n.names} read={rows.settle} />
+      <InboxList rows={rows.shown} titles={titles} names={n.names} read={rows.settle} onMessage={onMessage} />
     </div>
   )
 }
