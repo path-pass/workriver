@@ -980,15 +980,19 @@ test("a commit that names no task has a node of its own once its code arrives, t
   const t = tasks.find(t => t.line === c.line && t.kind === 'implement')!
   await page.setViewportSize({ width: 1440, height: 1600 })
   await openFlow(page, d, c.project, c.intent)
-  const loose = page.locator('.fnode[data-look="loose"]')
+  // A task of its line is under way: no gap to close yet.
+  const loose = page.locator('.fnode[data-look="quiet"]')
   await expect(loose).toHaveCount(2)
-  await expect(loose.first()).toContainText('Unregistered')
+  await expect(page.locator('.fnode[data-look="loose"], .mini-loose')).toHaveCount(0)
+  await expect(page.locator('.mini-quiet')).toHaveCount(2)
+  await expect(loose.first()).toContainText('Commit')
   await expect(loose.first()).toContainText('the app now')
-  const places = () => page.locator('.fnode:not([data-look="loose"])').evaluateAll(ns => ns.map(n => (n.closest('.react-flow__node') as HTMLElement).style.transform))
+  const places = () => page.locator('.fnode:not([data-look="quiet"])').evaluateAll(ns => ns.map(n => (n.closest('.react-flow__node') as HTMLElement).style.transform))
   const before = await places()
   await loose.first().click()
   await expect(page).toHaveURL(/[?&]commit=[0-9a-f]{40}$/)
   const at = page.locator('[data-loose]')
+  await expect(at.locator('[data-panel-head]')).toContainText('Commit · ')
   await expect(at).toContainText('the app now · 5 files')
   // Its conversation is the channel's: it has no thread.
   await expect(page.locator('[data-box]')).toBeVisible()
@@ -1003,6 +1007,23 @@ test("a commit that names no task has a node of its own once its code arrives, t
   await output.getByRole('button', { name: 'Unlink' }).click()
   await expect(output.locator('[data-commit]')).toHaveCount(0)
   await expect(loose).toHaveCount(2)
+})
+
+test.describe('with a task of its line handed in and none under way', () => {
+  test.use({ seeded: { profile: 'small', options: { before: makeRepository, edit: "update task set state = 'delivered' where state = 'doing';" } } })
+  test('a commit that names no task is a gap to close: red in the flow and the small map, and its panel says so', async ({ page, d }) => {
+    const c = codeLine(d.data)
+    await copied(d, c)
+    await page.setViewportSize({ width: 1440, height: 1600 })
+    await openFlow(page, d, c.project, c.intent)
+    const loose = page.locator('.fnode[data-look="loose"]')
+    await expect(loose).toHaveCount(2)
+    await expect(page.locator('.mini-loose')).toHaveCount(2)
+    await expect(page.locator('.fnode[data-look="quiet"]')).toHaveCount(0)
+    await loose.first().click()
+    await expect(page.locator('[data-loose] [data-panel-head]')).toContainText('Unregistered · ')
+    await expect(page.getByRole('combobox', { name: 'It belongs to task' })).toBeVisible()
+  })
 })
 
 test('before any code arrives a task says what the code page says; a commit linked as soon as it is made is there once its code arrives', async ({ page, d }) => {
@@ -1021,7 +1042,7 @@ test('before any code arrives a task says what the code page says; a commit link
 
   // Its machine is given its lines again, and looks: the page reads what has arrived by itself.
   await d.bounce(() => makeRepository(d.data))
-  const loose = page.locator('.fnode[data-look="loose"]')
+  const loose = page.locator('.fnode[data-look="quiet"]')
   await expect(loose).toHaveCount(2, { timeout: 30_000 })
   const hash = commitMore(c, 'later.ts', 'export const later = 1\n')
   const link = (commit: string) => d.api.post(`/api/tasks/${t.id}/commits`, { commit })

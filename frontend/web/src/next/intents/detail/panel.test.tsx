@@ -15,7 +15,8 @@ import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
 import { SharedAgents } from '../../chat/agents'
-import type { Commits } from '../commits'
+import { looseOf, type Commits } from '../commits'
+import { looseNodes } from '../nodes'
 import { AnswersContext, HOLD_MS, useAnswers } from './answers'
 import { DecisionsContext, useDecisions } from './decisions'
 import { GateDraftsContext } from './drafts'
@@ -1196,8 +1197,8 @@ describe('its commits', () => {
   })
 
   describe('of no task', () => {
-    const loose = (o: { commits?: Commits; list?: TaskRow[] } = {}) =>
-      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash="c9" intentNo={14} lines={[on]} rows={o.list ?? [row(1), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4)]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} narrow={false} />
+    const loose = (o: { commits?: Commits; list?: TaskRow[]; hash?: string } = {}) =>
+      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash={o.hash ?? 'c9'} intentNo={14} lines={[on]} rows={'list' in o ? o.list : [row(1, { state: 'delivered' }), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4, { state: 'todo' })]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} narrow={false} />
 
     it('says what it is, that no task is named, and takes the task it belongs to', async () => {
       await draw(done, { node: loose() })
@@ -1215,6 +1216,22 @@ describe('its commits', () => {
       expect(host.querySelector('[role="combobox"]')).toBeNull()
       await press(host.querySelector('[data-owner]'))
       expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', task: ID(1) })
+    })
+
+    it('its head says what its node says, by the tasks of its own line, and no word before they are read', async () => {
+      const commits: Commits = new Map([['l1', { items: [commit('c8', { task: null })], more: false }], ['l2', { items: [commit('c9', { task: null })], more: false }]])
+      const list = [row(1, { state: 'delivered' }), row(2, { line: 'l2', state: 'delivered' }), row(3, { line: 'l2' })]
+      const head = () => host.querySelector('[data-panel-head]')!
+      const nodes = looseNodes(looseOf(commits, () => null, list), new Map([[ID(1), { x: 0, y: 0 }]]), { intentNo: 14, branchOf: () => null, agents: new Map(), picked: null, pickedLine: null, nodeRole: 'task' }, new Map())
+      expect(nodes.map(n => [n.id, n.data.look])).toEqual([['c8', 'loose'], ['c9', 'quiet']])
+      for (const [hash, word] of [['c8', 'Unregistered'], ['c9', 'Commit']] as const) {
+        act(() => root.render(null))
+        await draw(done, { node: loose({ commits, hash, list: undefined }) })
+        expect(head().textContent).toBe(` · ${hash}`)
+        expect(head().querySelector('[data-placeholder]')).not.toBeNull()
+        await draw(done, { node: loose({ commits, hash, list }) })
+        expect(head().textContent).toBe(`${word} · ${hash}`)
+      }
     })
 
     it('one the lines do not have is not here; it closes to the flow', async () => {

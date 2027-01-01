@@ -55,8 +55,8 @@ export type Positions = Map<string, { x: number; y: number }>
 /** The name the page draws for a task's id (page.md 3.4, decision 128): `i14#5`. */
 export const taskName = (intentNo: number, t: Pick<TaskRow, 'no'>) => `i${intentNo}#${t.no}`
 
-/** How a state is drawn: water done, amber under way, violet waiting for the user, neutral not started; `loose`: a commit that is no task's. */
-export type Look = 'done' | 'doing' | 'you' | 'todo' | 'dropped' | 'loose'
+/** How a state is drawn: water done, amber under way, violet waiting for the user, neutral not started; a commit that is no task's: `loose`, a gap to close, or `quiet`, none yet. */
+export type Look = 'done' | 'doing' | 'you' | 'todo' | 'dropped' | 'loose' | 'quiet'
 
 export function look(state: TaskState): Look {
   switch (state) {

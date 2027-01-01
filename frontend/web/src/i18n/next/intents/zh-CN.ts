@@ -8,14 +8,12 @@ const zh: OneForm<typeof en> = {
   less: '收起',
   handoff: { line: '这条线关闭时的交接', team: '团队完成时的交接' },
   key: {
-    label: '线',
     fold: '收起',
     folded_other: '{{count}} 条线',
     only: '只看 {{line}}',
     more_other: '+ {{count}} 条',
     filter: '按分支筛选',
     close: '关闭',
-    none: '还没有线。',
     state: { working: '进行中', waiting: '等待中', ready: '可以合并', readyClose: '可以结束', closed: '已关闭', dropped: '已放弃' },
     merged: '已合并 {{sha}}',
     failed: '合并失败',
@@ -199,6 +197,7 @@ const zh: OneForm<typeof en> = {
   graph: {
     label: '流程',
     unregistered: '未登记',
+    commit: '提交',
     empty: '还没有任务。',
     blind: '盲审',
     waits: '在等你',

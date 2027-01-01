@@ -747,7 +747,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   for the flow, the link is taken as it is); else the one its message's trailer names, `Task: i14#9`, in the
   line's own intent; else no task's. A merge that names no task is not counted among those: git writes its message, and
   each merge of the base would be one. The page works it out from the tasks' rows (`linked`) and the
-  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow, the panels and "Unregistered".
+  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow and the panels.
 - **In the panel**, at the head of Output, the oldest first: its subject, how many files, lines added and removed; "linked by hand" and
   "Unlink" of one that was. In the Input of a review, the files the reviewed task's commits changed, each once, merges aside; none
   while the review is open: "No changes yet", said by the counts of what was read last, whatever waits behind "list changed" or
@@ -755,7 +755,9 @@ the present page's panel: the same order, words and marks, on what the new recor
   the panel of a commit of no task too. One with more commits than are listed says so under its task's. A commit linked to a review stands in that review's own Output.
 - **They move nothing** (10): the panel waits for them, 2 s at most, before it is drawn. One that comes after that, over what was handed in or in a
   review's Input, waits behind "list changed" (10), in a place that was there.
-- **A commit of no task has a node** in the flow: dashed, red, its id's first 8 digits, "Unregistered", its subject, its branch. It has no
+- **A commit of no task has a node** in the flow: dashed, its id's first 8 digits, its subject, its branch, and what it is (the user, 2027-01-01). **Red, "Unregistered"**,
+  a gap to close, only once a task of its line was handed in (`delivered`) and none is under way (`doing`); **before that grey, "Commit"**: where nothing is handed in it stays so.
+  A review and a gate hand in no commits and do not count. The node, the small map and the panel's head read one answer (`intents/commits.ts` `looseOf`); before the tasks are read the head has no word. It has no
   line to a task and is not laid out with them: these nodes stand under the tasks, or at their right when the graph is higher than wide,
   and no task moves when they come. Picked, its panel says that its input is unknown and has the choice of a task of its line,
   gates aside (W40); once it is one's, that task stands there, a link. Its conversation is the channel's.
@@ -769,7 +771,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   what was read last ("No changes yet", or nothing).
 - **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the repository's copy does not have it, unchecked, and
   the command says so. One the copy has, by whatever line, is checked, though the task's own line has no code yet. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
-  meant stays "Unregistered".
+  meant stays of no task.
 
 ### 5.2 Code (decision 128)
 

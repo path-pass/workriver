@@ -42,9 +42,13 @@ export function kindShort(t: T, n: Kinded): string {
   return kindName(t, n)
 }
 
+/** What a commit that is no task's is called, by how it is drawn; of any other look nothing. */
+export const looseName = (t: T, look: Look) => (look === 'loose' ? t('graph.unregistered') : look === 'quiet' ? t('graph.commit') : undefined)
+
 /** Its icon: a review's, a gate's; else what became of the work, but of a design or research at rest its own. */
 export function kindIcon(n: Kinded, look: Look): string {
   if (look === 'loose') return 'no'
+  if (look === 'quiet') return 'commit'
   switch (n.kind) {
     case 'review': return 'code-review'
     case 'tests': return 'test'

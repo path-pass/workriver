@@ -1,5 +1,5 @@
 // The icon set, and the marks made of it.
-import { Ban, Bot, Check, ChevronRight, Circle, Clock, Copy, Crown, DraftingCompass, ExternalLink, Eye, EyeOff, FlaskConical, FlaskConicalOff, Hand, ImagePlus, Link2, MessageSquare, Pencil, Plus, Rocket, Scale, Server, SquareTerminal, Telescope, X, type LucideIcon } from 'lucide-react'
+import { Ban, Bot, Check, ChevronRight, Circle, Clock, Copy, Crown, DraftingCompass, ExternalLink, Eye, EyeOff, FlaskConical, FlaskConicalOff, GitCommitHorizontal, Hand, ImagePlus, Link2, MessageSquare, Pencil, Plus, Rocket, Scale, Server, SquareTerminal, Telescope, X, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Tip } from './Tip'
 
@@ -28,6 +28,7 @@ const ICONS: Record<string, LucideIcon> = {
   untested: FlaskConicalOff,
   dropped: Ban,
   no: X,
+  commit: GitCommitHorizontal,
   // Every review has the one icon; which kind it is, the node's text says.
   'code-review': Eye,
   test: FlaskConical,

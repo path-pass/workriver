@@ -97,7 +97,7 @@ export function looseNodes(loose: readonly LooseCommit[], pos: Positions, a: Aro
   const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
   const wide = right - left > bottom - top
   return loose.map((c, i) => {
-    const facts: NodeFacts = { name: c.hash.slice(0, 8), title: c.subject, kind: 'implement', untested: false, look: 'loose', waits: false, branch: a.branchOf(c.line), agent: null, blind: false, picked: a.picked === c.hash, mark: lineMark(c, a.pickedLine) }
+    const facts: NodeFacts = { name: c.hash.slice(0, 8), title: c.subject, kind: 'implement', untested: false, look: c.quiet ? 'quiet' : 'loose', waits: false, branch: a.branchOf(c.line), agent: null, blind: false, picked: a.picked === c.hash, mark: lineMark(c, a.pickedLine) }
     const [row, col] = wide ? [Math.floor(i / LOOSE), i % LOOSE] : [i % LOOSE, Math.floor(i / LOOSE)]
     return nodeAt(c.hash, { x: (wide ? left : right + W + 56) + col * (W + 24), y: (wide ? bottom + H + 56 : top) + row * (H + 24) }, facts, a.nodeRole, cache)
   })
