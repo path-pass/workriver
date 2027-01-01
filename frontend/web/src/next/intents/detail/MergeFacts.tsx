@@ -26,7 +26,7 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
   const { t: merges } = useProjectsText()
   const items = copy?.items ?? []
   const [at, was] = [sha, before?.commit].map(h => items.findIndex(c => c.hash === h)) as [number, number]
-  // What comes while it is open moves nothing under it: the commits wait, and the sentence has the room of the longest.
+  // What comes while it is open moves nothing under it: the commits wait, and each sentence has the room of the longest.
   // They belong to one comparison: another end is another list, and an end listed no more takes them away,
   // not their room, or the answer under them would move.
   const listed = at >= 0 && was > at
@@ -67,7 +67,7 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
       </>)}
       {before && fact('before', <>
         <Slot text={t('gate.before', { commit: slot(0), gate: slot(1) })}>{[commit(before.commit), task(before.gate, before.no)]}</Slot>
-        <p>{known ? t('gate.since', { count: shown.length }) : t('gate.sinceUnknown')}</p>
+        <div className="grid" data-since="">{inRoom({ since: t('gate.since', { count: shown.length }), unknown: t('gate.sinceUnknown') }, known ? 'since' : 'unknown')}</div>
         {shown.length > 0 && <ul className={cn('max-h-40 overflow-y-auto', !known && 'invisible')}>{shown.map(({ row: c }) => <li key={c.hash}>{commit(c.hash)} <span lang={contentLang(c.subject)}>{visible(c.subject)}</span></li>)}</ul>}
         <div><Redraw count={changes(lists)} onAct={again} /></div>
       </>)}

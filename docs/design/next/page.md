@@ -658,21 +658,22 @@ the present page's panel: the same order, words and marks, on what the new recor
     (the user's decision of 2027-01-01). A no needs its note. Above, **from the records alone**, which no agent's text
     can change: the branch and its base, the repository, the whole commit, the yes the user gave last before this
     answer, to another commit of the line, and the commits since it, the reviews and tests of this commit, the line's
-    findings. A task is named there by its kind and number alone, its title a press away: a title is an agent's words.
+    findings. A task is named there by its number, with its kind where the sentence does not say it (an earlier yes is
+    the user's, of a merge gate), its title a press away: a title is an agent's words.
     **What goes into what is in the gate's own read, beside the commit**, for these facts and for the words of the
     yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the
     teamlead's, the gate's text and its checks, which an agent writes too. That text, the checks and what was added
     are **whole, never behind "Show more"** as another gate's text is: a merge cannot be taken back, so whoever
-    answers has had all of it before them, and the panel scrolls; a check that comes while it is open waits with the
-    additions. **The gate claims only what it knows**: under the commit stands "the head of its branch, as last
+    answers has had all of it before them, and the panel scrolls; a check that comes while it is open, the first one
+    too, waits with the additions and by their rule. **The gate claims only what it knows**: under the commit stands "the head of its branch, as last
     copied", "the head last copied is another: …", or "could not be verified in the copy" for everything else (nothing
     copied, a copy that cannot be read, one of a branch or base the line had before, another than the commits were
     read from). A commit is a link to the code view, and the commits between two are named, only where that copy lists
-    them; else "The commits between them cannot be shown." The sentence keeps the room of the longest, and commits
+    them; else "The commits between them cannot be shown." Both sentences keep the room of their longest, and commits
     that arrive later wait behind "list changed" (section 10). They belong to one comparison: another end is another
     list, drawn at once, and when the copy lists the two no more they go and leave their room, so that the answer does
-    not move. **On a line that was dropped** the gate can still be answered, and both answers say that nothing of the
-    line will be merged. **An answer that came when the gate no longer waited** (`not_waiting`) says beside that that
+    not move. **On a line that was dropped** the gate can still be answered, and both answers say that this commit will
+    not be merged from it: an earlier request for another of its commits goes on (README 5.6). **An answer that came when the gate no longer waited** (`not_waiting`) says beside that that
     the team did not get it, and that to stop the merge the user tells the team in the conversation. While it waits,
     "No longer needed" is not offered: a gate dropped is as none (README 5.6), and a no is there for it.
   - **What is written is kept by task** while the page is open: closing the panel or picking
@@ -2136,7 +2137,7 @@ all the same and refused in place.
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
-| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded: what the answer to the save says until a newer read comes, also when its question was closed meanwhile. So a refused press moves nothing | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded: what the answer to the save says until a read that began after it comes, also when its question was closed meanwhile. So a refused press moves nothing. While one save is under way, on or off, the switch cannot be pressed, also after its question or the settings were closed and opened again | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |

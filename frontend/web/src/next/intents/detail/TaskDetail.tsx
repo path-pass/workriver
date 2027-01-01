@@ -30,16 +30,18 @@ const glyph = (n: Task) => kindIcon(n.its, n.state === 'running' ? 'doing' : n.s
 
 /**
  * The checks run on a piece of work, one line each; with none, done work says so quietly. `came`: of a
- * merge gate, whose checks stand above its answer: whole, and one that comes while it is open waits with the additions.
+ * merge gate, whose checks stand above its answer: whole, and one that comes while it is open waits with the additions,
+ * the first one and `always` as there (Added).
  */
-function Checks({ n, came }: { n: Task; came?: string[] }) {
+function Checks({ n, came, always = false }: { n: Task; came?: string[]; always?: boolean }) {
   const { t } = useIntentText()
   const list = n.output.evidence
+  const held = always ? 'hidden' : 'hidden @min-[560px]/task:flex'
   if (!list.length) return untested(n) ? <div className="mt-2 flex items-center gap-1.5 text-xs text-ink-2"><Icon name="untested" className="size-3.5" />{t('evidence.none')}</div> : null
   return (
-    <ul className="mt-2 flex flex-col gap-1" aria-label={t('evidence.label')}>
+    <ul className={cn('mt-2 flex flex-col gap-1', list.every(e => came?.includes(e.id)) && held)} aria-label={t('evidence.label')}>
       {list.map((e, k) => (
-        <li key={k} className={cn('check', came && 'items-start', came?.includes(e.id) && 'hidden @min-[560px]/task:flex')} data-result={e.result} data-held={came?.includes(e.id) || undefined}>
+        <li key={k} className={cn('check', came && 'items-start', came?.includes(e.id) && held)} data-result={e.result} data-held={came?.includes(e.id) || undefined}>
           {e.result && <><Icon name={e.result === 'passed' ? 'check' : 'no'} className={cn('size-3.5', came && 'mt-1')} /><span className="sr-only">{t(`evidence.${e.result}`)}</span></>}
           <div className={came ? 'min-w-0' : 'contents'}>
             <code className={came ? undefined : 'min-w-0 truncate'} title={visible(e.command)}>{visible(e.command)}</code>
@@ -276,7 +278,7 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} />}
-      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4>{asks}<Checks n={n} came={came} /></div> : asks}
+      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4>{asks}<Checks n={n} came={came} always={several} /></div> : asks}
       <Added n={n} came={came} always={several} again={again} />
       <Given byId={byId} list={n.input.given} title={t('gate.asks')} />
       {caused}

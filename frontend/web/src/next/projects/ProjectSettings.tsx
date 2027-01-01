@@ -4,7 +4,7 @@
 // time, its refusal in place (api/act.ts). Starting the manager again is not here: it is the
 // manager's line's. The repositories are an addition of the project's read (R2a): when the answer
 // leaves them out, nothing of them is drawn (rule 1).
-import { useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
@@ -18,16 +18,29 @@ import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { ActDialog, changed, Choice, Field, ModelField, harnessNames } from './forms'
 import { useMachineOptions } from './machineOptions'
+import { tick } from './sources'
 import { useProjectsText } from './text'
 
 type Placement = { project: Project; machines: Machine[]; manager: Pick<Agent, 'machine' | 'state' | 'move_automatic' | 'stopped_on'> }
 
-export function ProjectSettings({ project, machines, manager, open, onOpenChange }: Placement & { open: boolean; onOpenChange: (o: boolean) => void }) {
+/** `began`: when the read of `project` began, by the page's count (sources.ts). */
+export function ProjectSettings({ project, began, machines, manager, open, onOpenChange }: Placement & { began: number; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
-  // What the last save answered, over the project as it was read then: the read that follows may be late, or fail.
-  const [saved, setSaved] = useState<{ over: Project; yes: Project['merge_yes'] }>()
-  const read = useRef(project)
-  read.current = project
+  // What the last save of whose yes a merge needs recorded, and when it was answered by the same count. It is
+  // shown until a read that began later: one under way then may still say what was before, and the next may fail.
+  const [saved, setSaved] = useState<{ at: number; yes: Project['merge_yes'] }>()
+  // One save at a time, on or off, also once the question or the settings it was sent from are closed.
+  const [saving, setSaving] = useState(false)
+  const save = async (sent: Project['merge_yes'], answer: Promise<ProjectReceipt>) => {
+    setSaving(true)
+    try {
+      const now = await answer
+      // Written, and not read back: it is what was sent.
+      setSaved({ at: tick(), yes: notRead(now) ? sent : now.project.merge_yes })
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('form.close')} className="max-h-[85vh] max-w-lg overflow-y-auto">
@@ -37,7 +50,7 @@ export function ProjectSettings({ project, machines, manager, open, onOpenChange
         {open && (
           <div className="flex flex-col gap-5">
             <General project={project} machines={machines}>
-              <MergeYes project={project.id} yes={saved?.over === project ? saved.yes : project.merge_yes} onSaved={yes => setSaved({ over: read.current, yes })} />
+              <MergeYes project={project.id} yes={saved && saved.at > began ? saved.yes : project.merge_yes} saving={saving} save={save} />
             </General>
             <ManagerMachine key={manager.machine} project={project} machines={machines} manager={manager} />
             <Repositories project={project} machines={machines} />
@@ -85,19 +98,16 @@ function General({ project, machines, children }: { project: Project; machines: 
 }
 
 /** W2, by the press: whether a merge needs the user's yes, as it is recorded. Turning it off asks once: a merge cannot be taken back. */
-function MergeYes({ project, yes, onSaved }: { project: string; yes: Project['merge_yes']; onSaved: (yes: Project['merge_yes']) => void }) {
+function MergeYes({ project, yes, saving, save }: { project: string; yes: Project['merge_yes']; saving: boolean; save: (sent: Project['merge_yes'], answer: Promise<ProjectReceipt>) => Promise<void> }) {
   const { t } = useProjectsText()
   const [asking, setAsking] = useState(false)
   const w = useAct()
   const on = yes === 'user'
-  // Not by the question that sent it, which may be closed by the time it is answered.
-  // Written, and not read back: it is what was sent.
-  const answered = (sent: Project['merge_yes'], now: ProjectReceipt) => onSaved(notRead(now) ? sent : now.project.merge_yes)
   return (
     <div className="flex flex-col gap-1">
       <label className="flex items-center justify-between gap-3 text-sm">
         <span>{t('settings.mergeYes.label')}</span>
-        <Switch checked={on} disabled={w.busy} onCheckedChange={yes => (yes ? void w.run(async () => answered('user', await calls.editProject(project, { merge_yes: 'user' }))) : setAsking(true))} />
+        <Switch checked={on} disabled={saving} onCheckedChange={yes => (yes ? void w.run(() => save('user', calls.editProject(project, { merge_yes: 'user' }))) : setAsking(true))} />
       </label>
       <p className="text-xs text-ink-2">{t(on ? 'settings.mergeYes.on' : 'settings.mergeYes.off')}</p>
       {w.error !== null && <RefusalLine error={w.error} />}
@@ -108,7 +118,7 @@ function MergeYes({ project, yes, onSaved }: { project: string; yes: Project['me
           title={t('settings.mergeYes.title')}
           ask={t('settings.mergeYes.off')}
           submit={t('settings.mergeYes.submit')}
-          onSubmit={async () => answered('none', await calls.editProject(project, { merge_yes: 'none' }))}
+          onSubmit={() => save('none', calls.editProject(project, { merge_yes: 'none' }))}
         />
       )}
     </div>

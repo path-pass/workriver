@@ -298,7 +298,7 @@ pub struct Asked {
     pub base: String,
     /// The repository's name.
     pub repository: String,
-    /// The line was dropped: nothing of it will be merged, whatever the answer.
+    /// The line was dropped: this commit will not be merged from it, whatever the answer.
     pub dropped: bool,
     pub shows: Shows,
     pub before: Option<Agreed>,
@@ -395,9 +395,7 @@ pub fn asked<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
     authorize(&c.principal(view)?, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
     let line = found("line", &gate.line, work::line(b, view, &gate.line)?)?;
     let repository = found("repository", &line.repository, projects::repository(b, view, &line.repository)?)?.name;
-    // An answer's id is made when it is given, so their order is the answers'.
-    let given = |g: &work::Task| g.result == Some(GateResult::Done) && gate.answer.as_ref().is_none_or(|own| g.answer.as_ref() < Some(own));
-    let before = work::merge_gates(b, view, &gate.line)?.into_iter().filter(given).max_by(|x, y| x.answer.cmp(&y.answer));
+    let before = work::answered_gates(b, view, work::merge_gates(b, view, &gate.line)?)?.into_iter().take_while(|g| g.id != gate.id).filter(|g| g.result == Some(GateResult::Done)).last();
     Ok(Some(Asked {
         dropped: line.state == LineState::Dropped,
         branch: line.branch,

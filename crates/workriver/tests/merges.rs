@@ -606,6 +606,29 @@ fn what_was_requested_goes_on_and_a_dropped_line_takes_nothing() {
     assert_eq!(why(w.ask_to_merge(&t, &one, &sha("c3"))), format!("T5: line {no} is dropped: nothing of it is to be merged"));
 }
 
+/// Dropping a line stops what is not requested yet, and no request already made: of its gate for one commit it
+/// is true that this commit will not be merged from it, and the request for another goes on to its result.
+#[test]
+fn a_dropped_line_s_earlier_request_for_another_commit_goes_on() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = closed_line(&w, &t, &w.remote);
+    let yes = w.ask_to_merge(&t, &line, &sha("c1")).unwrap();
+    w.answer(&yes, Verdict::Done(None));
+    let first = w.merges().request(&t.tl, &line, "feat/x", &sha("c1")).unwrap();
+    w.work().reopen_line(&t.tl, &line).unwrap();
+    let second = w.ask_to_merge(&t, &line, &sha("c2")).unwrap();
+    w.pass();
+    w.work().drop_line(&t.tl, &line, "another way").unwrap();
+    w.answer(&second, Verdict::Done(None));
+    let told = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, &second)).unwrap().0.told;
+    let told: Vec<String> = told.into_values().filter_map(|t| t.2).collect();
+    assert!(matches!(&told[..], [said] if said.contains(" The line is dropped: this commit will not be merged from it.\n")), "{told:?}");
+    assert!(why(w.merges().request(&t.tl, &line, "feat/x", &sha("c2"))).contains("is Dropped, not closed"));
+    w.merges().done(&t.tl, &first, &sha("m1"), Way::MergeCommit).unwrap();
+    assert!(shown(&w, &w.user, &first).result.is_some());
+}
+
 #[test]
 fn t5_a_merge_gate_that_cannot_be_asked_is_refused_and_says_why() {
     let w = World::new();
@@ -723,7 +746,8 @@ fn a_merge_gate_shows_what_a_request_for_its_commit_does_and_the_yes_before_it()
 }
 
 /// The yes before a gate is the last one the user gave before they answered it, or up to now while it has no
-/// answer, whichever gate was made first.
+/// answer, whichever gate was made first, and whatever the answers' ids are: one is made before its answer is
+/// recorded, and a clock can step back.
 #[test]
 fn the_yes_before_a_gate_goes_by_when_it_was_given() {
     let w = World::new();
@@ -735,6 +759,11 @@ fn the_yes_before_a_gate_goes_by_when_it_was_given() {
     assert_eq!([&one, &two, &open].map(before), [Some(two.clone()), None, Some(two.clone())]);
     w.answer(&one, Verdict::Done(None));
     assert_eq!([&one, &two, &open].map(before), [Some(two.clone()), None, Some(one.clone())]);
+    let last = "ffffffff-ffff-7fff-bfff-ffffffffffff";
+    for sql in ["UPDATE gate_answer SET id = ?1 WHERE id = (SELECT answer_id FROM task WHERE id = ?2)", "UPDATE task SET answer_id = ?1 WHERE id = ?2"] {
+        assert_eq!(w.n.raw().execute(sql, [last, two.as_str()]).unwrap(), 1);
+    }
+    assert_eq!([&one, &two, &open].map(before), [Some(two.clone()), None, Some(one.clone())], "the first answer has the last id");
     w.answer(&open, Verdict::Problem("no".into()));
     assert_eq!([&one, &two, &open].map(before), [Some(two), None, Some(one)]);
 }

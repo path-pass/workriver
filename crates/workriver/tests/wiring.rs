@@ -230,9 +230,9 @@ fn a_merge_gate_s_answer_says_what_was_agreed_and_what_is_next() {
     }
 }
 
-/// Of a line dropped meanwhile it says that, whatever the answer, and no step: none of it can be taken.
+/// Of a line dropped meanwhile it says that, whatever the answer, and no step: none can be taken.
 #[test]
-fn a_merge_gate_s_answer_on_a_dropped_line_says_that_nothing_of_it_is_merged() {
+fn a_merge_gate_s_answer_on_a_dropped_line_says_that_this_commit_is_not_merged_from_it() {
     let k = keeper();
     let w = &k.w;
     let t = w.team("merge");
@@ -244,7 +244,7 @@ fn a_merge_gate_s_answer_on_a_dropped_line_says_that_nothing_of_it_is_merged() {
         let _ = handed(&k, &t.lead.id);
         w.answer(&gate, verdict);
         let (_, prompt) = hand_over(&k, &t.lead.id).unwrap();
-        assert!(prompt.contains(&format!("\n[workriver] Output d{} v1. The line is dropped: nothing of it will be merged.\n\nThe user ", n + 1)), "{prompt}");
+        assert!(prompt.contains(&format!("\n[workriver] Output d{} v1. The line is dropped: this commit will not be merged from it.\n\nThe user ", n + 1)), "{prompt}");
         assert!(!prompt.contains("Next:"), "{prompt}");
         let asked = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, &gate)).unwrap().0.merge.unwrap();
         assert!(asked.dropped, "the form says it too");
