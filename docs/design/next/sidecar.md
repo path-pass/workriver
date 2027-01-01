@@ -1880,7 +1880,8 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 ### 5A.1 The conditions, which bound every row
 
 - **Version 2.1.340.** Scripted: macOS (arm64). Live: macOS, and `l4b` alone on Linux.
-  Other versions: nothing.
+  Other versions: nothing, but for `s16` (row 17; 5A.4 item 5): run on 2.1.346 and
+  2.1.354, scripted, on macOS, and not on 2.1.340.
 - **Scripted** (cases `c0` to `s13`): the product's whole line (`-p --input-format
   stream-json --output-format stream-json --verbose --include-partial-messages
   --replay-user-messages --permission-prompt-tool stdio --permission-mode auto
@@ -1959,7 +1960,7 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 
 ### 5A.3 The verdicts, by the plan's rows
 
-| Plan row | MEASURED, 2.1.340 | What it changes in the row | Not shown |
+| Plan row | MEASURED, 2.1.340 (s16 in row 17: 2.1.346 and 2.1.354, not 2.1.340) | What it changes in the row | Not shown |
 |---|---|---|---|
 | 1, the command | The whole line is taken: the handshake answers with `current_permission_mode: "auto"` and `apiKeySource: "ANTHROPIC_API_KEY"` (f1, and live l0). **The removal list, measured** (s10): the Bash tool's shell, at a start and at a resume, holds 22 names the CLI added: `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS`, `CLAUDE_EFFORT`, `CLAUDE_PID`, `COREPACK_ENABLE_AUTO_PIN`, `GIT_EDITOR`, `LOGNAME`, `NoDefaultCurrentDirectoryInExePath`, `OLDPWD`, `PWD`, `SHELL`, `SHLVL`, `_` (the last four are the shell's own). The four `WORKRIVER_*` of 2.4 reach it at a start and a resume. It also holds the names `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (their values were not read). **Inherited per-session names** (f4): five names differ per session (`CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`); started with another session's values, the CLI replaced each by its own, added no name, and the turn completed. **Outside traffic** (r8, scripted): without `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` the CLI asked the stand-in's host for `/api/hello` with no key and was then killed at an outside lookup. Live (l1): without the rig's three, the CLI asked a host other than the API (refused by the proxy); with them (l0), no host but the API | The removal list is no longer "not yet measured": it is s10's 22 names for this version. That an inherited per-session value misbehaves: MEASURED not to, in what f4 looked at. Which names 2.4 removes, and whether `ANTHROPIC_API_KEY` is kept from the tool's shell, are design decisions: not taken here (a proposal of the N3 plan) | A child `claude` started from the tool's shell. Linux. A subscription's variables |
 | 2, `begin` and "up" | The handshake's answer comes before any input, with `claude_code_version` and five `models`; nothing else comes while idle; an idle close ends with status 0 within 1 s (f1). **Session ids** (f2): `--session-id` of no UUID is refused at once; an id already used by a session that took an input is refused ("already in use"); `--session-id` with `--resume` needs `--fork-session`; **a session that took no input leaves no file, and its resume fails before the handshake** (status 1). Live (l0): the `--model` asked for is the one `system/init` names | Confirms on 2.1.340 the plan's finding that a session given no input cannot be resumed; what N3.1 does about it is N3.1's condition. The model at "up": the handshake has the list, `system/init` the model, and `system/init` comes only with an input (plan row 2): which one "up" takes stays open (decided: "up" takes the launch's model resolved by the list, none when the launch names none; `system/init` gives the session's model, 5B.1 "The session's model") | A resume failing after its first input: not seen; every failed resume failed before the handshake |
@@ -2004,7 +2005,8 @@ deltas, the plain command, the guide after a resume) was as the stream.
    model: open (5A.3, row 2).
 5. **The guide**: a changed argument at a resume is not sent (s3) until the next
    automatic compaction; after it the model is sent the argument's guide, or none when
-   none was given (s16). A guide before a prompt's text reaches the model.
+   none was given (s16: 2.1.346 and 2.1.354). A guide before a prompt's text reaches the
+   model.
 6. **`Resolved`**: `control_cancel_request` carrying the request's id (rows 10 and 11).
    An error reply to an `elicitation` is a cancel at the server; no reply to an answer
    was seen (`AnswerRefused`: none).
@@ -2025,7 +2027,7 @@ deltas, the plain command, the guide after a resume) was as the stream.
 ### 5A.5 Still ASSUMED or not shown
 
 A subscription login (its limits, classifier, sign-in), Linux (but for l4b's one live
-run), `auto` without the rig's three variables (but for l1's plain command inside the project), any version but 2.1.340, a classifier's denial, whether a classifier is asked at all, `rate_limit_event`, a quota run out, a resume failing after its
+run), `auto` without the rig's three variables (but for l1's plain command inside the project), any version but 2.1.340 (s16 alone ran on 2.1.346 and 2.1.354, and not on 2.1.340), a classifier's denial, whether a classifier is asked at all, `rate_limit_event`, a quota run out, a resume failing after its
 first input, whether a model follows its guide after a compaction, sub-agents (requests,
 notices, inputs under them), what names a turn, and every model but the two named in 5A.1.
 
