@@ -41,6 +41,12 @@ const TODO: Table = Table {
     key: &["id"],
 };
 
+/// The version of the machine service that was last connected on the data service's own computer,
+/// in a database of any version this program knows.
+pub(super) fn last_version(conn: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT version FROM machine WHERE local = 1", [], |r| r.get(0)).optional().map(Option::flatten)
+}
+
 /// The tables `projects` registers at schema version 1.
 pub const V1: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO];
 
