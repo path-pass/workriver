@@ -21,9 +21,10 @@ pub(crate) fn meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
 }
 
-/// Whether the database has no table but, at most, this one: a first open that went no further.
-pub(crate) fn nothing_else(conn: &Connection) -> Result<bool> {
-    Ok(conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_master WHERE tbl_name <> 'meta')", [], |r| r.get(0))?)
+/// Whether a first open went no further than this table: there is no other, and no version in it.
+pub(crate) fn not_begun(conn: &Connection) -> Result<bool> {
+    let (all, own): (i64, i64) = conn.query_row("SELECT count(*), count(*) FILTER (WHERE tbl_name = 'meta') FROM sqlite_master", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(all == own && (own == 0 || meta(conn, VERSION_KEY)?.is_none()))
 }
 
 pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {

@@ -1,7 +1,9 @@
 //! The read side, handed out by the store: what may run beside a write, from another thread.
 //! It holds only what is fixed once the store is open.
 
+use std::ffi::OsStr;
 use std::ops::DerefMut;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -57,6 +59,21 @@ pub(super) fn read_only(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(BUSY)?;
     Ok(conn)
+}
+
+/// The database at `path` as its file alone has it, for one that nobody has open: nothing is
+/// written beside it, where [`read_only`] makes the log's two files. In a URI, which alone can ask
+/// for it, three characters of a path are not their own.
+pub(super) fn immutable(path: &Path) -> rusqlite::Result<Connection> {
+    let mut uri = b"file:".to_vec();
+    for &b in path.as_os_str().as_bytes() {
+        match b {
+            b'%' | b'?' | b'#' => uri.extend(format!("%{b:02X}").bytes()),
+            _ => uri.push(b),
+        }
+    }
+    uri.extend(b"?immutable=1");
+    Connection::open_with_flags(OsStr::from_bytes(&uri), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI)
 }
 
 /// How the pool opens a read connection of the database at this path, and which it keeps.

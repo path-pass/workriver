@@ -111,8 +111,7 @@ pub use registry::Version;
 use registry::Version;
 pub use schema::schema;
 pub use sqlite::{Raised, Sqlite, Unit, View};
-pub use versions::{Found, versions};
-#[cfg(test)]
-pub(crate) use versions::{execute, versions_by};
+pub(crate) use versions::databases;
+pub use versions::{Databases, Found};
 
 use workriver_unit::{Fault, FaultKind};

@@ -24,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use workriver_chat::{Chat, TeamOf};
-use crate::store::Sqlite;
+use crate::store::{self, Sqlite};
+pub use crate::store::{Databases, Found};
 use crate::store::output::Output;
 use crate::link::server::{Listener, Server};
 
@@ -135,6 +136,11 @@ impl DataDir {
     pub fn path(&self) -> &Path {
         &self.0
     }
+}
+
+/// What a start of this program would find of the store's two files in `data`.
+pub(crate) fn databases(data: &DataDir) -> anyhow::Result<Databases> {
+    Ok(store::databases(data.path())?)
 }
 
 /// The directory for a service or development command.
