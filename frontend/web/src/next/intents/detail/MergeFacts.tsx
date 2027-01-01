@@ -58,8 +58,8 @@ export function MergeFacts({ unit, sha, shows, before, line, repository, copy, c
         </span>
       </>)}
       {before && fact('before', <>
-        <Slot text={t('gate.before', { commit: slot(0), gate: slot(1) })}>{[commit(before.commit), chip(before.gate)]}</Slot>{' '}
-        {shown.length > 0 ? t('gate.since', { count: shown.length }) : t('gate.sinceUnknown')}
+        <Slot text={t('gate.before', { commit: slot(0), gate: slot(1) })}>{[commit(before.commit), chip(before.gate)]}</Slot>
+        <p>{shown.length > 0 ? t('gate.since', { count: shown.length }) : t('gate.sinceUnknown')}</p>
         {shown.length > 0 && <ul className="max-h-40 overflow-y-auto">{shown.map(({ row: c }) => <li key={c.hash}>{commit(c.hash)} <span lang={contentLang(c.subject)}>{visible(c.subject)}</span></li>)}</ul>}
         <div><Redraw count={changes(lists)} onAct={again} /></div>
       </>)}

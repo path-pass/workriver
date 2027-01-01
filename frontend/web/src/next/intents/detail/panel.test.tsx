@@ -845,7 +845,7 @@ describe('a merge gate', () => {
   const yes = { before: { gate: ID(2), no: 2, commit: before } }
   it('an earlier yes: to which commit, in which gate, and the commits since, the oldest first, each a link to its code', async () => {
     await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before), commit(sha('e'))]) })
-    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2 task 2\. Since then, 2 commits:/)
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2 task 2\.\s*Since then, 2 commits:/)
     expect(links('before')).toEqual(['cccccccc', 'dddddddd', 'bbbbbbbb'])
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
     await press(fact('before')!.querySelectorAll('button[data-commit-link]')[1]!)
