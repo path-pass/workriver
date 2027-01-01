@@ -122,9 +122,10 @@ test or decide gate, "Done" and "Problem" for a deploy gate.
 - **One component draws them**, `content/choice/Choice.tsx` (`ChoiceSurface`, and `Chose` for a
   pick shown), over shadcn's `radio-group`: the options as radio buttons, their labels plain
   text (no Markdown, no links), Other last, none picked at first; then what its form puts
-  before the action (a note, files); then the button, off until one is picked.
+  under them (a note, files). The button is the form's (`next/intents/detail/GateForm.tsx`),
+  off until one is picked.
 - **It reads a fixed subset of A2UI v1.0** (`surface.ts`: a ChoicePicker with its options and
-  the values that need a note), the form the old service recorded; the page puts
+  the values that need a note); the page puts
   its gate's options in that form (`next/intents/detail/shapes.ts`). Anything that is not the
   subset's shape shows no options. A2UI's own renderer was turned down: `@a2ui/react` with
   `@a2ui/web_core` 0.15.0 is about 128,588 B gzip for these components against 10,408 B for
