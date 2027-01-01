@@ -137,6 +137,24 @@ test('a present text that comes after the window was closed is not taken for see
   await expect(dialog(page)).toContainText('Version 2, in force since')
 })
 
+test('a mark that comes moves no tab', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  await enter(page, d, 'harbor')
+  await open(page)
+  const places = () => dialog(page).getByRole('tab').evaluateAll(tabs => tabs.map(x => { const { x: left, y } = x.getBoundingClientRect(); return [left, y] }))
+  // once: the window is drawn and nothing new has come yet.
+  const before = await places()
+  const suggested = tab(page, 'Everyone').getByText('suggestion')
+  await expect(suggested).toBeHidden()
+  await suggest(d, id, 'everyone', 0, 'The first.')
+  await expect(suggested).toBeVisible()
+  await field(page, 'Rules for everyone').fill('Mine.')
+  await expect(tab(page, 'Everyone').getByText('not saved')).toBeVisible()
+  // once: both marks are drawn, and they came in the order that moved the tabs.
+  expect(await places()).toEqual(before)
+})
+
 const aimed = async (page: Page, at: Locator) => {
   await at.scrollIntoViewIfNeeded()
   const b = (await at.boundingBox())!

@@ -6,6 +6,7 @@
 // only when the user asks for it, and an answer names the one that is drawn.
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { visible } from '@/content/visible'
+import { cn } from '@/lib/utils'
 import { DraftTextarea } from '@/ui/DraftField'
 import { Button } from '@/ui/primitives/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/primitives/tabs'
@@ -40,14 +41,24 @@ export function RulesTabs({ rules, at = 'everyone', drafts, ...around }: Around 
   }
   return (
     <Tabs value={tab} onValueChange={a => pick(a as Audience)} className="min-h-0 flex-1 gap-3">
-      <TabsList variant="line" className="max-w-full flex-none justify-start overflow-x-auto">
-        {now.items.map(r => (
-          <TabsTrigger key={r.audience} value={r.audience} className="flex-none">
-            {t(`rules.tabs.${r.audience}`)}
-            {r.suggestion && <span className="text-xs font-normal text-you-ink">· {t('rules.suggested')}</span>}
-            {drafts.has(rulesKey(project, r.audience)) && <span className="text-xs font-normal text-ink-2">· {t('rules.unsaved')}</span>}
-          </TabsTrigger>
-        ))}
+      <TabsList variant="line" className="w-full flex-none flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto">
+        {now.items.map(r => {
+          const marks = [
+            { key: 'suggested', on: r.suggestion !== null, ink: 'text-you-ink' },
+            { key: 'unsaved', on: drafts.has(rulesKey(project, r.audience)), ink: 'text-ink-2' },
+          ] as const
+          const say = (on: boolean) => marks.filter(m => m.on === on).map(m => <span key={m.key} className={cn('text-xs font-normal whitespace-nowrap', m.ink)}>· {t(`rules.${m.key}`)}</span>)
+          return (
+            // Beside a tab, unseen, the words it does not say now: it grows into their room and moves no other.
+            <div key={r.audience} className="flex h-7 flex-none items-center gap-1.5">
+              <TabsTrigger value={r.audience} className="flex-none">
+                {t(`rules.tabs.${r.audience}`)}
+                {say(true)}
+              </TabsTrigger>
+              <span className="invisible contents">{say(false)}</span>
+            </div>
+          )
+        })}
       </TabsList>
       {/* One that was opened stays, unseen: what is drawn in it, and a write on its way, are its own. */}
       {now.items.filter(r => opened.includes(r.audience)).map(r => {
