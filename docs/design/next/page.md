@@ -656,12 +656,14 @@ the present page's panel: the same order, words and marks, on what the new recor
     node, its output or a card: two radio buttons, "Yes" picked at first, each with what follows from it; a no needs its
     note. Above, **from the records alone**, which no agent's text can change: the branch and its base, the repository, the
     whole commit, the yes given before to another commit of the line and the commits since it, the reviews and tests of
-    this commit, the line's findings. Under it, set apart as the teamlead's, the gate's text. **It claims only what it
-    knows**: under the commit stands "the head of its branch, as last copied", "the head last copied is another: …", or
-    "could not be verified in the copy" for everything else (nothing copied, a copy that cannot be read, one of a branch or
-    base the line had before, another than the commits were read from). A commit is a link to the code view, and the
-    commits between two are named, only where that copy lists them; else "The commits between them cannot be shown." The
-    sentence keeps the room of the longest, and commits that arrive later wait behind "list changed" (section 10).
+    this commit, the line's findings. Under it, set apart as the teamlead's, the gate's text. That text, and what was
+    added to it, is **whole, never behind "Show more"** as another gate's is: a merge cannot be taken back, so whoever
+    answers has had all of it before them, and the panel scrolls. **The gate claims only what it knows**: under the commit
+    stands "the head of its branch, as last copied", "the head last copied is another: …", or "could not be verified
+    in the copy" for everything else (nothing copied, a copy that cannot be read, one of a branch or base the line had
+    before, another than the commits were read from). A commit is a link to the code view, and the commits between two
+    are named, only where that copy lists them; else "The commits between them cannot be shown." The sentence keeps
+    the room of the longest, and commits that arrive later wait behind "list changed" (section 10).
   - **What is written is kept by task** while the page is open: closing the panel or picking
     another task loses neither the option, the note nor the files, until the service has accepted the answer
     or the gate no longer waits.

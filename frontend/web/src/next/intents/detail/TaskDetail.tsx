@@ -83,7 +83,7 @@ export function Added({ n, came, always = false, again }: { n: Task; came: strin
                 {x.you ? <Icon name="you" className="size-3.5" /> : <Who name={x.by} />}
                 {x.you ? t('task.addedByYou') : t('task.added', { by: visible(x.by) })} · {when(Date.parse(x.at))}
               </div>
-              {x.text && <div className="mt-0.5"><Prose text={x.text} /></div>}
+              {x.text && <div className="mt-0.5"><Prose text={x.text} fold={!asksForMerge(n.its)} /></div>}
               <Files list={x.files ?? []} />
             </li>
           ))}
@@ -264,12 +264,14 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
   } else if (n.kind === 'gate') {
     // "Done" would say of a merge gate that it is merged.
     const said = asksForMerge(n.its) && n.state === 'done' ? n.output.answers?.find(a => !a.refused) : undefined
+    // A merge cannot be taken back: whoever says yes has had all of the text before them.
+    const asks = <Prose text={n.input.text || n.title} fold={!asksForMerge(n.its)} />
     head = <><Icon name={glyph(n)} /><Title kind={finderLabel(t, n)} agent={null} state={said ? gateResult(t, n.its, said.result) : t(`state.${n.state}`)} /></>
     input = <>
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
       {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} chip={chip} />}
-      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4><Prose text={n.input.text || n.title} /></div> : <Prose text={n.input.text || n.title} />}
+      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4>{asks}</div> : asks}
       <Added n={n} came={came} always={several} again={again} />
       <Given byId={byId} list={n.input.given} title={t('gate.asks')} />
       {caused}

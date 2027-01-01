@@ -814,6 +814,18 @@ describe('a merge gate', () => {
     expect(facts().compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('the teamlead’s text, and what was added to it, are whole: nothing to unfold before the yes; another gate’s is cut as before', async () => {
+    const text = [...Array.from({ length: 30 }, (_, k) => `Paragraph ${k}.`), 'The last one: what can go wrong.'].join('\n\n')
+    const asks = { text, notes: [note(0, text)] }
+    await draw(gate({}, asks), { commits: copy([commit(asked)]) })
+    expect(input().querySelector('[data-of-lead]')!.textContent).toContain('The last one: what can go wrong.')
+    expect(input().querySelector('ul[aria-label="Added to what it asks"]')!.textContent).toContain('The last one: what can go wrong.')
+    expect(input().querySelector('.prose-fold')).toBeNull()
+    act(() => root.render(null))
+    await draw(gate({}, { ...asks, subkind: 'test', merge: undefined }))
+    expect(input().querySelectorAll('.prose-fold')).toHaveLength(2)
+  })
+
   const cut = { machine: { id: 'm', name: 'nas', link: { state: 'cut_off', since_ms: 0 } } }
   const failed = { failed: { kind: 'timed_out', machine: 'nas' } }
   it.each<[string, Commits | undefined, unknown, string, boolean]>([
