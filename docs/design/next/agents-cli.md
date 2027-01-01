@@ -224,8 +224,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    ``No gate comes after this review. If the user is to check the change, make one: `workriver task add …` ``, the command with every id filled in:
    `--gate test`, or of a document `--gate decide --input` with the version reviewed. It goes by what is recorded, never by a text: after a
    task comes what is put after it, reviews it, is given an output of it or answers a finding of it, and so on from there; a dropped gate is none.
-   **A merge gate made where no yes is needed says so** (the switch off, and no earlier no for this line and commit), for a
-   team whose brief is older: `This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.`
+   **A merge gate made where no yes is needed says so** (the switch off, no earlier no for this line and commit, and no
+   answer to this one yet), for a team whose brief is older: `This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.`
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -479,7 +479,8 @@ the head and the body.
   yes: `Next: close the line if it is open and request the merge (workriver guide merge). Merge that commit as it is, also when
   the target branch has moved. Take that in only on a conflict or where the repository demands it, and ask again then.` After a
   no: `Next: do what the note asks. Only if the merge is still wanted, ask with a new merge gate; no merge of this commit on
-  this line can be requested before a yes.` The text below says `The user agreed to merge SHA on line N, in gate ID.` or
+  this line can be requested before a yes.` Of a line that was dropped it says after either, and no step: `The line is dropped:
+  nothing of it will be merged.` The text below says `The user agreed to merge SHA on line N, in gate ID.` or
   `The user did not agree to merge …`, with the note apart.
 - With an addition to a finding the line is
   `[workriver] Added to finding P2-1 of task ID.`

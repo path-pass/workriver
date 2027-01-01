@@ -124,6 +124,7 @@ const ja: OneForm<typeof en> = {
     follows: {
       done: 'チームはこのコミットだけを {{base}} にマージする依頼を出せます。失敗した場合はやり直せます。ほかのコミットは含みません。',
       problem: '新しいゲートであなたが同意するまで、チームはマージを依頼できません。メモは必須で、teamlead に届きます。',
+      dropped: 'このラインは中止されました。その変更はマージされません。',
     },
     needWhy: '「同意しない」にはメモが必要です。teamlead に届きます。',
     byLead: 'teamlead の記述',
@@ -147,6 +148,7 @@ const ja: OneForm<typeof en> = {
       intent_abandoned: '受け付けられませんでした：インテントは放棄されました',
       no_target: '受け付けられませんでした：見つかりません',
     },
+    teamNotTold: 'チームはこの回答を受け取っていません。マージを止めるには、会話でチームに伝えてください。',
   },
   output: {
     newer: 'v{{version}} があります',
@@ -199,7 +201,7 @@ const ja: OneForm<typeof en> = {
     dropConfirm: '不要にする',
     dropping: '不要',
     dropLost: '返答がありませんでした。記録されている可能性があります。このタスクに表示されていなければ、もう一度操作してください。',
-    late: { done: 'タスクが完了した', dropped: 'タスクが不要になった', intent: 'インテントが終了した', team: 'チームが作業していない' },
+    late: { done: 'タスクが完了した', dropped: 'タスクが不要になった', intent: 'インテントが終了した', team: 'チームが作業していない', merge: '同意するかどうかのあなたの回答を待っている' },
     cannotSend: '{{why}}ため、これは送信できません',
     copyText: 'テキストをコピー',
     discard: '破棄',

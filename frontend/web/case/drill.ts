@@ -454,7 +454,7 @@ async function outage() {
   log('C HEAD unchanged ' + sha)
 }
 const merges = async (): Promise<ProjectMerge[]> => (await api('projects/' + (await notes()).id + '/merges')).items
-/** The user's word to gate `no` of intent `n` once it waits, unless it is given: OK, or Yes to a merge, which is picked at first. */
+/** The user's word to gate `no` of intent `n` once it waits, unless it is given: OK, which is picked at first, or Yes to a merge, where nothing is. */
 async function pass(n: number, no: number) {
   const state = async () => (await api('intents/' + (await intent(n)).id + '/tasks')).items.find((t: TaskRow) => t.no === no)?.state
   await poll('gate i' + n + '#' + no + ' waits', async () => ['waiting', 'answered'].includes(await state()))
@@ -463,7 +463,10 @@ async function pass(n: number, no: number) {
   await page.getByRole('tab', { name: 'Flow' }).click()
   await page.getByRole('button', { name: new RegExp('^i' + n + '#' + no + ' ') }).click()
   const panel = page.locator('[data-task-panel]')
-  await panel.getByRole('button', { name: 'Submit' }).click()
+  const submit = panel.getByRole('button', { name: 'Submit' }), yes = panel.getByRole('radio', { name: /^Yes/ })
+  await submit.waitFor()
+  if (await yes.count() > 0) await yes.click()
+  await submit.click()
   await panel.locator('[data-answer="confirmed"]').waitFor()
 }
 async function gates() {

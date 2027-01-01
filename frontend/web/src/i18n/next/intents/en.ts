@@ -128,6 +128,7 @@ const en = {
     follows: {
       done: 'The team may request the merge of exactly this commit into {{base}}, also after a failed try, and of no other.',
       problem: 'The team may not, until you say yes to a new gate. The teamlead gets your note, which is needed.',
+      dropped: 'The line is dropped: nothing of it will be merged.',
     },
     needWhy: 'A no needs a note: it goes to the teamlead.',
     byLead: 'The teamlead’s',
@@ -152,6 +153,7 @@ const en = {
       intent_abandoned: 'not accepted: the intent is abandoned',
       no_target: 'not accepted: it is not there',
     },
+    teamNotTold: 'The team did not get this answer. To stop the merge, tell the team in the conversation.',
   },
   output: {
     newer: 'v{{version}} exists',
@@ -204,7 +206,7 @@ const en = {
     dropConfirm: 'Mark no longer needed',
     dropping: 'No longer needed',
     dropLost: 'No answer came back: it may be recorded. If this task does not show it, mark it again.',
-    late: { done: 'The task is done', dropped: 'The task is no longer needed', intent: 'The intent has ended', team: 'The team is not working' },
+    late: { done: 'The task is done', dropped: 'The task is no longer needed', intent: 'The intent has ended', team: 'The team is not working', merge: 'It waits for your yes or no' },
     cannotSend: '{{why}}: this cannot be sent',
     copyText: 'Copy the text',
     discard: 'Discard',

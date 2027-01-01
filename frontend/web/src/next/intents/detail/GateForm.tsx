@@ -62,7 +62,8 @@ export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void;
 /**
  * A waiting gate's output: what came of it and a note, which a problem needs; files welcome. A
  * gate with options (a choice) is answered by picking one, or found a problem with; a merge gate
- * with a yes or a no, each with what follows from it. `late`: why none can be sent.
+ * with a yes or a no, each with what follows from it and neither picked at first: a merge is not
+ * agreed to by a press of "Submit" alone. `late`: why none can be sent.
  */
 export function GateForm({ intent, gate, answers, late }: { intent: string; gate: Task; answers: Answer[]; late?: Late }) {
   const { t } = useIntentText()
@@ -70,7 +71,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const id = useId()
   const choice = gate.input.choice
   const merge = asksForMerge(gate.its)
-  const blank: GateDraft = { result: choice ? 'answered' : 'done', files: [] }
+  const blank: GateDraft = { result: merge ? undefined : choice ? 'answered' : 'done', files: [] }
   const { sent, submit: send, close } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
   const current = () => saved() ?? blank
@@ -86,17 +87,18 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const { onPaste, onDrop } = takes(add)
   const submit = () => {
     if (late) return
-    const now = current()
+    const { result, ...now } = current()
+    if (!result) return
     const note = readNote()
     // Pictures alone do not say what failed.
-    if (now.result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
-    if (choice && now.result === 'answered') {
+    if (result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
+    if (choice && result === 'answered') {
       if (!now.picked) return
       if (needsNote(choice, now.picked) && showsNothing(clean(note))) return setNoteMissing(true)
     }
     const much = tooMuch(note, now.files.map(f => f.file))
     if (much) return setOver(much)
-    send(gate.id, intent, now, answers.flatMap(a => a.id ?? []))
+    send(gate.id, intent, { ...now, result }, answers.flatMap(a => a.id ?? []))
   }
 
   const pick = (v: string) => {
@@ -139,11 +141,11 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
       {/* An answer sent from here that is not recorded: said, and the form is back. */}
       {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} />{failed.error !== undefined && <RefusalLine error={failed.error} />}</div>}
       {merge ? (
-        <RadioGroup value={result} onValueChange={pick} disabled={late !== undefined} aria-label={t('gate.result')}>
+        <RadioGroup value={result ?? ''} onValueChange={pick} disabled={late !== undefined} aria-label={t('gate.result')}>
           {(['done', 'problem'] as const).map(r => (
             <label key={r} htmlFor={`${id}-${r}`} className="flex cursor-pointer items-start gap-2 text-sm has-disabled:cursor-default">
               <RadioGroupItem id={`${id}-${r}`} value={r} className="mt-0.5" />
-              <span className="min-w-0 wrap-anywhere"><b className="font-semibold">{gateResult(t, gate.its, r)}</b> <span className="text-ink-2">{t(`gate.follows.${r}`, { base: visible(gate.input.into ?? '') })}</span></span>
+              <span className="min-w-0 wrap-anywhere"><b className="font-semibold">{gateResult(t, gate.its, r)}</b> <span className="text-ink-2">{t(`gate.follows.${gate.input.merge?.dropped ? 'dropped' : r}`, { base: visible(gate.input.merge?.base ?? '') })}</span></span>
             </label>
           ))}
         </RadioGroup>
@@ -156,7 +158,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
       )}
       {asked ? <ChoiceSurface choice={asked} picked={picked} disabled={late !== undefined} onPick={v => { update({ picked: v }); setNoteMissing(false) }}>{noteBlock}</ChoiceSurface> : noteBlock}
       <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => close(gate.id)} /></>}>
-        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
+        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || !result || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
       </Room>
     </form>
   )
@@ -177,6 +179,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
       <div className="text-xs text-ink-2">
         <span className={a.refused ? 'text-ink' : a.result === 'problem' ? 'font-semibold text-del' : 'font-semibold text-add'}>{gateResult(t, gate.its, a.result)}</span> · {when(Date.parse(a.at))}
         {a.refused && <> · {t(`gate.refused.${a.refused}`)}</>}
+        {a.refused === 'not_waiting' && asksForMerge(gate.its) && <p className="text-ink">{t('gate.teamNotTold')}</p>}
       </div>
       {a.id !== undefined && !a.refused && gate.output.version && <div><OutputLink gate={gate.its} o={gate.output.version} /></div>}
       {a.picked !== undefined && <Chose choice={choice} value={a.picked} />}

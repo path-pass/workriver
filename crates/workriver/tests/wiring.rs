@@ -230,6 +230,27 @@ fn a_merge_gate_s_answer_says_what_was_agreed_and_what_is_next() {
     }
 }
 
+/// Of a line dropped meanwhile it says that, whatever the answer, and no step: none of it can be taken.
+#[test]
+fn a_merge_gate_s_answer_on_a_dropped_line_says_that_nothing_of_it_is_merged() {
+    let k = keeper();
+    let w = &k.w;
+    let t = w.team("merge");
+    for (n, verdict) in [work::Verdict::Done(None), work::Verdict::Problem("no".into())].into_iter().enumerate() {
+        let line = w.line(&t, &w.remote);
+        let gate = w.ask_to_merge(&t, &line, &sha("aaa111")).unwrap();
+        w.pass();
+        w.work().drop_line(&t.tl, &line, "another way").unwrap();
+        let _ = handed(&k, &t.lead.id);
+        w.answer(&gate, verdict);
+        let (_, prompt) = hand_over(&k, &t.lead.id).unwrap();
+        assert!(prompt.contains(&format!("\n[workriver] Output d{} v1. The line is dropped: nothing of it will be merged.\n\nThe user ", n + 1)), "{prompt}");
+        assert!(!prompt.contains("Next:"), "{prompt}");
+        let asked = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, &gate)).unwrap().0.merge.unwrap();
+        assert!(asked.dropped, "the form says it too");
+    }
+}
+
 /// "Copy message" copies what the teamlead was given, whole: the next command in it too, with
 /// what the gate asked about and the answer's own id. The answer read as an output has no such line.
 #[test]

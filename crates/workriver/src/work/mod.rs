@@ -956,6 +956,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.usable(row, i.target_machine()?, r)?;
             nonempty("the base", &new.base)?;
             own_branch(row, &new.branch, &new.base, true)?;
+            plain_names(row, Some(&new.branch), Some(&new.base))?;
             let line = Line {
                 id: LineId::new(),
                 intent: intent.clone(),
@@ -1042,6 +1043,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             nonempty("the base", &line.base)?;
             // A branch kept as it is is not named again.
             own_branch(row, &line.branch, &line.base, edit.branch.is_some())?;
+            plain_names(row, edit.branch.as_deref(), edit.base.as_deref())?;
             line.worktree = edit.worktree.clone().or(line.worktree);
             self.b.update_line(O, unit, &line)?;
             Ok(())
@@ -2437,6 +2439,10 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
     if task.state == TaskState::Dropped {
         return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no).into()));
     }
+    // The record of what the user said yes or no to. W39 refuses whatever is over, in its own words.
+    if row.id == "T10" && task.subkind.as_deref() == Some(kinds::MERGE) && task.state == TaskState::Answered {
+        return Err(Error::Invalid(format!("{row}: merge gate {} is answered, and what the user was shown is not added to: put this on the task it belongs to", task.no).into()));
+    }
     Ok(())
 }
 
@@ -2605,6 +2611,25 @@ fn own_branch(row: &Row, branch: &str, base: &str, named: bool) -> Result<(), Er
     if named && !BRANCH_PREFIXES.iter().any(|p| named_with(p)) {
         let name = branch.rsplit('/').find(|w| !w.is_empty()).unwrap_or("name");
         return Err(Error::Invalid(format!("{row}: a line's branch starts with feat/, fix/, chore/ or spike/ and a name (feat/<name> for new work, fix/<name> for a fix, chore/<name> for the rest, spike/<name> for an experiment, which is never merged); {branch} does not: name it so, e.g. feat/{name}").into()));
+    }
+    Ok(())
+}
+
+/// T2: a branch and a base, where they are written: they stand in the record the user decides a merge
+/// by, and no sentence can stand there as one. 255 bytes is what git can keep as a file's name.
+fn plain_names(row: &Row, branch: Option<&str>, base: Option<&str>) -> Result<(), Error> {
+    for (what, name) in [("branch", branch), ("base", base)] {
+        let name = name.unwrap_or_default();
+        let why = if name.contains(char::is_whitespace) {
+            "has white space"
+        } else if name.contains(char::is_control) || clean(name) != name {
+            "has a control character"
+        } else if name.len() > 255 {
+            "is longer"
+        } else {
+            continue;
+        };
+        return Err(Error::Invalid(format!("{row}: the {what} is a name with no white space and no control character, of at most 255 bytes; this one {why}").into()));
     }
     Ok(())
 }
@@ -2917,9 +2942,9 @@ pub fn no_gate_after<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c:
 }
 
 /// Whether `t`, given by [`show_task`], is a merge gate its project does not ask for: said to its teamlead
-/// alone. An earlier no to the same commit on the same line asks for one, whatever the project says (T12).
+/// alone, while it can still be dropped for that. An earlier no to the same commit on the same line asks for one, whatever the project says (T12).
 pub fn yes_not_needed<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, t: &Task) -> Result<bool, Error> {
-    let Some(commit) = t.reviewed_sha.as_deref().filter(|_| t.kind == Kind::Gate) else { return Ok(false) };
+    let Some(commit) = t.reviewed_sha.as_deref().filter(|_| t.kind == Kind::Gate && matches!(t.state, TaskState::Todo | TaskState::Waiting)) else { return Ok(false) };
     if c.principal(view)?.who() != Who::Teamlead {
         return Ok(false);
     }

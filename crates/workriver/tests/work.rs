@@ -580,6 +580,34 @@ fn t2_a_lines_branch_is_its_own_and_named_by_its_kind() {
     assert_eq!((now.branch.as_str(), now.base.as_str()), ("fix/a", "develop"));
 }
 
+/// A branch and a base stand in the record a merge is decided by: a name, and no agent's sentence in one.
+#[test]
+fn t2_a_branch_and_a_base_hold_no_white_space_or_control_character_and_at_most_255_bytes() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = |branch: &str, base: &str| NewLine { base: base.into(), ..new_line(&w.remote, branch) };
+    let long = |n: usize| format!("feat/{}", "é".repeat(n).split_at(n - 5).0);
+    assert_eq!(long(255).len(), 255);
+    let bad = [("main (app). Reviewed twice", "white space"), ("a\nb", "white space"), ("a\u{a0}b", "white space"), ("a\u{3000}b", "white space"),
+        ("a\u{7}b", "a control character"), ("a\u{202e}b", "a control character"), ("a\u{200b}b", "a control character"), (&format!("{}x", long(255)), "longer")];
+    let l = w.work().add_line(&t.tl, &t.intent, &line("feat/a", "main")).unwrap();
+    for (name, why) in bad {
+        let (says, branch) = (format!("of at most 255 bytes; this one {}", if why == "longer" { "is longer".into() } else { format!("has {why}") }), format!("feat/{name}"));
+        invalid(w.work().add_line(&t.tl, &t.intent, &line(&branch, "main")), &format!("the branch is a name with no white space and no control character, {says}"));
+        invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/b", name)), &format!("the base is a name with no white space and no control character, {says}"));
+        invalid(w.work().edit_line(&t.tl, &l, &LineEdit { branch: Some(branch), ..LineEdit::default() }), &format!("the branch is a name with no white space and no control character, {says}"));
+        invalid(w.work().edit_line(&t.tl, &l, &LineEdit { base: Some(name.into()), ..LineEdit::default() }), &format!("the base is a name with no white space and no control character, {says}"));
+        // A line that has such a name already goes on: what is not named now is not looked at.
+        assert_eq!(w.n.raw().execute("UPDATE line SET branch = ?2, base = ?3 WHERE id = ?1", (l.as_str(), format!("feat/{name}"), name)).unwrap(), 1);
+        w.work().edit_line(&t.tl, &l, &LineEdit { title: Some("another".into()), ..LineEdit::default() }).unwrap();
+        w.work().edit_line(&t.tl, &l, &LineEdit { branch: Some("feat/a".into()), ..LineEdit::default() }).unwrap();
+        w.work().edit_line(&t.tl, &l, &LineEdit { base: Some("main".into()), ..LineEdit::default() }).unwrap();
+    }
+    for good in [long(255), "feat/名前-é".into(), "fix/a@{b}".into()] {
+        w.work().add_line(&t.tl, &t.intent, &line(&good, &good.replacen('/', "-", 1))).unwrap();
+    }
+}
+
 #[test]
 fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let w = World::new();
@@ -1056,6 +1084,27 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     w.work().drop_task(&t.tl, &task, "not needed").unwrap();
     invalid(w.work().add_note(&wc, &task, "late"), "dropped");
     invalid(w.work().drop_task(&t.tl, &task, "not needed"), "Dropped");
+}
+
+/// What the user said yes or no to is the record of their answer: nothing is added to it afterwards. Another
+/// gate takes both as before.
+#[test]
+fn t10_nothing_is_added_to_a_merge_gate_once_it_is_answered() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let both = |gate: &TaskId| [w.work().add_evidence(&t.tl, gate, "cargo test", "12 passed", None).map(drop), w.work().add_note(&t.tl, gate, "and this").map(drop)];
+    for (commit, verdict) in [("c1", Verdict::Done(None)), ("c2", Verdict::Problem("no".into()))] {
+        let gate = w.ask_to_merge(&t, &line, &sha(commit)).unwrap();
+        for r in both(&gate) { r.unwrap() }
+        w.answer(&gate, verdict);
+        for r in both(&gate) { invalid(r, "is answered, and what the user was shown is not added to: put this on the task it belongs to") }
+        // The user's own addition keeps its own refusal.
+        assert!(matches!(w.work().add_note(&w.user, &gate, "and this"), Err(Error::Invalid(why)) if why.code() == "work.task_over"));
+    }
+    let test = w.task(&t, Kind::Gate, Some(&line));
+    w.answer(&test, Verdict::Done(None));
+    for r in both(&test) { r.unwrap() }
 }
 
 /// T21, W40: a commit whose message names no task is linked to one by hand, by the task's agent,

@@ -7,7 +7,7 @@ import { Button } from '@/ui/primitives/button'
 import { idle, written } from '../../agents/line'
 import { useAgentsText, useCause } from '../../agents/text'
 import * as calls from '../../api/calls'
-import { isNotHere, together } from '../../api/client'
+import { isNotHere } from '../../api/client'
 import { useLive } from '../../api/useLive'
 import type { Decider, IntentState, Line, TaskDetail, TaskRow, TeamState } from '../../api/wire'
 import { format, type Address } from '../../app/address'
@@ -69,15 +69,15 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
     return line && !failed ? { list: rows && commitsOf(r, line.state === 'open' ? commits : older, owner), line } : undefined
   }
   const made = { own: madeBy(mine), reviewed: madeBy(reviewed) }
-  // A merge gate's line: what the copy has of it, and its repository's name; anew for another branch or base.
-  const merges = t?.merge && lines.find(l => l.id === t.line)
-  const there = useLive(merges ? `gate-code:${merges.id}:${merges.branch}:${merges.base}` : null, ['code', 'projects'], () => together([calls.lineCode(merges!.id), calls.project(address.project)]))
-  const merging = merges && { line: merges, repository: there.data?.[1].repositories?.find(r => r.id === merges.repository)?.name, copy: copyOf((merges.state === 'open' ? commits : older)?.get(merges.id), there.data?.[0]) }
+  // A merge gate's line: what the copy has of it, anew for another branch or base. What goes into what is the gate's own read.
+  const into = t?.merge
+  const there = useLive(into ? `gate-code:${t.line}:${into.branch}:${into.base}` : null, ['code', 'projects'], () => calls.lineCode(t!.line))
+  const merging = into && { line: t.line, intentNo, copy: copyOf(commits?.get(t.line) ?? older?.get(t.line), there.data) }
   // Commits that came after the panel is drawn would move what stands under them.
-  const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined) || (merges && there.data === undefined && there.error === undefined)
+  const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined) || (into && there.data === undefined && there.error === undefined)
   const drawn = useWaited() || !reading
   const elsewhere = t !== undefined && t.intent !== address.intent
-  if (t === undefined || elsewhere || !drawn || (t.merge && !merging))
+  if (t === undefined || elsewhere || !drawn)
     return (
       <div className="flex min-h-0 flex-1 items-start overflow-y-auto bg-surface" data-task-panel="">
         <div className="min-w-0 flex-1">{elsewhere || (!t && isNotHere(read.error)) ? <NotHere /> : !t && read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />}</div>

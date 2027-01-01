@@ -43,13 +43,17 @@ pub struct Ran {
     pub no: i64,
     /// Under `reviews` also the tests run on the commit, which are no review of it.
     pub kind: Kind,
+    /// A review's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subkind: Option<String>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
 
 impl From<&merges::Ran> for Ran {
     fn from(r: &merges::Ran) -> Ran {
-        Ran { task: r.task.clone(), no: r.no, kind: r.kind, asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
+        Ran { task: r.task.clone(), no: r.no, kind: r.kind, subkind: r.subkind.clone(), asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
     }
 }
 
@@ -85,11 +89,17 @@ impl From<&merges::Shows> for Shows {
     }
 }
 
-/// What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
-/// the line had before it, which is for another commit.
+/// What a merge gate shows beside what it asks: what would go into what, by its line's branch and base and
+/// its repository's name; what a request for its commit shows; and the last yes the user gave on the line
+/// before they answered it, which is for another commit.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct MergeAsked {
+    pub branch: String,
+    pub base: String,
+    pub repository: String,
+    /// The line was dropped: nothing of it will be merged, whatever the answer.
+    pub dropped: bool,
     pub shows: Shows,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -107,7 +117,14 @@ pub struct MergeAgreed {
 
 impl From<&merges::Asked> for MergeAsked {
     fn from(a: &merges::Asked) -> MergeAsked {
-        MergeAsked { shows: Shows::from(&a.shows), before: a.before.as_ref().map(|b| MergeAgreed { gate: b.gate.clone(), no: b.no, commit: b.commit.clone() }) }
+        MergeAsked {
+            branch: a.branch.clone(),
+            base: a.base.clone(),
+            repository: a.repository.clone(),
+            dropped: a.dropped,
+            shows: Shows::from(&a.shows),
+            before: a.before.as_ref().map(|b| MergeAgreed { gate: b.gate.clone(), no: b.no, commit: b.commit.clone() }),
+        }
     }
 }
 

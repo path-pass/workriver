@@ -12,6 +12,9 @@ import type { Local } from '../../attachments/bytes'
 import { written } from '../../chat/compose'
 import type { GateDraft, GateDrafts } from './drafts'
 
+/** What can be sent: a result is picked. */
+type Picked = GateDraft & Required<Pick<GateDraft, 'result'>>
+
 /** How long an answer can be taken back, in ms. */
 export const HOLD_MS = 3000
 
@@ -59,7 +62,7 @@ export interface Answers {
   drafts: GateDrafts
   sent: Record<string, Sent & { delivery: Delivery }>
   /** `known`: the gate's answers as the form saw them, none of which is this one. */
-  submit(task: string, intent: string, draft: GateDraft, known: readonly string[]): void
+  submit(task: string, intent: string, draft: Picked, known: readonly string[]): void
   /** Takes back an answer still in its seconds; one on its way is not. */
   undo(task: string): void
   /** Reads the gate again to see whether it has the answer (`unknown`). */
@@ -87,7 +90,7 @@ export function useAnswers(): Answers {
   const acts = useMemo(() => {
     const drop = (task: string) => setSent(all => { const { [task]: _gone, ...rest } = all; return rest })
     return {
-      submit(task: string, intent: string, draft: GateDraft, known: readonly string[]) {
+      submit(task: string, intent: string, draft: Picked, known: readonly string[]) {
         if (cancels.current.has(task)) return
         // What was written stays until the service has accepted it: taken back, not taken or
         // refused, the form is there again with all of it.

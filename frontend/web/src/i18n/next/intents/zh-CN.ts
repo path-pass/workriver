@@ -124,6 +124,7 @@ const zh: OneForm<typeof en> = {
     follows: {
       done: '团队可以请求把这个提交合并进 {{base}}，失败了可以再试；只限这个提交，不包括别的。',
       problem: '团队不能请求合并它，直到你在新的关卡里同意。要写备注，teamlead 会收到。',
+      dropped: '这条线已放弃，它的改动不会合并。',
     },
     needWhy: '选「不同意」要写备注，teamlead 会收到。',
     byLead: 'teamlead 写的',
@@ -147,6 +148,7 @@ const zh: OneForm<typeof en> = {
       intent_abandoned: '未被接受：意图已放弃',
       no_target: '未被接受：它不在',
     },
+    teamNotTold: '团队没有收到这个回答。要阻止合并，请在对话里告诉团队。',
   },
   output: {
     newer: '已有 v{{version}}',
@@ -199,7 +201,7 @@ const zh: OneForm<typeof en> = {
     dropConfirm: '标记为不再需要',
     dropping: '不再需要',
     dropLost: '没有收到回复：可能已经记录。如果这个任务没有显示，请再标记一次。',
-    late: { done: '任务已完成', dropped: '任务已不再需要', intent: '意图已结束', team: '团队没有在工作' },
+    late: { done: '任务已完成', dropped: '任务已不再需要', intent: '意图已结束', team: '团队没有在工作', merge: '它在等你回答同意还是不同意' },
     cannotSend: '{{why}}，这段不能发送了',
     copyText: '复制文字',
     discard: '丢弃',

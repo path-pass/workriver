@@ -239,7 +239,7 @@ describe('a merge gate', () => {
   it.each([['Yes', 'The user agreed to merge'], ['No', 'The user did not agree to merge']])('answered %s: on its way it says so, also in the copied message, and never that work is done or a problem', async (word, says) => {
     const copied: string[] = []
     vi.stubGlobal('navigator', { clipboard: { writeText: async (s: string) => void copied.push(s) } })
-    await open(gateOf({ its: { kind: 'gate', subkind: 'merge' }, input: { ...gate.input, sha: 'abc', into: 'main' } }))
+    await open(gateOf({ its: { kind: 'gate', subkind: 'merge' }, input: { ...gate.input, sha: 'abc', merge: { branch: 'feat/x', base: 'main', repository: 'app', dropped: false, shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } }))
     await act(async () => [...el.querySelectorAll<HTMLElement>('[role=radio]')].find(r => r.closest('label')!.textContent!.startsWith(word))!.click())
     typeText('after the release')
     await click(W.gate.submit)
@@ -718,5 +718,63 @@ describe('a gate that was answered', () => {
     const said = { kind: 'message', agent: 't', word: 'took_effect', reason: null, beside: null, since: null, take_back: null } as unknown as Answer['said']
     await open(gateOf({ state: 'done' }, [{ id: 'a1', result: 'done', at: '2026-11-21T10:00:00Z', files: [], said }]))
     expect(el.querySelector('[data-state]')!.previousElementSibling!.textContent).toBe(says)
+  })
+})
+
+describe('a merge gate', () => {
+  const merge = (o: Partial<Task> = {}, answers: Answer[] = []) => {
+    const g = gateOf({ id: 'm1', its: { kind: 'gate', subkind: 'merge' }, ...o }, answers)
+    return { ...g, input: { ...g.input, sha: 'b'.repeat(40), merge: { branch: 'feat/a', base: 'main', repository: 'app', dropped: false, shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } } satisfies Task
+  }
+  const radios = () => [...el.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')]
+  const marks = () => radios().map(r => r.getAttribute('aria-checked') === 'true')
+  const send = () => button(W.gate.submit)!
+  const none = [false, false], no = [false, true]
+
+  it('opens with neither answer picked, and nothing sends it until one is: not what is written, not the form’s own submit', async () => {
+    await open(merge())
+    expect([marks(), send().disabled]).toEqual([none, true])
+    typeText('Not before the holidays')
+    await choose(file('why.png'))
+    for (const again of [false, true]) {
+      if (again) { await away(); await open(merge()) }
+      expect([marks(), note(), files(), send().disabled]).toEqual([none, 'Not before the holidays', ['why.png'], true])
+      await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await pass(HOLD_MS)
+      expect([posts(), el.querySelector('[data-answer], [role=alert]')]).toEqual([[], null])
+    }
+    await act(async () => radios()[0]!.click())
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect(posts().map(([task, said]) => [task, said])).toEqual([['m1', { result: 'done', text: 'Not before the holidays' }]])
+  })
+
+  it('what was picked is kept: in a closed panel, taken back, and when it could not be sent', async () => {
+    await open(merge())
+    await act(async () => radios()[1]!.click())
+    await away()
+    await open(merge())
+    expect([marks(), send().disabled]).toEqual([no, false])
+    await click(W.gate.submit)
+    expect([posts(), el.querySelector('[role=alert]')!.textContent]).toEqual([[], W.gate.needWhy])
+    typeText('Not yet')
+    await click(W.gate.submit)
+    await click(W.deliver.undo)
+    expect([marks(), note()]).toEqual([no, 'Not yet'])
+    svc.answer = () => Promise.reject(new Refused(422, { code: 'x', error: 'no' } as never))
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect([marks(), note(), send().disabled]).toEqual([no, 'Not yet', false])
+  })
+
+  it('beside an answer that came when it no longer waited: that the team did not get it, and what stops the merge', async () => {
+    const late = (refused: Answer['refused']): Answer[] => [{ id: 'a1', result: 'problem', note: 'do not merge', at: '2026-11-20T10:00:00Z', files: [], refused }]
+    const says = 'The team did not get this answer. To stop the merge, tell the team in the conversation.'
+    await open(merge({ state: 'dropped' }, late('not_waiting')))
+    expect(el.querySelector('[data-answer="not_accepted"]')!.textContent).toContain(says)
+    await open(merge({ state: 'done' }, late('already_answered')))
+    expect(el.textContent).not.toContain(says)
+    await open(gateOf({ state: 'dropped' }, late('not_waiting')))
+    expect(el.textContent).not.toContain(says)
   })
 })

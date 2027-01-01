@@ -260,6 +260,8 @@ pub struct Ran {
     pub task: TaskId,
     pub no: i64,
     pub kind: work::Kind,
+    /// A review's own kind.
+    pub subkind: Option<String>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
@@ -287,10 +289,17 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
-/// What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
-/// the line had before it, which is for another commit.
+/// What a merge gate shows beside what it asks: what would go into what, what a request for its commit
+/// shows, and the last yes the user gave on the line before they answered it, which is for another commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
+    /// Of the line, which keeps both while it has a merge gate (T2).
+    pub branch: String,
+    pub base: String,
+    /// The repository's name.
+    pub repository: String,
+    /// The line was dropped: nothing of it will be merged, whatever the answer.
+    pub dropped: bool,
     pub shows: Shows,
     pub before: Option<Agreed>,
 }
@@ -313,7 +322,7 @@ pub struct MergeView {
 }
 
 fn ran(t: &work::Task) -> Ran {
-    Ran { task: t.id.clone(), no: t.no, kind: t.kind, asked: t.asked.clone(), ran_model: t.ran_model.clone() }
+    Ran { task: t.id.clone(), no: t.no, kind: t.kind, subkind: t.subkind.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
 /// The views of a list of requests: every other record read once for the list.
@@ -380,12 +389,20 @@ fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, of: &[(LineId, String)]) -> Re
 }
 
 /// R9 what a merge gate shows, for who reads the merge requests of its intent; none for any other task.
-pub fn asked<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, gate: &work::Task) -> Result<Option<Asked>, Error> {
+pub fn asked<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, gate: &work::Task) -> Result<Option<Asked>, Error> {
     let (work::Kind::Gate, Some(commit)) = (gate.kind, &gate.reviewed_sha) else { return Ok(None) };
     let intent = intent_of(b, view, &gate.intent)?;
     authorize(&c.principal(view)?, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
-    let before = work::merge_gates(b, view, &gate.line)?.into_iter().rfind(|g| g.no < gate.no && g.result == Some(GateResult::Done));
+    let line = found("line", &gate.line, work::line(b, view, &gate.line)?)?;
+    let repository = found("repository", &line.repository, projects::repository(b, view, &line.repository)?)?.name;
+    // An answer's id is made when it is given, so their order is the answers'.
+    let given = |g: &work::Task| g.result == Some(GateResult::Done) && gate.answer.as_ref().is_none_or(|own| g.answer.as_ref() < Some(own));
+    let before = work::merge_gates(b, view, &gate.line)?.into_iter().filter(given).max_by(|x, y| x.answer.cmp(&y.answer));
     Ok(Some(Asked {
+        dropped: line.state == LineState::Dropped,
+        branch: line.branch,
+        base: line.base,
+        repository,
         shows: shows(b, view, &[(gate.line.clone(), commit.clone())])?.remove(0),
         before: before.and_then(|g| Some(Agreed { no: g.no, commit: g.reviewed_sha?, gate: g.id })),
     }))

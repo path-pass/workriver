@@ -28,20 +28,25 @@ import { useIntentText } from '../text'
 
 const glyph = (n: Task) => kindIcon(n.its, n.state === 'running' ? 'doing' : n.state === 'waiting' ? 'you' : n.state)
 
-/** The checks run on a piece of work, one line each; with none, done work says so quietly. */
-function Checks({ n }: { n: Task }) {
+/**
+ * The checks run on a piece of work, one line each; with none, done work says so quietly. `came`: of a
+ * merge gate, whose checks stand above its answer: whole, and one that comes while it is open waits with the additions.
+ */
+function Checks({ n, came }: { n: Task; came?: string[] }) {
   const { t } = useIntentText()
   const list = n.output.evidence
   if (!list.length) return untested(n) ? <div className="mt-2 flex items-center gap-1.5 text-xs text-ink-2"><Icon name="untested" className="size-3.5" />{t('evidence.none')}</div> : null
   return (
     <ul className="mt-2 flex flex-col gap-1" aria-label={t('evidence.label')}>
       {list.map((e, k) => (
-        <li key={k} className="check" data-result={e.result}>
-          {e.result && <><Icon name={e.result === 'passed' ? 'check' : 'no'} className="size-3.5" /><span className="sr-only">{t(`evidence.${e.result}`)}</span></>}
-          <code className="min-w-0 truncate" title={visible(e.command)}>{visible(e.command)}</code>
-          <CopyButton text={e.command} />
-          <span className="flex-none text-ink-2" lang={contentLang(e.summary)}>{visible(e.summary)}</span>
-          <Files list={e.files ?? []} />
+        <li key={k} className={cn('check', came && 'items-start', came?.includes(e.id) && 'hidden @min-[560px]/task:flex')} data-result={e.result} data-held={came?.includes(e.id) || undefined}>
+          {e.result && <><Icon name={e.result === 'passed' ? 'check' : 'no'} className={cn('size-3.5', came && 'mt-1')} /><span className="sr-only">{t(`evidence.${e.result}`)}</span></>}
+          <div className={came ? 'min-w-0' : 'contents'}>
+            <code className={came ? undefined : 'min-w-0 truncate'} title={visible(e.command)}>{visible(e.command)}</code>
+            <CopyButton text={e.command} className={came && 'mx-1 align-middle'} />
+            <span className="flex-none text-ink-2" lang={contentLang(e.summary)}>{visible(e.summary)}</span>
+            <Files list={e.files ?? []} />
+          </div>
         </li>
       ))}
     </ul>
@@ -221,7 +226,7 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
   const drafts = useContext(DecisionsContext)
   const [had] = useState(!over)
   const [foot] = useState(!late.add || !late.drop || !!drafts?.adds.has(n.id) || !!drafts?.notes.has(n.id))
-  const { came, again, own } = useKept([...n.input.notes, ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
+  const { came, again, own } = useKept([...n.input.notes, ...(merging ? n.output.evidence : []), ...causes.flatMap(c => c.f.notes ?? [])], x => x.id)
   const several = causes.length > 1
   const caused = causes.length > 0 && (
     <div className="mt-2" data-cause="">
@@ -270,13 +275,13 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
     input = <>
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
-      {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} chip={chip} />}
-      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4>{asks}</div> : asks}
+      {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} />}
+      {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4>{asks}<Checks n={n} came={came} /></div> : asks}
       <Added n={n} came={came} always={several} again={again} />
       <Given byId={byId} list={n.input.given} title={t('gate.asks')} />
       {caused}
     </>
-    output = <><GateOutput unit={unit} gate={n} /><Checks n={n} /></>
+    output = <><GateOutput unit={unit} gate={n} />{!merging && <Checks n={n} />}</>
   } else {
     head = <>{n.agent ? <Who name={n.agent} /> : <Icon name={glyph(n)} />}<Title kind={finderLabel(t, n)} agent={n.agent} state={t(`state.${n.state}`)} /></>
     input = <>
@@ -294,6 +299,8 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
   }
   // Violet marks where the user is to act (page.md 2).
   const yours = (n.kind === 'gate' && n.state === 'waiting') || undefined
+  // A merge gate that waits has a no for this; dropped, it would be as none, and the merge need not stop.
+  const lateDrop = late.drop ?? (yours && asksForMerge(n.its) ? 'merge' : undefined)
   return (
     <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-md border border-line bg-surface data-you:border-you" data-you={yours} data-task-panel={n.id} data-kind={n.kind}>
       <div className="flex flex-none items-center gap-1.5 px-3 py-2 text-sm font-semibold [--who-ground:transparent] data-you:bg-you-bg data-you:text-you-ink" data-panel-head="" data-you={yours}>
@@ -324,7 +331,7 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
       {foot && (
         <div className="group/foot flex max-h-1/2 min-h-9 shrink flex-wrap items-center gap-2 overflow-y-auto border-t border-line px-2 py-1" data-foot="">
           <Add on="task" id={n.id} late={late.add} onAdded={id => own(id, 'comes')} />
-          <DropTask task={n.id} intent={unit.id} late={late.drop} said={n.dropped && had && <Dropped {...n.dropped} line />} />
+          <DropTask task={n.id} intent={unit.id} late={lateDrop} said={n.dropped && had && <Dropped {...n.dropped} line />} />
         </div>
       )}
     </div>

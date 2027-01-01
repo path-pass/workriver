@@ -958,10 +958,15 @@ export type Marked = { read: boolean, };
 export type MergeAgreed = { gate: TaskId, no: number, commit: string, };
 
 /**
- * What a merge gate shows beside what it asks: what a request for its commit shows, and the last yes
- * the line had before it, which is for another commit.
+ * What a merge gate shows beside what it asks: what would go into what, by its line's branch and base and
+ * its repository's name; what a request for its commit shows; and the last yes the user gave on the line
+ * before they answered it, which is for another commit.
  */
-export type MergeAsked = { shows: Shows, before?: MergeAgreed, };
+export type MergeAsked = { branch: string, base: string, repository: string, 
+/**
+ * The line was dropped: nothing of it will be merged, whatever the answer.
+ */
+dropped: boolean, shows: Shows, before?: MergeAgreed, };
 
 /**
  * How a merge went in.
@@ -1316,7 +1321,11 @@ export type Ran = { task: TaskId, no: number,
 /**
  * Under `reviews` also the tests run on the commit, which are no review of it.
  */
-kind: TaskKind, asked: Model | null, ran_model: string | null, };
+kind: TaskKind, 
+/**
+ * A review's own kind.
+ */
+subkind?: string, asked: Model | null, ran_model: string | null, };
 
 /**
  * Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit

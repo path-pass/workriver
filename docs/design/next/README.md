@@ -600,6 +600,12 @@ branch and its base ([data.md](data.md) `line`), and that branch
   `fix/<name>` for a fix, `chore/<name>` for the rest, `spike/<name>` for an experiment
   that is never merged); `<branch>` does not".
 
+**Both, where they are written, are names and nothing else**: no white space of any kind, no control
+character nor one that hides or turns text, at most 255 bytes, which is what git can keep as a file's name.
+They stand in the record a merge is decided by (section 5.6), where a sentence in one would read as the
+record's. Refused with "the branch is a name with no white space and no control character, of at most 255
+bytes; this one has white space" (the base alike). A line that has such a name already goes on.
+
 The prefix is the kind of the work, and nothing else records one. **A spike is a line whose
 branch is `spike/…`.** One thing differs for it: `merge request` is refused (section 5.6).
 It ends as every line does, by `line close` with a handoff, which for a spike says what was
@@ -740,21 +746,23 @@ merge gate.** A gate can be made, and counts, on or off; a dropped one is as non
 
 - **No merge gate is made while a request for this line and commit is outstanding**, neither
   withdrawn nor with a result, so that a no never stands beside a live request.
-- **Both commands compare records and guess nothing**, and read them and the switch in the
-  transaction that writes. A yes in another kind of gate or in the conversation does not count.
+- **Both commands compare records and guess nothing**, and read them in the transaction that writes;
+  `merge request` reads the switch there too. A yes in another kind of gate or in the conversation does not count.
 - **Turning the switch changes no other record and tells nobody.** A request already made goes on. A
   waiting gate blocks while it is there; the teamlead may drop it: then an earlier no holds, or else
   the switch. An answer is for one line: switched off, the same change on another is not checked.
 - **The yes is for what the user was shown.** While a line has a merge gate that is not dropped, its
   branch and base cannot be changed, also when it is closed or opened again: another target is a new
-  line. The user alone can move the repository's source (W3); no rule looks at that.
+  line. Once the gate is answered, nobody adds a note or a check to it. The user alone can move the
+  repository's source (W3); no rule looks at that.
 - **The order**: the teamlead takes the target branch in, opens a pull request where the repository
   wants one, passes the checks and reviews on that commit, asks, closes the line and requests. A
   closed line can be given a gate. **If the target branch moves after the yes, the agreed commit is
   merged as it is.** The target is taken in again only on a conflict or where the repository demands it,
   which makes a new commit, and so a new question.
 - **Taking a yes back** is telling the team, which withdraws the request; nothing enforces it. Ending an
-  open line (W41) only stops new requests. A dropped line gets no merge gate and no request.
+  open line (W41) only stops new requests. A dropped line gets no merge gate and no request; one that
+  waits there can still be answered, and its form and the answer to the team say that nothing of the line will be merged.
 - **It holds the request, not git.** A team that merges without a request is not stopped: only the
   permissions of the repository's host can do that.
 

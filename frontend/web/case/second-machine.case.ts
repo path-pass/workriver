@@ -203,6 +203,7 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   await answer.click()
   await needs('gate', ':has([data-commit])')
   await expect(page.locator('[data-task-panel] [data-fact="merge"]')).toHaveText('feat/fix-search into main (search)')
+  await page.locator('[data-task-panel]').getByRole('radio', { name: /^Yes/ }).click()
   await answer.click()
   await left.getByRole('button', { name: /ended \(1\)/ }).click()
   await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
@@ -345,10 +346,12 @@ test.describe('one repository, a team on each of two machines', () => {
       await tell('Deliver it.')
       await expect(left.locator('[data-intent="i1"]')).toContainText('Needs you')
       // The change, and then its merge.
-      for (const gate of [/^i1#2 /, /^i1#3 /]) {
-        await middle.getByRole('button', { name: gate }).click()
-        await middle.locator('[data-task-panel]').getByRole('button', { name: 'Submit' }).click()
-      }
+      const panel = middle.locator('[data-task-panel]')
+      await middle.getByRole('button', { name: /^i1#2 / }).click()
+      await panel.getByRole('button', { name: 'Submit' }).click()
+      await middle.getByRole('button', { name: /^i1#3 / }).click()
+      await panel.getByRole('radio', { name: /^Yes/ }).click()
+      await panel.getByRole('button', { name: 'Submit' }).click()
       await left.getByRole('button', { name: /ended \(1\)/ }).click()
       await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
       expect(await c.gitOn('a', '--git-dir', c.remote, 'log', '-1', '--format=%s', 'main')).toBe('Add first.txt')
