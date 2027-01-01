@@ -84,14 +84,14 @@ afterEach(() => {
 
 const live = new Live({ hidden: () => false }, () => 0)
 /** The view, its list drawing `rows` rows at a time. */
-const show = (lines: Line[], rows = 200) =>
+const show = (lines: Line[], rows = 200, at: { line?: string; commit?: string } = {}) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
         <OpenBoxContext.Provider value={box}>
           <VirtuosoMockContext.Provider value={{ viewportHeight: rows * 20, itemHeight: 20 }}>
             <TooltipProvider>
-              <CodeView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'code' }} parts={parts(lines)} />
+              <CodeView address={{ kind: 'intent', project: 'p', intent: 'i', view: 'code', ...at }} parts={parts(lines)} />
             </TooltipProvider>
           </VirtuosoMockContext.Provider>
         </OpenBoxContext.Provider>
@@ -129,6 +129,20 @@ describe('the lines of an intent', () => {
     await choose($<HTMLSelectElement>('[data-line-picker]')!, 'l1')
     await settle()
     expect(svc.reads.at(-1)).toEqual({ line: 'l1' })
+  })
+})
+
+describe('opened by an address', () => {
+  it('at a commit of a line: that line and that commit are picked, and another is picked from there as ever', async () => {
+    svc.answer = answering({ first: FIRST, commit: ONE })
+    await show(LINES, 200, { line: 'l1', commit: C1 })
+    await settle()
+    expect($<HTMLSelectElement>('[data-line-picker]')!.value).toBe('l1')
+    expect(svc.reads).toEqual([{ line: 'l1', commit: C1 }])
+    await choose($<HTMLSelectElement>('[data-line-picker]')!, 'l2')
+    await settle()
+    // The commit was the first line's.
+    expect(svc.reads.filter(r => !r.after)).toEqual([{ line: 'l1', commit: C1 }, { line: 'l2' }])
   })
 })
 

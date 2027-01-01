@@ -35,6 +35,8 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'intent', project: P, intent: I, task: 't1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, commit: '0123456789abcdef', thread: 'm1' },
+      { kind: 'intent', project: P, intent: I, view: 'code', line: 'l1', commit: '0123456789abcdef' },
+      { kind: 'intent', project: P, intent: I, view: 'code', line: 'l1' },
       { kind: 'machines' },
       { kind: 'intent', project: P, intent: I, task: 't1', finding: 'f1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel', right: 'needs' },
@@ -54,6 +56,11 @@ describe('addresses (page.md 3.3)', () => {
     expect(format({ kind: 'intent', project: P, intent: I, task: 't1', commit: '0123' })).toBe(`/p/${P}/i/${I}?task=t1`)
     localStorage.setItem('workriver.next.intent-view', 'code')
     expect(intentView({ kind: 'intent', project: P, intent: I, commit: '0123' })).toBe('flow')
+  })
+
+  it('a line is named in the code view only', () => {
+    expect(parse(`/p/${P}/i/${I}`, '?line=l1&commit=0123')).toEqual({ kind: 'intent', project: P, intent: I, commit: '0123' })
+    expect(format({ kind: 'intent', project: P, intent: I, view: 'flow', line: 'l1' })).toBe(`/p/${P}/i/${I}?view=flow`)
   })
 
   it('a finding is named in its review only', () => {

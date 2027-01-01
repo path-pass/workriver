@@ -4,8 +4,8 @@
 // read when it is shown and on "read again" (reading.ts). **A notice never replaces code that is
 // shown**: what there is of the line's code is read again on one, and the code itself only where
 // none had arrived; that newer code waits is said on the one line under the pickers (hint.ts),
-// beside "read again". The line and the commit picked are the view's, not the address's (3.3 names
-// neither).
+// beside "read again". The line and the commit picked are the view's; an address may name those it
+// opens at (3.3), as a merge gate's links do.
 //
 // The diff shows every file in one list, or one file alone: a file picked in the tree is shown
 // alone, with its head held above it, "previous file / next file" (J / K, 13's keys of a list)
@@ -46,17 +46,18 @@ export function CodeView({ address, parts }: { address: IntentAddress; parts: In
   const repos = useLive(`code-repositories:${address.project}`, ['projects'], () => calls.project(address.project).then(r => r.repositories ?? []))
   const [picked, setPicked] = useState<string | undefined>(undefined)
   if (lines.length === 0) return <p className="px-6 py-8 text-sm text-ink-2" data-no-line="">{t('noLine')}</p>
-  // The line picked, or the first open one, or the first.
-  const line = lines.find(l => l.id === picked) ?? lines.find(l => l.state === 'open') ?? lines[0]!
+  // The line picked, or the address's, or the first open one, or the first.
+  const line = lines.find(l => l.id === (picked ?? address.line)) ?? lines.find(l => l.state === 'open') ?? lines[0]!
   const names = new Map((repos.data ?? []).map(r => [r.id, r.name]))
-  return <LineCode key={line.id} line={line} lines={lines} names={names} pick={setPicked} />
+  return <LineCode key={line.id} line={line} lines={lines} names={names} pick={setPicked} at={picked === undefined && line.id === address.line ? address.commit : undefined} />
 }
 
-function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; names: Map<string, string>; pick: (id: string) => void }) {
+/** `at`: the commit it opens at; else the whole line. */
+function LineCode({ line, lines, names, pick, at }: { line: Line; lines: Line[]; names: Map<string, string>; pick: (id: string) => void; at?: string }) {
   const { t, when, date } = useCodeText()
   const hint = useHint()
   const failure = useRefusalWords()
-  const [commit, setCommit] = useState<string | undefined>(undefined)
+  const [commit, setCommit] = useState(at)
   const [asked, setAsked] = useState(0)
   const state = useReading(line.id, commit, asked)
   const r = state.reading
