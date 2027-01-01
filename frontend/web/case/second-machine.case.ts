@@ -297,10 +297,11 @@ test.describe('one repository, a team on each of two machines', () => {
 
     await step('1. the commits of both, in the code and on their tasks', async () => {
       for (const [intent, branch] of [['i1', 'feat/here'], ['i2', 'feat/there']] as const) {
+        // The commit first: code opened on the branch while it is empty would wait for "read again".
+        await made(intent, ['Add first.txt'])
         await open(intent, 'Code')
         await shows(['first.txt'])
         await expect(code.locator('[data-line]').filter({ hasText: branch })).toHaveCount(1)
-        await made(intent, ['Add first.txt'])
       }
     })
 
