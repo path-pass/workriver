@@ -155,6 +155,44 @@ test('a mark that comes moves no tab', async ({ page, d }) => {
   expect(await places()).toEqual(before)
 })
 
+test('closed, the keyboard is back where the window was opened from, but after a link that leads elsewhere', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  await enter(page, d, 'harbor')
+  const menu = page.getByRole('button', { name: 'Project menu' })
+  const byKeys = async (at: Locator) => {
+    await at.focus()
+    await page.keyboard.press('Enter')
+  }
+  for (const [item, title] of [['Project rules', 'Rules of harbor'], ['Project settings', 'Settings of harbor']] as const) {
+    await byKeys(menu)
+    await byKeys(page.getByRole('button', { name: item, exact: true }).last())
+    await expect(page.getByRole('dialog', { name: title })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeFocused()
+  }
+  await open(page)
+  await close(page)
+  await expect(menu).toBeFocused()
+
+  await suggest(d, id, 'everyone', 0, 'The first.')
+  const card = page.locator('[data-card="rules"]').getByRole('button', { name: 'open the rules' })
+  await byKeys(card)
+  await expect(dialog(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toBeFocused()
+  await card.click()
+  await expect(dialog(page)).toBeVisible()
+  await page.mouse.click(4, 4)
+  await expect(dialog(page)).toBeHidden()
+  await expect(card).toBeFocused()
+
+  await byKeys(card)
+  await button(page, 'See its message').click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(card).not.toBeFocused()
+})
+
 const aimed = async (page: Page, at: Locator) => {
   await at.scrollIntoViewIfNeeded()
   const b = (await at.boundingBox())!

@@ -2320,8 +2320,10 @@ implementation or review is required for screen readers, ARIA, assistive technol
 or contrast conformance.
 
 Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
-not only colour; the moving dot is still under "reduce motion". A card's buttons are
-reached by Tab in the harness's order.
+not only colour; the moving dot is still under "reduce motion". Closed, a window gives the focus
+back to what had it when it opened, one opened from a menu to the menu's button
+(`ui/primitives/dialog.tsx`, `ui/ActionMenu.tsx`); the window of the rules not when it closed to go
+to a message. A card's buttons are reached by Tab in the harness's order.
 A tooltip is only read: a press or the pointer over it goes to what lies under it, since one that
 the focus opened stays as long as the focus does, over the controls beside its own.
 
