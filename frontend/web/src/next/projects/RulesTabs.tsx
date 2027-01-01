@@ -161,7 +161,7 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
   return (
     <div className="flex flex-col gap-3 pr-1 pb-1">
       <p className="text-ink-2">{t(`rules.reads.${audience}`)}</p>
-      {drawn.suggestion ? (
+      {drawn.suggestion && (
         <section className="flex flex-col gap-2 rounded-sm border border-line p-3" aria-label={t('rules.suggested')}>
           <p ref={head} tabIndex={-1} className="flex flex-wrap items-baseline gap-x-2 outline-none">
             {t('rules.suggests', { who: visible(who(drawn.suggestion.agent) ?? t('rules.theManager')) })}
@@ -174,29 +174,33 @@ function Text({ project, now, most, draft, write, wrote, who, onMessage }: Aroun
             <Button size="sm" disabled={busy || !stands(drawn, now)} onClick={answer(true)}>{t('rules.accept')}</Button>
             <Button size="sm" variant="outline" disabled={busy || !stands(drawn, now)} onClick={answer(false)}>{t('rules.decline')}</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={edit}>{t('rules.edit')}</Button>
+            {/* Beside them, so that nothing below moves when it comes. */}
+            {!stands(drawn, now) && (
+              <span role="status" className="ml-auto flex items-center gap-2 text-xs">
+                {t('rules.stale')}
+                <Button size="xs" variant="outline" disabled={busy} onClick={show}>{t(now.suggestion ? 'rules.present' : 'rules.putAway')}</Button>
+              </span>
+            )}
           </div>
           {keeps && written && <p role="status" className="text-xs text-ink-2">{t('rules.editHeld')}</p>}
           {answering.error !== null && stands(drawn, now) && <RefusalLine error={answering.error} />}
-          {!stands(drawn, now) && (
-            <p role="status" className="flex flex-wrap items-center gap-2">
-              {t('rules.stale')}
-              <Button size="xs" variant="outline" disabled={busy} onClick={show}>{t(now.suggestion ? 'rules.present' : 'rules.putAway')}</Button>
-            </p>
-          )}
         </section>
-      ) : now.suggestion && (
-        <p role="status" className="flex flex-wrap items-center gap-2">
-          {t('rules.arrived')}
-          <Button size="xs" variant="outline" onClick={show}>{t('rules.show')}</Button>
-        </p>
       )}
-      <p className="text-xs text-ink-2">{now.version === 0 ? t('rules.never') : t(now.text === '' ? 'rules.emptied' : 'rules.since', version)}</p>
+      <div className="flex min-h-6 flex-wrap items-center gap-2 text-xs text-ink-2">
+        {now.version === 0 ? t('rules.never') : t(now.text === '' ? 'rules.emptied' : 'rules.since', version)}
+        {!drawn.suggestion && now.suggestion && (
+          <span role="status" className="ml-auto flex items-center gap-2 text-ink">
+            {t('rules.arrived')}
+            <Button size="xs" variant="outline" onClick={show}>{t('rules.show')}</Button>
+          </span>
+        )}
+      </div>
       <DraftTextarea
         ref={field}
         aria-label={t(`rules.names.${audience}`)}
         value={text}
         onChange={e => onText(e.target.value)}
-        className="h-[min(40vh,360px)] resize-y rounded-sm border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs leading-5 outline-none focus-visible:border-ring"
+        className="h-[min(30vh,260px)] resize-y rounded-sm border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs leading-5 outline-none focus-visible:border-ring"
       />
       <p className="text-xs text-ink-2">{t('rules.open')}</p>
       {saving.error !== null && <RefusalLine error={saving.error} />}

@@ -1,0 +1,156 @@
+// A project's rules (project-rules.md 6): written, suggested by the manager, read and answered, in
+// real browsers. The manager is the made-up harness's: it suggests by the service's own route.
+import { project, signIn, type Daemon } from './daemon'
+import { enter, expect, idleManager, test } from './fixtures'
+import type { Locator, Page } from '@playwright/test'
+import type { Audience, ProjectRules } from '../src/next/api/wire'
+
+/** The manager of `id` suggests `text`, after version `after` of that text. */
+async function suggest(d: Daemon, id: string, audience: Audience, after: number, text: string) {
+  const ask = `call POST /api/projects/${id}/rules/propose ${JSON.stringify({ audience, after, text, why: `because of ${after + 1}` })}`
+  expect((await d.api.post('/api/chat/post', { place: `project:${id}`, to: 'manager', text: ask })).status).toBe(200)
+  await expect.poll(async () => (await d.api.get<ProjectRules>(`/api/projects/${id}/rules`)).items.find(r => r.audience === audience)!.suggestion?.no).toBe(after + 1)
+}
+
+const dialog = (page: Page) => page.getByRole('dialog', { name: 'Rules of harbor' })
+const tab = (page: Page, name: string) => dialog(page).getByRole('tab', { name })
+const field = (page: Page, name: string) => dialog(page).getByRole('textbox', { name })
+const button = (page: Page, name: string) => dialog(page).getByRole('button', { name, exact: true })
+const lines = (page: Page) => dialog(page).locator('[data-line]:visible')
+
+async function open(page: Page) {
+  await page.getByRole('button', { name: 'Project menu' }).click()
+  await page.getByRole('button', { name: 'Project rules' }).click()
+  await expect(dialog(page)).toBeVisible()
+}
+const close = async (page: Page) => {
+  await button(page, 'Close').click()
+  await expect(dialog(page)).toBeHidden()
+}
+
+test('written, suggested, read whole and accepted; a draft in another tab and an emptied text are kept; an older window is refused', async ({ page, d, browser }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await enter(page, d, 'harbor')
+
+  await open(page)
+  await expect(tab(page, 'Everyone')).toHaveAttribute('aria-selected', 'true')
+  await field(page, 'Rules for everyone').fill('English only.\nNo path of this machine.  ')
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toContainText('Version 1, in force since')
+  // As it is stored: what shows nothing at the end is gone.
+  await expect(field(page, 'Rules for everyone')).toHaveValue('English only.\nNo path of this machine.')
+  await close(page)
+
+  // A suggestion for another text, longer than the window, its last line with a joiner that makes no emoji.
+  const text = [...Array.from({ length: 60 }, (_, k) => `Rule ${k + 1}`), 'Run ©\u200d® only.'].join('\n')
+  await suggest(d, id, 'leads', 0, text)
+  const card = page.locator('[data-card="rules"]')
+  await expect(card).toContainText('Suggests a change to the project’s rules for running the work')
+  await expect(card).toContainText('waits for you')
+  await expect(card).toContainText('because of 1')
+  await card.getByRole('button', { name: 'open the rules' }).click()
+  await expect(tab(page, 'Running the work')).toHaveAttribute('aria-selected', 'true')
+  await expect(lines(page)).toHaveCount(61)
+  await expect(lines(page).last()).toHaveText('+Run ©⟨U+200D⟩® only.')
+  // Its answers are under its end: to press one, the user has gone past the whole of it.
+  await expect(button(page, 'Accept')).not.toBeInViewport()
+
+  // once: the long tab is drawn whole; a short one leaves the tabs where they are.
+  const tabs = await tab(page, 'Everyone').boundingBox()
+  await tab(page, 'The manager').click()
+  await expect.poll(() => tab(page, 'Everyone').boundingBox()).toEqual(tabs)
+  await field(page, 'Rules for the manager').fill('Report in the evening.')
+  await tab(page, 'Running the work').click()
+  await button(page, 'Accept').click()
+  await expect(lines(page)).toHaveCount(0)
+  await expect(field(page, 'Rules for running the work')).toHaveValue(text)
+  await expect(tab(page, 'The manager')).toContainText('not saved')
+  await tab(page, 'The manager').click()
+  await expect(field(page, 'Rules for the manager')).toHaveValue('Report in the evening.')
+
+  await tab(page, 'Everyone').click()
+  await field(page, 'Rules for everyone').fill('')
+  await close(page)
+  await expect(card).not.toContainText('waits for you')
+
+  // A second window saves the same text meanwhile.
+  const other = await browser.newContext()
+  try {
+    const second = await other.newPage()
+    await signIn(second, d, { path: `/p/${id}` })
+    await open(second)
+    await field(second, 'Rules for everyone').fill('English only.\nTheirs.')
+    await button(second, 'Save').click()
+    await expect(dialog(second)).toContainText('Version 2, in force since')
+  } finally {
+    await other.close()
+  }
+  await open(page)
+  await expect(field(page, 'Rules for everyone')).toHaveValue('')
+  await field(page, 'Rules for everyone').fill('English only.\nMine.')
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toContainText('version 2 is in force. Yours are not saved')
+  await expect(field(page, 'Rules for everyone')).toHaveValue('English only.\nMine.')
+  await button(page, 'Show the present text').click()
+  await expect(lines(page)).toHaveText([' English only.', '-Theirs.', '+Mine.'])
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toContainText('Version 3, in force since')
+  await expect(field(page, 'Rules for everyone')).toHaveValue('English only.\nMine.')
+})
+
+const aimed = async (page: Page, at: Locator) => {
+  await at.scrollIntoViewIfNeeded()
+  const b = (await at.boundingBox())!
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+}
+
+for (const by of ['pointer', 'keyboard'] as const)
+  test(`a suggestion replaced while it is read is not answered in its place, by ${by}`, async ({ page, d }) => {
+    const { id } = await project(d, 'harbor')
+    await idleManager(d, id)
+    await suggest(d, id, 'everyone', 0, 'The first.')
+    const answers: string[] = []
+    page.on('request', r => { if (/\/api\/rules\/[^/]+\/(accept|decline)$/.test(r.url())) answers.push(r.url()) })
+    await enter(page, d, 'harbor')
+    await open(page)
+    await expect(lines(page)).toHaveText(['+The first.'])
+    // once: the window is drawn and nothing new has come yet.
+    const before = await button(page, 'Save').boundingBox()
+    // The press is made on the one, and ends on what is there then.
+    if (by === 'pointer') {
+      await aimed(page, button(page, 'Accept'))
+      await page.mouse.down()
+    } else await button(page, 'Accept').focus()
+    await suggest(d, id, 'everyone', 1, 'The second.')
+    await expect(dialog(page)).toContainText('This suggestion no longer stands.')
+    await expect.poll(() => button(page, 'Save').boundingBox()).toEqual(before)
+    if (by === 'pointer') await page.mouse.up()
+    else await page.keyboard.press('Enter')
+    await expect(lines(page)).toHaveText(['+The first.'])
+
+    // Opening the present one twice in a row answers it no more than once does.
+    const show = button(page, 'Show the present one')
+    if (by === 'pointer') {
+      await aimed(page, show)
+      for (const clickCount of [1, 2, 3]) {
+        await page.mouse.down({ clickCount })
+        await page.mouse.up({ clickCount })
+      }
+    } else {
+      await show.focus()
+      for (let k = 0; k < 3; k++) await page.keyboard.press('Enter')
+    }
+    await expect(lines(page)).toHaveText(['+The second.'])
+    expect(answers).toEqual([])
+
+    if (by === 'pointer') await button(page, 'Accept').click()
+    else {
+      await button(page, 'Accept').focus()
+      await page.keyboard.press('Enter')
+    }
+    await expect(dialog(page)).toContainText('Version 2, in force since')
+    await expect(field(page, 'Rules for everyone')).toHaveValue('The second.')
+    expect(answers).toHaveLength(1)
+  })

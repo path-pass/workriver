@@ -46,7 +46,7 @@ function RulesWindow({ project, audience, live, drafts, close }: { project: stri
   })
   return (
     <Dialog open onOpenChange={o => !o && close()}>
-      <DialogContent closeLabel={t('form.close')} aria-describedby={undefined} className="flex max-h-[85vh] flex-col sm:max-w-3xl">
+      <DialogContent closeLabel={t('form.close')} aria-describedby={undefined} className="top-[7.5vh] flex max-h-[85vh] translate-y-0 flex-col sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{title === undefined ? t('rules.menu') : t('rules.title', { project: visible(title) })}</DialogTitle>
         </DialogHeader>
