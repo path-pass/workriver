@@ -1012,7 +1012,7 @@ describe('a merge gate', () => {
       'Yes The team may request the merge of exactly this commit into main, also after a failed try, and of no other.',
       'No The team may not, until you say yes to a new gate. The teamlead gets your note, which is needed.',
     ])
-    expect([radio(0), radio(1)].map(r => r.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    expect([radio(0), radio(1)].map(r => r.getAttribute('aria-checked'))).toEqual(['false', 'false'])
     expect(output().textContent).not.toMatch(/\b(Done|Problem|OK|Needs changes)\b/)
     await press(radio(1))
     await press(host.querySelector('[data-gate-form] [type=submit]'))

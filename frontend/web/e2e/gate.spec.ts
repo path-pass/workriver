@@ -379,7 +379,7 @@ test.describe('a merge gate', () => {
   }
 
   for (const width of [1440, 420])
-    test(`at ${width} px: from "needs you" by its commit, what is merged into what, a no by the keyboard with its note, and the commit in the code`, async ({ page, d }) => {
+    test(`at ${width} px: from "needs you" by its commit, what is merged into what, a no by the keyboard with its note, and the commit in the code`, async ({ page, d, browserName }) => {
       const g = await asked(d)
       const branch = `feat/${'a'.repeat(120)}`
       await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => { b.task.merge.branch = branch }))
@@ -402,17 +402,23 @@ test.describe('a merge gate', () => {
       for (const e of [panel, page.locator('html')]) await expect.poll(() => e.evaluate(x => x.scrollWidth - x.clientWidth)).toBe(0)
 
       const [yes, no] = [form.getByRole('radio', { name: /^Yes/ }), form.getByRole('radio', { name: /^No/ })]
-      await expect(yes).toBeChecked()
-      await yes.focus()
+      // Neither is picked, and "Submit" waits for one: the group reached by the keyboard picks nothing, nor does Enter in it.
+      const submit = form.getByRole('button', { name: 'Submit' })
+      await form.locator('textarea').focus()
+      await page.keyboard.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab')
+      await expect(yes).toBeFocused()
+      await page.keyboard.press('Enter')
+      for (const r of [yes, no]) await expect(r).not.toBeChecked()
+      await expect(submit).toBeDisabled()
       // Held, as a person's is, until the choice went with the focus, which the group moves a moment after the press.
       await page.keyboard.down('ArrowDown')
       await expect(no).toBeFocused()
       await expect(no).toBeChecked()
       await page.keyboard.up('ArrowDown')
-      await form.getByRole('button', { name: 'Submit' }).click()
+      await submit.click()
       await expect(form.getByRole('alert')).toHaveText('A no needs a note: it goes to the teamlead.')
       await form.locator('textarea').fill('not before the holidays')
-      await form.getByRole('button', { name: 'Submit' }).click()
+      await submit.click()
       const answer = panel.locator('[data-answer="confirmed"]')
       await expect(answer).toContainText('not before the holidays', { timeout: 15_000 })
       await expect(answer).toContainText('No')

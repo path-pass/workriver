@@ -4,7 +4,8 @@ import type { GateResult } from '../../api/wire'
 import type { Local } from '../../attachments/bytes'
 
 export type GateDraft = {
-  result: GateResult
+  /** None until the user picks one, in a merge gate; every other gate opens with one picked. */
+  result?: GateResult
   /** The option picked, whether or not it is what is answered with. */
   picked?: string
   note?: string

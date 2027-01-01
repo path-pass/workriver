@@ -726,6 +726,46 @@ describe('a merge gate', () => {
     const g = gateOf({ id: 'm1', its: { kind: 'gate', subkind: 'merge' }, ...o }, answers)
     return { ...g, input: { ...g.input, sha: 'b'.repeat(40), merge: { branch: 'feat/a', base: 'main', repository: 'app', dropped: false, shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } } satisfies Task
   }
+  const radios = () => [...el.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')]
+  const marks = () => radios().map(r => r.getAttribute('aria-checked') === 'true')
+  const send = () => button(W.gate.submit)!
+  const none = [false, false], no = [false, true]
+
+  it('opens with neither answer picked, and nothing sends it until one is: not what is written, not the form’s own submit', async () => {
+    await open(merge())
+    expect([marks(), send().disabled]).toEqual([none, true])
+    typeText('Not before the holidays')
+    await choose(file('why.png'))
+    for (const again of [false, true]) {
+      if (again) { await away(); await open(merge()) }
+      expect([marks(), note(), files(), send().disabled]).toEqual([none, 'Not before the holidays', ['why.png'], true])
+      await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await pass(HOLD_MS)
+      expect([posts(), el.querySelector('[data-answer], [role=alert]')]).toEqual([[], null])
+    }
+    await act(async () => radios()[0]!.click())
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect(posts().map(([task, said]) => [task, said])).toEqual([['m1', { result: 'done', text: 'Not before the holidays' }]])
+  })
+
+  it('what was picked is kept: in a closed panel, taken back, and when it could not be sent', async () => {
+    await open(merge())
+    await act(async () => radios()[1]!.click())
+    await away()
+    await open(merge())
+    expect([marks(), send().disabled]).toEqual([no, false])
+    await click(W.gate.submit)
+    expect([posts(), el.querySelector('[role=alert]')!.textContent]).toEqual([[], W.gate.needWhy])
+    typeText('Not yet')
+    await click(W.gate.submit)
+    await click(W.deliver.undo)
+    expect([marks(), note()]).toEqual([no, 'Not yet'])
+    svc.answer = () => Promise.reject(new Refused(422, { code: 'x', error: 'no' } as never))
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    expect([marks(), note(), send().disabled]).toEqual([no, 'Not yet', false])
+  })
 
   it('beside an answer that came when it no longer waited: that the team did not get it, and what stops the merge', async () => {
     const late = (refused: Answer['refused']): Answer[] => [{ id: 'a1', result: 'problem', note: 'do not merge', at: '2026-11-20T10:00:00Z', files: [], refused }]

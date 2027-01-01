@@ -371,7 +371,8 @@ test('the product path', async ({ page, beside, c }) => {
 
   await step(17, 'the user agrees to the merge', PAGE, async () => {
     const panel = middle.locator('[data-task-panel]')
-    await panel.getByRole('button', { name: 'Submit' }).click() // "Yes" is picked at first
+    await panel.getByRole('radio', { name: /^Yes/ }).click() // neither is picked at first
+    await panel.getByRole('button', { name: 'Submit' }).click()
     await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Yes')
     await expect(number(i1)).toHaveCount(0)
   })
