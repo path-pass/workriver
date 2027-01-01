@@ -658,7 +658,8 @@ the present page's panel: the same order, words and marks, on what the new recor
     (the user's decision of 2027-01-01). A no needs its note. Above, **from the records alone**, which no agent's text
     can change: the branch and its base, the repository, the whole commit, the yes the user gave last before this
     answer, to another commit of the line, and the commits since it, the reviews and tests of this commit, the line's
-    findings. A task is named there by its kind and number alone, its title a press away: a title is an agent's words.
+    findings. A task is named there by its number, with its kind where the sentence does not say it (an earlier yes is
+    the user's, of a merge gate), its title a press away: a title is an agent's words.
     **What goes into what is in the gate's own read, beside the commit**, for these facts and for the words of the
     yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the
     teamlead's, the gate's text and its checks, which an agent writes too. That text, the checks and what was added
