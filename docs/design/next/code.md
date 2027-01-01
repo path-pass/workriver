@@ -511,8 +511,12 @@ Every implementation task's review goes through this. It looks at ownership and 
 ## 6. Verification in CI
 
 The whole suite runs on GitHub Actions (`.github/workflows/suite.yml`), on Linux and macOS,
-on pull requests to `next` or `main` and on pushes to either branch. An implementer runs only
-the tests of what it changes. Nobody runs the whole suite on a developer's machine.
+on pull requests to `main` or a `release/x.y` (section 7) and on pushes to either. An implementer
+runs only the tests of what it changes. Nobody runs the whole suite on a developer's machine.
+
+A push to a pull request ends its older run. On `main` and a `release/x.y` a run that began goes on
+to its end and one more waits; a later push takes the waiting one's place. **A commit without a run
+of its own is unknown, not green.**
 
 Only pushes to `main` save the mise and Rust caches. Two sets of builds would compete for
 the repository's 10 GB. Other runs can still restore existing caches.
@@ -531,7 +535,8 @@ On both systems, the [acceptance machine](accept-ec2.md)'s own offline tests
 (`accept_machine`, feature `rig-tests`) run only when its `tests/accept/machine/` directory,
 `tests/accept_machine.rs`, the sidecar's `Cargo.toml`, `mise.toml` or `suite.yml` changes.
 CI compares the tested merge to the PR base, or the pushed tree to the previous tip of
-the same branch. It includes these tests on manual runs and whenever the comparison fails.
+the same branch. It includes these tests on manual runs and whenever the comparison fails, as at
+the first push of a branch.
 
 The macOS half is there because the product is used on a Mac: a caller's process, the process
 tests and WebKit are the system's own. It is one job because GitHub does not always have a
@@ -539,9 +544,8 @@ machine to give: a job that gets none in 15 minutes is ended. An account has 5 m
 in all its repositories; a draft pull request takes none. **Open a pull request as a draft, and
 mark it ready when the work is done**: a push to a ready one takes a macOS job each time.
 A pull request from a fork runs nothing: whoever takes it reads it first and pushes it to a branch
-here. A pull request retargeted to `next` or `main` gets a run. An edit of its title or text
-gets none (it leaves skipped jobs and a check `text-edited`, and `whole-suite` as it was). The
-perf suite (`perf/perf.config.ts`) is not in CI.
+here. A new target or an edit of the text gives a pull request no run. The perf suite
+(`perf/perf.config.ts`) is not in CI.
 
 **A machine is asked for once more; no test is run again.** The first step of `macos` writes the
 output `began`. What follows is decided by it, not by the word GitHub has for the result:
@@ -550,7 +554,7 @@ output `began`. What follows is decided by it, not by the word GitHub has for th
 |---|---|---|---|
 | `success` | there | It passed | `macos-again` is skipped |
 | `failure` | there or not | A step failed, or the machine was lost | Red; `macos-again` is skipped |
-| `skipped` | not there | A draft, a fork, an edit of the text | `macos-again` is skipped |
+| `skipped` | not there | A draft, a fork | `macos-again` is skipped |
 | any other (`cancelled`, `abandoned`) | there | It began and was stopped, by its limit for one | Red; `macos-again` is skipped |
 | any other | not there | No machine, or a job that was killed before it handed `began` on | `no-machine` reads GitHub's record of the job. It proves that there was no machine: `macos-again` runs. Else: red, and `macos-again` is skipped |
 
@@ -574,22 +578,42 @@ the run's page, say so: `no macOS machine was given, no test failed` (or, when a
 pass, that no macOS test ran). When it is not proven, that line gives the reason. In the list of jobs `macos` stays cancelled also when `macos-again`
 passed: read `whole-suite`.
 
-**Merge only when green.** Nothing on GitHub enforces it yet: before a merge the manager reads
-`whole-suite` of the last run of the pull request's last commit. For GitHub to hold it, the
-repository's owner would set the following rule for both `next` and `main`:
+**Merge only when green, and only what the user said yes to.** This repository's own steps:
 
-- a pull request is required, and no direct push;
+1. Open the pull request as a draft. When the work is done, take `main` in (for a `release/x.y`,
+   that branch and never `main`) and mark it ready.
+2. Ask with a gate for that commit and that target once `whole-suite` is green in its last run.
+3. After the yes, request the merge. On "merge now": `gh pr merge --merge --match-head-commit SHA`,
+   which merges nothing but that commit.
+
+It is merged as it is, also when the target has moved. The target is taken in again only for a
+conflict, and the user is then asked again.
+
+A pull request that gets another target, by hand or from GitHub when its base is deleted, is a new
+line with a new gate. Before the gate it needs a run for that target, also when GitHub still shows
+the old green: close it and open it again, or push.
+
+A change under `.github/` or `packaging/` has a security review, and its gate says what it changes
+in what is checked and in the jobs' rights: whoever changes the workflow changes what the check
+means.
+
+Nothing on GitHub enforces the check yet. For GitHub to hold it, the repository's owner would set
+the following rule for both `main` and `release/**`:
+
+- a pull request is required, merged by a merge commit, and no direct or forced push;
 - the check `whole-suite` is required, with GitHub Actions as its source. Not `result` and no
   other job: GitHub takes a skipped check for a passed one, and a draft's `result` is green;
-- the branch must be up to date with the pull request's base before the merge;
-- nobody bypasses the rule, administrators included;
-- a change under `.github/` needs a review: whoever changes the workflow changes what the check
-  means.
+- nobody bypasses the rule, administrators included.
+
+The rule does not ask for a branch up to date with its base: each merge before it would then make a
+new commit, and the user would be asked again. The price is that two changes git joins by itself are
+first tested together by the run on the push. While that run is red nothing else is merged: the team
+whose merge it was mends it or takes the merge back.
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
 exact name, in `macos`'s step; on Linux they run, and the manager runs them on a Mac with SIP
-on before each push to `next` or `main`:
+on before each merge into `main` or a `release/x.y`:
 
 ```sh
 cargo test -p workriver-sidecar -p workriver --lib --test process --no-fail-fast -- --exact \
@@ -677,7 +701,20 @@ Reading a run with `gh`:
   `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
   `-n rust-output`, `macos-output` (or `macos-again-output`), `product-output`.
 
-## 7. A release
+## 7. Branches and releases
+
+**Branches.** `main` is the one long-lived branch. It changes only by pull request, and a merge is
+not a release. Work is done on `feat/`, `fix/` and `chore/` branches, one for each pull request,
+deleted after the merge. A `spike/` branch is never merged, and is deleted when done. A `release/x.y`
+is there only while a version is mended apart from `main` (below).
+
+**The number.** On `main`, `version` in the root `Cargo.toml` is the next release's. A tag uses its
+number up from the moment it is pushed. `main` then goes to the next last number (0.3.1), or to the
+next middle one (0.4.0) when it holds a change of the database that the release has not. The next
+pull request that is not ready yet raises it, or one of its own if there is none; one that is ready
+goes in as it is. A pull request that changes the database raises the middle number, unless that is
+done since the last release. `cargo check` writes the number to `Cargo.lock`: the builds are
+`--locked`.
 
 **Before the first release** the user turns on Enable release immutability, in the repository's
 settings under Releases: it holds for later releases only, and without it a published package can be
@@ -687,15 +724,39 @@ A release is made only on the user's word. Its page, and the address in the comm
 it, are there only when the user presses Publish. The package itself can be had before: anyone
 signed in to GitHub can download a run's artifacts for the one day they are kept.
 
-1. In a pull request, set `version` in the root `Cargo.toml` (`0.2.0`; to try one, `0.2.0-rc.1`)
-   and run `cargo check`, which writes it to `Cargo.lock`: the builds are `--locked`.
-2. When it is merged and `whole-suite` is green on that commit, tag it and push the tag:
-   `git tag v0.2.0 <commit>`, `git push origin v0.2.0`. A tag that is not `v` and that version is
-   refused.
-3. `.github/workflows/release.yml` builds the page and the three programs, checks them, and leaves
-   a draft with `workriver-0.2.0.tar.gz` and the text of the release: the command that installs it,
+1. Choose the commit: one of `main` whose own run has a green `whole-suite` (section 6) and whose
+   number has no tag. What is merged after it does not disturb the release. One that changes the
+   database is released only if its own installer asks before it does so.
+2. Ask with a gate that names the commit, that run, the number, what is new, and whether the
+   database or the sidecar's protocol changes. If one does, the gate and the release's text say that
+   there is no way back once agents have worked on, and how to make a copy of the data before.
+3. After the yes, tag the commit and push the tag: `git tag v0.3.0 <commit>`,
+   `git push origin v0.3.0`. A tag that is not `v` and that version is refused.
+4. `.github/workflows/release.yml` builds the page and the three programs, checks them, and leaves
+   a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that installs it,
    and whether the sidecar's protocol differs from that of the release published last.
-4. The user reads the draft and presses Publish. Until then the command in it does not work.
+5. Until `release.yml` checks it, the teamlead looks by hand that the commit, its green run, the tag
+   and the draft belong together.
+6. The user reads the draft and presses Publish. Until then the command in it does not work.
+
+**A `release/x.y`** is made in two cases only:
+
+- *A released version needs a mend, and `main` holds what must not go out with it.* The branch is
+  cut from the tag, and the mend takes the next last number. If `main` has that very number, the
+  pull request that brings the mend to `main` raises `main`'s.
+- *The commit chosen for a release needs a mend, and `main` has gone on.* The branch is cut from
+  that commit. The number stays, as no tag has it.
+
+The mend is merged into `main` first. Then a pull request from a branch that starts at the
+`release/x.y` brings a copy of it, and nothing else but the number. If the fault is not in `main` any
+more, that pull request says so, and a small one raises `main`'s number if it must. The checks, the
+gate and the steps above are the same, with the tag on the `release/x.y`. `main` is never taken into
+it, and no change of the database goes on it: the next number of the schema is taken on `main`, and
+the same number with another content would break data for good. The branch is deleted once its lines
+are closed.
+
+The first mend of 0.2.1 also brings the `suite.yml` of `main`: GitHub reads the workflow of the
+commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing would run.
 
 A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
 ready, and makes no release; the package is the artifact `package` of its run.
@@ -703,7 +764,8 @@ ready, and makes no release; the package is the artifact `package` of its run.
 When a tag's run failed, or its draft is not to be published, cure it and make the tag again: first
 delete the draft, if there is one (an upload that failed leaves one without its package), then the
 tag, then push the tag on the new commit. The run makes no draft when the tag is another commit by
-then, or has a draft or a release already. A published version is never used again.
+then, or has a draft or a release already. If `main` has the next number by then, the release takes
+that one, or the cure goes on a `release/x.y`. A published version is never used again.
 
 `packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
 package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not

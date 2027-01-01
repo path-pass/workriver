@@ -1,5 +1,5 @@
-# The whole suite runs only in CI, on pull requests to `next` or `main` and on pushes to
-# either branch. It excludes the perf suite (an hour, a year of seed data).
+# The whole suite runs only in CI, on pull requests to `main` or a `release/x.y` and on pushes to
+# either. It excludes the perf suite (an hour, a year of seed data).
 #
 #   rust         cargo check and test, the page's typecheck and unit tests, and the tests of the
 #                desktop client's bundled documents
@@ -30,24 +30,28 @@
 # A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
 # takes it reads it and pushes it to a branch here. No job needs a secret.
 #
-# A pull request retargeted to `next` or `main` gets a run (`edited`). Editing the title or
-# text sends the same event but starts and ends no run and leaves `whole-suite` as it was.
+# A pull request given another target needs a run of its own: close it and open it again, or push.
+# The event for it, `edited`, is not listened to, as a change of the title or text sends it too:
+# GitHub counts only the newest run of a workflow on a commit, so that one would hide a green
+# `whole-suite`.
 #
 # Read a run: docs/design/next/code.md section 6.
 name: suite
 
 on:
   push:
-    branches: [next, main]
+    branches: [main, 'release/**']
   pull_request:
-    branches: [next, main]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    branches: [main, 'release/**']
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
-# A new push to a pull request ends its older run.
+# A new push to a pull request ends its older run. On a branch a run that began goes on to its end
+# and one more waits; a later push, or a manual run, takes the waiting one's place. So a commit in
+# the middle may have no run of its own: it is unknown, not green.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && '-text' || '' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -69,7 +73,7 @@ env:
 
 jobs:
   rust:
-    if: &here (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base)
+    if: &here github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -204,7 +208,7 @@ jobs:
           retention-days: 14
 
   macos:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) && !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft
     runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
     # Measured: about 45 to 65 minutes for a pull request, about 90 for a push. The limit leaves
     # room there for any two steps that hang to their own limits, or for the first run without a
@@ -494,7 +498,7 @@ jobs:
           retention-days: 3
 
   result:
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'edited' || github.event.changes.base) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: [rust, macos, no-machine, macos-again, no-machine-again, product, pages]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -577,10 +581,8 @@ jobs:
             and ([.rust, .product, .pages] | all(.result == "success"))' <<<"$NEEDS"
 
   # Read this one before a merge, and require it by this name. GitHub takes a skipped check for a
-  # passed one, so this job is never skipped. An edit of the title or the text would put a second
-  # answer on the same commit: there it has another name.
+  # passed one, so this job is never skipped.
   whole-suite:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'text-edited' || 'whole-suite' }}
     if: ${{ always() }}
     needs: [rust, macos, macos-again, product, pages, result]
     runs-on: ubuntu-latest
@@ -588,7 +590,7 @@ jobs:
     permissions: {}
     steps:
       - name: Every job ran and passed, on Linux and macOS
-        if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base) }}
+        if: ${{ always() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
