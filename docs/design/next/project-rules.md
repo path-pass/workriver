@@ -25,6 +25,7 @@ it waits for, its next step).
 | What a running agent is told | One fixed sentence that says to read the brief, as for a changed goal | The whole text in the message: a second copy, which is old after the next change |
 | How long it may be | What the brief shows whole. Longer is refused when it is saved | A cut when it is read: a rule would be lost in silence |
 | Workers | Not given it. The teamlead puts what bears on a task in its text | Section 5 |
+| A way back after the upgrade | The user's own copy of the whole data directory, made before it | **A copy of the main file made by the program**: section 9 |
 
 Kiro Crew and Devin let an agent suggest a change that the person applies; Crew refuses to
 apply one when the text it replaces has changed meanwhile. Orca tells a running conversation
@@ -39,8 +40,8 @@ changes after it is written.
 |---|---|
 | `id`, `created_at`, `updated_at` | As everywhere |
 | `project_id` | |
-| `no` | 1, 2, 3 … in the project, over all its rows. The version number people and agents see |
-| `text` | May be empty: the user took the rules away |
+| `no` | 1, 2, 3 … in the project, over all its rows, suggestions included. The version number people and agents see, so the versions in force can skip one |
+| `text` | May be empty: the user took the rules away. That is a version as any other |
 | `state` | `proposed`, `in_force`, `past`, `declined`, `outdated` |
 | `agent_id?` | The manager that suggested it; none for a text the user wrote |
 | `message_id?` | The message that carries the suggestion; set exactly when `agent_id` is |
@@ -54,8 +55,11 @@ the manager suggests: (new) --> proposed --> in_force             (the user acce
 
 The table holds: `no` is unique in a project; at most one row of a project is `in_force`, at
 most one `proposed` (two partial unique indexes); the five states; `agent_id` and
-`message_id` both there or neither. With no row `in_force` the project has no rules, and its
-version is 0.
+`message_id` both there or neither. The row in force is ended before the next one takes its
+place. It is in force since its `updated_at`.
+
+**Version 0** means that no text was ever in force, and nothing else. A text the user emptied
+keeps its real number, so that an old window or an old command cannot pass for a fresh one.
 
 So the history of the rules is kept. The page does not show it in this version.
 
@@ -64,33 +68,60 @@ and escapes included, the bound a body in a brief has today ([agents-cli.md](age
 section 6). That is about 5,000 Chinese characters or 16,000 English ones. Both use one
 constant. The page warns as it gets close.
 
-**Normal form**, before it is measured or compared: line ends become `\n`, white space at the
-end goes, and a text that shows nothing is the empty text.
+**One normal form**, for a saved and for a suggested text, before it is compared and measured:
+
+- line ends, and the separators U+0085, U+2028 and U+2029, become `\n`;
+- other control characters go, but for the tab;
+- the characters that hide or reorder text go, by the function that takes them out of every
+  chat message (`clean` of the chat crate), not by a second list;
+- white space at the end goes, and a text that shows nothing is the empty text.
+
+So the stored text, the one the user reads on the page and the one a brief prints are the same.
+Such a character is removed and not refused: it comes with a text pasted from elsewhere, and
+nobody can look for what does not show. The user reads the result: in the suggested change
+before accepting, in the field after saving. What that function leaves, the joiners that emoji
+and some scripts need and a few rare ones, the page marks wherever it stands outside an emoji
+(`visible`).
 
 ## 3. The operations
 
 | Row | Operation | Who | State and refusals |
 |---|---|---|---|
-| W2b | Save the rules: the project, `on` (the version the user started from), the text | user | Project open. `on` is the version in force, else `projects.rules_changed` and nothing is written. The same text as in force writes nothing and tells nobody |
-| W2c | `rules propose`: the project, `on`, the text, why | the project's manager | As W2b. Refused when the text is the one in force. An open suggestion becomes `outdated` |
+| W2b | Save the rules: the project, `on` (the version the user started from), the text | user | Project open. `on` is the version in force, else `projects.rules_changed` and nothing is written. The same text as in force writes nothing, tells nobody and leaves an open suggestion open |
+| W2c | `rules propose`: the project, `after` (the number of the newest text the manager knows of, suggestions included), the text, why | the project's manager | Project open. `after` is the highest `no` of the project, 0 with no row, else `projects.rules_changed` with the highest one. Refused when the text is the one in force. An open suggestion becomes `outdated` |
 | W2d | Answer a suggestion: accept or decline, by its id | user | Project open; the row `proposed`, else refused: answered or outdated |
 | R2b | A project's rules: the version in force, its text, since when; the open suggestion with its text, its agent, its message | user | |
 | R18 | The brief | manager, teamlead | Gains the rules. To a manager also that a suggestion waits, by its message |
 
-Each write is one transaction: it resolves the project, authorizes, checks the state, writes
-the rows and the messages of section 4. So nobody can read a version whose notices are not
-written.
+Each write is one transaction: it resolves the project, authorizes, checks the state, then the
+number, and writes the rows and the messages of section 4. So nobody can read a version whose
+notices are not written, and a refusal by role or scope is the same answer whether the project
+has rules or not, for a kept command too. Only the user's and the project's own manager's
+refusal names a number.
 
-**Why `on` is asked of both.** Two windows of the page, or a manager that read its brief
-before the user's last edit, would otherwise put an old text back without a word.
+**Why a number is asked of both.** Two windows of the page, or a manager that read its brief
+before the user's last edit, would otherwise put an old text back without a word. The manager
+is asked for more than the user is: the newest suggestion as well. A command kept on a machine
+the manager has since left would otherwise arrive late and push aside what was suggested
+since; and a manager that repeats a command whose answer it lost would suggest twice.
+
+**A newer suggestion replaces the open one**, with no Decline first: the user answers a
+suggestion with "change the third line" in the conversation, and the manager hands in the
+corrected text.
 
 **Accepting names the row, not a text.** A row's text never changes and a newer suggestion
-outdates it, so what comes in force is what the user was shown.
+outdates it. So what comes in force is what that row held; that it is also what the user was
+looking at is the window's part (section 6).
+
+**`projects` posts through a small port**, as W18a does (`TodoStarts`): `work` implements it,
+chooses the teamleads and posts in the same transaction. `projects` does not call `work` and
+posts nothing itself.
 
 W2b and W2d have routes on the page's service alone. An agent's credential is refused by
 `authorize`, as for the other rows of the user. W2c joins the writes a machine service passes
-on, and is kept while the machine is cut off as any command is: if the rules changed before
-it arrives, its `on` refuses it and the manager is told.
+on, and is kept while the machine is cut off as any command is: if the rules or the suggestion
+changed before it arrives, its `after` refuses it, and the manager is told as of any kept
+command that was refused.
 
 ## 4. Who is told
 
@@ -100,18 +131,25 @@ it arrives, its `on` refuses it and the manager is told.
 | A text comes in force by the user's save | The manager, in the project's channel | ``The user changed this project's rules: they are version 5 now. Run `workriver brief` to read them. The teamleads at work are told too.`` If a suggestion was open, also: `Your suggestion was not answered and no longer stands.` |
 | The user accepts | The manager, in the suggestion's thread | ``The user accepted your change: the project's rules are version 5 now. Run `workriver brief` to read them. The teamleads at work are told too.`` |
 | The user declines | The manager, in the suggestion's thread | `The user declined your change. The project's rules stay as they were.` |
-| A text comes in force, either way | Every teamlead whose intent is delegated and whose team is not finished, in the intent's channel | ``The user changed this project's rules: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Tell your workers, by a note on the task, what changes for work under way.`` |
+| A text comes in force, either way | Every teamlead whose intent takes work (`takes_work`: delegated, its team not finished or stopped for good), in the intent's channel | ``The user changed this project's rules: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Tell your workers, by a note on the task, what changes for work under way.`` |
 
 - **When it arrives.** As any message: between turns. An agent in a turn goes on under the old
   text until that turn ends. Who needs it sooner stops the turn, as today.
-- **An agent that is stopped** finds the message when it runs again, as with a changed goal.
+- **An agent that is stopped**, or whose start failed, finds the message when it runs again, as
+  with a changed goal. After two changes it finds two, and each says to read the newest.
+- **A delegation at the same moment** misses nothing: a change written first is in the brief the
+  teamlead reads at its start; one written after the delegation is told it, also when its team
+  has not started yet.
 - **A team that finished** is told nothing. If its intent is opened again, that message now
   always says to run `workriver brief` first, because the goal and the rules may have changed
   (today it says so only to one that does not remember).
 - **A draft** needs nothing: its teamlead reads the brief when it starts.
 - **Finished work is not done again** because of a change. The user says so in the channel
   when it should be.
-- The record kind is new: `rules`.
+- The record kind is new: `rules`, by the id of the row.
+- **Who else can read the notice.** It stands in the intent's channel, which the intent's
+  ordinary workers may read (R14). So they can learn that the rules changed and their version.
+  It holds nothing of the text.
 
 The cost is one turn of the manager and of each teamlead at work for each change. An edit
 of the rules is rare; a team that works on by old ones is worse.
@@ -122,19 +160,20 @@ of the rules is rare; a team that works on by old ones is worse.
 
 ```
 Project rules version 4, written by the user:
-  workriver gives them to every teamlead, and tells it when they change: do not repeat them in an intent's brief. Only the user changes them. To suggest a change, hand in the whole new text: workriver rules propose PROJECT --on 4 --file FILE --why TEXT
+  They hold for you and for every team. workriver gives them to each teamlead, and tells it when they change: do not repeat them in an intent's brief. Only the user changes them. To suggest a change, hand in the whole new text: workriver rules propose PROJECT --after 4 --file FILE --why TEXT
   | …
 ```
 
-`PROJECT` is printed as the project's id. With no rules it is
-`Project rules: none`, with the same last sentence and `--on 0`. With a suggestion open there
-is one line more: `A suggested change waits for the user: message ID`.
+`PROJECT` is printed as the project's id, and the number after `--after` is the project's
+highest, which is above the version in force when a suggestion is open or was declined. With a
+suggestion open there is one line more: `A suggested change waits for the user: message ID. A
+new one replaces it.`
 
 **A teamlead**:
 
 ```
 Project rules version 4, written by the user:
-  They hold for every intent of this project, over the intent's brief, and over a repository's agent instructions where the two differ. What the user tells you holds over them. Workers do not see them: put what bears on a task in its text.
+  They hold for every intent of this project. This intent's goal and brief add to them and loosen none; only the user's own word to you does, not another agent's report of it. A repository's agent instructions hold as well: keep to whichever asks for more, and where you cannot keep both, ask the user first. Workers do not see these rules: put what bears on a task in its text.
   | …
 Goal:
   | …
@@ -142,21 +181,37 @@ Brief (for this intent):
   | …
 ```
 
-With no rules the section is left out. `Brief (the project's rules)`, today's label, becomes
-`Brief (for this intent)`.
+`Brief (the project's rules)`, today's label, becomes `Brief (for this intent)`.
 
-**Which wins**, in this order: what the user says now; the project's rules; the intent's goal
-and brief; a repository's agent instructions. The rules and what the user says are the same
-person's words, the later and narrower one first. A manager's brief cannot loosen a rule.
+**With no text**, by why there is none:
 
-**A worker** is not given the rules, and has no read of them. Much of such a text is for who
-runs the work (ask before a merge, who reviews what). A worker that read "merge by pull
+| | The manager reads | The teamlead reads |
+|---|---|---|
+| Never any in force | `Project rules: none`, and how to suggest some | nothing |
+| The user took them away | `Project rules version 6: none. The user took the earlier ones away.`, and how to suggest some | the same line, so that one at work knows the earlier ones ended |
+
+**What holds when two texts differ.** There is no list of which text beats which: a manager may
+edit an intent's goal and brief (W9), and a rank above a repository's instructions would let it
+drop a check that repository asks for.
+
+- The project's rules and a repository's agent instructions both hold. An approval, a check, a
+  review or a limit that one of them asks for is not dropped because the other does not name it.
+- An intent's goal and brief add to both and loosen neither.
+- Only the user's own word loosens one. A manager's message that the user agreed is not that
+  word: the teamlead asks the user, by a gate.
+- Two that cannot both be kept: the teamlead asks the user before it acts.
+- None of them gives a right. What an agent may do is decided by `authorize` and by its
+  harness, as before.
+
+**A worker** is not given the rules, and has no read of their text. Much of such a text is for
+who runs the work (ask before a merge, who reviews what). A worker that read "merge by pull
 request, ask the user first" might open one or ask itself. What every coder must keep to has
 a place workers read already: the repository's agent instructions. The cost is that a
 teamlead can forget to pass something on. Its brief says it must, each time it reads the
 rules.
 
-**A blind worker** gets nothing new, and no refusal tells it that rules exist.
+**A blind worker** gets nothing new: it reads its task and its thread alone, where no notice
+comes, and no refusal tells it whether rules exist.
 
 The rules are the first body in a manager's brief: its bound goes from 592 to 608 KiB. They
 are never cut, so no command to read the rest is needed.
@@ -170,7 +225,8 @@ are never cut, so no command to read the rest is needed.
   that way, the next step is one fixed sentence to a manager or teamlead at that moment.
 - A program older than this one on another machine prints a brief without the rules, because
   a field it does not know is ignored ([services.md](services.md) 4.1). Upgrade every machine;
-  the release's text says so.
+  the release's text says so. The other way round, a brief with no such field prints no section
+  and no command to suggest.
 
 ## 6. The page
 
@@ -183,41 +239,51 @@ are never cut, so no command to read the rest is needed.
   message, and the whole change line by line against the text in force, with Accept, Decline
   and Edit. Edit puts the suggested text into the field; saving that is the user's own save.
   The change is never folded or cut: Accept stands below its end.
+- **The window keeps the suggestion it opened with**: its id, the version it is compared with
+  and the drawn change, together. When a live read brings another suggestion, or another text
+  in force, the drawn change stays where it is, a line says that it no longer stands, Accept and
+  Decline are off, and a button opens the present one. So no press answers what the user has
+  not read. A draft in the field keeps the version it was started from.
 - In the project's channel the manager's message has a card: "Suggests a change to the
-  project's rules", its state (waits for you, accepted, declined, no longer stands), and a
-  button that opens the window. There is no Accept in the card, in "needs you" or in a
-  notification: the user accepts where the whole change is shown.
+  project's rules", and a button that opens the window. The card says "waits for you" while the
+  open suggestion of R2b is this one, and keeps no history: how it ended is said in its thread.
+  There is no Accept in the card, in "needs you" or in a notification: the user accepts where
+  the whole change is shown.
 - "Needs you" gets no new kind. The suggestion is a message to the user, and its row is there
   as for any unread message.
 - Saved from another window meanwhile: the save is refused, the line says so, the user's text
   stays in the field, and "show the present text" puts the two side by side by the same
   line-by-line view.
 - The lines are compared by `diff`, a dependency the page has; the colours are those of the
-  code view. All text goes through `visible`, so a hidden or reordering character shows.
+  code view. All text goes through `visible`, as everywhere.
 - Every string is in English, Chinese and Japanese.
 
 ## 7. The command
 
 ```
-workriver rules propose PROJECT --on VERSION --file FILE --why TEXT
+workriver rules propose PROJECT --after NUMBER --file FILE --why TEXT
 ```
 
-`--file -` reads standard input; `--why` is required. It prints the message's id, or the
-refusal with the version in force. There is no `rules show`: the brief has the text whole. A
-teamlead or worker that wants a change tells the manager or the user.
+`--file -` reads standard input; `--why` is required. It prints the message's id, or why it was
+refused. When the number is why, that names the newest one and says to run `workriver brief`
+first. There is no `rules show`: the brief has the text whole. A teamlead or worker that wants
+a change tells the manager or the user.
 
 ## 8. The guides
 
-With the change to the guides now in review they hold 2,700 words of 2,700, and
-`manager-work` 398 of 400. So how to suggest a change is in the manager's brief, where it
-costs the guides nothing, and the guides change in four places:
+With the change to the guides now in review they hold 2,700 words of 2,700, `manager-work`
+398 of 400, and `manager` with the common start 240 of 240. So how to suggest a change is in
+the manager's brief, where it costs the guides nothing, and the guides change in four places:
 
 | Guide | Now | Then | Words |
 |---|---|---|---|
-| `manager` | The team knows only your brief's and repositories' rules. | The team knows only the project's, your brief's and repositories' rules. | +2 |
+| `manager` | The team knows only your brief's and repositories' rules. | Teams know project, intent and repository rules only. | −1 |
 | `manager-work` | Give the team its rules in the intent's brief. | The intent's brief holds what only this intent needs. | 0 |
 | `manager-work` | A gate is a task the user answers on the page, and workriver gives the answer to the teamlead. | The user answers a gate on the page, and workriver tells the teamlead. | −6 |
-| `manager-work` | `--brief-file "$RULES"`, twice | `--brief-file "$BRIEF"` | 0 |
+| `manager-work` | `--brief-file "$RULES"`, twice | `--brief-file "$FILE"`, a placeholder the guide test knows | 0 |
+
+That is 2,693 words, `manager` 239 and `manager-work` 392. They are counted again when the
+change is made, and the sentence `tests/entry/guides.rs` looks for changes with its guide.
 
 Two decisions change with it. "Where long-term rules are kept" is no longer among what a
 guide must not say, and the answer to question 2 in [agents-cli.md](agents-cli.md) 10.2
@@ -229,69 +295,90 @@ guide must not say, and the answer to question 2 in [agents-cli.md](agents-cli.m
 [data.md](data.md) section 5. No row of version 1 is changed or read. If another feature
 brings a version 2 to `main` first, this one is the next number.
 
-An older program refuses a newer file (`SchemaTooNew`), so after the upgrade there is no way
-back to 0.2.0 with the same data. workriver makes no backup («备份先不做»), and data.md says
-to ask the user again at the first change. **Proposed: one copy, made by the program before it
-changes the file.**
+The step adds one empty table, in one transaction: all of it or none. A step that fails leaves
+the file at version 1, and the next start runs it again.
 
-- At start, when the file is at an older version: SQLite's `VACUUM INTO` writes the whole of
-  it to a temporary name beside it, readable by this account alone as the database is; it is
-  flushed to disk, then named `workriver.sqlite.version-1`. Only then does the change run.
-- If the copy cannot be made, the service does not start and says why. Nothing is changed.
-- A copy that is there already is kept, never written over: it is from before the change.
-- It is not removed by workriver. It is not a backup of the day: to go back to it loses what
-  was recorded since.
-- The file with the agents' output does not change and is not copied.
+**There is no way back by the program.** An older program refuses a newer file
+(`SchemaTooNew`). workriver makes no backup («备份先不做»), and data.md says to ask the user
+again at the first change. **Proposed: still none.** A copy of the main file, made by the
+program before the change, was looked at and turned down:
 
-Without the copy the change itself is still safe (one transaction: all of it or none); what
-is missing is only the way back.
+- It could be put back only until the first work after the upgrade. Once a machine has started
+  an agent or taken a command, an older main file is behind what that machine has recorded, and
+  the service pauses work or refuses that machine's commands ([machines.md](machines.md) 7.3).
+- So it would promise more than it holds, for a change that touches no existing row.
+
+What does work is what the documents for people already say: the user backs up the data
+directory. Stop workriver and its agents, copy the whole directory (and the database's own
+place, where one was set), upgrade. Put back whole, with the older program, it is as it was
+then, and what was recorded since is lost; another machine that went on meanwhile is ahead of
+it (the same section). The release's text says this, with the steps. A backup made by the
+program, of every file at one moment, would be a feature of its own.
 
 ## 10. Security
 
 | What could go wrong | What holds it |
 |---|---|
 | An agent changes the rules | W2b and W2d are the user's rows alone, by the credential. There is no file an agent could write instead. (An agent that writes the database itself is outside what workriver defends against: permissions.md section 1) |
-| A manager misled by something it read suggests a harmful rule | It counts only once the user accepts it; the whole change is shown, hidden characters too; its message names the manager as its author |
-| The user accepts another text than the one shown | The answer names a row whose text never changes; a newer one outdates it |
+| A manager misled by something it read suggests a harmful rule | It counts only once the user accepts it; the whole change is shown; its message names the manager as its author |
+| The user accepts another text than the one shown | The answer names a row whose text never changes; a newer one outdates it; the window answers only for the suggestion it has drawn |
+| The page shows one text and the agents read another | One normal form before anything is stored (section 2) |
 | A text that imitates workriver's lines in a brief | It is printed as every body: each line behind `  \| ` |
-| The manager floods the user | One open suggestion a project |
-| The rules are read where they must not be | R2b is the user's; the brief gives them to the project's own manager and teamleads. A worker, a blind worker and another project's agents have no read that returns them or says there are any |
+| A command kept on another machine arrives late and pushes aside a newer suggestion | Its `after` is not the newest number |
+| The text is read where it must not be | R2b is the user's; the brief gives the text to the project's own manager and teamleads. No read or message gives a worker, a blind worker or another project's agents the text or a suggestion |
+| Someone learns that there are rules | The intent's ordinary workers can: the notice to their teamlead says so, with the version (section 4). A blind worker and another project's agents cannot: a refusal is the same with rules and without |
+| A manager's brief, or the rules, are used to get around a repository's checks or the user's word | Section 5: none of these texts loosens another; only the user's own word does. This is an instruction to agents, not a lock: what a shell does in a repository workriver does not enforce |
 | A rule gives an agent a right it has not | The text gives no right: what an agent may do is decided by `authorize`, as before |
+| The manager floods the user | One suggestion waits at a time, but each new one is a message. That is the same as with any message of a manager's to the user, and no more is done about it |
 | The rules hold something private and an agent puts it in a public repository | The text is for agents, and the page says so beside the field: no password or token |
 
 ## 11. The tests
 
-- **Records, through the API**: save, save from an old version, the same text, a text at the
-  bound and one byte over, an empty one; suggest, accept, decline; a second suggestion and a
-  save each outdate an open one; an answer to an outdated one; an archived project.
+- **Records, through the API**: save, save from an old version, the same text (an open
+  suggestion stays open), a text at the bound and one byte over, with quotes, escapes and
+  Chinese; suggest, accept, decline; a second suggestion and a save each outdate an open one; an
+  answer to an outdated one; an archived project.
+- **Taken away**: save, clear, suggest after the cleared version, accept; a suggestion after 0
+  is refused; both briefs say the earlier ones ended.
+- **Numbers**: a suggestion kept on a first machine arrives after the manager moved to a second
+  and suggested again: it is refused and the newer one stands. A command repeated after a lost
+  answer makes no second suggestion.
+- **One text**: a text with each line end and separator, a control character, a direction mark,
+  a zero width space and an emoji with a joiner, saved and suggested: the row, the page's view
+  and both printed briefs hold the same.
 - **Who**: each row of section 3 in `tests/inventory.rs` and the command's table, allowed and
   refused, the teamlead, the worker, the blind worker and another project's manager among the
-  refused.
+  refused; each refusal compared with and without rules, also of a kept command. The channel and
+  the notice read by an ordinary worker hold nothing of the text; a blind worker cannot read
+  them.
 - **The brief**: the user delegates on the page with no brief, and the teamlead's brief has
   the rules; a second manager on another harness has the newest; a text at the bound prints
   whole; a text with lines like a section's and a message's head; no worker's answer holds the
-  text.
-- **Notices**: in one project a team at work, one stopped, one finished and a draft: the first
-  two are told, once each, in the write that changed the rules. An intent opened again says to
-  read the brief.
+  text; an answer with no such field prints no section.
+- **Notices**: in one project a team at work, one stopped, one whose start failed, one
+  delegated and not started, one finished and a draft: all but the last two are told, once each,
+  in the write that changed the rules. A delegation and a change in both orders. When the last
+  notice fails, neither the rules nor the earlier notices are written. An intent opened again
+  says to read the brief.
 - **The database**: a version 1 file made from the frozen SQL, filled, opened: every row as it
-  was, the new table there, the copy opens at version 1 with the same rows; a copy that cannot
-  be written leaves the file as it was; a second start makes no second copy. A new directory
-  makes none.
+  was, the new table there. A step that fails leaves a version 1 file that opens, and the next
+  start runs the step. A new directory runs both steps.
 - **The guides**: their counts, and every command in them and in the brief's line parses.
-- **The page**: the window and the card in Vitest; one browser case in Chromium and WebKit:
-  write, suggest, read the change, accept, and the save refused from a second window.
+- **The page**: the window and the card in Vitest, with a suggestion replaced while it is read
+  and between the press and the answer, by pointer and by keyboard; an old card after a later
+  save and a reload. One browser case in Chromium and WebKit: write, suggest, read the change,
+  accept, and the save refused from a second window.
 - **The whole path** (`whole_path_dry`) gains a rule written before the delegation and changed
   once while the team works.
 
-An estimate, nothing counted: 500 lines of Rust, 300 of the page, 800 of tests.
+An estimate, nothing counted: 450 lines of Rust, 300 of the page, 900 of tests.
 
 ## 12. Order of work, and where the rules go
 
 One branch and one pull request, after the three now under way that change the page and the
 guides are in `main`:
 
-1. The store's version 2 with the copy; the records and operations; the notices.
+1. The store's version 2; the records and operations; the notices.
 2. The brief, the command, the guides.
 3. The page.
 
