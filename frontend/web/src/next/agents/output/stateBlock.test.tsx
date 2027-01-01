@@ -2,12 +2,13 @@
 // until the user takes the new one; everything the line cuts is here whole.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused, Superseded } from '../../api/client'
 import type { Agent } from '../../api/wire'
+import { details } from '../../app/frames'
 import { Acted } from '../acted'
 import { StateBlock } from './StateBlock'
 
@@ -106,4 +107,27 @@ it('the link opens the one it is drawn with now, also while the one before is st
   act(() => control('redrawLink')!.click())
   await act(async () => control('heldLink')!.click())
   expect(opened).toEqual(['m7', 'm8'])
+})
+
+it('"copy details" copies those of every refusal shown, in their order: the message\'s, the act\'s, or both', async () => {
+  const copied: string[] = []
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (x: string) => void copied.push(x) } })
+  try {
+    const copy = () => act(async () => [...host.querySelectorAll('button')].find(b => /^(Copy details|Copied)/.test(b.textContent!))!.click())
+    const no = (code: string) => new Refused(409, { kind: 'conflict', code, params: {}, message: code })
+    const message = no('chat.not_found'), stop = no('agents.not_running')
+    acted.refuse(stop)
+    draw(agent('m7'))
+    await copy()
+    refusal = message
+    await act(async () => control('heldLink')!.click())
+    await copy()
+    act(() => acted.clear())
+    draw(agent('m7'))
+    await copy()
+    expect(copied).toEqual([details(stop), `${details(message)}\n${details(stop)}`, details(message)])
+  } finally {
+    acted.clear()
+    vi.unstubAllGlobals()
+  }
 })

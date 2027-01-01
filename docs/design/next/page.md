@@ -959,7 +959,8 @@ head of the agent's output: a row for the link to the message it is held at, the
 three lines that scroll by themselves and take the focus (Escape gives it back to the name). The
 link keeps the message it was drawn with; "redraw" beside it takes the new one. Why the message
 last asked for there could not be opened is said first among the facts, until the link is used
-again. "Copy details" of a refusal has its place in the link's row.
+again. "Copy details" has its place in the link's row: one button, for every refusal shown among
+the facts, in their order.
 
 One quiet live region says, with the agent's name, a "not done" with its reason, a "turn 7 ended"
 and a "may be stuck" when they appear; and for the agent whose output is open its whole text when

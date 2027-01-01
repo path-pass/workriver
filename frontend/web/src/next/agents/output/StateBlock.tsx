@@ -24,14 +24,15 @@ export function StateBlock({ onMessage, ...about }: About & { onMessage: (messag
   const leave = () => region.current?.closest('[data-agents], [data-manager]')?.querySelector<HTMLElement>(`li[data-agent="${about.agent.id}"] [data-pick]`)?.focus()
   const opening = useOpening(onMessage)
   const refusal = useRefusalWords()
-  const error = opening.refused ?? about.acted.error
+  // Both are among the facts, in this order.
+  const errors = [opening.refused, about.acted.error].filter(e => e !== null)
   return (
     <div className="flex-none border-b border-line px-4 py-1.5 text-xs" data-state-block="">
       <div className="flex h-6 items-center gap-2">
         <Placed name="heldLink" link offered={link !== null} target={link} onAct={m => m !== null && opening.open(m)} className="min-w-0 truncate">
           <span data-message-link={link ?? undefined}>{t('heldLink')}</span>
         </Placed>
-        <span className="ml-auto flex w-[104px] flex-none justify-end">{error !== null && <CopyButton text={details(error)} label={app('copyDetails')} />}</span>
+        <span className="ml-auto flex w-[104px] flex-none justify-end">{errors.length > 0 && <CopyButton text={errors.map(details).join('\n')} label={app('copyDetails')} />}</span>
         <Placed
           name="redrawLink"
           link
