@@ -9,6 +9,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use workriver_sidecar::adapter::COMPACTED;
 use workriver_sidecar::file::Row;
 use workriver_sidecar::launch::Guide;
 use workriver_sidecar::protocol::{Entry, EntryResult, EntryState, ToDaemon};
@@ -637,13 +638,98 @@ pub fn judge_p9(g: &Got) -> Point {
         .part("the turn interrupted", Seen::eq(g.ends().first().map(|e| e["how"].clone()), json!("interrupted")))
 }
 
+// ---- P10: the sentence after a compaction -----------------------------------------------
+
+/// What the stand-in gives for the summary: in a request, the conversation was compacted before it.
+const P10_SUMMARY: &str = "SUMMARY-OF-P10";
+/// What the user's and the project's own hooks for the same event print.
+const P10_HOOKS: [&str; 2] = ["HOOK-OF-THE-USER", "HOOK-OF-THE-PROJECT"];
+
+/// P10, Real (2.1.354), of a session started and of one resumed. The CLI compacts by itself once
+/// a reply reports 60,000 input tokens: that of the message before, so before the turn's first
+/// request; or that of a tool call, so between two calls of one turn. The user's settings and the
+/// project's each have a hook of their own for the event. Expected (5B.1): the first request
+/// after the summary, in the same turn, holds the sentence, the guide and what both hooks print;
+/// the message takes effect once and no turn is added. Red: no hook at the start or at the
+/// resume; a hook that takes the place of another's.
+pub fn p10_the_sentence_after_a_compaction(case: &Case) {
+    let hook = |word: &str| json!({"SessionStart": [{"matcher": "compact", "hooks": [{"type": "command", "command": format!("echo {word}")}]}]});
+    let (mut out, mut calls) = (Vec::new(), Vec::new());
+    for (resumed, between) in [(false, false), (false, true), (true, false), (true, true)] {
+        let q = Queue::new();
+        let (s, home) = started(case, q.script());
+        std::fs::write(home.config.join("settings.json"), json!({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "3"}, "hooks": hook(P10_HOOKS[0])}).to_string()).unwrap();
+        home.project_settings(&json!({"hooks": hook(P10_HOOKS[1])}));
+        std::fs::write(home.project.join("a.txt"), "the file of P10\n").unwrap();
+        let read = |id: &str| tool(id, "Read", json!({"file_path": home.project.join("a.txt")}));
+        let file = home.root.join("output.sqlite");
+        let mut p = Product::start(case, &home, &s, launch(case, &home, 1, None, Some(guide())), &file);
+        up(&mut p);
+        // A session of one exchange is not compacted ("too_few_groups").
+        prompted(&mut p, "act-p10-start", "Hello.", STEP);
+        if resumed {
+            let first = p.close();
+            let session = launch_row(&first).and_then(|l| l["session"].as_str()).unwrap_or_else(|| broken("no session in the first generation")).to_owned();
+            p = Product::start(case, &home, &s, launch(case, &home, 2, Some(&session), Some(guide())), &file);
+            up(&mut p);
+        }
+        let full = |block: Block| {
+            let mut steps = stream::events(&[block], "m", 900, None);
+            let Step::Event(start) = &mut steps[0] else { unreachable!() };
+            start["message"]["usage"]["input_tokens"] = json!(60_000);
+            Reply::Steps(steps)
+        };
+        if between {
+            q.push(full(read("toolu_p10a")));
+        } else {
+            q.push(full(text("FULL")));
+            prompted(&mut p, "act-p10-full", "Go on.", STEP);
+        }
+        // Without the tags the CLI asks for the summary again.
+        q.push(says(&format!("<summary>{P10_SUMMARY}</summary>")));
+        q.call(read("toolu_p10b"), "DONE P10");
+        let n = s.main_calls().len();
+        prompted(&mut p, "act-p10", "Work.", STEP);
+        let g = p.close();
+        out.push(judge_p10(resumed, between, &g, &s.main_calls()[n..].iter().map(|c| c.body.to_string()).collect::<Vec<_>>()));
+        calls.extend(s.calls().iter().map(|c| (c.key_is_made_up, c.has_authorization)));
+    }
+    out.extend(crate::judge_common(&calls));
+    case.points(out);
+}
+
+fn p10(resumed: bool, between: bool) -> String {
+    format!(
+        "P10 a session {}, compacted {}: the turn's next request holds the sentence, the guide and both other hooks' words",
+        if resumed { "resumed" } else { "started" },
+        if between { "between two tool calls" } else { "before a turn's first request" }
+    )
+}
+
+/// `calls`: the requests of the turn of `act-p10`.
+pub fn judge_p10(resumed: bool, between: bool, g: &Got, calls: &[String]) -> Point {
+    let boundaries: Vec<&Value> = g.frames.iter().filter(|f| ty(f) == "system" && f["subtype"] == "compact_boundary").map(|f| &f["compact_metadata"]["trigger"]).collect();
+    let after = calls.iter().position(|c| c.contains(P10_SUMMARY));
+    let holds = |what: &str| Seen::is(after.map(|i| calls[i].contains(what)), format!("request {after:?} of {}", calls.len()));
+    let st = states(g, "act-p10");
+    Point::new(p10(resumed, between))
+        .trigger("one compaction, the CLI's own", Seen::is(Some(boundaries == ["auto"]), format!("{boundaries:?}")))
+        .part("the turn's own request after the summary's", Seen::eq(after, if between { 2 } else { 1 }))
+        .part("the sentence", holds(COMPACTED))
+        .part("in none before it", Seen::is(after.map(|i| !calls[..i].iter().any(|c| c.contains(COMPACTED))), ""))
+        .part("the guide", holds(GUIDE))
+        .part("the user's hook", holds(P10_HOOKS[0]))
+        .part("the project's hook", holds(P10_HOOKS[1]))
+        .part("begun, then effect once", Seen::is(Some(st == ["begun", "effect"]), format!("{st:?}")))
+        .part("a turn for each message and none more", Seen::eq(Some(g.ends().len()), g.prompts().len()))
+}
 
 // ---- the counter rows -------------------------------------------------------------------
 
 /// For each point of these cases: what a product that breaks its rule would have made, which
 /// the same judge must give another verdict.
 pub fn counters() -> Vec<crate::Counter> {
-    use Verdict::{NotFound, Unknown};
+    use Verdict::{NotFound, NotTriggered, Unknown};
     let mut out = Vec::new();
     let mut c = |case: &'static str, point: &str, what: &str, measured: Verdict, changed: Verdict, becomes: Verdict| out.push(crate::row(case, point, what, measured, changed, becomes));
 
@@ -887,5 +973,34 @@ pub fn counters() -> Vec<crate::Counter> {
     c("p9", P9, "a reply written", m, v(&p9(vec![cancel.clone()], vec![interrupt9.clone(), json!({"type": "control_response"})], "withdrawn", "interrupted")), NotFound);
     c("p9", P9, "no interrupt", m, v(&p9(vec![cancel.clone()], vec![], "withdrawn", "interrupted")), NotFound);
     c("p9", P9, "no request", m, v(&made(vec![], vec![], vec![], vec![])), Unknown);
+
+    // P10.
+    for (resumed, between) in [(false, false), (false, true), (true, false), (true, true)] {
+        let n = p10(resumed, between);
+        let whole = [P10_SUMMARY, COMPACTED, GUIDE, P10_HOOKS[0], P10_HOOKS[1]].join(" ");
+        let without = |word: &str| whole.replace(word, "");
+        let calls = |own: &str| {
+            let mut calls = vec!["the summary's"; if between { 2 } else { 1 }];
+            calls.extend([own, whole.as_str()]);
+            calls.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let g = |trigger: &str, st: &[&str], ends: u64| {
+            let boundary = json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": trigger}});
+            made(vec![boundary], vec![user.clone()], (1..=ends).map(|i| row(i, "turn", json!({"phase": "ended"}), None)).collect(), stated("act-p10", st))
+        };
+        let v = |g: &Got, calls: &[String]| judge_p10(resumed, between, g, calls).verdict();
+        let ok = || g("auto", &["begun", "effect"], 1);
+        let m = v(&ok(), &calls(&whole));
+        c("p10", &n, "no hook of ours", m, v(&ok(), &calls(&without(COMPACTED))), NotFound);
+        c("p10", &n, "the guide lost", m, v(&ok(), &calls(&without(GUIDE))), NotFound);
+        c("p10", &n, "ours in the place of the user's", m, v(&ok(), &calls(&without(P10_HOOKS[0]))), NotFound);
+        c("p10", &n, "ours in the place of the project's", m, v(&ok(), &calls(&without(P10_HOOKS[1]))), NotFound);
+        c("p10", &n, "a request later", m, v(&ok(), &[vec!["a request".to_owned()], calls(&whole)].concat()), NotFound);
+        c("p10", &n, "the sentence before the compaction too", m, v(&ok(), &calls(&whole).into_iter().map(|c| c.replace("the summary's", COMPACTED)).collect::<Vec<_>>()), NotFound);
+        c("p10", &n, "a turn of its own", m, v(&g("auto", &["begun", "effect"], 2), &calls(&whole)), NotFound);
+        c("p10", &n, "the message with no output", m, v(&g("auto", &["begun", "not_done:no_output"], 1), &calls(&whole)), NotFound);
+        c("p10", &n, "no request after the summary", m, v(&ok(), &["the summary's".to_owned()]), Unknown);
+        c("p10", &n, "a compaction asked for", m, v(&g("manual", &["begun", "effect"], 1), &calls(&whole)), NotTriggered);
+    }
     out
 }

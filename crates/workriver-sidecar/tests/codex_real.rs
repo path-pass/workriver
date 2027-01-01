@@ -3430,6 +3430,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("t2_prompt_confirmed_at_the_first", codex::product::t2_prompt_confirmed_at_the_first),
         ("t7_usage_limit", codex::product::t7_usage_limit),
         ("t13_a_message_asked_for_into_the_turn", codex::product::t13_a_message_asked_for_into_the_turn),
+        ("t14_the_sentence_after_a_compaction", codex::product::t14_the_sentence_after_a_compaction),
         ("t8_guide_before_a_prompt", codex::product::t8_guide_before_a_prompt),
         ("t9_items_as_rows", codex::product::t9_items_as_rows),
         // The product's requests (14.1.3, commit 6).

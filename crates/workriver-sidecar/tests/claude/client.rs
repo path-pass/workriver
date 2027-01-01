@@ -31,7 +31,8 @@ pub const BASE: [&str; 10] = [
     "stdio",
 ];
 
-/// The product's whole line for a new session `id`: the mode `auto` and the guide.
+/// The product's whole line for a new session `id`, but for its hook after a compaction (P10): the
+/// mode `auto` and the guide.
 pub fn product(id: &str) -> Vec<String> {
     line(&[
         "--permission-mode",
@@ -43,7 +44,7 @@ pub fn product(id: &str) -> Vec<String> {
     ])
 }
 
-/// The product's whole line for a resume of `id`.
+/// The product's whole line for a resume of `id`, but for that hook.
 pub fn product_resume(id: &str) -> Vec<String> {
     line(&[
         "--permission-mode",
