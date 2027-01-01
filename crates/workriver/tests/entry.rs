@@ -890,11 +890,13 @@ fn store(fx: &Fx) -> workriver::store::rusqlite::Connection {
 /// as well as an intent's, and the store holds one message at a channel's `pos` (chat.md 3.1).
 #[test]
 fn a_channel_has_one_message_at_each_pos() {
-    let (fx, s, user) = served();
+    let (fx, s, _) = served();
     let c = store(&fx);
     let pos = |id: &Value| -> i64 { c.query_row("SELECT pos FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap() };
     for place in [format!("project:{}", fx.w.project), format!("intent:{}", fx.team.intent)] {
-        let say = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": text})))["message"]["id"].clone();
+        // From the manager and to nobody: a message to an agent may bring a notice that it did not
+        // take effect into the channel, between the two.
+        let say = |text: &str| ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place": place, "text": text})))["message"]["id"].clone();
         let (one, two) = (say("one"), say("two"));
         assert_eq!(pos(&two), pos(&one) + 1, "{place}");
         let again = c.execute(
