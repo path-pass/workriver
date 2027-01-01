@@ -2,9 +2,11 @@
 // data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
 // again; what the service holds then, and what is left of it on the right.
 import type { Page } from '@playwright/test'
-import type { Agent, GateAnswer, TaskRow } from '../src/next/api/wire'
+import type { Agent, GateAnswer, LineCode, LineDiff, TaskRow } from '../src/next/api/wire'
+import { codeLine, copied, makeRepository } from './code'
 import { signIn, type Daemon } from './daemon'
 import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
+import { moved, places } from './still'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
@@ -12,13 +14,13 @@ interface Whole {
   task: { state: string; result: string | null; thread_root: string; answers: { result: string; text: string | null; files?: { id: string; name: string; mime: string }[]; said?: { agent: string } }[] }
 }
 
-/** A gate that waits, in an intent whose teamlead does nothing by itself. */
-async function waits(d: Daemon, asks: object = {}) {
-  const { project, intent, line } = await idleTeamlead(d)
+/** A gate that waits, in an intent (`of`, or any) whose teamlead does nothing by itself. */
+async function waits(d: Daemon, asks: { title?: string; [field: string]: unknown } = {}, of?: string) {
+  const { project, intent, line } = await idleTeamlead(d, of)
   await workersStopped(d, { project, id: intent })
   const body = JSON.stringify({ kind: 'gate', line, subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```', ...asks })
   expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
-  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === 'try it out')
+  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === (asks.title ?? 'try it out'))
   await expect.poll(async () => (await made())?.state).toBe('waiting')
   return { project, intent, gate: (await made())!.id }
 }
@@ -358,4 +360,116 @@ test(`at ${width} px an addition with a picture to the finding that caused a gat
   await expect(panel.locator('[data-cause]')).toContainText('slower yet')
   await expect(panel.locator('[data-cause]').getByRole('button', { name: 'Open shot.png' })).toBeVisible()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test.describe('a merge gate', () => {
+  // One whose teamlead has nothing to do, unlike that of the first with a line in such a repository.
+  const line = (data: string) => codeLine(data, 14)
+  test.use({ seeded: { profile: 'small', options: { before: data => makeRepository(data, line(data)) } } })
+
+  /** Two gates of the line whose code is copied: the user's yes to its first commit, and its newest waiting for one. */
+  async function asked(d: Daemon) {
+    const c = line(d.data)
+    await copied(d, c)
+    const [head, first] = (await d.api.get<LineDiff>(`/api/lines/${c.line}/diff?patches=no`)).commits!.map(x => x.hash) as [string, string]
+    const merge = { subkind: 'merge', line: c.line, text: 'What changes for you: an empty column is kept.' }
+    const before = await waits(d, { ...merge, title: 'the first one', commit: first }, c.intent)
+    expect((await d.api.post(`/api/tasks/${before.gate}/answer`, { result: 'done' })).status).toBe(200)
+    return { ...c, head, first, gate: (await waits(d, { ...merge, title: 'the newest', commit: head }, c.intent)).gate }
+  }
+
+  for (const width of [1440, 420])
+    test(`at ${width} px: from "needs you" by its commit, what is merged into what, a no by the keyboard with its note, and the commit in the code`, async ({ page, d }) => {
+      const g = await asked(d)
+      const branch = `feat/${'a'.repeat(120)}`
+      await page.route(`**/api/intents/${g.intent}`, r => rewrite(r, b => { b.lines.find((l: { id: string }) => l.id === g.line).branch = branch }))
+      await page.setViewportSize({ width, height: 900 })
+      await signIn(page, d)
+      await page.goto(`${new URL(page.url()).origin}/?right=needs`)
+      const row = page.locator(`[data-row="gate"][data-id="${g.gate}"]`)
+      await expect(row.locator('[data-commit]')).toHaveText(g.head.slice(0, 8))
+      await row.getByRole('button').click()
+      const panel = page.locator(`[data-task-panel="${g.gate}"]`), form = panel.locator('[data-gate-form]')
+      const fact = (of: string) => panel.locator(`[data-fact="${of}"]`)
+      await expect(fact('merge')).toHaveText(`${branch} into main (app)`)
+      await expect(fact('commit').locator('[data-commit-link]')).toHaveText(g.head)
+      await expect(fact('commit').locator('[data-copy] > :not(.invisible)')).toHaveText('the head of its branch, as last copied')
+      await expect(fact('before')).toContainText(`You said yes to ${g.first.slice(0, 8)} in`)
+      await expect(fact('before')).toContainText('Since then, 1 commit:')
+      await expect(fact('before').getByRole('listitem')).toHaveText(`${g.head.slice(0, 8)} a binary changed, a page gone`)
+      await expect(panel.locator('[data-of-lead]')).toContainText('an empty column is kept')
+      // Neither the commit nor a long branch makes the panel wider than it is.
+      for (const e of [panel, page.locator('html')]) await expect.poll(() => e.evaluate(x => x.scrollWidth - x.clientWidth)).toBe(0)
+
+      const [yes, no] = [form.getByRole('radio', { name: /^Yes/ }), form.getByRole('radio', { name: /^No/ })]
+      await expect(yes).toBeChecked()
+      await yes.focus()
+      // Held, as a person's is, until the choice went with the focus, which the group moves a moment after the press.
+      await page.keyboard.down('ArrowDown')
+      await expect(no).toBeFocused()
+      await expect(no).toBeChecked()
+      await page.keyboard.up('ArrowDown')
+      await form.getByRole('button', { name: 'Submit' }).click()
+      await expect(form.getByRole('alert')).toHaveText('A no needs a note: it goes to the teamlead.')
+      await form.locator('textarea').fill('not before the holidays')
+      await form.getByRole('button', { name: 'Submit' }).click()
+      const answer = panel.locator('[data-answer="confirmed"]')
+      await expect(answer).toContainText('not before the holidays', { timeout: 15_000 })
+      await expect(answer).toContainText('No')
+      await expect(panel).not.toContainText(/Problem|Done/)
+      // once: an answer recorded does not change.
+      expect((await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task.answers.map(a => [a.result, a.text])).toEqual([['problem', 'not before the holidays']])
+
+      await fact('commit').locator('[data-commit-link]').click()
+      await expect(page).toHaveURL(new RegExp(`view=code.*commit=${g.head}`))
+      await expect(page.locator('[data-commit-picker]')).toHaveValue(g.head)
+      await expect.poll(() => page.locator('[data-file-row]').evaluateAll(rs => rs.map(r => r.getAttribute('data-file-row')))).toEqual(['docs/gone.md', 'img.bin'])
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+  for (const width of [1440, 420])
+    test(`at ${width} px: its code arrives, its branch goes on, its copy is no longer the line's: nothing pressed moves, and nothing is claimed that is not known`, async ({ page, d, net }) => {
+      const g = await asked(d)
+      const newer = 'd'.repeat(40)
+      let at: 'none' | 'held' | 'newer' | 'other' = 'none'
+      await page.route(`**/api/lines/${g.line}/code`, r => rewrite(r, (b: LineCode) => {
+        if (at === 'none') b.copy = { state: 'none' }
+        if (at === 'other' && b.copy.state === 'held') b.copy.current = false
+      }))
+      await page.route(`**/api/lines/${g.line}/diff?patches=no`, r => rewrite(r, (b: LineDiff) => {
+        if (at !== 'newer') return
+        b.to = newer
+        b.commits!.unshift({ ...b.commits![0]!, hash: newer })
+      }))
+      await page.setViewportSize({ width, height: 900 })
+      await signIn(page, d, { port: net.port })
+      await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?view=flow&task=${g.gate}`)
+      const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+      if (width < 1000) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+      const copy = panel.locator('[data-copy] > :not(.invisible)'), links = panel.locator('[data-commit-link]'), came = panel.locator('[data-act="redraw"]')
+      await expect(copy).toHaveText('could not be verified in the copy')
+      await expect(panel.locator('[data-fact="before"]')).toContainText('The commits between them cannot be shown.')
+      await expect(links).toHaveCount(0)
+      await settled(page)
+      let before = await places(panel)
+      const becomes = async (next: typeof at, says: string) => {
+        at = next
+        net.cut()
+        await expect(page.locator('[data-connection]')).toHaveAttribute('data-connection', 'lost')
+        net.restore()
+        await expect(copy).toHaveText(says)
+        await expect.poll(() => moved(panel, before)).toEqual([])
+      }
+      await becomes('held', 'the head of its branch, as last copied')
+      await came.click()
+      await expect(panel.locator('[data-fact="before"]')).toContainText('Since then, 1 commit:')
+      // The gate's commit, the one agreed to before, and the one since.
+      await expect(links).toHaveCount(3)
+      before = await places(panel)
+      await becomes('newer', `the head last copied is another: ${newer}`)
+      await expect(links).toHaveCount(3)
+      await becomes('other', 'could not be verified in the copy')
+      await expect(links).toHaveCount(0)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
 })

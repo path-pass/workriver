@@ -1124,7 +1124,7 @@ for (const lang of ['en', 'zh-CN', 'ja'])
     const [branch, base] = [`feat/${'a'.repeat(64)}`, `release/${'b'.repeat(64)}`]
     await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => {
       const line = b.lines.find((l: { state: string }) => l.state === 'open')
-      b.lines = [{ ...line, title: 'Embed the fonts', branch, base, standing: 'ready' }]
+      b.lines = [{ ...line, title: 'Embed the fonts', branch, base, standing: 'unreviewed' }]
       // Three requests' results stand beside it.
       b.merge_requests = ['x', 'y', 'z'].map(id => ({ id, line: line.id, intent: i.id, repository: line.repository, branch, head_sha: 'a'.repeat(40), state: 'withdrawn', result: null, shows: null }))
     }))

@@ -130,14 +130,15 @@ export function running(a: Agent) {
  * An intent of harbor's whose teamlead is idle with nothing waiting for it, once the daemon has
  * started it again (`small`: each live intent has one): a message sent to it is the first in
  * line, not behind what the seed left for it. `line`: the intent's first, for a task it adds.
+ * `intent`: the one it is to lead.
  */
-export async function idleTeamlead(d: Daemon) {
+export async function idleTeamlead(d: Daemon, intent?: string) {
   const harbor = await project(d, 'harbor')
   let lead: Agent | undefined
   await expect
     .poll(async () => {
       const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      lead = agents.items.find(a => a.role === 'teamlead' && running(a) && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
+      lead = agents.items.find(a => a.role === 'teamlead' && (intent === undefined || a.intent === intent) && running(a) && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
       return lead !== undefined
     })
     .toBe(true)
