@@ -29,8 +29,8 @@ pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
 ];
 
 const OUTLIVES: &[Entry] = &[
-    ("m24_a_command_past_its_turn", "a turn that ends: its command's item completes later, by the same id and thread", Found, Checked),
-    ("m24_a_command_past_its_turn", "a turn interrupted: its command's item completes later, by the same id and thread", Found, Checked),
+    ("m25_a_command_past_its_turn", "a turn that ends: its command's item completes later, by the same id and thread", Found, Checked),
+    ("m25_a_command_past_its_turn", "a turn interrupted: its command's item completes later, by the same id and thread", Found, Checked),
 ];
 
 const COMPACTION: &[Entry] = &[
