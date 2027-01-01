@@ -156,8 +156,8 @@ mod tests {
             execute(at, sql);
         };
         const META: &str = "CREATE TABLE meta(key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL);";
-        type Put = dyn Fn(&Path);
-        let cases: [(&str, &Put); 9] = [
+        type Put<'a> = &'a dyn Fn(&Path);
+        let cases: [(&str, Put); 9] = [
             ("of another program", &|at| execute(at, "CREATE TABLE theirs(id TEXT)")),
             ("without its version", &|at| of_one(at, "UPDATE meta SET key = 'other'")),
             ("of another shape", &|at| of_one(at, "ALTER TABLE one ADD COLUMN theirs TEXT")),
