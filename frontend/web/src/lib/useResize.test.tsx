@@ -155,10 +155,17 @@ describe('a height the user drags', () => {
     expect(seen).toBe(600)
   })
 
-  it('steps with the keys from a height set, once the panel has it', () => {
-    localStorage.setItem(KEY, '420')
+  it('steps with the keys right after a drag, from the height the panel then has', () => {
+    show(300)
+    pointer('pointerdown', 500)
+    pointer('pointermove', 380)
+    pointer('pointerup', 380)
+    expect(seen).toBe(420)
+    // The panel now shows the height set; the keys step from it.
     show(420)
     key('ArrowUp')
     expect(seen).toBe(436)
+    key('ArrowDown')
+    expect(seen).toBe(404)
   })
 })
