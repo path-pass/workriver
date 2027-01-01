@@ -100,6 +100,43 @@ test('written, suggested, read whole and accepted; a draft in another tab and an
   await expect(field(page, 'Rules for everyone')).toHaveValue('English only.\nMine.')
 })
 
+test('a present text that comes after the window was closed is not taken for seen: the next save is refused too', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await enter(page, d, 'harbor')
+  await open(page)
+  await field(page, 'Rules for everyone').fill('Mine.')
+  // Another window saves the same text meanwhile.
+  expect((await d.api.post(`/api/projects/${id}/rules`, { audience: 'everyone', on: 0, text: 'Theirs.' })).status).toBe(200)
+  const refused = dialog(page).getByText('version 1 is in force. Yours are not saved')
+  await button(page, 'Save').click()
+  await expect(refused).toBeVisible()
+
+  let release = () => {}
+  const held = new Promise<void>(r => { release = r })
+  const rules = `**/api/projects/${id}/rules`
+  await page.route(rules, async route => {
+    await held
+    await route.continue()
+  })
+  const asked = page.waitForRequest(rules)
+  await button(page, 'Show the present text').click()
+  const present = (await asked).response()
+  await close(page)
+  release()
+  await (await present)!.finished()
+
+  await open(page)
+  await expect(field(page, 'Rules for everyone')).toHaveValue('Mine.')
+  await button(page, 'Save').click()
+  await expect(refused).toBeVisible()
+  expect((await d.api.get<ProjectRules>(`/api/projects/${id}/rules`)).items[0]!.text).toBe('Theirs.')
+  // Shown, its place is taken.
+  await button(page, 'Show the present text').click()
+  await expect(lines(page)).toHaveText(['-Theirs.', '+Mine.'])
+  await button(page, 'Save').click()
+  await expect(dialog(page)).toContainText('Version 2, in force since')
+})
+
 const aimed = async (page: Page, at: Locator) => {
   await at.scrollIntoViewIfNeeded()
   const b = (await at.boundingBox())!
