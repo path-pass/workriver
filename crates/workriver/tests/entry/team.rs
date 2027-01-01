@@ -329,6 +329,38 @@ fn a_merge_gate_names_its_commit_and_says_where_no_yes_is_needed() {
     assert_eq!(out,format!("task {} todo\n",made(&out,"task ")));
 }
 
+/// Two writes that reach the service together, over and over: what each is judged by is read in the
+/// transaction that writes it, so one of them comes first and the other is judged by what it left.
+#[test]
+fn a_merge_gate_and_what_it_bars_sent_at_once() {
+    let (fx,s,_) = served();
+    let (port,tl) = (s.port,fx.teamlead.as_str());
+    let tasks = format!("/api/intents/{}/tasks",fx.team.intent);
+    let commit = sha("c1");
+    // The one of the two that is given a start, by turns: neither always comes first.
+    let both = |round: usize,a: (&str,&Value),b: (&str,&Value)| {
+        let go = std::sync::Barrier::new(2);
+        let send = |late: bool,(path,body): (&str,&Value)| { go.wait(); if late { std::thread::sleep(Duration::from_micros(500)) } post(port,path,tl,body).status };
+        std::thread::scope(|t| { let other = t.spawn(|| send(round%3 == 1,b)); (send(round%3 == 2,a),other.join().unwrap()) })
+    };
+    for round in 0..30 {
+        let branch = format!("feat/r{round}");
+        let line = |title: &str| {
+            let l = ok(post(port,&format!("/api/intents/{}/lines",fx.team.intent),tl,&json!({"title":title,"repository":fx.w.remote,"branch":branch,"base":"main"})))["line"]["id"].as_str().unwrap().to_owned();
+            ok(post(port,&format!("/api/lines/{l}/close"),tl,&json!({"handoff":"done"})));
+            let gate = json!({"kind":"gate","subkind":"merge","title":"Merge it","text":"x","line":l,"commit":commit});
+            (l,gate)
+        };
+        let (_,gate) = line("one question");
+        let got = both(round,(&tasks,&gate),(&tasks,&gate));
+        assert!(matches!(got,(200,422) | (422,200)),"two gates for one commit: {got:?}");
+        // The switch is off: a request needs no yes, but never stands beside a question.
+        let (l,gate) = line("a question or a request");
+        let got = both(round,(&tasks,&gate),(&format!("/api/lines/{l}/merge-requests"),&json!({"branch":branch,"head_sha":commit})));
+        assert!(matches!(got,(200,422) | (422,200)),"a gate and a request for one commit: {got:?}");
+    }
+}
+
 #[test]
 fn blind_review() {
     let (fx,s,user) = served_up();
