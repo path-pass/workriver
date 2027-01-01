@@ -132,6 +132,7 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
     : tasks.error !== undefined ? <FailedRead error={tasks.error} retry={tasks.retry} />
     : <Placeholder rows={4} />
   const picked = address.task ?? address.commit
+  const failed = tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }
   const least = narrow && picked ? PANEL_MIN : GRAPH_MIN + (picked ? PANEL_MIN : 0)
   return (
     <div className="flex flex-1 flex-col" style={{ minHeight: least }}>
@@ -139,8 +140,8 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
       {!(narrow && picked) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
       {picked && (
         <Under whole={narrow}>
-          {address.task ? <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} commits={commits} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
-            : <LoosePanel key={picked} address={address} hash={picked} intentNo={intentNo} lines={lines} rows={tasks.data} commits={commits} narrow={narrow} />}
+          {address.task ? <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} commits={commits} failed={failed} narrow={narrow} />
+            : <LoosePanel key={picked} address={address} hash={picked} intentNo={intentNo} lines={lines} rows={tasks.data} commits={commits} failed={failed} narrow={narrow} />}
         </Under>
       )}
     </div>

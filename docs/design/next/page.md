@@ -764,7 +764,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   A review and a gate hand in no commits and do not count. The node, the small map and the panel's head read one answer (`intents/commits.ts` `looseOf`); before the tasks are read the head has no word. It has no
   line to a task and is not laid out with them: these nodes stand under the tasks, or at their right when the graph is higher than wide,
   and no task moves when they come. Picked, its panel says that its input is unknown and has the choice of a task of its line,
-  gates aside (W40); once it is one's, that task stands there, a link. Its conversation is the channel's.
+  gates aside (W40); once it is one's, that task stands there, a link, its head is "Commit" and no gap is named. Its conversation is the channel's.
 - **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line, one after another, when the flow opens,
   on a notice of `code` or `projects` (14.3), and when a line comes or changes its branch or base; of a closed line, by the panel of a task
   on it. It is the data service's copy, as in the code view, whatever machine the line is on ([machines.md](machines.md) 5): a commit

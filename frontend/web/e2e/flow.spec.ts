@@ -716,6 +716,26 @@ test("with the intent's tasks not read, a narrow page's review says so and reads
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+test("with the intent's tasks not read, a narrow page's commit says so and reads them again", async ({ page, d }) => {
+  const c = codeLine(d.data)
+  let fail = true
+  await page.route(`**/api/intents/${c.intent}/tasks`, r => (fail ? r.fulfill({ status: 500, json: {} }) : r.continue()))
+  await signIn(page, d)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=flow&commit=${'a'.repeat(40)}`)
+  await page.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Work' }).click()
+  const at = page.locator('[data-loose]')
+  const again = at.locator('[data-failed]').getByRole('button', { name: 'try again' })
+  await expect(again).toBeVisible()
+  await expect(at.locator('[data-placeholder]')).toHaveCount(0)
+  fail = false
+  await again.click()
+  await expect(at.locator('[data-failed]')).toHaveCount(0)
+  // No line has that commit, or no code has arrived: either way it was read.
+  await expect(at.locator('[data-not-here]').or(at.getByText('No code has arrived yet.'))).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {
   const i = await reviewed(d)
   const t = i.tasks.find(t => (t as Task & { kind: string }).kind === 'implement')!
@@ -970,6 +990,16 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
   })
 }
 
+/** A role of the page's colours, as it is computed. */
+const role = (page: Page, name: string) =>
+  page.evaluate(name => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.color = `var(${name})`
+    const is = getComputedStyle(probe).color
+    probe.remove()
+    return is
+  }, name)
+
 test("a commit that names no task has a node of its own once its code arrives, takes its task there, and stands in that task's Output until it is let go", async ({ page, d }) => {
   const c = codeLine(d.data)
   makeRepository(d.data)
@@ -985,6 +1015,9 @@ test("a commit that names no task has a node of its own once its code arrives, t
   await expect(loose).toHaveCount(2)
   await expect(page.locator('.fnode[data-look="loose"], .mini-loose')).toHaveCount(0)
   await expect(page.locator('.mini-quiet')).toHaveCount(2)
+  await expect(loose.first()).toHaveCSS('border-style', 'dashed')
+  await expect(loose.first()).toHaveCSS('border-color', await role(page, '--flow-line'))
+  await expect(page.locator('.mini-quiet').first()).toHaveCSS('fill', await role(page, '--line-2'))
   await expect(loose.first()).toContainText('Commit')
   await expect(loose.first()).toContainText('the app now')
   const places = () => page.locator('.fnode:not([data-look="quiet"])').evaluateAll(ns => ns.map(n => (n.closest('.react-flow__node') as HTMLElement).style.transform))
@@ -1019,10 +1052,19 @@ test.describe('with a task of its line handed in and none under way', () => {
     const loose = page.locator('.fnode[data-look="loose"]')
     await expect(loose).toHaveCount(2)
     await expect(page.locator('.mini-loose')).toHaveCount(2)
+    await expect(loose.first()).toHaveCSS('border-color', await role(page, '--del'))
+    await expect(page.locator('.mini-loose').first()).toHaveCSS('fill', await role(page, '--del'))
     await expect(page.locator('.fnode[data-look="quiet"]')).toHaveCount(0)
     await loose.first().click()
-    await expect(page.locator('[data-loose] [data-panel-head]')).toContainText('Unregistered · ')
-    await expect(page.getByRole('combobox', { name: 'It belongs to task' })).toBeVisible()
+    const at = page.locator('[data-loose]')
+    await expect(at.locator('[data-panel-head]')).toContainText('Unregistered · ')
+    // Given to a task here, it is no gap any more.
+    await page.getByRole('combobox', { name: 'It belongs to task' }).click()
+    await page.getByRole('option').first().click()
+    await expect(at.locator('[data-owner]')).toBeVisible()
+    await expect(at.locator('[data-panel-head]')).toContainText('Commit · ')
+    await expect(at).not.toContainText('names no task')
+    await expect(loose).toHaveCount(1)
   })
 })
 
@@ -1323,13 +1365,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await drawn(gate, three, dashes, '3px', /, not its main prerequisite$/)
   await drawn(two, three, 'none', '3px', /, its main prerequisite$/)
   await expect(page.locator(`.fnode[data-task="${three}"]`)).toContainText('waiting for you')
-  const violet = await page.evaluate(() => {
-    const probe = document.body.appendChild(document.createElement('i'))
-    probe.style.color = 'var(--you)'
-    const is = getComputedStyle(probe).color
-    probe.remove()
-    return is
-  })
+  const violet = await role(page, '--you')
   await expect(edge(gate, three).locator('path.react-flow__edge-path')).toHaveCSS('stroke', violet)
   await expect(edge(two, three).locator('path.react-flow__edge-path')).not.toHaveCSS('stroke', violet)
 })

@@ -10,7 +10,7 @@ import { useAct } from '../../api/act'
 import * as calls from '../../api/calls'
 import type { Line, TaskRow } from '../../api/wire'
 import { format, type Address } from '../../app/address'
-import { NotHere, Placeholder, RefusalLine } from '../../app/frames'
+import { FailedRead, NotHere, Placeholder, RefusalLine } from '../../app/frames'
 import { go } from '../../app/route'
 import { useEscape } from '../../lib/escape'
 import { looseOf, ownersOf, type Commits } from '../commits'
@@ -20,7 +20,7 @@ import { useIntentText } from '../text'
 import { CommitLine, useUnread } from './Commits'
 import { HeadEnd, Sides } from './TaskDetail'
 
-export function LoosePanel({ address, hash, intentNo, lines, rows, commits, narrow }: { address: Extract<Address, { kind: 'intent' }>; hash: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; commits: Commits | undefined; narrow: boolean }) {
+export function LoosePanel({ address, hash, intentNo, lines, rows, commits, failed, narrow }: { address: Extract<Address, { kind: 'intent' }>; hash: string; intentNo: number; lines: Line[]; rows: TaskRow[] | undefined; commits: Commits | undefined; /** The read of `rows`. */ failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
   const { t } = useIntentText()
   const act = useAct()
   const unread = useUnread()
@@ -32,21 +32,21 @@ export function LoosePanel({ address, hash, intentNo, lines, rows, commits, narr
   const owner = rows?.find(r => r.id === of)
   const line = lines.find(l => l.id === c?.line)
   const read = commits !== undefined && rows !== undefined
-  const look = c?.quiet === false ? 'loose' : 'quiet'
+  const look = c?.quiet === false && !owner ? 'loose' : 'quiet'
   // Of a line not read it may be one.
   const not = lines.flatMap(l => { const r = commits?.get(l.id); return r && 'error' in r ? [unread(l, r)] : [] })
   return (
     <div className="@container/task mx-2 mt-1 mb-2 flex min-h-0 flex-1 flex-col overflow-y-auto rounded-md border border-line bg-surface" data-loose={hash}>
       <div className="flex flex-none items-center gap-1.5 px-3 py-2 text-sm font-semibold" data-panel-head="">
-        {/* Before the tasks are read either word may be wrong; of one that is not here only "commit" is true. */}
-        {read && <Icon name={kindIcon({ kind: 'implement' }, look)} />}
-        <span className="min-w-0 flex-1 truncate">{read ? looseName(t, look) : <span aria-hidden className="inline-block h-3 w-20 rounded-sm bg-sunken align-middle" data-placeholder="" />} · <span className="font-mono">{hash.slice(0, 8)}</span></span>
+        {/* While the tasks are read either word may be wrong; of one that is not here, and when they could not be read, only "commit" is true. */}
+        {(read || failed) && <Icon name={kindIcon({ kind: 'implement' }, look)} />}
+        <span className="min-w-0 flex-1 truncate">{read || failed ? looseName(t, look) : <span aria-hidden className="inline-block h-3 w-20 rounded-sm bg-sunken align-middle" data-placeholder="" />} · <span className="font-mono">{hash.slice(0, 8)}</span></span>
         <HeadEnd link={new URL(format({ kind: 'intent', project, intent, commit: hash }), window.location.href).href} onClose={close} narrow={narrow} />
       </div>
       {c && rows ? (
         <Sides
           input={<>
-            <div className="text-xs text-ink-2">{t('io.unknownInput')}</div>
+            {!owner && <div className="text-xs text-ink-2">{t('io.unknownInput')}</div>}
             <div className="mt-2 flex min-h-7 items-center gap-2 text-xs">
               {t('io.linkTo')}
               {owner ? <button type="button" className="min-w-0 truncate underline underline-offset-2" onClick={() => go({ kind: 'intent', project, intent, task: owner.id })} data-owner=""><span className="font-mono">{taskName(intentNo, owner)}</span> {visible(owner.title)}</button> : (
@@ -67,7 +67,7 @@ export function LoosePanel({ address, hash, intentNo, lines, rows, commits, narr
             {line && <div className="mt-1 font-mono text-xs text-ink-2">{visible(line.branch)}</div>}
           </>}
         />
-      ) : !read ? <Placeholder /> : not.length > 0 ? <p className="px-3 text-xs text-ink-2">{not[0]}</p> : <NotHere />}
+      ) : failed ? <FailedRead {...failed} /> : !read ? <Placeholder /> : not.length > 0 ? <p className="px-3 text-xs text-ink-2">{not[0]}</p> : <NotHere />}
     </div>
   )
 }

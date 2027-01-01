@@ -1220,8 +1220,8 @@ describe('its commits', () => {
   })
 
   describe('of no task', () => {
-    const loose = (o: { commits?: Commits; list?: TaskRow[]; hash?: string } = {}) =>
-      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash={o.hash ?? 'c9'} intentNo={14} lines={[on]} rows={'list' in o ? o.list : [row(1, { state: 'delivered' }), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4, { state: 'todo' })]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} narrow={false} />
+    const loose = (o: { commits?: Commits; list?: TaskRow[]; hash?: string; failed?: { error: unknown; retry: () => void } } = {}) =>
+      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash={o.hash ?? 'c9'} intentNo={14} lines={[on]} rows={'list' in o ? o.list : [row(1, { state: 'delivered' }), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4, { state: 'todo' })]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} failed={o.failed} narrow={false} />
 
     it('says what it is, that no task is named, and takes the task it belongs to', async () => {
       await draw(done, { node: loose() })
@@ -1255,6 +1255,26 @@ describe('its commits', () => {
         await draw(done, { node: loose({ commits, hash, list }) })
         expect(head().textContent).toBe(`${word} · ${hash}`)
       }
+    })
+
+    it('once it is a task’s it is a commit, no gap, whether that is said or taken back while it is open', async () => {
+      const handed = (linked: string[]) => loose({ list: [row(1, { state: 'delivered', linked })] })
+      const said = () => [host.querySelector('[data-panel-head]')!.textContent, host.textContent!.includes('The commit names no task'), host.querySelector('[data-owner]')?.textContent]
+      await draw(done, { node: handed([]) })
+      expect(said()).toEqual(['Unregistered · c9', true, undefined])
+      await draw(done, { node: handed(['c9']) })
+      expect(said()).toEqual(['Commit · c9', false, 'i14#1 task 1'])
+      await draw(done, { node: handed([]) })
+      expect(said()).toEqual(['Unregistered · c9', true, undefined])
+    })
+
+    it('the tasks could not be read: says so, and reads them again', async () => {
+      const retry = vi.fn()
+      await draw(done, { node: loose({ commits: undefined, list: undefined, failed: { error: new Error('no'), retry } }) })
+      expect(host.querySelector('[data-placeholder]')).toBeNull()
+      expect(host.querySelector('[data-panel-head]')!.textContent).toBe('Commit · c9')
+      await press(host.querySelector('[data-failed] button'))
+      expect(retry).toHaveBeenCalledOnce()
     })
 
     it('one the lines do not have is not here; it closes to the flow', async () => {
