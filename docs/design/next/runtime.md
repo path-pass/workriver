@@ -353,6 +353,9 @@ begins by itself when such a command ends ([sidecar.md](sidecar.md) 5B.1). The s
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
 
+After a compaction too an agent is told to run `workriver brief`, by one fixed sentence in the
+turn that goes on: a reminder, no delivery and no turn of its own (sidecar.md 5.4).
+
 How the guide reaches a resumed session is sidecar.md 5.1. It is also given in the resume
 itself, which holds from the session's next compaction on (sidecar.md 5.1, 5B.1).
 
@@ -491,10 +494,10 @@ Kept from revision 2, with the review's narrowing (P2-7):
 
 - The command (sidecar.md 5B.1): `claude -p --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --replay-user-messages
-  --permission-prompt-tool stdio --permission-mode auto [--model …]
-  [--append-system-prompt <guide>]`, then at a start `--session-id <a UUID of the
-  adapter's>`, at a resume `--resume <session>`; the user's own `claude` and login. The
-  mode is `auto` always.
+  --permission-prompt-tool stdio --permission-mode auto --settings <the hook that prints the
+  sentence after a compaction> [--model …] [--append-system-prompt <guide>]`, then at a
+  start `--session-id <a UUID of the adapter's>`, at a resume `--resume <session>`; the
+  user's own `claude` and login. The mode is `auto` always.
 - **What the handshake can check** (sidecar.md 5B.1): `initialize` succeeds, before any
   input. Its answer gives the version and a list that resolves a model named by the
   launch. With none named, "up" gives the session and version alone. With an input,

@@ -1364,8 +1364,8 @@ record, the turns, the situation and the notices.
   on 0.179.0 alone. That a later resume finds an earlier one's in place after a compaction
   was seen in a trace on 0.179.0; no use case holds it).
 
-  Nothing is written to the agent that is not a delivery: the head rides on
-  one.
+  Nothing is written to the agent that is not a delivery, but for the sentence after a
+  compaction (5.4): the head rides on one.
 - **Every agent is started and resumed under one approval mode, `auto`** (the user's
   decision of 2026-12-06: «这一版做成只支持auto»). The mode is no field of a launch, no
   setting of a project or a machine and no control of the page, and a resume gives the
@@ -1460,6 +1460,8 @@ the same `turn/start` sent twice ran two turns. And a `turn/start` while a turn 
   `effect`. A turn that ends before the echo ends the message `no_output` (5.2).
 - Only the Codex adapter gives a question that is not waited for (5.5), so no other harness is
   given such a message.
+- **The second thing put into a running turn is no message**: the sentence after a compaction
+  (5.4).
 - **The race that is left**: the harness starts a turn by itself between the sidecar's
   check and its write (measured: it can, with a goal set on the thread), and the prompt
   joins it. Then the frames name a turn that was already running. The entry ends
@@ -1495,6 +1497,36 @@ which neither form allows, pair across turns. The protocol cannot distinguish a
 duplicate from two different compactions in one turn reported one in each form.
 The manager accepted counting those two as one because an undercount in a case
 nobody has seen is preferable to a double count.
+
+**The sentence after a compaction.** A session goes on with a summary, and holds of its
+brief only what the summary does. So the adapter has one fixed sentence put into the turn
+that goes on. It is one constant (`COMPACTED` in `adapter/mod.rs`), the same on every
+harness and for every role, and names nothing a blind worker may not know:
+
+```
+Your context was compacted. Before you go on, run `workriver brief`: what it says holds now, not what the summary kept of it.
+```
+
+It is a reminder and no delivery: no entry, no message in a channel, no turn of its own, no
+evidence of a message's effect. Nothing is built on its coming before the agent's next act.
+Claude Code is given it by a hook (5B.1). Codex skips a hook the user has not trusted, also
+one given for one process, so its adapter writes it:
+
+- **One `turn/steer {threadId, expectedTurnId, input}`**, naming the item's turn, when the
+  `contextCompaction` item completes. Only for the session's own thread: a sub-agent's gets
+  none. The legacy notification writes none, so the two forms of one compaction give one.
+- **Its echo is passed over**: a `userMessage` with no id of ours ends no message and is no
+  evidence, and its frame is kept. The success reply gives nothing.
+- **A refusal changes nothing, and nothing is written again.** Once the turn has ended Codex
+  refuses it ("no active turn to steer"), so it starts no turn.
+- **No order is claimed.** On 0.179.0 (T14), for a compaction before the turn's first request
+  and for one between two commands, in a thread started and in one resumed, the sentence is
+  in a later request of the same turn, not always in the first after the compaction: that one
+  may be under way when the sentence is written.
+
+None comes when Codex compacts with no turn running, or when the turn ends before it is
+written. The guide still says to run `workriver brief` when the agent has no memory of its
+work. A scripted model shows that the sentence arrives, not that a model then follows it.
 
 ### 5.5 Approvals
 
@@ -1922,10 +1954,11 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 - **Version 2.1.340.** Scripted: macOS (arm64). Live: macOS, and `l4b` alone on Linux.
   Other versions: nothing, but for `s16` (row 17; 5A.4 item 5): run on 2.1.346 and
   2.1.354, scripted, on macOS, and not on 2.1.340.
-- **Scripted** (cases `c0` to `s13`): the product's whole line (`-p --input-format
+- **Scripted** (cases `c0` to `s13`): the product's whole line, but for the hook it has
+  since (5B.1): `-p --input-format
   stream-json --output-format stream-json --verbose --include-partial-messages
   --replay-user-messages --permission-prompt-tool stdio --permission-mode auto
-  --append-system-prompt <guide>`, and `--session-id` or `--resume`), a made-up key, a
+  --append-system-prompt <guide>`, and `--session-id` or `--resume`; a made-up key, a
   temporary configuration directory, home and project, and a stand-in for the Messages
   API on 127.0.0.1 that plays a script. Where a case needed a command to run, the mode
   was `default` with the request answered, because under `auto` with no reachable
@@ -2018,7 +2051,7 @@ version has its own reviewed list (rule M, as 14.1.3 for Codex).
 | 11, `stop` | **An interrupt has a receipt `{still_queued: []}` in every case** (s5: while the model streams, while a tool runs, while a request is open, before the echo, with no turn running). It stops: the turn ends `error_during_execution`; before the echo, the turn ends before the model replies; a prompt after it runs. **An interrupt that meets a turn's end** (s14: written as the turn's last stream frame is read, and as its `result` is read, the next prompt written after that `result`): the turn ends `success`, and so does the next prompt's turn | "That it stopped anything" becomes MEASURED | An interrupt meeting a turn the CLI started by itself |
 | 12, "cannot be used now" | (s6, scripted API-key errors, with the rig's three variables set, which the product does not set) 429: 10 retries, 11 requests, 10 `system/api_retry`; 401: the same; 529: 2 retries, 3 requests; a 200 ending in an error event: 4 requests, 2 `api_retry`. Each ends as row 6 says, with row 5's `error` | What a scripted API-key error shows, as the plan's row says, and only that | A subscription's limit or sign-in. `rate_limit_event`. A quota run out |
 | 13, a failed turn's prompt | **The failed prompt is in the next model request** (s6, all four). A prompt whose process was killed while the model was awaited stays in the resumed session, followed by an assistant text the stand-in did not script (f6) | "Not measured" becomes MEASURED: it stays. No operation that removes it was looked for | — |
-| 15, compaction | (s13) `/compact` gives `system/compact_boundary`, a Messages request that asks for the summary, and a `success` result | DOC becomes MEASURED, scripted | A compaction the CLI starts by itself |
+| 15, compaction | (s13) `/compact` gives `system/compact_boundary`, a Messages request that asks for the summary, and a `success` result | DOC becomes MEASURED, scripted | A compaction the CLI starts by itself: on 2.1.354 alone, and what a hook puts into the turn after one (5B.1) |
 | 16, `leave` | (s11, through the host's own close: the input closed, TERM 1 s later if it still runs, KILL 2 s after that) **A command running: the closed input did not end the CLI within 1 s; TERM did** (the host sent TERM alone; status 143), and the command's process did not outlive it. A request open, or idle: it ended at the closed input, before TERM. **Every Bash command runs in a session of its own** (not the CLI's); **a `nohup` background child outlives the CLI**, in its own session | 6.1 steps 4 and 5 as they stand give the close with a command running: TERM ends it. The background child is a leftover: 6.3 and 6.4 as they stand are where it is seen; whether its environment can name its session there was not readable on macOS | Linux. A sub-agent's process |
 | 17, the guide | (s3) The system prompt ends with the guide in a new session and after resumes. **A resume with a changed `--append-system-prompt` keeps the old guide until the session's next automatic compaction; from then on every request holds the new one, and after a resume without the argument none** (s16, 2.1.346 and 2.1.354). A guide before a prompt's text reaches the model. Live (l1, haiku): after a resume with the guide argument the model answered with the guide's word | 5.1's third row (the guide before the next prompt while the recorded hash differs) is what reaches the model with a new guide before a compaction: MEASURED that the argument at a resume does not. The argument is given at a resume too, for after one (5B.1) | Whether a model follows its guide after a compaction |
 
@@ -2089,7 +2122,7 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 
 | What | The adapter | Rests on |
 |---|---|---|
-| The command | `<harness_path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --permission-mode auto`, then `--model <m>` when the launch names one and `--append-system-prompt <the guide's text>` when it has a guide. A start: `--session-id <id>`. A resume: `--resume <launch.resume>` and no `--session-id` (f2: it needs `--fork-session` with `--resume`). The guide is given at a resume for the session's next compaction: without it the model is sent none from then on (s16). The mode is `auto` always, with no per-project setting (the user's decision) | 5A.3 rows 1, 2, 17 |
+| The command | `<harness_path> -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio --permission-mode auto`, then `--settings` with the one hook that prints the sentence after a compaction (below), `--model <m>` when the launch names one and `--append-system-prompt <the guide's text>` when it has a guide. A start: `--session-id <id>`. A resume: `--resume <launch.resume>` and no `--session-id` (f2: it needs `--fork-session` with `--resume`). The guide is given at a resume for the session's next compaction: without it the model is sent none from then on (s16). The mode is `auto` always, with no per-project setting (the user's decision) | 5A.3 rows 1, 2, 17; p10 |
 | What `command` removes | Nothing (`remove` is empty). The CLI replaces each of the five per-session names it inherits with its own (f4: started with another session's values, the turn completed); the 22 names s10 found in the tool's shell are the CLI's own additions, not inherited; 2.4's four `WORKRIVER_*` and `PATH` must reach the tool's shell, and do (s10). There is nothing whose removal a measurement asks for | 5A.3 row 1 |
 | The session id | At a start a new UUID (`uuid::Uuid::now_v7`, the crate and feature already in the lock), made once with the adapter; at a resume `launch.resume`. The CLI refuses an id that is no UUID (f2) | 5A.3 row 2 |
 | `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and, if the launch names a model, its `resolvedModel` in the list of `models` (matched by `value`) or the full name as given. With no model in the launch, the model is unknown at this point. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
@@ -2109,6 +2142,23 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3` and 60,000 input tokens reported on the third reply,
 the fourth turn gave `system/compact_boundary` with `compact_metadata.trigger` set to
 `auto`. No manual boundary appeared. The fifth turn completed on the same session.
+
+**The sentence after a compaction** (5.4). `--settings` holds one `SessionStart` hook for
+`compact`, whose command prints the sentence, at every start and resume. Claude Code puts what
+such a hook prints into the context; its document names this use: "Use a `SessionStart` hook
+with a `compact` matcher to re-inject critical context after every compaction"
+([hooks guide](https://code.claude.com/docs/en/hooks-guide#re-inject-context-after-compaction)).
+Measured on 2.1.354 (p10), for a compaction before the turn's first request and for one between
+two tool calls, in a session started and in one resumed:
+
+- The sentence is in the first request after the summary, in the same turn. The message has its
+  one effect, and no turn is added.
+- The guide is in that request too.
+- The user's own hook for the same event and the project's run as well: ours takes the place of
+  none.
+
+What the CLI says of the hook is recorded as any frame with no row of its own is (5B.3). None
+comes when hooks are off: `disableAllHooks`, or a managed setting that allows only its own.
 
 **5.6's three answers, for Claude.** A message begun and not yet started (its `started` not
 read) is begun, never written again (delivery.md R5); the CLI does not run a UUID again
@@ -2352,11 +2402,12 @@ No product start runs an adapter before the cutover.
 - **Lines** (`tests/claude.rs`): the adapter and the real core a step at a time, each line
   in a shape a checked point of 5A showed, or the vendor's schema where its case says so.
   Evidence of the adapter's rule, never of Claude.
-- **Real, the product** (`tests/claude/product.rs`, `p1` to `p9`, ignored, run by name with
+- **Real, the product** (`tests/claude/product.rs`, `p1` to `p10`, ignored, run by name with
   `CLAUDE_BIN`): the adapter from the table and the real core over a real file, made in the
   host's order (`Rig::hosted`), on the real binary's pipes, against the stand-in, under the
   rule of 5A.2 with a temporary `HOME` and `CLAUDE_CONFIG_DIR`. Their verdicts are in
-  `V2_1_340`, every point with counter rows in `every_case_can_fail`. On 2.1.340, all found:
+  `V2_1_340`, p10's in `REMINDER`, every point with counter rows in `every_case_can_fail`.
+  On 2.1.340, all found:
   p1 one message of three blocks (up, the turn's end and usage, one effect, three items,
   the deltas); p2 a stop before the model replies and one while a block streams; p3 a resume
   (the command, "up" resumed, the conversation reaches the model); p4 a session never given a
@@ -2367,7 +2418,7 @@ No product start runs an adapter before the cutover.
   request open at a stop (5B.7).
   On 2.1.354, p1 also checks a start without `--model` with Haiku in Claude Code's
   settings. The list's default was Opus. The launch names no model and the state at
-  `system/init` names Haiku.
+  `system/init` names Haiku. p10, on 2.1.354 alone: the sentence after a compaction (5B.1).
 
 ### 5B.7 Requests (N3.2)
 
@@ -5514,6 +5565,7 @@ before the commit is delivered, and the case seen red.
 | T11 | Lines, the Codex adapter and the real core of part (h), the clock moved by the test; **built at the merge** | **The look once a minute, on Codex** (8.2). A message's turn fails with the usage error before any item of the model; the minute, three times: the read answers `false`, then is refused, then answers `true`. And the same with a second message to do behind the first | The entry is to do again and stated so; `unusable` then `turn_ended`; no `turn/start` while the note stands. At each minute one `account/rateLimits/read` and nothing else. At `true`: `usable`, and one `turn/start` whose `clientUserMessageId` is the first message's id; the second follows by the ordinary order | A `turn/start` written at a minute for `quota` (tried in the place of asked); the note ended by the timer; the message ended `no_output` or `effect` at the failed turn; a new id for the message written again |
 | T12 | Lines through the adapter and core | **What ends a message** (5.2, decision 180). The `turn/start` reply, `turn/started` and echo, then the turn ends with no output. Try each model item. Try both tool calls reported only as requests with a matching, missing, empty or different `turnId` and with or without a later item | The reply and echo name the turn and end nothing. Without output the turn ends the message `not_done`, `no_output`. A question or permissions request naming a turn gives `ModelOutput` for it before `Request` or the facts of a refusal. The first output in the message's turn ends it `effect` once, even if nothing follows before the turn ends | Counting the `userMessage`, command or file approval, automatic denial card or request without a turn id as output. Another turn's output ending the message. A later item or the turn's end settling it again |
 | T13 | Real (M22's given, the model's answer two commands), on 0.179.0; Lines for the order the test chooses | **A message the agent asked for** (5.3), written while the first command runs. By name: `cargo test -p workriver-sidecar --test codex_real -- --ignored t13` | Written at once; one harness turn, one span; `effect` once, at the model's first item after its echo, though the second command starts between its write and its echo | Held for the turn's end; `effect` at the second command |
+| T14 | Real, on 0.179.0; Lines for another thread's compaction, the legacy form and the refusal | **The sentence after a compaction** (5.4): a thread started and one resumed, compacted before a turn's first request and between two commands; then a turn whose end Codex has written before the compaction is read. By name: `cargo test -p workriver-sidecar --test codex_real -- --ignored t14` | One `turn/steer` at the item's end, of its thread and turn; the sentence in a later request of the turn, the first after the compaction told apart and no order claimed; the guide in each; the echo's frames kept; one harness turn, `effect` once. In the turn that ended: refused, written once, shown nowhere, and the next message has its effect | Written as a message of its own, at the item's start, for another thread or again after the refusal; the echo taken for output |
 | T8 | Real (M10's given) | The guide put before a prompt, after a start and after a resume | One `turn/start`; at the stream's receiving end the model's user message is the guide and then the delivery's text unchanged, once | The guide given at a resume as `developerInstructions` alone |
 | T9 | Real (M3's given); Lines for what the binary does not send | A turn with an item of each kind that streams, and a command. Lines: a line that is not JSON; a notification the adapter has no kind for; an `agentMessage` with `delivery: "async"` | The rows of 4.3; **no `pid` in any `tool` row**; every line in one `raw` or, a delta, in none; for the command's output the `delta` rows lack the first chunk and the completed row has the whole. The unknown line: an `other` row and no failure. The asynchronous question: a `message` row with its `questions`, and no request; any other message's row has none | A delta that keeps its frame; a `pid` taken from `processId`; a request opened for an asynchronous question |
 | A1 | Real (M13's given); Lines for the two the binary does not give | A command approval. Lines: `availableDecisions` absent; an option the adapter has no id for | The options are the three the request lists, with the ids of 5.5; the answer written is the option's payload as it came. Absent: the four of a file. No id of ours: `other:1` | A payload rebuilt from the id; a `decline` offered that the request did not list |
@@ -5575,7 +5627,8 @@ second write: T3, D3, X5. The join: M2. An answer racing an interrupt (one race,
 K5, A10. An unknown request refused: R1, R2.
 The 429: M12, T7, N1, N6; the look once a minute, asking by the read or trying with
 the message: N2 to N4, T11, X6; what acts meanwhile: N5; `hello.unusable`: N7. What
-ends a message: T12, T13, N8, N9. What the model is actually sent as
+ends a message: T12, T13, N8, N9. The sentence after a compaction: T14.
+What the model is actually sent as
 developer and user content: M10, T8, X3. Usage from its notification: T6. `leave`: L1 to
 L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 
