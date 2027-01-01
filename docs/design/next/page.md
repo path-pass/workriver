@@ -645,7 +645,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
 - **What a task was given** is under its text, what it is to change with the rest, a link each, by its number and title, to its text; beside one whose document
-  has a newer version, "v2 exists", a link to that; what a review reads apart, above its text. With none: "Given no output: the text alone."
+  has a newer version, "v2 exists", a link to that, whose window stays at the version it was opened with: when the next one
+  comes it offers "v3" in its head, in room kept for it, and only a press goes there; what a review reads apart, above its text. With none: "Given no output: the text alone."
 - **A gate shows what it asks about**: the versions it was given (task-panel.md 2.15), before it waits, while it does
   and once it is answered; the answer never waits for one to be opened or read. With none it is a plain question, and nothing is said of it.
 - **A gate is answered here and nowhere else** (W26). A manual test and a design confirmation

@@ -1333,3 +1333,51 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(edge(gate, three).locator('path.react-flow__edge-path')).toHaveCSS('stroke', violet)
   await expect(edge(two, three).locator('path.react-flow__edge-path')).not.toHaveCSS('stroke', violet)
 })
+
+for (const from of ["a task's node", "its delivery's card in the chat"])
+test(`a document's window opened from ${from} stays at its version when the next one comes, until a press`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'delivered' && (t as Task & { kind: string }).kind === 'implement')!
+  const doc = (version: number) => ({ id: `0193a000-0000-7000-8000-00000000000${version}`, doc: 1, version, title: `Take ${version}`, task: i.tasks[0]!.id, task_no: i.tasks[0]!.no, gate: false })
+  let newest = 2
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => { b.task.given = [{ id: 'g1', used: 'input', output: doc(1), newer: doc(newest) }] }))
+  await page.route('**/api/outputs/*', r => {
+    const v = Number(new URL(r.request().url()).pathname.at(-1))
+    return r.fulfill({ json: { output: doc(v), text: Array.from({ length: 80 }, (_, k) => `Paragraph ${k + 1} of take ${v}.`).join('\n\n'), files: [{ id: `f${v}`, name: `take-${v}.txt`, mime: 'text/plain', size: 4 }] } })
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  if (from === "a task's node") await node(page, t.id).click()
+  else {
+    // Shown, for it is to the teamlead.
+    await page.evaluate(() => localStorage.setItem('workriver.next.agent-notices', 'show'))
+    await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=agents&task=${t.id}`)
+    await page.locator('aside').last().locator('[data-card="delivered"]').getByRole('button', { name: 'see the result' }).click()
+  }
+  await panel(page, t.id).getByRole('button', { name: 'v2 exists' }).click()
+  const w = page.locator('[data-viewer]')
+  const title = w.locator('[data-slot="dialog-title"]')
+  const body = w.locator('[tabindex="0"]').filter({ has: page.locator('[data-output-body]') })
+  await expect(w.getByText('Paragraph 40 of take 2.')).toBeAttached()
+  await body.evaluate(e => (e.scrollTop = 700))
+  const next = w.getByRole('button', { name: 'v3 exists' })
+  await expect(next).toHaveCount(0)
+  const at = () => w.evaluate(e => ({ title: e.querySelector('[data-slot="dialog-title"]')!.textContent, wide: e.querySelector('[data-slot="dialog-title"]')!.getBoundingClientRect().width, top: e.querySelector('[data-output-body]')!.parentElement!.scrollTop, text: e.querySelector('[data-output-body]')!.textContent }))
+  // once: as it stood before the next version came.
+  const was = await at()
+  expect([was.title, was.top, was.text!.includes('take-2.txt')]).toEqual(['d1 v2 Take 2', 700, true])
+  // Version 3 is handed in: the page reads the task again.
+  newest = 3
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await expect(next).toBeVisible()
+  await expect(next).toHaveText('v3')
+  await settled(page)
+  await expect.poll(at).toEqual(was)
+  await next.click()
+  await expect(title).toHaveText('d1 v3 Take 3')
+  await expect(w.getByText('Paragraph 40 of take 3.')).toBeAttached()
+  await expect(w.getByText('take-3.txt')).toBeAttached()
+  await expect(next).toHaveCount(0)
+  await expect(w).toBeFocused()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})

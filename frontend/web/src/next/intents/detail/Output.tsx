@@ -4,6 +4,8 @@ import { useContext, useState, type ReactNode } from 'react'
 import { OTHER } from '@/content/choice/surface'
 import { visible } from '@/content/visible'
 import { contentLang, useT } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
 import type { GivenOutput, OutputOne, OutputVersion } from '../../api/wire'
 import { FailedRead } from '../../app/frames'
@@ -16,20 +18,36 @@ import { useIntentText } from '../text'
 import { Prose } from './Prose'
 import type { Task } from './types'
 
-/** `label`: what the link says in place of the number and the title, which its window has. */
-export function OutputLink({ o, label, gate }: { gate?: Kinded; o: Omit<OutputVersion, 'task' | 'base'>; label?: string }) {
+type Linked = { o: Omit<OutputVersion, 'task' | 'base'>; gate?: Kinded }
+
+/**
+ * `label`: what the link says in place of the number and the title, which its window has. The
+ * window stays at the version it was opened with; once the link leads to another, it offers that.
+ */
+export function OutputLink({ o, label, gate }: Linked & { label?: string }) {
   const { t } = useIntentText()
-  const [open, setOpen] = useState(false)
-  const title = o.gate ? t('output.answer', { no: o.task_no, title: visible(o.title) }) : visible(o.title)
-  const name = `d${o.doc} v${o.version}`
-  // A space of the code's font is wide: a narrow one between the number and the version.
-  const shown = <><span className="font-mono [word-spacing:-0.3em]">{name}</span> <span lang={contentLang(title)}>{title}</span></>
+  const [open, setOpen] = useState<Linked>()
+  const named = (o: Linked['o']) => {
+    const title = o.gate ? t('output.answer', { no: o.task_no, title: visible(o.title) }) : visible(o.title)
+    const name = `d${o.doc} v${o.version}`
+    // A space of the code's font is wide: a narrow one between the number and the version.
+    return { title: `${name} ${title}`, shown: <><span className="font-mono [word-spacing:-0.3em]">{name}</span> <span lang={contentLang(title)}>{title}</span></> }
+  }
+  // Its room is there before it is: nothing in the head moves.
+  const next = open && (
+    <Button variant="outline" size="xs" className={cn('min-w-10', open.o.id === o.id && 'invisible')} aria-label={t('output.newer', { version: o.version })} data-next-version="" onClick={e => {
+      e.currentTarget.closest<HTMLElement>('[role="dialog"]')!.focus()
+      setOpen({ o, gate })
+    }}>
+      v{o.version}
+    </Button>
+  )
   return (
     <>
-      <button type="button" className="text-left text-sm underline underline-offset-2" onClick={e => (e.currentTarget.focus(), setOpen(true))} data-output={o.id}>
-        {label ?? shown}
+      <button type="button" className="text-left text-sm underline underline-offset-2" onClick={e => (e.currentTarget.focus(), setOpen({ o, gate }))} data-output={o.id}>
+        {label ?? named(o).shown}
       </button>
-      {open && <Window title={`${name} ${title}`} shown={shown} onClose={() => setOpen(false)}><Whole gate={gate} key={o.id} id={o.id} /></Window>}
+      {open && <Window {...named(open.o)} tools={next} onClose={() => setOpen(undefined)}><Whole gate={open.gate} key={open.o.id} id={open.o.id} /></Window>}
     </>
   )
 }

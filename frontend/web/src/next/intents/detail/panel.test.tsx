@@ -709,6 +709,29 @@ describe('its output', () => {
     expect(got.asked).toEqual([two.id, 'o9'])
   })
 
+  it('a window opened at a newer version stays at it when the next one comes, which it offers in its head; only a press changes it', async () => {
+    const newer = (version_: number) => ({ ...version(1, 3), id: `v${version_}`, version: version_, title: `take ${version_}` })
+    const given = (n: number) => whole({ given: [{ id: 'g1', used: 'input', output: version(1, 2), newer: newer(n) }] } as unknown as Partial<TaskDetail>)
+    got.output = { output: newer(2), text: 'the second', files: [] }
+    await draw(given(2))
+    got.asked = []
+    await press(input().querySelectorAll('[data-output]')[1]!)
+    await settle()
+    const head = () => shown()!.querySelector('[data-slot="dialog-title"]')!.textContent
+    const next = () => shown()!.querySelector<HTMLElement>('[data-next-version]')!
+    expect([head(), next().className.includes('invisible')]).toEqual(['d1 v2 take 2', true])
+    await again(given(3))
+    await settle()
+    expect(input().querySelector('[data-given]')!.textContent).toContain('v3 exists')
+    expect([head(), shown()!.textContent!.includes('the second'), got.asked]).toEqual(['d1 v2 take 2', true, ['v2']])
+    expect([next().textContent, next().getAttribute('aria-label'), next().className.includes('invisible')]).toEqual(['v3', 'v3 exists', false])
+    got.output = { output: newer(3), text: 'the third', files: [] }
+    await press(next())
+    await settle()
+    expect([head(), shown()!.textContent!.includes('the third'), got.asked, next().className.includes('invisible')]).toEqual(['d1 v3 take 3', true, ['v2', 'v3'], true])
+    expect(document.activeElement, 'the button is gone, the focus is not').toBe(shown())
+  })
+
   it.each(['implement', 'design', 'research', 'review', 'tests'] as const)('of %s: each document of one delivery has its line and what it was made from, a short one its text, a long one only its link', async kind => {
     const base = { id: 'o0', version: 1, title: 'the first' }
     const more = [
