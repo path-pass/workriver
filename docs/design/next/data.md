@@ -305,7 +305,8 @@ the manager suggests: (new) --> proposed --> in_force             (the user acce
   empty one. So the stored text, the one the user reads and the one a brief prints are the same.
   Such a character is removed and not refused: it comes with a text pasted from elsewhere, and
   nobody can look for what does not show. What `clean` leaves, the joiners that emoji and some
-  scripts need and a few rare ones, the page marks in a change it draws ([page.md](page.md) 4).
+  scripts need, the spaces that could pass for the plain one and a few rare ones, the page marks in
+  a change it draws ([page.md](page.md) 4).
 - The row in force is ended before the next one takes its place; it is in force since its
   `updated_at`. The history is kept. The page does not show it.
 

@@ -73,8 +73,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
 
 - Raw HTML in a message is not rendered. A picture it links to is not fetched, only linked.
 - Control characters, and characters that are invisible or change the reading order, are
-  drawn as visible marks such as `⟨U+202E⟩`. A command you are asked to approve reads as it
-  will run.
+  drawn as visible marks such as `⟨U+202E⟩`. In commands, file paths and changes of a
+  project's rules, so is a space that could pass for the ordinary one. A command you are
+  asked to approve reads as it will run.
 - Diagrams are shown as images. An attached file opened on its own runs no script.
 - A message signed by workriver is a fixed sentence and quotes no agent.
 

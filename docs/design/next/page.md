@@ -386,7 +386,8 @@ the menu "⋯" or from a suggestion's card (8.1).
   both texts in the code view's colours, never folded or cut, and below its end Accept, Decline
   and Edit. Both sides are drawn by `visibleStrict`, as the command of an approval is: a rule can hold
   a path or a command, and two that differ must not look the same. So a character that shows nothing
-  and that the one normal form leaves ([data.md](data.md) 6.1) has its mark, inside an emoji too.
+  and that the one normal form leaves ([data.md](data.md) 6.1) has its mark, inside an emoji too, and
+  so has a space that could pass for the plain one; plain white space at a line's end has none.
   The field has the text without marks. Edit puts the suggested text into the field, but never in the
   place of a draft; saving it is the user's own save.
 - **Nothing is answered that was not read.** A tab keeps the suggestion it was opened with, drawn
@@ -1167,7 +1168,9 @@ the message's own place are how it shows.
   itself) is drawn as its text. Every other text is plain and preformatted,
   a notice too, folded as any. In every text a row gives (a notice, a tool's
   title, a request's summary, a stop's reason, the launch's fields, a process's command line,
-  which is drawn through the strict form, `visibleStrict`, with no emoji exception),
+  which is drawn through the strict form, `visibleStrict`, with no emoji exception, and with
+  the code point too of each space (Unicode's Zs) but the plain one and U+3000, which is seen as
+  wide, and of U+FFF9 to U+FFFC),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
   visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
   which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
