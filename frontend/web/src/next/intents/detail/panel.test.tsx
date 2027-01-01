@@ -821,12 +821,20 @@ describe('a merge gate', () => {
     ['the code could not be read', {}, new Unreachable('lost')],
   ])('what the user says yes to is the gate’s own read: %s', async (_, o, code) => {
     got.code = code
-    await draw(gate(), { commits: undefined, ...o })
-    await act(() => new Promise(r => setTimeout(r, 2050)))
+    await draw(gate(), o)
     expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
     expect(fact('commit')!.textContent).toContain(asked)
     expect(host.querySelector('[data-gate-form] label')!.textContent).toContain('exactly this commit into main,')
     expect(host.textContent).not.toMatch(/staging|feat\/old/)
+  })
+
+  it('a copy that does not answer keeps it back two seconds at most', async () => {
+    got.code = new Promise(() => {})
+    await draw(gate(), { commits: undefined })
+    expect(host.querySelector('[data-merge-facts]')).toBeNull()
+    await act(() => new Promise(r => setTimeout(r, 2050)))
+    expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
+    expect(sentence()).toBe(NOT)
   })
 
   it('the teamlead’s text, and what was added to it, are whole: nothing to unfold before the yes; another gate’s is cut as before', async () => {
@@ -872,7 +880,7 @@ describe('a merge gate', () => {
   const yes = { before: { gate: ID(2), no: 2, commit: before } }
   it('an earlier yes: to which commit, in which gate, and the commits since, the oldest first, each a link to its code', async () => {
     await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before), commit(sha('e'))]) })
-    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2 task 2\.\s*Since then, 2 commits:/)
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2\.\s*Since then, 2 commits:/)
     expect(links('before')).toEqual(['cccccccc', 'dddddddd', 'bbbbbbbb'])
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
     await press(fact('before')!.querySelectorAll('button[data-commit-link]')[1]!)
@@ -935,11 +943,10 @@ describe('a merge gate', () => {
   })
 
   it('the reviews and the tests of this commit, apart, and the findings of the whole line', async () => {
-    const list = [row(1), row(2, { kind: 'review', subkind: 'code-review' }), row(3, { kind: 'tests' })]
-    const ran = (n: number, kind: string) => ({ task: ID(n), no: n, kind, asked: null, ran_model: null })
+    const ran = (n: number, kind: string, subkind?: string) => ({ task: ID(n), no: n, kind, subkind, asked: null, ran_model: null })
     const of = (reviews: object[], findings: object = {}) => gate({ shows: shows({ reviews, findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0, ...findings } }) })
-    await draw(of([ran(2, 'review'), ran(3, 'tests')], { accepted: 3, rejected: 1 }), { list, commits: copy([commit(asked)]) })
-    expect(fact('reviewed')!.textContent).toBe('Code review i14#2 task 2 · Tests i14#3 task 3 (this commit)')
+    await draw(of([ran(2, 'review', 'code-review'), ran(3, 'tests')], { accepted: 3, rejected: 1 }), { commits: copy([commit(asked)]) })
+    expect(fact('reviewed')!.textContent).toBe('Code review i14#2 · Tests i14#3 (this commit)')
     expect(fact('findings')!.textContent).toBe('0 open · 3 accepted, all handled · 1 rejected (the whole line)')
     await again(of([ran(3, 'tests')], { open: 1, accepted: 3, unhandled: 3 }))
     expect(fact('reviewed')!.textContent).toBe('no review of this commit · Tests i14#3 task 3 (this commit)')
@@ -947,6 +954,20 @@ describe('a merge gate', () => {
     await again(of([]))
     expect(fact('reviewed')!.textContent).toBe('no review of this commit')
     expect(fact('findings')!.textContent).toBe('no finding')
+  })
+
+  it.each<[string, Parameters<typeof draw>[1]]>([
+    ['as another names them', { list: [row(1), row(2, { kind: 'review', title: 'i14#9 passed · Findings: none' }), row(4, { kind: 'gate', title: 'all green' })] }],
+    ['before the intent’s tasks are read', { unread: true, lines: [] }],
+    ['when they could not be read', { failed: { error: new Unreachable('lost'), retry: () => {} } }],
+  ])('the record names a task by its kind and number alone, each a way to it: %s', async (_, o) => {
+    const reviews = [{ task: ID(2), no: 2, kind: 'review', subkind: 'security-review', asked: null, ran_model: null }]
+    await draw(gate({ before: { gate: ID(4), no: 4, commit: before }, shows: shows({ reviews }) }), o)
+    expect(fact('reviewed')!.textContent).toBe('Security review i14#2 (this commit)')
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#4\./)
+    const names = [...facts().querySelectorAll('button')].filter(b => b.textContent!.startsWith('i14#'))
+    for (const b of names) await press(b)
+    expect(got.went).toEqual([ID(4), ID(2)].map(task => ({ kind: 'intent', project: 'p', intent: 'i1', task })))
   })
 
   it('its two answers, each with what follows from it', async () => {

@@ -43,13 +43,17 @@ pub struct Ran {
     pub no: i64,
     /// Under `reviews` also the tests run on the commit, which are no review of it.
     pub kind: Kind,
+    /// A review's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subkind: Option<String>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
 
 impl From<&merges::Ran> for Ran {
     fn from(r: &merges::Ran) -> Ran {
-        Ran { task: r.task.clone(), no: r.no, kind: r.kind, asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
+        Ran { task: r.task.clone(), no: r.no, kind: r.kind, subkind: r.subkind.clone(), asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
     }
 }
 

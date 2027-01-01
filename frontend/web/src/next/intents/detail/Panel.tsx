@@ -72,7 +72,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   // A merge gate's line: what the copy has of it, anew for another branch or base. What goes into what is the gate's own read.
   const into = t?.merge
   const there = useLive(into ? `gate-code:${t.line}:${into.branch}:${into.base}` : null, ['code', 'projects'], () => calls.lineCode(t!.line))
-  const merging = into && { line: t.line, copy: copyOf(commits?.get(t.line) ?? older?.get(t.line), there.data) }
+  const merging = into && { line: t.line, intentNo, copy: copyOf(commits?.get(t.line) ?? older?.get(t.line), there.data) }
   // Commits that came after the panel is drawn would move what stands under them.
   const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined) || (into && there.data === undefined && there.error === undefined)
   const drawn = useWaited() || !reading

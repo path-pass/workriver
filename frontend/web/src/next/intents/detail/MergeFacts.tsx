@@ -7,19 +7,20 @@ import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import type { MergeAsked, Ran } from '../../api/wire'
 import { Redraw } from '../../app/Placed'
-import { go } from '../../app/route'
+import { go, goToTask } from '../../app/route'
 import { changes, useKept } from '../../lib/kept'
 import { useProjectsText } from '../../projects/text'
 import type { copyOf } from '../commits'
+import { taskName } from '../graph'
 import { kindName } from '../kinds'
 import { inRoom } from '../LineKey'
 import { useIntentText } from '../text'
 import type { Unit } from './types'
 
-/** The gate's line, and its commits where they are known to be its own (commits.ts). */
-export interface Merging { line: string; copy: ReturnType<typeof copyOf> }
+/** The gate's line, its intent's number, and the line's commits where they are known to be its own (commits.ts). */
+export interface Merging { line: string; intentNo: number; copy: ReturnType<typeof copyOf> }
 
-export function MergeFacts({ unit, sha, branch, base, repository, shows, before, line, copy, chip }: Merging & MergeAsked & { unit: Unit; sha: string; chip: (task: string) => ReactNode }) {
+export function MergeFacts({ unit, sha, branch, base, repository, shows, before, line, intentNo, copy }: Merging & Omit<MergeAsked, 'dropped'> & { unit: Unit; sha: string }) {
   const { t } = useIntentText()
   const { t: merges } = useProjectsText()
   const items = copy?.items ?? []
@@ -38,7 +39,9 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
       <dd className="min-w-0 wrap-anywhere" data-fact={k}>{body}</dd>
     </>
   )
-  const ran = (list: Ran[]) => list.map((x, k) => <Fragment key={x.task}>{k > 0 && ' · '}{kindName(t, unit.tasks.find(y => y.id === x.task)?.its ?? x)} {chip(x.task)}</Fragment>)
+  // By its number alone: its title is an agent's words, and has no place among the records.
+  const task = (id: string, no: number) => <button type="button" className="font-mono underline underline-offset-2" onClick={() => goToTask(unit.project, { id, intent: unit.id })}>{taskName(intentNo, { no })}</button>
+  const ran = (list: Ran[]) => list.map((x, k) => <Fragment key={x.task}>{k > 0 && ' · '}{kindName(t, x)} {task(x.task, x.no)}</Fragment>)
   // The tests run on the commit are no review of it.
   const tests = shows.reviews.filter(x => x.kind === 'tests'), reviews = shows.reviews.filter(x => x.kind !== 'tests')
   const f = shows.findings

@@ -270,7 +270,7 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
     input = <>
       {/* It never comes to wait then: this is why. One that waits already can still be answered. */}
       {n.input.predecessorDropped && (n.state === 'todo' || n.state === 'waiting') && <p className="mb-1 text-xs text-hold-ink">{t(n.state === 'waiting' ? 'task.predecessorDroppedWaits' : 'task.predecessorDropped')}</p>}
-      {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} chip={chip} />}
+      {merging && n.input.merge && n.input.sha && <MergeFacts unit={unit} {...n.input.merge} sha={n.input.sha} {...merging} />}
       {merging ? <div className="mt-3 border-t border-line pt-2" data-of-lead=""><h4 className="text-xs text-ink-2">{t('gate.byLead')}</h4>{asks}</div> : asks}
       <Added n={n} came={came} always={several} again={again} />
       <Given byId={byId} list={n.input.given} title={t('gate.asks')} />

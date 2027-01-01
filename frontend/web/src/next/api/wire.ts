@@ -1297,7 +1297,11 @@ export type Ran = { task: TaskId, no: number,
 /**
  * Under `reviews` also the tests run on the commit, which are no review of it.
  */
-kind: TaskKind, asked: Model | null, ran_model: string | null, };
+kind: TaskKind, 
+/**
+ * A review's own kind.
+ */
+subkind?: string, asked: Model | null, ran_model: string | null, };
 
 /**
  * Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit

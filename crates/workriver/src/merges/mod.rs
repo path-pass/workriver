@@ -226,6 +226,8 @@ pub struct Ran {
     pub task: TaskId,
     pub no: i64,
     pub kind: work::Kind,
+    /// A review's own kind.
+    pub subkind: Option<String>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
@@ -284,7 +286,7 @@ pub struct MergeView {
 }
 
 fn ran(t: &work::Task) -> Ran {
-    Ran { task: t.id.clone(), no: t.no, kind: t.kind, asked: t.asked.clone(), ran_model: t.ran_model.clone() }
+    Ran { task: t.id.clone(), no: t.no, kind: t.kind, subkind: t.subkind.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
 /// The views of a list of requests: every other record read once for the list.
