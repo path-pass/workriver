@@ -142,6 +142,18 @@ fn whole_path_dry() {
         assert_eq!(merged["how"],"merge_commit");
         assert_eq!(git(base,&["show","-s","--format=%P","main"]),format!("{before} {sha}"));
     }
+    // What is checked after the merge is the teamlead's own task, on a line already closed: nobody is
+    // assigned it, and the team does not finish while it is todo or doing.
+    let live = made(&lead(&["task","add",&i,"--line",&manual,"--kind","tests","--after",&gate,
+        "--title","Live","--text","Wait for the deployment and compare the live site"]),"task ");
+    let early = |state: &str| assert_eq!(run(&mut agent(port,&token,&["team","finish",&i,"--text","too early"]),1),
+        format!("refused: T1: task {} is {state}\n",task_row(&s,&user,&live)["no"]));
+    early("Todo");
+    lead(&["task","start",&live]);
+    early("Doing");
+    lead(&["task","deliver",&live,"--text","The live site is the candidate"]);
+    let row = task_row(&s,&user,&live);
+    assert_eq!((&row["agent"],&row["after"],&row["state"]),(&json!(lead_id.as_str()),&json!([gate]),&json!("delivered")));
     for id in [&a,&b] {
         lead(&["agent","close",id,"--generation","1"]);
         super::plan::wait_state(&s,&user,id,"closed");
