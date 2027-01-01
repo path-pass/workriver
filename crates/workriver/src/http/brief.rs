@@ -14,7 +14,7 @@ use super::wire::ms;
 use short::Short;
 use crate::link::server::Server;
 use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId, TaskId, TodoId};
-use crate::{merges::{Outcome, RequestState, Way}, projects::{MachineState, Model, RepositoryState, Source}, views::brief, work::IntentState};
+use crate::{merges::{Outcome, RequestState, Way}, projects::{BriefRules, MachineState, Model, RepositoryState, Source}, views::brief, work::IntentState};
 
 pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>, Query(q): super::projects::Params) -> Answer<Brief> {
     blocking(move || {
@@ -39,11 +39,13 @@ pub(super) enum Brief {
 
 /// Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
 /// 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
-/// for identity, project and framing, at most 592 KiB. No embedded bodies.
+/// for identity, project and framing, at most 592 KiB. The three texts of rules are
+/// its only bodies, 16 KiB each: 640 KiB.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ManagerBrief {
     agent: BriefAgent,
+    rules: Vec<BriefRules>,
     project: BriefProject,
     repositories: BriefList<BriefRepository>,
     intents: BriefList<BriefIntent>,
@@ -286,7 +288,7 @@ impl ManagerBrief {
         let harnesses = list(m.machines.iter().flat_map(|x| &x.harnesses), harness);
         let waiting = BriefList { items: m.messages.waiting.into_iter().map(message).collect(), more: m.messages.more_waiting };
         let recent = m.messages.recent.into_iter().map(message).collect();
-        Self { agent, project, repositories, intents, merges, todos, gates, approvals, machines, harnesses, waiting, recent }
+        Self { agent, rules: m.rules, project, repositories, intents, merges, todos, gates, approvals, machines, harnesses, waiting, recent }
     }
 }
 
@@ -332,8 +334,9 @@ fn a_full_reply_head_is_never_cut() {
     assert_eq!(row["head"], want);
 }
 
-// A worker has at most 30 tasks and 30 deliveries. A lead has three bodies
-// besides at most 30 findings. Each body is bounded separately from its row.
+// A worker has one text of rules and at most 30 tasks. A lead has two texts of rules and
+// three other bodies besides at most 30 findings. Each body is bounded separately from its
+// row; a text of rules is bounded as it is saved, and never cut.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefBody { text: String, cut: bool }
@@ -362,7 +365,11 @@ struct ThreadMessage { task: TaskId, message: BriefMessage }
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct WorkerBrief {
-    agent: BriefAgent, intent: String,
+    agent: BriefAgent,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BriefRules>>", optional)]
+    rules: Vec<BriefRules>,
+    intent: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     project: Option<String>,
@@ -381,7 +388,7 @@ impl WorkerBrief {
             ThreadMessage { task, message:message((m,head,files)) }
         }).collect();
         Self {
-            agent: identity(&w.agent), intent:w.intent.to_string(), project:w.project.map(|id| id.to_string()),
+            agent: identity(&w.agent), rules:w.rules, intent:w.intent.to_string(), project:w.project.map(|id| id.to_string()),
             tasks:list(w.tasks,|t| AssignedTask { id:t.id, title:Short::new(&t.title), kind:t.kind,
                 state:t.state, thread:t.thread_root.to_string(), body:body(&t.text) }),
             waiting:w.waiting.map(|rows| BriefList { items:rows.into_iter().map(message).collect(),more:w.more_waiting }),
@@ -438,7 +445,11 @@ struct BriefMember { #[serde(flatten)] agent: BriefAgent, state: agents::AgentSt
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct LeadBrief {
-    agent: BriefAgent, state: agents::AgentState, project: String, project_title: Short,
+    agent: BriefAgent,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BriefRules>>", optional)]
+    rules: Vec<BriefRules>,
+    state: agents::AgentState, project: String, project_title: Short,
     intent: String, title: Short, goal: BriefBody, brief: Option<BriefBody>, model: BriefModel,
     source: Option<BriefBody>, supersedes: Option<String>, split_from: Option<String>,
     repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>,
@@ -465,7 +476,7 @@ impl LeadBrief {
         let mut tail: Vec<_> = l.findings.iter().skip(brief::ROWS).map(|f| f.task.clone()).collect();
         tail.dedup(); // Findings of a task are consecutive.
         Self {
-            agent:identity(&l.agent), state:l.agent.state, project:i.project.to_string(), project_title:Short::new(&l.project),
+            agent:identity(&l.agent), rules:l.rules, state:l.agent.state, project:i.project.to_string(), project_title:Short::new(&l.project),
             intent:i.id.to_string(), title:Short::new(&i.title), goal:body(&i.goal), brief:i.brief.as_deref().map(body),
             model:BriefModel { harness:Short::new(&i.lead.harness),model:i.lead.model.as_deref().map(Short::new) },
             supersedes:i.supersedes.map(|s| s.to_string()), split_from:i.split_from.map(|s| s.to_string()),
