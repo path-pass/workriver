@@ -87,7 +87,7 @@ const show = (listed: Agent[]) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
-        <Picked id="a1" listed={listed} acted={new Acted(() => {})} tasks={[]} intentNo={1} nameOf={x => x} waiting={false} onWaiting={() => {}} onMessage={() => {}} />
+        <Picked id="a1" listed={listed} acted={new Acted(() => {})} tasks={[]} intentNo={1} nameOf={x => x} waiting={false} onWaiting={() => {}} onMessage={async () => {}} />
       </LiveContext.Provider>,
     ),
   )

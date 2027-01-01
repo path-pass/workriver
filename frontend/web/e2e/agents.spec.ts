@@ -655,6 +655,53 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
+/** Message `m` marked in the right column, in the thread `root`, with the output of `agent` still in the middle. */
+async function openedBeside(page: Page, agent: string, root: string, m: string) {
+  await expect(page.locator(`aside [data-message="${m}"][data-at]`)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`view=agents&agent=${agent}&thread=${root}#m-${m}$`))
+  await expect(page.locator(`[data-output="${agent}"]`)).toBeVisible()
+}
+
+const threadOf = async (d: Daemon, intent: string, no: number) => {
+  const { items } = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/intents/${intent}/tasks`)
+  return (await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${items.find(t => t.no === no)!.id}`)).task.thread_root
+}
+
+/** Posts to `agent` in the thread of task `no`: the message and that thread. */
+async function postInTask(d: Daemon, intent: string, no: number, agent: string, text: string) {
+  const root = await threadOf(d, intent, no)
+  const sent = await d.api.post<{ message: { id: string } }>('/api/chat/post', { place: `intent:${intent}`, root, to: `agent:${agent}`, text })
+  expect(sent.status).toBe(200)
+  return { root, m: sent.body.message.id }
+}
+
+runningLeadTest("a waiting message in a task's thread opens there, beside the output", async ({ page, d, started: { i } }) => {
+  // Its turn runs until stopped: what is posted to it waits.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'working')
+  const { root, m } = await postInTask(d, i.id, 2, lead.id, 'in the thread of a task')
+  // Room for the row's words beside its "take back".
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openAgents(page, d, i)
+  await line(page, lead.id).locator('[data-act="waiting"]').click()
+  await page.locator(`[data-wait-of="${m}"] button`).first().click()
+  await openedBeside(page, lead.id, root, m)
+})
+
+replyTest("the message a prompt came from opens in its task's thread, beside the output", async ({ page, d, started: { i, lead } }) => {
+  const { root, m } = await postInTask(d, i.id, 2, lead.id, 'say hi, then reply')
+  await openAgents(page, d, i, lead.id)
+  await page.locator(`[data-output-list] [data-message-link="${m}"]`).click()
+  await openedBeside(page, lead.id, root, m)
+})
+
+test("the message an agent is held at opens in its task's thread, beside the output", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const held = await until(i, 'worker-2', a => a.waits?.held != null)
+  await openAgents(page, d, i, held.id)
+  await page.locator('[data-state-block] [data-act="heldLink"]').click()
+  await openedBeside(page, held.id, await threadOf(d, i.id, 11), held.waits!.held!.message)
+})
+
 const processTest = startedTeamlead(14, running).extend({ seeded: processSeed })
 
 processTest('only the list with the unreadable part is marked incomplete', async ({ page, d, started: { i, lead } }) => {

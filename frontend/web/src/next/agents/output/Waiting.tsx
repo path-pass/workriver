@@ -17,7 +17,7 @@ import { useMinute } from '../../lib/clock'
 import { waitingCount, type NameOf } from '../line'
 import { useAgentsText, useNotice, useSince } from '../text'
 
-export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Agent; open: boolean; onOpen: (open: boolean) => void; nameOf: NameOf; onMessage: (m: string) => void }) {
+export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Agent; open: boolean; onOpen: (open: boolean) => void; nameOf: NameOf; onMessage: (m: string) => Promise<void> }) {
   const { t } = useAgentsText()
   const count = waitingCount(agent)
   const list = useLive(open ? `waiting:${agent.id}` : null, ['deliveries'], () => calls.waiting(agent.id))
@@ -46,7 +46,7 @@ export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Age
   )
 }
 
-function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessage: (m: string) => void }) {
+function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessage: (m: string) => Promise<void> }) {
   const { t } = useAgentsText()
   const since = useSince()
   const act = useAct()
@@ -59,7 +59,7 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
         <span className="text-ink-2">{t(`wait.kind.${w.kind}` as never)}</span>
         <span className="font-[600]">{visible(who)}</span>
         {w.message ? (
-          <button type="button" className="min-w-0 truncate text-left underline decoration-dotted underline-offset-2" onClick={() => onMessage(w.message!)}>
+          <button type="button" className="min-w-0 truncate text-left underline decoration-dotted underline-offset-2" onClick={() => void act.run(() => onMessage(w.message!))}>
             {visible(text)}
           </button>
         ) : (

@@ -14,7 +14,7 @@ import * as calls from '../api/calls'
 import { going } from '../api/live'
 import type { Needs } from '../api/messages'
 import { useLive, type LiveRead } from '../api/useLive'
-import { go, goToMessage } from '../app/route'
+import { go } from '../app/route'
 import type { InboxRow } from './select'
 
 export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
@@ -79,12 +79,4 @@ export function goToNeed(r: InboxRow, right?: 'needs') {
     case 'failing':
       return go({ kind: 'machines', machine: r.failing.machine, right })
   }
-}
-
-/** A request's card where it is, read once for its place, which may be its task's own thread. */
-export async function openRequest(a: Needs['approvals'][number]) {
-  const { message: m } = await calls.message(a.approval.card)
-  // The task the row names is what its agent does now; the card may be of an earlier one.
-  const own = a.task !== null && m.place.root !== null && (await calls.task(a.task.id)).thread_root === m.place.root
-  goToMessage(m, own ? a.task!.id : undefined)
 }

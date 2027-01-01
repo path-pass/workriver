@@ -8,6 +8,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { Live } from '../../api/live'
 import type { Agent, WaitingItem } from '../../api/wire'
+import { Refused } from '../../api/client'
 import { LiveContext } from '../../api/useLive'
 import { Waiting } from './Waiting'
 
@@ -38,7 +39,7 @@ describe('the waiting list', () => {
     await act(async () =>
       root.render(
         <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => x} onMessage={() => {}} />
+          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => x} onMessage={async () => {}} />
         </LiveContext.Provider>,
       ),
     )
@@ -54,10 +55,33 @@ describe('the waiting list', () => {
     await act(async () =>
       root.render(
         <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => (x === 'a9' ? 'worker-2' : x)} onMessage={() => {}} />
+          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => (x === 'a9' ? 'worker-2' : x)} onMessage={async () => {}} />
         </LiveContext.Provider>,
       ),
     )
     expect(host.querySelector('li')!.textContent).toContain('Agent worker-2 stopped: its process is gone.')
+  })
+  it('a message that cannot be opened says why in its row, and the row can be tried again', async () => {
+    svc.items = [item('m1', null), item('m2', null)]
+    let refusing = true
+    const asked: string[] = []
+    const open = async (m: string) => {
+      asked.push(m)
+      if (refusing) throw new Refused(404, { kind: 'missing', code: 'chat.not_found', params: {}, message: 'no such message' })
+    }
+    await act(async () =>
+      root.render(
+        <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+          <Waiting agent={agent} open onOpen={() => {}} nameOf={x => x} onMessage={open} />
+        </LiveContext.Provider>,
+      ),
+    )
+    const row = (id: string) => host.querySelector(`li[data-wait-of="${id}"]`)!
+    await act(async () => row('m1').querySelector('button')!.click())
+    expect([row('m1').querySelector('[role="alert"]') !== null, row('m2').querySelector('[role="alert"]')]).toEqual([true, null])
+    refusing = false
+    await act(async () => row('m1').querySelector('button')!.click())
+    expect(row('m1').querySelector('[role="alert"]')).toBeNull()
+    expect(asked).toEqual(['m1', 'm1'])
   })
 })

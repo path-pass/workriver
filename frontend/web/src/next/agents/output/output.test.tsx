@@ -50,7 +50,7 @@ async function withOutput(check: (view: { host: HTMLElement; live: Live; drain: 
     await act(async () => root.render(
       <TooltipProvider><LiveContext.Provider value={live}>
         <VirtuosoMockContext.Provider value={{ viewportHeight: 200, itemHeight: 40 }}>
-          <Output acted={new Acted(() => {})} agent={agent} tasks={[]} intentNo={1} nameOf={id => id} waiting={false} onWaiting={() => {}} onMessage={() => {}} />
+          <Output acted={new Acted(() => {})} agent={agent} tasks={[]} intentNo={1} nameOf={id => id} waiting={false} onWaiting={() => {}} onMessage={async () => {}} />
         </VirtuosoMockContext.Provider>
       </LiveContext.Provider></TooltipProvider>,
     ))

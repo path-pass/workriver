@@ -15,6 +15,7 @@ import { useLive } from '../api/useLive'
 import type { Message } from '../api/messages'
 import { RefusalLine } from '../app/frames'
 import { TONE } from '../app/roles'
+import { openMessage } from '../app/openMessage'
 import { goToMessage } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
@@ -27,7 +28,7 @@ import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
 import { GROUPS, LOG, type Group, type InboxRow } from './select'
-import { goToNeed, openRequest, type AllNeeds } from './shared'
+import { goToNeed, type AllNeeds } from './shared'
 
 /** A row as the list holds it. */
 export interface Listed {
@@ -94,7 +95,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, act: ReturnT
         // What a question asks is on its card, whole.
         under: a.approval.kind === 'question' ? undefined : visible(a.approval.summary),
         // Its card is where the request is shown whole and answered.
-        open: () => void act.run(() => openRequest(a)),
+        open: () => void act.run(() => openMessage(a.approval.card)),
       }
     }
     case 'stopped': {

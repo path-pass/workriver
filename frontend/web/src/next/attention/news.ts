@@ -13,10 +13,11 @@ import { notify, notifyWanted } from '@/attention/notice'
 import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '@/attention/sound'
 import { visible } from '@/content/visible'
 import type { LiveRead } from '../api/useLive'
+import { openMessage } from '../app/openMessage'
 import { go, goToMessage } from '../app/route'
 import { inFront } from '../lib/front'
 import { inbox, LOG } from './select'
-import { goToNeed, openRequest, type AllNeeds } from './shared'
+import { goToNeed, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
 /** A row as news: its key, its coming, and what its notification says and opens. */
@@ -41,7 +42,7 @@ export function newsOf(n: AllNeeds, t: T, talk: () => void): News[] {
           title: t('notify.approval', { agent: visible(a.agent_name) }),
           body: visible(a.approval.summary),
           // Its card, where it is answered; when the card cannot be read, "needs you", where its row is.
-          open: () => void openRequest(a).catch(() => go({ kind: 'home', right: 'needs' })).then(talk),
+          open: () => void openMessage(a.approval.card).catch(() => go({ kind: 'home', right: 'needs' })).then(talk),
         }
       }
       case 'stopped':

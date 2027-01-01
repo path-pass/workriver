@@ -4,10 +4,11 @@
 import { useMemo, useState } from 'react'
 import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
+import { useAct } from '../../api/act'
 import * as calls from '../../api/calls'
 import type { OutputItem } from '../../api/wire'
 import type { OutputRead, OutputRow } from '../../api/harness'
-import { useRefusalWords } from '../../app/frames'
+import { RefusalLine, useRefusalWords } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import type { Opened } from '../../chat/opened'
 import { useMinute } from '../../lib/clock'
@@ -29,8 +30,8 @@ const OUTPUT_LINES = 12
 
 export interface RowsProps {
   agent: string
-  /** Opens a message in the conversation. */
-  onMessage: (message: string) => void
+  /** Opens a message in the conversation; refused when it cannot. */
+  onMessage: (message: string) => Promise<void>
 }
 
 export function BlockRow({ b, opened, agent, onMessage }: { b: Block; opened?: Opened } & RowsProps) {
@@ -74,28 +75,14 @@ function useCode() {
 }
 
 /** One row of a kind drawn on its own line. */
-function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => void }) {
+function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => Promise<void> }) {
   const { t } = useAgentsText()
   const code = useCode()
   const b = row.fields
   const quiet = (text: string, tone?: string) => <p className={cn('text-xs', tone ?? 'text-ink-2')}>{text}</p>
   switch (row.kind) {
-    case 'prompt': {
-      const m = promptMessage(b.id)
-      return (
-        <div className="flex flex-col gap-0.5">
-          <p className="flex gap-1.5 text-xs text-ink-2">
-            <span>{t('out.prompt')}</span>
-            {m && (
-              <button type="button" className="underline decoration-dotted underline-offset-2" onClick={() => onMessage(m)} data-message-link={m}>
-                {t('out.message')}
-              </button>
-            )}
-          </p>
-          <Plain text={str(b.text)} lines={3} />
-        </div>
-      )
-    }
+    case 'prompt':
+      return <Prompt id={b.id} text={str(b.text)} onMessage={onMessage} />
     case 'request':
       return quiet(t('out.request', { kind: shownText(b.kind), summary: shownText(b.summary) }), TONE.you)
     case 'settled':
@@ -135,6 +122,27 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
       // A kind the page has no drawing of (wire.md 3).
       return <AsCame row={row as Read} />
   }
+}
+
+/** What the agent was given, and the message it came from. */
+function Prompt({ id, text, onMessage }: { id: unknown; text: string; onMessage: RowsProps['onMessage'] }) {
+  const { t } = useAgentsText()
+  const act = useAct()
+  const m = promptMessage(id)
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="flex gap-1.5 text-xs text-ink-2">
+        <span>{t('out.prompt')}</span>
+        {m && (
+          <button type="button" className="underline decoration-dotted underline-offset-2" onClick={() => void act.run(() => onMessage(m))} data-message-link={m}>
+            {t('out.message')}
+          </button>
+        )}
+      </p>
+      {act.error !== null && <RefusalLine error={act.error} />}
+      <Plain text={text} lines={3} />
+    </div>
+  )
 }
 
 /** A row as it came (wire.md 3): its kind's name, its body as the JSON it is, whatever value. */

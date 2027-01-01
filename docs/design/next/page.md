@@ -957,8 +957,9 @@ acts take two lines, they do on every line):
 What is cut is whole in the hint of the name (hover and focus) and in **the state block** at the
 head of the agent's output: a row for the link to the message it is held at, then the facts in
 three lines that scroll by themselves and take the focus (Escape gives it back to the name). The
-link keeps the message it was drawn with; "redraw" beside it takes the new one. "Copy details" of
-a refusal has its place in that row.
+link keeps the message it was drawn with; "redraw" beside it takes the new one. Why that message
+could not be opened is said first among the facts, until one is. "Copy details" of a refusal has
+its place in the link's row.
 
 One quiet live region says, with the agent's name, a "not done" with its reason, a "turn 7 ended"
 and a "may be stuck" when they appear; and for the agent whose output is open its whole text when
@@ -984,7 +985,8 @@ count: everything that waits for this agent, in the order its sidecar will take 
 ([delivery.md](delivery.md) R4: the order number, then the written number). **The list is not a
 reference: it is the one place of the order of what waits for this agent** (section 3.2).
 Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
-it; the first line; a click goes to it in the conversation) and shows how long it has
+it; the first line; a click goes to it in the conversation, where it is (7.2), and a refusal is said
+in its row) and shows how long it has
 waited beside it. **As built (P5)**: the list scrolls within a bounded height (30 % of the
 window), so the output below keeps its room; it is not windowed: on the `year` data (seed 1,
 served) the longest list of its 203 live agents holds 6 (a teamlead's), 108 hold one, 73 none. "Take back" is drawn as the
@@ -1667,8 +1669,11 @@ alone, not here.
 
 - **A request or a message of the project or the intent the middle shows changes the right
   alone** (the user, 2026-12-29): the view, the open panel and what is picked stay, from a row
-  here, from a notification and from a link in the conversation (`goToMessage`, `app/route.ts`,
-  is the one way to a message's place). One of another place opens that place; a request asked in the
+  here, from a notification, from a link in the conversation and from one in an agent's output
+  (`goToMessage`, `app/route.ts`, is the one way to a message's place). A link that knows the
+  message's id alone reads its place first (`app/openMessage.ts`), and whether its thread is a
+  task's own by that thread's first message; of two asked the last one opens, and none once the
+  user went elsewhere. One of another place opens that place; a request asked in the
   thread of its task, that task's panel with it. The address holds both sides, so a reload and
   "back" keep them.
 - A waiting gate or pending approval tells the user through its own row and the
@@ -1725,7 +1730,7 @@ alone, not here.
   the user's was found for the manager's rule of 2026-12-10 from the review of P6): a row shows
   its summary on one line, without the folder it runs in, its reason, an amendment or a
   file's change, and an answer there would be given to what was not shown (17 P4); it is
-  answered on its card, which its head opens, reading the card's message once, on the
+  answered on its card, which its head opens, reading the card's message, on the
   click, for its place. A message's author and place are named by the answer's `names` (R14: the
   agents who wrote the messages and the intents that hold them), a project's place by its
   title, **which the list's own answer carries** (`project_titles`: the open projects, of the

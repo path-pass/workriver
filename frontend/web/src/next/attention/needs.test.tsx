@@ -33,7 +33,7 @@ const f = fx as unknown as {
 }
 
 const { svc, record } = vi.hoisted(() => {
-  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, thread: 'none' as string | null }
+  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, threadOf: null as string | null }
   /** A call of the service the test answers, recorded with what it was asked. */
   const record =
     (name: string, answer: (...a: unknown[]) => unknown = () => ({})) =>
@@ -47,9 +47,10 @@ vi.mock('../api/calls', () => ({
   needs: record('needs', () => svc.needs),
   unreadAll: record('unreadAll', () => svc.pages.shift()),
   machines: record('machines', () => f.waits.machines),
-  task: record('task', () => ({ thread_root: svc.thread })),
-  message: record('message', () => {
+  message: record('message', id => {
     if (svc.messageFails) throw new Error('not read')
+    // The first message of the card's thread: the card of a task, whose own thread it then is.
+    if (id === 'r1') return { message: { id, record: svc.threadOf && { kind: 'task', id: svc.threadOf } } }
     return f.asks.card
   }),
   answerApproval: record('answerApproval'),
@@ -94,7 +95,7 @@ beforeEach(() => {
   root = createRoot(host)
   svc.calls.splice(0)
   svc.messageFails = false
-  svc.thread = 'none'
+  svc.threadOf = null
   localStorage.clear()
   moved.splice(0)
   told.notified.splice(0)
@@ -281,11 +282,14 @@ describe('the groups and their rows (7.2)', () => {
     f.asks.card = { message: at }
     try {
       await draw({ ...n, approvals: [a] }, f.asks.projects)
-      svc.thread = 'r1'
+      svc.threadOf = 't1'
       await act(async () => head(rows('approval')[0]!).click())
       expect(moved.pop()).toEqual({ message: card.id, own: 't1' })
-      // Its agent does another task now: the card is where it was asked.
-      svc.thread = 'r2'
+      // Its agent does another task now: the card is where it was asked, in the earlier one's.
+      svc.threadOf = 't0'
+      await act(async () => head(rows('approval')[0]!).click())
+      expect(moved.pop()).toEqual({ message: card.id, own: 't0' })
+      svc.threadOf = null
       await act(async () => head(rows('approval')[0]!).click())
       expect(moved.pop()).toEqual({ message: card.id })
     } finally {

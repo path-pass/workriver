@@ -30,7 +30,7 @@ export function Output({ waiting, onWaiting, onMessage, ...about }: About & {
   /** Whether its waiting list is open, as the view holds it ("3 waiting" on its line opens it). */
   waiting: boolean
   onWaiting: (open: boolean) => void
-  onMessage: (message: string) => void
+  onMessage: (message: string) => Promise<void>
 }) {
   const { agent, tasks, intentNo, nameOf } = about
   const { t } = useAgentsText()
@@ -82,7 +82,7 @@ export function Output({ waiting, onWaiting, onMessage, ...about }: About & {
   )
 }
 
-function List({ held, agent, onMessage, older }: { held: Held; agent: About['agent']; onMessage: (m: string) => void; older: (first: string) => void }) {
+function List({ held, agent, onMessage, older }: { held: Held; agent: About['agent']; onMessage: (m: string) => Promise<void>; older: (first: string) => void }) {
   const { t } = useAgentsText()
   const [opened] = useState(() => new Opened())
   const drawn = useMemo(() => blocks(held.items, held.newer === undefined), [held.items, held.newer])
