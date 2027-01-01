@@ -2917,9 +2917,9 @@ pub fn no_gate_after<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c:
 }
 
 /// Whether `t`, given by [`show_task`], is a merge gate its project does not ask for: said to its teamlead
-/// alone. An earlier no to the same commit on the same line asks for one, whatever the project says (T12).
+/// alone, while it can still be dropped for that. An earlier no to the same commit on the same line asks for one, whatever the project says (T12).
 pub fn yes_not_needed<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, t: &Task) -> Result<bool, Error> {
-    let Some(commit) = t.reviewed_sha.as_deref().filter(|_| t.kind == Kind::Gate) else { return Ok(false) };
+    let Some(commit) = t.reviewed_sha.as_deref().filter(|_| t.kind == Kind::Gate && matches!(t.state, TaskState::Todo | TaskState::Waiting)) else { return Ok(false) };
     if c.principal(view)?.who() != Who::Teamlead {
         return Ok(false);
     }

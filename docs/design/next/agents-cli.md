@@ -224,8 +224,8 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    ``No gate comes after this review. If the user is to check the change, make one: `workriver task add …` ``, the command with every id filled in:
    `--gate test`, or of a document `--gate decide --input` with the version reviewed. It goes by what is recorded, never by a text: after a
    task comes what is put after it, reviews it, is given an output of it or answers a finding of it, and so on from there; a dropped gate is none.
-   **A merge gate made where no yes is needed says so** (the switch off, and no earlier no for this line and commit), for a
-   team whose brief is older: `This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.`
+   **A merge gate made where no yes is needed says so** (the switch off, no earlier no for this line and commit, and no
+   answer to this one yet), for a team whose brief is older: `This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.`
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has

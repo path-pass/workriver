@@ -723,6 +723,26 @@ fn the_yes_before_a_gate_goes_by_when_it_was_given() {
     assert_eq!([&one, &two, &open].map(before), [Some(two), None, Some(one)]);
 }
 
+/// The teamlead is told that no yes is needed only while the gate can still be dropped for it.
+#[test]
+fn that_no_yes_is_needed_is_said_only_while_the_gate_has_no_answer() {
+    let w = world();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let hint = |gate: &TaskId| w.n.b.read(|v| work::yes_not_needed(w.n.b, v, &t.tl, &work::show_task(w.n.b, v, w.n.others, &t.tl, gate)?.task)).unwrap();
+    for (commit, verdict) in [("c1", Some(Verdict::Problem("no".into()))), ("c2", Some(Verdict::Done(None))), ("c3", None)] {
+        let gate = w.ask_to_merge(&t, &line, &sha(commit)).unwrap();
+        assert!(hint(&gate), "to do");
+        w.pass();
+        assert!(hint(&gate), "it waits");
+        match &verdict {
+            Some(v) => w.answer(&gate, v.clone()),
+            None => drop_gate(&w, &t, &gate),
+        }
+        assert!(!hint(&gate), "{verdict:?}");
+    }
+}
+
 /// What the user says yes to is in the gate's own read: the line's branch and base as they stood when it
 /// was made, for from then on they stay, and the repository by its name.
 #[test]
