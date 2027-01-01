@@ -615,7 +615,7 @@ page.md 5.1, data.md (`line`), permissions.md (T3, W41) and agents-cli.md:
 | | |
 |---|---|
 | `purpose?` | One or two sentences on what it is for. `line add --purpose`, `line edit` |
-| Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **ready** (everything delivered and decided): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
+| Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **unreviewed** (everything delivered and decided, but no delivered review of a commit; tests, a merge gate and a review of a document are none; never of a spike): "done, not reviewed", which only informs; **ready** (the same with such a review): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
 | Who ended it, when, why | `ended_by`, `ended_at`, `ended_why` (2.12): `line drop LINE --text WHY`; a closed line's words are its handoff |
 | **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. An action of its own, `line.drop`, since a close needs a handoff: the teamlead's in T3, the user's in W41; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
 
