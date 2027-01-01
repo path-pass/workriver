@@ -13,6 +13,8 @@ umask 077
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
+quoted() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; } # one word of a command to paste
+
 # One service's unit, whole or not at all: a full disk leaves the one that was there. The login
 # shell gives it the PATH and the variables a terminal has.
 unit() { # NAME COMMAND [LINE]
@@ -90,10 +92,44 @@ main() {
         die "$data has files that are not this workriver's. Move them away first. Nothing is installed."
     fi
     [ -L "$bin" ] || [ ! -e "$bin" ] || die "$bin is not this workriver's link. Nothing is installed."
-    if [ -n "$units" ] && systemctl --user -q is-active workriver-machine; then
-        printf 'The agents on this machine start again: a turn that is running is lost. Go on? [y/N] '
+    # Only the new program knows whether it would change the format of the data, which no older one
+    # can open then. It answers by its status: silence, or a program that was killed, is no answer.
+    question='' status=0
+    formats=$("$program" check-data --data "$data") || status=$?
+    case $status in
+        0) ;;
+        3) # The copy is of the real path: of a link, cp takes the link alone.
+            real=$(cd "$data" && pwd -P) from=${formats#*: version }
+            copy=$real-database-${from%%[!0-9]*}-$(date +%Y%m%d-%H%M%S)
+            cp='cp -Rp' stop='systemctl --user stop workriver-machine workriver-data'
+            [ "$(uname -s)" != Darwin ] || cp='cp -cRp' # a clone: it takes no room
+            [ -n "$units" ] || stop='Press Ctrl+C in the windows of `serve` and `machine`. Start `machine` alone once more and stop it: that ends the agents.'
+            [ "$(readlink "$bin")" != "$here/$build" ] || formats="$formats
+This version is installed here already; this change is still to come."
+            question="This version changes the format of the data in $real:
+$formats
+A workriver that knows only the old format cannot open them then. The only way back is a copy made before, and going
+back loses all that is recorded after the copy. Copy or not, a running turn is lost when workriver starts again.
+
+To make a copy, answer n and stop workriver, on joined machines too:
+  $stop
+Then run this. It says what still runs; if it goes on saying so, restart the computer and stop workriver again.
+  $program check-data --data $(quoted "$real") --stopped && mkdir -m 700 $(quoted "$copy") && $cp $(quoted "$real") $(quoted "$copy/unfinished") && mv $(quoted "$copy/unfinished") $(quoted "$copy/data") && echo \"The copy is complete.\"
+If it stops before \"The copy is complete.\", nothing of yours has changed: paste nothing more until you know why.
+After it, paste the command that brought you here once more, and answer y. Keep the copy. To go back, start an agent
+yourself with the skill workriver-recover. It can go back on one computer only, not when machines have joined it.
+
+Answer y once you have seen \"The copy is complete.\", or if you want no copy. " ;;
+        *) die "${formats:+$formats
+}This version cannot open the data in $data, or cannot tell. Nothing is changed." ;;
+    esac
+    if [ -z "$question" ] && [ -n "$units" ] && systemctl --user -q is-active workriver-machine; then
+        question='The agents on this machine start again: a turn that is running is lost. '
+    fi
+    if [ -n "$question" ]; then
+        printf '%sGo on? [y/N] ' "$question"
         read -r answer || answer=''
-        [ "$answer" = y ] || die "Nothing is changed. Paste the command again when they are idle."
+        [ "$answer" = y ] || die "Nothing is changed. Paste the command again when you are ready."
     fi
 
     # It refuses, and writes nothing, when the settings there are another machine's.

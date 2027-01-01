@@ -795,6 +795,15 @@ output of every agent of every machine.
   - run again, goes on with an install that stopped. From a newer version it upgrades: the link
     moves, the services start again. It asks first when the machine service runs, since that
     machine's agents start again; without a `y` nothing is changed.
+  - before its first write asks the new program, by `check-data --data DIR`, whether that version
+    would change the format of the data ([data.md](data.md) section 5). The answer is the exit
+    status: 0 no, or no data yet; 3 yes; anything else, a program that was killed too, that it
+    cannot be told or that the data are newer, and nothing is changed. At 3 the one question says
+    that the older version cannot open the data after that, and gives the commands to stop
+    workriver and to copy the directory. The user makes the copy, not the installer (the user,
+    2027-01-01). `check-data --stopped` is another question: 0 only when nobody holds the lock of
+    either service or of any agent. Neither writes or makes anything. The way back, for a workriver
+    on one computer only, is in [the recovery skill](../../../skills/workriver-recover/SKILL.md).
   - takes the data directory from `--data`, an absolute path; else from the installed unit; else
     it is `~/workriver-data`. **Stated limit**: macOS has no unit, so who has the data elsewhere
     there gives `--data` at every run. A run without it stops when the link `bin` is there and

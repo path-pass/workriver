@@ -43,12 +43,29 @@ cp "$here/../../crates/workriver/tests/entry/__fixtures__/claude.cjs" "$here/Doc
 docker build -q -t "$id" "$tmp" >/dev/null
 docker run --rm -u me -e HOME=/home/me --network none -v "$here/../..:/repo:ro" "$id" /repo/packaging/test/pack.sh
 
-# The package, twice: the same program as versions 1 and 2.
+# The package, three times: the same program as versions 1 and 2, and as version 3 behind a stand-in
+# that says the format of the data would change. The program has no second format yet.
 case $(docker run --rm "$id" uname -m) in x86_64) build=linux-x86_64 ;; *) build=linux-arm64 ;; esac
-for v in 1 2; do
+for v in 1 2 3; do
     mkdir -p "$tmp/$v/$build"
     cp "$here/../install.sh" "$tmp/$v/"
     cp "$1" "$tmp/$v/$build/workriver"
+    if [ $v = 3 ]; then
+        mv "$tmp/3/$build/workriver" "$tmp/3/$build/real"
+        cat >"$tmp/3/$build/workriver" <<'END'
+#!/bin/sh
+real=$(dirname "$(readlink -f "$0")")/real
+case $* in
+    *' --stopped') ;;
+    check-data*)
+        "$real" "$@" >/dev/null || exit
+        printf 'workriver.sqlite: version 1, to be 2\noutput.sqlite: version 1\n'
+        exit "$(cat ~/says 2>/dev/null || echo 3)" ;;
+esac
+exec "$real" "$@"
+END
+        chmod 755 "$tmp/3/$build/workriver"
+    fi
     COPYFILE_DISABLE=1 tar --no-xattrs -czf "$tmp/$v.tar.gz" -C "$tmp" "$v"
 done
 docker network create --internal "$id" >/dev/null
@@ -56,7 +73,7 @@ for m in hub work; do
     docker run -d --name "$id-$m" --hostname "$m" --network "$id" --network-alias "$m" \
         --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec "$id" >/dev/null
 done
-for v in 1 2; do docker cp -q "$tmp/$v.tar.gz" "$id-hub:/srv/"; done
+for v in 1 2 3; do docker cp -q "$tmp/$v.tar.gz" "$id-hub:/srv/"; done
 within 60 'both machines let their user in' eval 'on hub true && on work true'
 
 # What the installer may write, and which processes run.
@@ -146,6 +163,47 @@ said=$(on work "$(from_hub 2 | sed 's/&& \([^&]*\)$/\&\& echo y | \1/')" 2>&1) |
 runs work machine 2 || fail "the upgrade: $said"
 within 60 'also on the working machine, by the command of its join' connected true
 
+# A version that changes the format of the data. What cannot be told is never taken for no change.
+on hub "$(get 3 | sed 's/ && [^&]*$//')"
+next=/home/me/workriver/3/install.sh
+for says in 1 2 137; do
+    on hub "echo $says > ~/says"
+    refuses hub 'or cannot tell. Nothing is changed' "echo y | $next"
+done
+on hub 'rm ~/says'
+refuses hub 'Nothing is changed' "echo n | $next"
+refuses hub 'changes the format of the data in /home/me/workriver-data:' "$next </dev/null"
+printed() { # sets what it prints to stop workriver, and to copy the data
+    said=$(on hub "$next </dev/null" 2>/dev/null) || :
+    [ "$(grep -o 'Go on?' <<<"$said" | wc -l)" -eq 1 ] || fail "not one question: $said"
+    stop=$(sed -n '/on joined machines too:$/{n;p;}' <<<"$said")
+    copy=$(grep '^  .* check-data .* --stopped && ' <<<"$said") || fail "no command that copies: $said"
+}
+uncopied() { # WHAT: the command that copies fails, and does not say that it did not
+    ! said=$(on hub "$copy" 2>&1) || fail "$1: $said"
+    [[ $said != *complete* ]] || fail "$1: $said"
+}
+printed
+uncopied 'a copy while workriver runs'
+[[ $said == *'(`serve`)'*'(`machine`)'*'agent '* ]] || fail "who still runs: $said"
+on hub '! ls -d ~/workriver-data-database-* 2>/dev/null' || fail 'a copy while workriver runs'
+on hub "$stop"
+on hub 'touch ~/workriver-data/closed && chmod 0 ~/workriver-data/closed'
+uncopied 'a copy with a file that cannot be read'
+on hub 'rm -f ~/workriver-data/closed'
+uncopied 'a second copy by the same name'
+sleep 1
+printed
+said=$(on hub "$copy" 2>&1) || fail "the copy: $said"
+[[ $said == *$'\nThe copy is complete.' ]] || fail "the copy: $said"
+uncopied 'a third copy by the same name'
+on hub 'cd ~/workriver-data-database-1-*/data && for f in workriver.json workriver.sqlite output.sqlite; do cmp $f ~/workriver-data/$f; done && test "$(find . | sort)" = "$(cd ~/workriver-data && find . | sort)"' || fail 'the copy is another'
+said=$(on hub "echo y | $next" 2>&1) || fail "after the copy: $said"
+[[ $(on hub 'readlink ~/workriver/bin') == /home/me/workriver/3/* ]] || fail "after the copy: $said"
+within 60 'a version that changes the format of the data is installed after a copy, with the agent back' idle 3
+said=$(on hub "$next </dev/null" 2>/dev/null) || :
+[[ $said == *'installed here already; this change is still to come.'* ]] || fail "$said"
+
 # Data elsewhere stays there: an upgrade's command does not say where it is.
 on work 'mkdir ~/disk && systemctl --user stop workriver-machine && mv ~/workriver-data ~/disk/data'
 refuses work 'Is its disk mounted' /home/me/workriver/2/install.sh
@@ -196,3 +254,22 @@ docker run --rm -i -u me -e HOME=/home/me --network "$id" "$id" bash -euc '
     ~/workriver/2/install.sh
     [ "$(cat ~/workriver-data/workriver.json)" = "$settings" ]' - "$join" < "$tmp/1.tar.gz" >"$tmp/said" 2>&1 || fail "data elsewhere without systemd: $(cat "$tmp/said")"
 ok 'without systemd a run that does not say where the data is begins no other'
+
+# The copy is made of the real directory, whatever its name, when the data is reached through a link.
+# A link in the place of the directory itself is refused, as the services refuse it.
+docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
+    mkdir -p ~/workriver "$1" && tar xz -C ~/workriver && ln -s "$1" ~/disk
+    ~/workriver/3/linux-*/real init --data ~/disk/data --name here
+    ! ~/workriver/3/install.sh --data ~/disk/data < /dev/null > /tmp/said
+    grep "^  Press Ctrl+C in the windows" /tmp/said
+    copy=$(grep "^  .* --stopped && " /tmp/said)
+    sh -c "$copy" | tail -n 1 | grep -x "The copy is complete."
+    cmp "$1"/data-database-1-*/data/workriver.json ~/disk/data/workriver.json
+    ln -s "$1/data" ~/last
+    for last in ~/last ~/last/; do
+        ! echo y | ~/workriver/3/install.sh --data $last 2> /tmp/said
+        grep "is a link, and workriver takes none" /tmp/said
+        grep "Nothing is changed" /tmp/said
+    done
+    test ! -e ~/workriver/bin' - "/home/me/it's a \$disk" < "$tmp/3.tar.gz" >"$tmp/said" 2>&1 || fail "data behind a link: $(cat "$tmp/said")"
+ok 'the copy of data behind a link is of the real directory'

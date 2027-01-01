@@ -176,7 +176,9 @@ during regeneration. Review the SQL changes, unset `WORKRIVER_SAVE_SCHEMA_1` and
 
 The main and output files each have their own `schema_version` in `meta`. The store runs
 each step in one transaction with the version update and the check against that version's
-registered tables ([code.md](code.md) sections 4.1 and 4.5). The machine service writes
+registered tables ([code.md](code.md) sections 4.1 and 4.5). No older program opens the file
+after that, so the installer asks before an upgrade would take a step, and gives the command
+for a copy ([services.md](services.md) section 10). The machine service writes
 no version today. On its first upgrade, treat SQLite's default `PRAGMA user_version` of
 0 as version 1.
 
