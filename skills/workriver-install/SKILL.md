@@ -121,13 +121,13 @@ end**, so that you answer nothing you have not read:
 - `Nothing is changed`, and it asked only whether the agents may start again:
   that is the yes you have. Run it once more, its last part now
   `echo y | ~/workriver/VERSION/install.sh`, all its options kept, without
-  `</dev/null`.
+  `</dev/null`. `echo y` is for this question alone.
 - `Nothing is changed`, and it says **This version changes the format of the
   data**: show the user the whole text. The older version cannot open the data
   after that. They choose: a copy first, by the commands in the text, in their
-  own terminal and with a new run of this command after it, or none. Use
-  `echo y` only after a yes to this very question; the yes to the restart is
-  not one.
+  own terminal and with a new run of this command after it, or none. This
+  question takes `yes` in full: run it with `echo yes |` only after the user's
+  yes to this very text. The yes to the restart is not one.
 
 Never add or change `--data`, except on the one Mac.
 
@@ -163,9 +163,9 @@ tells you to end, move, remove or replace is the user's to decide: say what
 that would do, and wait.
 
 **Cut off, or `workriver-… does not run`:** it stopped halfway. Show the user
-the log. The same command goes on, run as in 4: first with `</dev/null`, and
-with `echo y` only after the yes to what it then asks. What it asked before the
-cut counts for nothing.
+the log. The same command goes on, run as in 4: first with `</dev/null`, then
+with the answer that what it asks now takes, after the user's yes to that. What
+it asked before the cut counts for nothing.
 
 ```sh
 journalctl --user -u workriver-data -u workriver-machine -n 50 --no-pager

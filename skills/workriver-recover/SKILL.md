@@ -95,11 +95,20 @@ later what is deleted. You delete nothing.
 
 ### First: which copy, and which versions
 
-Look for the note of a going back that was cut: `ls PARENT/*/going-back`,
-PARENT being the folder that holds DATA. **If there is one**, COPY is its
-folder, and it names the rest. Take all from it and go to the steps: what
-`~/workriver/bin` names, and which versions are there, can be different by
-now. If there are two, stop.
+**Before anything else**, `echo "agent: ${WORKRIVER_AGENT:-none}"` must say
+`none`. If it does not, workriver started you, and the steps would end you
+halfway: stop. The user starts an agent in an ordinary terminal.
+
+Then look for the note of a going back that was cut, DATA written out in full:
+`ls -d 'DATA'-database-*/going-back`. DATA may be moved away just now. Its
+name is known all the same: from the user, on Linux from `--data` in
+`~/.config/systemd/user/workriver-machine.service`, on a Mac from the command
+that starts `serve`. `No such file or directory`, in zsh `no matches found`,
+is the answer that there is none.
+
+**If there is one**, COPY is its folder, and it names the rest. Take all from
+it and go to the steps: what `~/workriver/bin` names, and which versions are
+there, can be different by now. If there are two, stop.
 
 **If there is none**, find these out:
 
@@ -127,22 +136,25 @@ printf '%s\n' 'DATA=…' 'SPELLING=…' 'NEW=…' 'OLD=…' >'COPY/note' && mv '
 ```
 
 **OLD fits X** when `workriver.json`, `workriver.sqlite` and `output.sqlite`
-are files in X and `OLD check-data --data X` ends with status 0. The status
-alone is not enough: it is 0 also where no data is. 0.2.0 and 0.2.1, and no
-other, lack the command. They fit when the three files are there and
-`NEW check-data --data X` says `version 1` of both databases.
+are files in X, `OLD check-data --data X` ends with status 0, and it says
+`version N` of both databases. The status alone is not enough: it is 0 for
+`none yet` too, and where no data is.
+
+A release that lacks the command (status 2, `unrecognized subcommand`) knows
+version 1 alone: 0.2.0, 0.2.1 and each mend of them. It fits when the three
+files are there and `NEW check-data --data X` says `version 1` of both.
+Any other failure of `OLD check-data` proves nothing: stop.
 
 ### The steps
 
-Look: `ls -la PARENT COPY; readlink ~/workriver/bin`. **Begin at 4 or 5 if all
-that stands before it is so, else at 1.** If a command fails, or you see
-anything but what stands here, stop and say what is where. An `aside` that is
-there when a step does not expect it is from another time: never move anything
-into it, and never clear it.
+Look: `ls -la PARENT COPY; readlink ~/workriver/bin`, PARENT being the folder
+that holds DATA. **Begin at 4 or 5 if all that stands before it is so, else at
+1.** If a command fails, or you see anything but what stands here, stop and say
+what is where. An `aside` that is there when a step does not expect it is from
+another time: never move anything into it, and never clear it.
 
 1. **Stop all.**
-   - Before: COPY has `data` and no `aside`, DATA is there. `WORKRIVER_AGENT`
-     is not set in your shell: this step would end you.
+   - Before: COPY has `data` and no `aside`, DATA is there.
    - Linux: `systemctl --user disable --now workriver-machine workriver-data`.
      Mac: the user presses Ctrl+C in the windows of `serve` and `machine`,
      starts `machine` alone once more and stops it, which ends the agents.
@@ -162,8 +174,8 @@ into it, and never clear it.
    - `[ -d COPY/ready ] && [ ! -L COPY/ready ] && [ -d DATA ] && [ ! -L DATA ] && [ ! -e COPY/aside ] && [ ! -L COPY/aside ] && mv DATA COPY/aside`
    - After: COPY has `ready` and `aside`, and DATA is not there.
 4. **Put the old data in place.**
-   - Before: as after 3. `NEW check-data --data COPY/aside --stopped` ends
-     with status 0.
+   - Before: as after 3, and OLD fits `COPY/ready`.
+     `NEW check-data --data COPY/aside --stopped` ends with status 0.
    - `[ -d COPY/ready ] && [ ! -L COPY/ready ] && [ -d COPY/aside ] && [ ! -L COPY/aside ] && [ ! -e DATA ] && [ ! -L DATA ] && mv COPY/ready DATA`
    - After: COPY has `aside` and no `ready`, and OLD fits DATA.
 5. **Install the old version.**
