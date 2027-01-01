@@ -1445,7 +1445,7 @@ conversation stays the one that was open.
 - **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
   and in its thread; a question's card has its first question there. It ends at `。？！`, or at `.?!` before a space or
   the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
-  code or emphasis ends it, and one that ends within 12 columns (a full-width character is two)
+  code or emphasis ends it, and one that ends within 12 columns (a full-width character is two, a reference twelve)
   goes on to the next. Without an end the paragraph is the heading whole, up to 160 characters, and above that there is none.
   A heading or a wholly bold line at the start is it; a list, a table or code at the start: none. The source is never cut:
   the parser's tree is (`content/first.ts`), so a link in it works wherever in what was read its address stands.

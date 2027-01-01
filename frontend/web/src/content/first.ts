@@ -16,10 +16,12 @@ const LEAST = 12
 const MOST = 160
 
 /** What it says; what has no words of its own here (a reference, an image) is taken for 12 columns. */
-const words = (n: Node): string => n.value ?? n.children?.map(words).join('') ?? (n.type === 'break' ? '\n' : ' '.repeat(LEAST))
+const words = (n: Node): string => n.value ?? (n.children?.length ? n.children.map(words).join('') : n.type === 'break' ? '\n' : ' '.repeat(LEAST))
 /** Columns: a full-width character is two. */
 const columns = (s: string) => [...s].reduce((sum, c) => sum + (c >= '\u2e80' ? 2 : 1), 0)
-const blank = (n?: Node) => n?.type === 'break' || (n?.type === 'text' && n.value!.trim() === '')
+/** What parts two sentences, and is dropped between them. No other blank: a sign drawn as its mark (visible.ts) is a word. */
+const SPACE = /^[ \t\r\n]+/
+const blank = (n?: Node) => n?.type === 'break' || (n?.type === 'text' && n.value!.replace(SPACE, '') === '')
 
 /** A paragraph's nodes up to the end of its first sentence, and those after it; undefined: it has none. */
 function cut(all: Node[]): [Node[], Node[]] | undefined {
@@ -50,7 +52,7 @@ export function firstSentence() {
     const [first, rest] = cut(block.children!) ?? []
     if (!first || !rest) return
     while (blank(rest[0])) rest.shift()
-    if (rest[0]?.type === 'text') rest[0].value = rest[0].value!.trimStart()
+    if (rest[0]?.type === 'text') rest[0].value = rest[0].value!.replace(SPACE, '')
     blocks.splice(0, 1, { type: 'paragraph', children: first, data }, ...(rest.length > 0 ? [{ type: 'paragraph', children: rest }] : []))
   }
 }

@@ -196,6 +196,15 @@ describe('a topic (7.1)', () => {
     expect(drawn()).toEqual([false, undefined])
   })
 
+  it.each([
+    [`<#task:${T}>. Other details follow.`, 'i14#5 冲突提示.'],
+    [`See <#task:${T}>. This is the body.`, 'See i14#5 冲突提示.'],
+    [`先看 <#task:${T}>。后面是正文。`, '先看 i14#5 冲突提示。'],
+  ])('a reference is long enough for a heading: %s', async (text, first) => {
+    await draw(message({ text }), {}, () => {})
+    expect(drawn()).toEqual([true, first])
+  })
+
   it('just sent is a block already', async () => {
     const pending = { outbox: new Outbox(vi.fn()), get: () => undefined }
     await draw(message({ ...two, id: pendingId('d1'), draft: 'd1' }), {}, () => {}, pending)

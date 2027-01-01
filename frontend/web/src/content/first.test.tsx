@@ -1,14 +1,18 @@
 // The first sentence of a topic (page.md 7.1): what of a text stands as its heading.
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { TOPIC_MARKDOWN } from '@/next/chat/refs'
+import { CHAT_MARKDOWN, TOPIC_MARKDOWN } from '@/next/chat/refs'
 import MarkdownView from './Markdown'
+
+function blocksOf(text: string, extend: typeof CHAT_MARKDOWN) {
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(<MarkdownView text={text} extend={extend} webLinks />)
+  return { host, blocks: [...host.firstElementChild!.children] }
+}
 
 /** What is drawn as the heading and what after it, block by block. */
 function drawn(text: string) {
-  const host = document.createElement('div')
-  host.innerHTML = renderToStaticMarkup(<MarkdownView text={text} extend={TOPIC_MARKDOWN} webLinks />)
-  const blocks = [...host.firstElementChild!.children]
+  const { host, blocks } = blocksOf(text, TOPIC_MARKDOWN)
   const first = blocks[0]!.classList.contains('md-first') ? blocks.shift()! : undefined
   expect(host.querySelectorAll('.md-first').length).toBe(first ? 1 : 0)
   return { first: first?.textContent, rest: blocks.map(b => b.textContent!.trim()), links: first ? [...first.querySelectorAll('a')].map(a => a.getAttribute('href')) : [] }
@@ -29,6 +33,9 @@ it.each<[string, string, string | undefined, string[]]>([
   ['no stop: the paragraph', 'The parser, the cache\nand the sync loop\n\nAll three are done. Yes.', 'The parser, the cache\nand the sync loop', ['All three are done. Yes.']],
   ['no stop in over 160 characters', long, undefined, [long.trim()]],
   ['a stop in emphasis is none', 'It keeps *each. row.* and reads it. Once.', 'It keeps each. row. and reads it.', ['Once.']],
+  ['11 columns, one too few', 'abcdefghij. Rest of it here.', 'abcdefghij. Rest of it here.', []],
+  ['12 columns', 'abcdefghijk. Rest of it here.', 'abcdefghijk.', ['Rest of it here.']],
+  ['12 columns of full width', '一二三四五。然后跑测试。', '一二三四五。', ['然后跑测试。']],
   ['one sentence: nothing after it', 'Is it worth a dependency?', 'Is it worth a dependency?', []],
 ])('%s', (_, text, first, rest) => {
   expect(drawn(text)).toMatchObject({ first, rest })
@@ -44,4 +51,13 @@ it('a long run of stops that ends nothing is read once, not once a stop', () => 
   const start = performance.now()
   expect(drawn(text)).toMatchObject({ first: undefined, rest: [text] })
   expect(performance.now() - start).toBeLessThan(2000)
+})
+
+it.each(['\u00a0', '\u3000', '\u2028', '\u2029', '\ufeff', '\v', '\f', '&#xFEFF;'])('%j where the heading ends is drawn as in any message', sign => {
+  const said = (text: string, extend: typeof CHAT_MARKDOWN) => blocksOf(text, extend).blocks.map(b => b.textContent).join(' ')
+  for (const rest of [`${sign}OK`, `${sign}[a link](https://example.invalid/)`, sign]) {
+    const text = `This is long enough. ${rest}`
+    expect(blocksOf(text, TOPIC_MARKDOWN).blocks.map(b => b.className)).toEqual(['md-first', ''])
+    expect(said(text, TOPIC_MARKDOWN)).toBe(said(text, CHAT_MARKDOWN))
+  }
 })
