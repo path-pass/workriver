@@ -1810,8 +1810,8 @@ record kind has no part in it.
 
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, an addition to one, a line closed, a team
-finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
-request, a notice), one kind to one drawing, whoever is its author. Where what happened is only
+finished, an intent ended, a to-do started, a merge asked, a merge ended, a merge without the user's yes, an
+agent's event, a request, a notice), one kind to one drawing, whoever is its author. Where what happened is only
 in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
 sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
 words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
@@ -1829,6 +1829,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
+| A merge without your yes (`found_merged`, to you) | One line, in the page's language by its values, as text and not Markdown: first that you have not said yes to merging this commit (its first 8 digits) and that it is in the base, then the line by its branch and the machine. The same words on its row of "needs you", with "mark read" |
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
