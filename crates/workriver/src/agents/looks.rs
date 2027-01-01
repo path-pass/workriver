@@ -19,9 +19,10 @@ use crate::ids::AgentId;
 /// to answer (sidecar.md 2.6: the silence bound of 3.1).
 pub const SILENCE: Duration = Duration::from_secs(45);
 
-/// What a start showed since its binding ended: the last look that could not say it is dead,
-/// from when the first such look was made, when that last look was made, and whether its
-/// machine could not end its sidecar at the launch's deadline (services.md 6.2).
+/// What is known of a start. Without a binding, what it showed since that ended: the last look
+/// that could not say it is dead, from when the first such look was made, when that last look
+/// was made, and whether its machine could not end its sidecar at the launch's deadline
+/// (services.md 6.2). Bound, what runs in the background.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub seen: Option<(Unknown, Instant)>,
@@ -89,15 +90,15 @@ impl Looks {
     }
 
     /// The sidecar of `generation` is bound, and says what its harness runs in the background:
-    /// nothing of what was seen before holds. Whether that moves the line.
+    /// nothing of what was seen before holds. Whether that moves the line. Replaced at once:
+    /// a read that found nothing in between would stand, for the same again is not told.
     pub fn bound(&self, agent: &AgentId, generation: u32, background: Option<Background>) -> bool {
-        let was = self.of(agent, generation).background;
-        let moved = self.forget(agent) || was != background;
-        self.background(agent, generation, background);
-        moved
+        let was = self.map().insert(agent.clone(), (generation, Look { background: background.clone(), ..Look::default() }));
+        let (g, was) = was.unwrap_or_default();
+        was.file_older || was.background.filter(|_| g == generation) != background
     }
 
-    /// The agent's start is bound, or known dead: nothing of what was seen holds.
+    /// The agent's start is known dead: nothing of what was seen holds.
     /// Say whether a file refusal went away, even if no row changed.
     pub fn forget(&self, agent: &AgentId) -> bool {
         self.map().remove(agent).is_some_and(|(_, l)| l.file_older)
@@ -160,5 +161,44 @@ mod tests {
         assert_eq!(looks.saw(&a, 2, Unknown::Runs, t0 + SILENCE + s(3)), Saw { moved: true, silent_in: None }, "another start begins again");
         assert!(looks.cannot_end(&a, 2), "the first time");
         assert!(!looks.cannot_end(&a, 2), "nothing new");
+    }
+
+    fn runs(text: &str) -> Option<Background> {
+        Background::new(text, 1)
+    }
+
+    /// A `hello` that says the same again tells nobody, so a read beside it must not find less:
+    /// nothing would have the page read again.
+    #[test]
+    fn a_read_beside_a_hello_that_says_the_same_finds_what_runs() {
+        let (looks, a) = (Looks::default(), AgentId::new());
+        looks.bound(&a, 1, runs("sleep 5"));
+        let missed = std::thread::scope(|s| {
+            let hellos = s.spawn(|| (0..5_000).filter(|_| looks.bound(&a, 1, runs("sleep 5"))).count());
+            let mut missed = 0;
+            while !hellos.is_finished() {
+                missed += usize::from(looks.of(&a, 1).background.is_none());
+            }
+            assert_eq!(hellos.join().unwrap(), 0, "told");
+            missed
+        });
+        assert_eq!(missed, 0);
+    }
+
+    /// Nothing seen before a `hello` holds after it. It moves the line when a refusal of the
+    /// file goes away, of any start, or when this start ran something else.
+    #[test]
+    fn a_hello_replaces_all_that_was_seen() {
+        let (looks, a) = (Looks::default(), AgentId::new());
+        looks.saw(&a, 1, Unknown::Runs, Instant::now());
+        looks.cannot_end(&a, 1);
+        assert!(!looks.bound(&a, 1, None), "nothing the page is told of");
+        assert_eq!(looks.of(&a, 1), Look::default());
+        looks.file_older(&a, 1);
+        assert!(looks.bound(&a, 2, None), "the refusal went away");
+        assert!(looks.bound(&a, 2, runs("sleep 5")));
+        assert!(!looks.bound(&a, 2, runs("sleep 5")), "the same again");
+        assert!(looks.bound(&a, 3, runs("sleep 5")), "another start's is not this one's");
+        assert!(looks.bound(&a, 3, None), "gone");
     }
 }
