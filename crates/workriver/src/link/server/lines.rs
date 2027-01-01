@@ -396,8 +396,8 @@ impl Server {
 
     /// Hands on what the machine found merged, where the copy here holds a change with that head:
     /// whether the user is told is `merges`' to say (X26). What could not be read or written stays
-    /// for the pass that is due after what this returns, as for a list. What was looked at is done:
-    /// the look after the next list finds it again.
+    /// for a later pass, at the latest the one due after what this returns, as for a list. What was
+    /// looked at is done: a report that comes again, as one does after the next list, is looked at again.
     fn tell_merged(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors) -> Option<Duration> {
         let (parts, _) = self.data.get()?;
         let mut found = self.given(id, opening, |b| {

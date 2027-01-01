@@ -856,8 +856,8 @@ fn a_merge_whose_line_changed_before_it_is_looked_at_is_not_told_of() {
     }
 }
 
-/// The machine says it once for each list. What could not be looked at waits for a pass that can;
-/// what was looked at is done until the next list, also where nobody was told.
+/// The machine says it, as a rule, once for each list. What could not be looked at waits for a pass that can;
+/// what was looked at is done until the machine says it again, also where nobody was told.
 #[test]
 fn a_merge_that_could_not_be_looked_at_is_told_of_once_when_it_can_be() {
     type Step<'a> = &'a dyn Fn(&Rig, &Fake);
