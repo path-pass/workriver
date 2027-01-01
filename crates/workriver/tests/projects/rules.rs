@@ -8,7 +8,7 @@ use workriver_unit::Backend;
 
 use super::{agent, model, not_allowed};
 use crate::node::stand::Msg;
-use crate::node::world::{Team, World};
+use crate::node::world::{new_intent, Team, World};
 use crate::node::{message_id, mid, Calling, Node, A, B, C};
 
 const ALL: [Audience; 3] = [Audience::Everyone, Audience::Leads, Audience::Manager];
@@ -164,7 +164,14 @@ fn w2c_and_w2d_the_manager_suggests_and_the_user_answers() {
         let fourth = suggest(&w, a, 4, "five").unwrap();
         save(&w, a, 3, "the user's").unwrap();
         refused(answer(&w, &fourth.id, true), "projects.rules_outdated", None);
-        assert_eq!(states(&w, a), ["1 past", "2 outdated", "3 past", "4 declined", "5 outdated", "6 in_force"]);
+        let stood = ["1 past", "2 outdated", "3 past", "4 declined", "5 outdated", "6 in_force"];
+        assert_eq!(states(&w, a), stood);
+        // One that was accepted and then replaced does not come back by an old click.
+        let told = posted(&w).len();
+        for accept in [true, false] {
+            refused(answer(&w, &second.id, accept), "projects.rules_answered", None);
+        }
+        assert_eq!((states(&w, a), posted(&w).len()), (stood.map(String::from).into(), told));
 
         let last = suggest(&w, a, 6, "seven").unwrap();
         projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
@@ -447,6 +454,11 @@ fn the_teamleads_at_work_are_told_of_what_they_read() {
             let _ = w.work().abandon(&w.mc, &abandoned.intent, None).unwrap();
             w.intent("draft");
             let not_started = delegated("not started", &me);
+            // Another project's team at work: nothing of these rules is its to hear.
+            let two = NewProject { title: "two".into(), manager: model("claude"), lead: model("codex") };
+            let other = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &two).unwrap();
+            let theirs = w.work().add_intent(&w.user, &other, &new_intent("theirs")).unwrap();
+            w.work().delegate(&w.user, &theirs, &w.n.me, None, None).unwrap();
 
             if accepted {
                 let p = suggest(&w, a, 0, "one").unwrap();
