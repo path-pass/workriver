@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{Codex, other, turns::Compaction};
 use crate::adapter::{Fact, row};
+use crate::protocol::Background;
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
 /// core takes the first in a message's turn as its evidence (5.2, decision 180). Not the user's
@@ -25,6 +26,44 @@ const DELTAS: &[(&str, &str)] = &[
     ("item/commandExecution/outputDelta", "output"),
     ("item/fileChange/outputDelta", "output"),
 ];
+
+/// An item's id longer than this is not kept (the longest measured has 41 bytes), and no more
+/// open commands than this are, the oldest dropped: Codex runs 64 at most, and ended the item of
+/// each one measured.
+const ID: usize = 128;
+const OPEN: usize = 256;
+
+/// The commands of our thread whose item has not completed, in the order they started, each
+/// with its text. One of a turn that ended runs on in the background, an interrupted turn's too.
+#[derive(Debug, Default)]
+pub(super) struct Commands(Vec<(String, Option<String>)>);
+
+impl Commands {
+    /// What is open after this item; none when it changed nothing.
+    fn item(&mut self, started: bool, item: &Value) -> Option<Fact> {
+        let id = item["id"].as_str().filter(|i| i.len() <= ID)?;
+        let at = self.0.iter().position(|(i, _)| i == id);
+        match (started, at) {
+            (true, None) => {
+                if self.0.len() == OPEN {
+                    self.0.remove(0);
+                }
+                // What Codex says is in the shell's line, when that is one command.
+                let text = match item["commandActions"].as_array().map(Vec::as_slice) {
+                    Some([one]) => &one["command"],
+                    _ => &item["command"],
+                };
+                self.0.push((id.to_owned(), text.as_str().and_then(Background::line)));
+            }
+            (false, Some(at)) => {
+                self.0.remove(at);
+            }
+            _ => return None,
+        }
+        let text = self.0.iter().find_map(|(_, t)| t.as_deref()).unwrap_or_default();
+        Some(Fact::Background(Background::new(text, self.0.len() as u32)))
+    }
+}
 
 /// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other.
 pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
@@ -120,6 +159,10 @@ impl Codex {
         let mut facts: Vec<Fact> = made.into_iter().collect();
         if started && MODEL.contains(&kind) {
             facts.push(Fact::ModelOutput { turn });
+        }
+        // A sub-agent's items come here too, under its own thread.
+        if kind == "commandExecution" && self.session.given().is_some_and(|ours| params["threadId"] == ours) {
+            facts.extend(self.commands.item(started, item));
         }
         facts
     }

@@ -71,13 +71,15 @@ pub mod fake {
     //! number; never read by `req`); `say {text}`; `unusable {reason, text?, id | turn}` (`id`:
     //! the entry whose write was answered so; `turn`: the harness turn that failed so); `usable`;
     //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output);
-    //! `tool {item, phase, title, pid?}` (a command's item).
+    //! `tool {item, phase, title, pid?}` (a command's item); `background {text, count?}` (what
+    //! runs in the background now: `count` 1 unless said; a blank `text` is nothing).
 
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
     use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span, UnusableOf};
     use crate::launch::{Guide, Launch};
+    use crate::protocol::Background;
 
     fn line(v: impl serde::Serialize) -> Vec<u8> {
         let mut b = serde_json::to_vec(&v).expect("a test harness line");
@@ -292,6 +294,8 @@ pub mod fake {
                     return [Fact::Output(Event { kind: s("kind"), body: v["body"].clone() })].into_iter().chain(began).collect();
                 }
                 "usable" => Fact::Usable,
+                // What runs in the background now, in a row as each adapter writes one.
+                "background" => return vec![Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }), Fact::Background(Background::new(&s("text"), v["count"].as_u64().unwrap_or(1) as u32))],
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
                 "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": "x"}) })],
@@ -334,10 +338,10 @@ pub mod fake {
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use crate::core::{Core, Effect, Input};
+use crate::core::{Core, Effect, Input, Timer};
 use crate::file::{EntryKind, Loaded, NotDone, Writer};
 use crate::launch::Launch;
-use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Offer, Pending, Process, Settled, ToDaemon, TurnHow, Why};
+use crate::protocol::{Added, Background, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Offer, Pending, Process, Settled, ToDaemon, TurnHow, Why};
 
 pub const AGENT: &str = "a7";
 
@@ -619,6 +623,7 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
             head: 0,
             file: "f1".into(),
             unusable: None,
+            background: None,
         }),
         Some(ToDaemon::Hello(_)) => ToDaemon::State { seq: 1, state: Live::Idle, turn: 0, session: Some("s1".into()), runs_model: Some("m1".into()), runs_version: Some("v1".into()) },
         Some(ToDaemon::State { .. }) => ToDaemon::Stopped { seq: 2, reason: Some("the harness exited".into()), no_session: false },
@@ -642,7 +647,7 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
         Some(ToDaemon::PendingAdded(_)) => ToDaemon::PendingSettled { seq: 7, request: 6, how: Settled::Answered },
         Some(ToDaemon::PendingSettled { .. }) => ToDaemon::Notice { seq: 8, text: "a notice".into(), level: "warning".into() },
         Some(ToDaemon::Notice { .. }) => ToDaemon::Compacted { seq: 9 },
-        Some(ToDaemon::Compacted { .. }) => ToDaemon::Head { head: 9 },
+        Some(ToDaemon::Compacted { .. }) => ToDaemon::Head { head: 9, background: None },
         Some(ToDaemon::Head { .. }) => ToDaemon::Closed {
             seq: 10,
             outcome: CloseOutcome { ended: vec![process.clone()], alive: Vec::new(), unverifiable: vec![Process { why: Some("its start could not be read".into()), ..process }], incomplete: vec!["the session".into()] },
@@ -664,8 +669,10 @@ pub fn every_report() -> Vec<ToDaemon> {
             ToDaemon::Hello(h) => {
                 out.push(ToDaemon::Hello(h.clone()));
                 out.extend(walk(next_live).into_iter().map(|l| ToDaemon::Hello(Hello { state: Some(l), turn: 1, ..h.clone() })));
+                out.push(ToDaemon::Hello(Hello { state: Some(Live::Idle), background: Background::new("sleep 5", 1), ..h.clone() }));
                 out.push(ToDaemon::Hello(Hello { state: Some(Live::Idle), unusable: Some("quota".into()), ..h }));
             }
+            ToDaemon::Head { head, .. } => out.extend([None, Background::new("sleep 5", 2)].map(|background| ToDaemon::Head { head, background })),
             ToDaemon::State { seq, turn, session, runs_model, runs_version, .. } => {
                 out.extend(walk(next_live).into_iter().map(|state| ToDaemon::State { seq, state, turn, session: session.clone(), runs_model: runs_model.clone(), runs_version: runs_version.clone() }));
             }
@@ -700,7 +707,7 @@ pub fn every_report() -> Vec<ToDaemon> {
                     }
                 }
             }
-            f @ (ToDaemon::Stopped { .. } | ToDaemon::Usable { .. } | ToDaemon::PendingAdded(_) | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Head { .. } | ToDaemon::Closed { .. }) => out.push(f),
+            f @ (ToDaemon::Stopped { .. } | ToDaemon::Usable { .. } | ToDaemon::PendingAdded(_) | ToDaemon::Notice { .. } | ToDaemon::Compacted { .. } | ToDaemon::Closed { .. }) => out.push(f),
         }
     }
     out
@@ -914,7 +921,7 @@ impl Rig {
                     assert_eq!(h.head, self.head, "hello's head is not the last seq committed before it: {effects:?}");
                     reported = Some(i);
                 }
-                Effect::Send(ToDaemon::Head { head }) => {
+                Effect::Send(ToDaemon::Head { head, .. }) => {
                     assert_eq!(*head, self.head, "head is not the last seq committed before it: {effects:?}");
                     reported = Some(i);
                 }
@@ -994,6 +1001,19 @@ impl Rig {
         self.frame(FromDaemon::Events { after: 0 });
         self.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
         self.harness(json!({"t": "up", "session": "s1", "model": "m", "version": "v"}));
+    }
+
+    /// What the connection was last told runs in the background, the output's next `head` sent:
+    /// the first command's text and how many there are.
+    pub fn in_background(&mut self) -> Option<(String, u32)> {
+        self.step(Input::Timer(Timer::Flush));
+        self.step(Input::Timer(Timer::Head));
+        let said = self.sent.iter().rev().find_map(|f| match f {
+            ToDaemon::Hello(h) => Some(h.background.clone()),
+            ToDaemon::Head { background, .. } => Some(background.clone()),
+            _ => None,
+        });
+        said.flatten().map(|b| (b.text().to_owned(), b.count()))
     }
 
     /// The statements sent of entry `id`, in order.
@@ -1342,7 +1362,8 @@ pub mod program {
     /// named by `FAKE_RELEASE` exists, reading on meanwhile; then it says `started` and the
     /// echo and runs as `hold`: the window before the harness names its turn, decision 137),
     /// `released` (a turn that runs until the file `FAKE_RELEASE` exists, then the model says
-    /// something and it ends), `stream` (a reply streamed as 250 deltas of one item, one each
+    /// something and it ends), `background` (as `reply`, and a command runs on in the background
+    /// after it), `stream` (a reply streamed as 250 deltas of one item, one each
     /// 20 ms, then it ends: what the page draws while a reply streams). When the file named by `FAKE_DOWN` exists it exits at once, before
     /// it is up; when the one named by `FAKE_MUTE` exists it never says it is up, and exits as
     /// soon as the `FAKE_DOWN` file appears.
@@ -1790,8 +1811,11 @@ pub mod program {
                                     say(json!({"t":"output", "turn":t, "text":word}));
                                     say(json!({"t":"ended", "turn":t, "how":"completed"}));
                                 }
-                                "reply" => {
+                                "reply" | "background" => {
                                     say(json!({"t": "output", "turn": t, "text": "hi"}));
+                                    if text == "background" {
+                                        say(json!({"t": "background", "text": "Wait five seconds"}));
+                                    }
                                     say(json!({"t": "ended", "turn": t, "how": "completed"}));
                                 }
                                 "slow" => {

@@ -647,12 +647,12 @@ Every notice but `hello`, `entry` and `head` **is an event row of the sidecar's 
 and carries that row's `seq` (section 3.5). Those three report the state, and **what they
 report was made durable first**: in one input every commit comes before them, so a
 `hello`'s `head` describes the file after the commit of everything that
-input settled (a limit passed while the connection was down, 4.5). Fields beyond N1's
-`Notice` are marked +.
+input settled (a limit passed while the connection was down, 4.5). The one exception is
+`background`, below the table. Fields beyond N1's `Notice` are marked +.
 
 | Method | Params | Notes |
 |---|---|---|
-| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `unusable?` (+: the reason, present while the sidecar's note "the harness cannot be used" stands; **what a `hello` states of it is what holds**: present, the fact is set; absent, it is emptied; section 8.2) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
+| `hello` | `protocol`, `agent`, `generation`, `harness`, `state?` (`idle` / `working` / `blocked`; absent before the harness is up), `turn`, `session?`, `runs_model?`, `runs_version?`, `head` (+: its last `seq`), `file` (+: the file's identity, 3.5), `unusable?` (+: the reason, present while the sidecar's note "the harness cannot be used" stands; **what a `hello` states of it is what holds**: present, the fact is set; absent, it is emptied; section 8.2), `background?` (+: below) | The first frame of every connection. `agent` and `generation` decide nothing: the token does |
 | `state` | `seq`, `state`, `turn`, `session?`, `runs_model?`, `runs_version?`, `runs_mode?` | The first after "up" carries the session and any model and version reported (X11). A later one carries `runs_model` when the session first names its model or changes it (5B.1). `runs_mode`: the session mode the harness itself reports, where it reports one (10.2); recorded and shown, never set or checked |
 | `stopped` | `seq`, `reason?`, `no_session?` | The harness died or never came up. Only a missing resume target (5B.2) carries `no_session: true`. Absent means false. An older data service ignores the field and records the usual launch failure (3.2) |
 | `unusable` (+) | `seq`, `reason`, `text?` | The note is set: a turn failed, or a write was answered, with an error that means the harness cannot be used now. `reason`: `quota`, `sign_in`; the adapter's list (8.2) |
@@ -663,7 +663,7 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 | `pending_settled` (+) | `seq`, `request`, `how`: `answered` / `withdrawn` / `gone` | X19 |
 | `notice` (+) | `seq`, `text`, `level` | S8: N3's classifier refusal; nothing of N2 posts for it |
 | `compacted` (+) | `seq` | |
-| `head` (+) | `head` | "The output grew", at most one per 200 ms. Never replayed |
+| `head` (+) | `head`, `background?` (+: below) | "The output grew", at most one per 200 ms; also one of its own when `background` changed (below). Never replayed |
 | `closed` | `seq`, `outcome` (its three lists, `ended`, `alive`, `unverifiable`, always; `incomplete` when not empty; one that lacks a list does not decode) | S7 |
 
 **An entry's `state`, `result` and `reason` are spelled** **[one-way]**, since they are
@@ -672,6 +672,29 @@ kept in the file (4.1), as bare strings: the three states above; `effect`, `not_
 ([delivery.md](delivery.md) section 4). For an answer to a request, which result is
 stated when is the answer's table of 5.5; the request's state is the request's own table
 there. No other place maps either.
+
+**`background {text, count}`: the commands a harness runs on while its agent is idle**, the
+first one's text and the number of all. Absent means none. It is for the agent's line on the
+page alone ([page.md](page.md) 5.3). It is a snapshot of now, written in no row and in no
+file, so it can be up to 100 ms ahead of the row of the frame it came from, and nothing is
+recorded from it.
+
+- **It is said only while the state is `idle`.** In a turn an open command may be the turn's
+  own.
+- **With the output's `head`**: every change comes with a line of the harness that gives a
+  row, so it is said within 300 ms (100 to commit the row, 200 for the `head`). That is the
+  sidecar's own interval; the page follows later (page.md 5.3).
+- **In a `head` of its own**, when it is another than this connection was last told: just
+  before an `idle` row, so that the line changes once, and at `events` (3.5). Such a `head`
+  names the last committed `seq`, as any other does. While the window is full it stays owed.
+  What is said is what holds when the frame is handed over, so changes in between are merged.
+- **`text`** is the first line that is not blank, trimmed, at most 200 characters and then
+  "…". Both ends hold it to that, whatever was sent. A count of zero, or no such line, is none.
+- **An older side** sends none, or ignores it, and the page shows plain idle. `PROTOCOL` stays.
+
+Turned down: a field of `state` (each change would be a row, kept and copied for the life of
+the start, and the text would be in the output a teamlead reads), and a method of its own (an
+older side cannot decode one and ends the connection).
 
 ### 3.4 Data service → sidecar
 
@@ -761,7 +784,8 @@ refused at `hello`: a `give` whose outer part does not parse is a frame that doe
   `stopped` or `closed` carries no start number and would be taken for this one's. Before
   `events` arrives it sends nothing but `hello` and the `entry` statements of its first
   `give`, which are no events. So what a connection carries is always a
-  suffix of this start's rows, in order.
+  suffix of this start's rows, in order. At `events` a `head` goes first if what runs in the
+  background (3.3) is then, the first `give` carried out, another than `hello` said.
 - **The data service keeps what it applied, one position per agent**
   ([services.md](services.md) 5.1): `agent_position` (key `agent_id`; `generation`,
   `file`, `seq`; [data.md](data.md) section 6.1). **A position is a position in one file of
@@ -1399,6 +1423,16 @@ word and stays one here: nothing below it may be built on.
 | A stop | **Begun only for a harness turn the harness has named** (4.5; decision 137): `turn/interrupt {threadId, turnId}` (Codex ends that turn's open requests itself). The adapter gives the fact "the harness's turn, by its id" at the first frame that carries the id: the `turn/started` notification, the success reply to `turn/start`, or the echo, whichever is read first, **once per id** (the reply after its turn has ended must not make it run again). Before that there is no id to write and the stop stays to do | The interrupt's write is done, or the turn has ended. Not the reply: `{}` and "no active turn to interrupt" both prove the write and nothing more | `effect`. A stop of a turn whose interrupt is under way: begun, no second write, `effect` with the first by the same evidence; once that came, `effect` at once. The turn ended before the stop was begun: `not_done`, `turn_ended` |
 | An answer | The request is open: the JSON-RPC result for the harness's request id, built from the option named (5.5) | **The write done** (5.5): the answer is a reply, and a reply has none. It says that workriver's part is done, not what Codex did with the answer | 5.5's table |
 | A close | Nothing: the input is closed and the processes are signalled (6.1) | The processes are gone | `effect` |
+
+**Commands that run on after their turn** (3.3's `background`). Codex gives no list of them.
+The adapter keeps each `commandExecution` item of its own thread from `item/started` until
+`item/completed` of the same id, in the order they started. The item completes when the
+command ends, in whatever turn or in none, and an interrupt does not end the command (M25). A
+sub-agent's items come over the same connection under its own `threadId` and are not taken.
+The text is `commandActions[0].command` when there is exactly one action, else `command`. An
+id that is no string of at most 128 bytes is not kept (the longest measured has 41), and of
+more than 256 open commands the oldest is dropped (Codex runs 64 at most). Had an item no end,
+its command would be shown until the agent's next start; every end measured completes it.
 
 ### 5.3 One effect, and which prompt goes into a running turn
 
@@ -2062,7 +2096,7 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 | The session's model | With each input, `system/init` names the session's `model`. When it first becomes known or changes, the sidecar records a `state` with `runs_model` and includes that model in the next `hello`. Before the first input an unnamed model shows as "not reported". A turn retried on another model (`system` `model_refusal_fallback`, an `other` row) does not change it; the next input's `system/init` names the session's model. The list's `default` can differ from the model Claude Code takes from its settings. A result's `modelUsage` accounts for calls by model and does not select one for the session | 5A.3 row 2, s1, p1 on 2.1.354 |
 | A prompt | One `user` frame `{type: "user", uuid, session_id: "", parent_tool_use_id: null, message: {role: "user", content}, priority: "later"}`: a new UUID for each write, kept with its entry until its turn starts; when the core asks (5.1's table, third row), the guide's text, a blank line, then the text. `later` gives it a turn of its own when one runs (s7: never into a running turn, 5.3) | 5A.3 rows 3, 17 |
 | The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued`, `completed`, `cancelled` (5B.4), and `started` of a UUID not ours, give nothing; a lifecycle of any other state is an `other` row | 5A.3 rows 3, 4, 11 |
-| A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
+| A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. What runs in the background is shown beside idle (3.3), also as that turn changes it. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
 | The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
 | A stop | `interrupt` (`control_request`), marked on the open turn; its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2). An interrupt that meets a turn's end stops neither that turn nor the next (s14: both end `success`), so the mark ends with the turn it was written in and nothing carries it to the next. **No prompt of ours is in the CLI's queue when an interrupt is written**, so s14's order (the next prompt written after the turn's `result`) is the only one: the core writes a prompt only when the agent is free (`core/entries.rs`, the first message begun under `free()`), and free needs no harness turn running and no message begun (`core/mod.rs`, `under_way`); the turn runs from its `TurnStarted` to its `TurnEnded` (`core/facts.rs`), that is, from `started` to the `result` here, and the interrupt is written only while it runs (`core/entries.rs`, `stop`). A prompt written while a turn the CLI started by itself runs waits in the CLI's queue (`later`), but no turn of ours runs then and no interrupt is written: its stop waits for its `started` | 5A.3 row 11 |
 | The turn's end | Every frame with `type: "result"` ends the open turn, including a bare result or one with an unknown subtype. With no turn of ours open it gives nothing. The end is `Interrupted` for `subtype: "error_during_execution"` after our interrupt in that turn (s5) or our deny with `interrupt` (s4, 5B.7). Otherwise it is `Failed` when `is_error` is the boolean `true`, and `Completed` in all other cases. Except for a repeated mark (5B.4), a failed turn shows an error notice with the strings in its `errors` array, one per line, falling back to its `result` string. With no words there is no notice. Usage keeps each object-valued `usage` and `modelUsage` and the numeric `total_cost_usd` as received. With none of these, usage is absent. | 5A.3 rows 4, 6, 12 for the measured frames. Accepting any result is the adapter's rule. |
@@ -2168,6 +2202,13 @@ with it at its `result`.
   | p5, 529 | `server_error`: the same as s6's | the same |
   | sa, three actions | none | `is_error`, `errors` ["Auto mode could not check some actions Claude tried, so they did not run: Bash. … [auto_mode_unchecked]"], `result` the model's last text |
 
+- **What runs in the background** (3.3): `system` `background_tasks_changed`, which the CLI
+  sends with the whole list at each change, also in a turn it began itself. The adapter counts
+  the entries of `task_type` `local_bash` without `ambient: true` (the CLI's own), and the text
+  is the first `description` that is not blank. The list is in the order the commands started;
+  when the model gave no description, the CLI puts the whole command there (s9, 2.1.354). The frame stays an `other` row. **A frame with no list that
+  can be read is no empty list**: the log says so, with nothing of the frame, and nothing is
+  shown until the next list.
 - **Read for nothing**, each kept as its frame's row: `system` `status`,
   `api_retry`; `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
 - **What the adapter does not know**: any other frame, type or subtype is an `other` row
@@ -3445,7 +3486,8 @@ Only `harness.json` names the harness left behind, with no independent check of 
   service: it is a read the agent's machine answers, only while it can be reached
   ([services.md](services.md) 6.4, 8.2). The page offers it as "the harness's own frame"
   on a row, and shows it as text. `agent read` and the page use the same read.
-- Live: the `head` notice says the file grew; the machine service sends the rows above
+- Live: the output's `head` notice says the file grew (one sent for the background may name
+  no new `seq`, 3.3); the machine service sends the rows above
   that start's output position (file, generation and `seq`, independent of
   `agent_position` in 3.5). Earlier starts send their own remaining rows.
   The data service announces a later position on commit and the page reads after the
@@ -5392,7 +5434,7 @@ Codex, and the cases that hold the product.
 
 **The use cases, and what 0.174.0 gave** (commit 4, merged; all on the real binary, no
 adapter; `tests/codex_real.rs` has each case's doc and `tests/codex/expected.rs` each
-point's verdict). M22, M23 and M24 came later and ran on 0.179.0 alone, as their rows
+point's verdict). M22 to M25 came later and ran on 0.179.0 alone, as their rows
 say. The second column is what the case is given; the third is the
 verdicts, in the list's words; the fourth is what in this file rests on them. A use
 case tests no code of the product, so it has no change that turns it red: its guard is
@@ -5423,6 +5465,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M22 | A `turn/start` into a running turn: in the middle of what the model says, while it sleeps (`clock.sleep`), while a command runs. By name: `cargo test -p workriver-sidecar --test codex_real -- --ignored m22` | On 0.179.0. Found, five points: the message is in the model's next request and in none before; the echo comes after all the running request said and before the next one says anything; the rest of what the model was saying is dropped and the next request goes at once; the sleep ends for the message ("Sleep interrupted by new input."); a running command goes on to its end and the next request has its output and the message | 5.3; T13 |
 | M23 | A thread started with a model; a resume in a fresh app-server that names another; a resume that names none, the configuration naming a third. By name: `… --ignored m23` | On 0.179.0. Found, three points: the reply and the next model request name the resume's own; a resume that names none keeps the one the thread last ran | 5.1; T1 |
 | M24 | Two threads started with developer instructions; a resume of one with others, of the other with none; then an automatic compaction. By name: `… --ignored m24` | On 0.179.0. Found, four points: until the compaction every request has the start's alone; after it, in its turn and the next, every request has the resume's alone, or none when none were given | 5.1; T1 |
+| M25 | A command that runs longer than the model waits for it, in a turn that then ends and in one the user interrupts. By name: `… --ignored m25` | On 0.179.0. Found, both: the item starts in our thread with one action that gives its words, is open at the turn's end, and completes by the same id when the command ends | 5.2; 3.3 |
 | Q0 | The model calls each question tool, the feature not set; the asynchronous one also with it set | Found, three points: no request for either; the first is told it is unavailable; the second is accepted and gives the `agentMessage`, with the feature or without | "A model's question"; OPEN 18's fact (the default is off); 5.5 (choice 21 settled) |
 | Q1 | The feature set; a question with choices, one with none, a secret one, a blocking one | Found: with choices, the fields as the call gave them, `isOther` true, `isBlocking` false. No choices, and blocking: not triggered (baseline only). **Not found: `is_secret` carried** | Q5, R3; OPEN 23 |
 | Q2 | A question, with a command and a message to follow, left unanswered | **Unknown**: within the window no further request to the model and no end of the turn | Nothing is built on it. `holds: true` is a choice (rule C); Y7 |
@@ -5745,4 +5788,4 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 | Idle reminders, 10 and 30 minutes | The reminder messages | They are periods of nothing happening: a time is what they are | runtime.md section 6, the user's; not changed here |
 | The first frame within 10 s; ping every 15 s; reconnect 250 ms to 5 s; a refused sidecar trying again every 60 s; the consumer's pause after a panic | Nothing, but a delay | — | Internal, **[two-way]** |
 | The login shell's PATH within 5 s; the model list within 10 s | A machine service that starts with its own PATH; an empty model list | No: a program that hangs gives no event | **Kept** (2.1, 5.8) |
-| `head` at most every 200 ms; output rows committed every 100 ms | How live the output is | They are rates, not limits | Kept (perf.md item 14) |
+| The output's `head` at most every 200 ms (one for the background comes beside it, 3.3); output rows committed every 100 ms | How live the output is | They are rates, not limits | Kept (perf.md item 14) |

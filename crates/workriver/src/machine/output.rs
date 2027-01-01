@@ -122,7 +122,7 @@ impl Machine {
                 connections.insert(*conn,(agent.clone(),h.generation));
                 ((agent,h.generation), "hello", conn.0)
             }
-            Event::Frame { conn, frame: ToDaemon::Head { head } } => {
+            Event::Frame { conn, frame: ToDaemon::Head { head, .. } } => {
                 let Some(start) = connections.get(conn) else { return };
                 (start.clone(), "head", *head)
             }

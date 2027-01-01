@@ -20,12 +20,18 @@ pub enum Kind {
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
 /// The 48 original cases gave the same 199 verdicts on all three versions.
-/// Automatic compaction, a message into a running turn, a resume with another model and the
-/// guide after a resume and a compaction were measured only on 0.179.0.
+/// Automatic compaction, a message into a running turn, a resume with another model, the guide
+/// after a resume and a compaction, and a command that outlives its turn were measured only on
+/// 0.179.0.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("0.174.0", &[V0_174_0]),
     ("0.177.4", &[V0_174_0]),
-    ("0.179.0", &[V0_174_0, COMPACTION, INTO, RESUMED_MODEL, RESUMED_GUIDE]),
+    ("0.179.0", &[V0_174_0, COMPACTION, INTO, RESUMED_MODEL, RESUMED_GUIDE, OUTLIVES]),
+];
+
+const OUTLIVES: &[Entry] = &[
+    ("m25_a_command_past_its_turn", "a turn that ends: its command's item completes later, by the same id and thread", Found, Checked),
+    ("m25_a_command_past_its_turn", "a turn interrupted: its command's item completes later, by the same id and thread", Found, Checked),
 ];
 
 const COMPACTION: &[Entry] = &[

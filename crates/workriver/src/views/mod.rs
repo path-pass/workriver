@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Instant, SystemTime};
 
 use workriver_chat::{Author, Channel, Chat, Message};
+use workriver_sidecar::protocol::Background;
 
 use crate::access::chat as access_chat;
 use crate::access::{Action, Caller, Error, Target, Who, Why, authorize};
@@ -236,6 +237,8 @@ pub struct AgentParts {
     pub orders: Option<Vec<Delivery>>,
     /// R24's part (widened): the message it is held at and how many wait (page.md 5.3).
     pub waits: Option<delivery::Hold>,
+    /// What an idle agent's harness runs in the background, for the user alone.
+    pub background: Option<Background>,
 }
 
 fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, agent: Agent) -> Result<AgentParts, Error> {
@@ -284,7 +287,9 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Look
     let situation = if agent.machine_removed() && agents::closed_by_removal(b, view, &agent)?.is_none() {
         agent::Situation::Closed { by: closes.arrived }
     } else { situation };
-    Ok(AgentParts { agent, start_again, move_automatic, stopped_on, removed_machine, cut_off, situation, file_refusal, close_outcome, leftovers, orders, waits })
+    let shown = p.who() == Who::User && situation == agent::Situation::Idle && agent.unusable_reason.is_none();
+    let background = look.background.filter(|_| shown);
+    Ok(AgentParts { agent, start_again, move_automatic, stopped_on, removed_machine, cut_off, situation, file_refusal, close_outcome, leftovers, orders, waits, background })
 }
 
 /// `looks`: what this machine last showed of its agents' starts; `now`: the time it is read at.

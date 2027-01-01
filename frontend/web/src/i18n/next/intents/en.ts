@@ -163,7 +163,6 @@ const en = {
     noHarness: 'harness not known',
     noModel: 'model not given',
     asked: 'started with {{model}}',
-    idle: 'idle since {{since}}',
     notAssigned: 'not assigned',
     made: 'Made by {{by}} · {{when}}',
     started: 'started {{when}}',

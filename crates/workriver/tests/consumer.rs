@@ -3320,7 +3320,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
             }
             // "The output grew": no event row, nothing recorded.
             ToDaemon::Head { .. } => {
-                frame(ToDaemon::Head { head: at + 1 });
+                frame(ToDaemon::Head { head: at + 1, background: None });
                 assert_eq!((t.position(&x).map(|p| p.1).unwrap_or(0), t.agent(&x)), (at, before.clone()), "{what}");
             }
             ToDaemon::Closed { outcome, .. } => {
@@ -3535,6 +3535,156 @@ fn a_look_that_moves_an_agents_line_is_told_and_the_bounds_look_is_asked() {
     t.no_failures();
 }
 
+// ---- what runs in the background while an agent is idle (runtime.md 6) ----------------------
+
+/// What the user reads of `a`'s background commands: the first one's text and how many.
+fn shown(t: &T, a: &AgentId) -> Option<(String, u32)> {
+    let b = t.k.w.n.b;
+    let parts = b.read(|v| workriver::views::agent(b, v, &t.k.w.user, t.looks, t.clock.get(), a)).unwrap();
+    parts.background.map(|b| (b.text().to_owned(), b.count()))
+}
+
+/// What is held of them for `a`'s start 1, whatever its state.
+fn kept(t: &T, a: &AgentId) -> Option<(String, u32)> {
+    t.looks.of(a, 1).background.map(|b| (b.text().to_owned(), b.count()))
+}
+
+/// `a`'s harness runs `count` commands in the background now, the first being `text`; its
+/// sidecar has said it with the output's next `head`.
+fn runs_behind(t: &T, a: &AgentId, text: &str, count: u32) {
+    {
+        let mut cars = t.cars.borrow_mut();
+        let r = &mut cars.get_mut(a).unwrap().r;
+        r.harness(json!({"t": "background", "text": text, "count": count}));
+        r.in_background();
+    }
+    t.run();
+}
+
+fn commands(text: &str, count: u32) -> Option<(String, u32)> {
+    Some((text.to_owned(), count))
+}
+
+#[test]
+fn what_an_idle_agents_harness_runs_in_the_background_is_shown_and_each_change_told_once() {
+    let t = up();
+    let x = t.x();
+    let told = || t.agents_told.get();
+    assert_eq!((shown(&t, &x), told()), (None, 0));
+    runs_behind(&t, &x, "sleep 5", 1);
+    assert_eq!((shown(&t, &x), told()), (commands("sleep 5", 1), 1));
+    runs_behind(&t, &x, "sleep 5", 1);
+    assert_eq!((shown(&t, &x), told()), (commands("sleep 5", 1), 1), "the same pair is not told again");
+    runs_behind(&t, &x, "sleep 5", 2);
+    runs_behind(&t, &x, "sleep 9", 2);
+    assert_eq!((shown(&t, &x), told()), (commands("sleep 9", 2), 3));
+    runs_behind(&t, &x, "", 0);
+    assert_eq!((shown(&t, &x), told()), (None, 4));
+    t.no_failures();
+}
+
+/// It is shown of an idle agent whose harness can be used, and of no other.
+#[test]
+fn background_commands_are_not_shown_while_the_agent_works_or_is_out_of_quota() {
+    let t = up();
+    let x = t.x();
+    runs_behind(&t, &x, "sleep 5", 1);
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    assert_eq!((t.agent(&x).state, shown(&t, &x), kept(&t, &x)), (AgentState::Idle, None, commands("sleep 5", 1)));
+    t.line(&x, json!({"t": "usable"}));
+    assert_eq!(shown(&t, &x), commands("sleep 5", 1));
+    message(&t, "work");
+    begins(&t, &x);
+    assert_eq!((t.agent(&x).state, shown(&t, &x)), (AgentState::Working, None));
+    t.no_failures();
+}
+
+/// They are display alone: the agent's row, its idle time and its reminders stay as they are.
+#[test]
+fn background_commands_move_nothing_of_the_agents_row_and_no_reminder() {
+    let t = up();
+    let x = t.x();
+    idle_for(&t, &x, Duration::from_secs(60));
+    let before = (t.agent(&x), pass_reminding(&t));
+    assert!(before.1.is_some(), "a reminder is to come");
+    runs_behind(&t, &x, "sleep 5", 1);
+    assert_eq!(shown(&t, &x), commands("sleep 5", 1));
+    assert_eq!((t.agent(&x), pass_reminding(&t)), before);
+}
+
+/// Every way a binding ends empties it, and the page is told.
+#[test]
+fn background_commands_end_with_the_binding() {
+    type End = fn(&T, &AgentId, agents::Conn);
+    let ends: [(&str, End); 4] = [
+        ("the connection ends", |t, x, _| lose(t, x)),
+        ("the link is lost", |t, x, conn| {
+            t.cars.borrow_mut().get_mut(x).unwrap().conn = None;
+            t.handle(Event::LinkLost { conn });
+        }),
+        ("the unit of a frame fails", |t, _, conn| {
+            fault_on(t, "agent", "fail_quota", Some("NEW.unusable_reason='quota'"));
+            t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
+        }),
+        ("a newer hello says none", |t, x, _| hello_again(t, x, agents::Conn(9140), 100, None)),
+    ];
+    for (how, end) in ends {
+        let t = up();
+        let x = t.x();
+        runs_behind(&t, &x, "sleep 5", 1);
+        let (conn, _) = t.consumer.borrow().bound(&x).unwrap();
+        let told = t.agents_told.get();
+        end(&t, &x, conn);
+        assert_eq!((kept(&t, &x), t.agents_told.get()), (None, told + 1), "{how}");
+    }
+}
+
+#[test]
+fn a_hello_says_what_runs_in_the_background_and_the_same_again_is_not_told() {
+    let t = up();
+    let x = t.x();
+    runs_behind(&t, &x, "sleep 5", 1);
+    lose(&t, &x);
+    let told = t.agents_told.get();
+    t.connect(&x);
+    t.run();
+    assert_eq!((shown(&t, &x), t.agents_told.get()), (commands("sleep 5", 1), told + 1));
+    // A newer connection takes over and says the same.
+    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Disconnected);
+    t.connect(&x);
+    t.run();
+    assert_eq!((shown(&t, &x), t.agents_told.get()), (commands("sleep 5", 1), told + 1));
+    t.no_failures();
+}
+
+#[test]
+fn a_late_frame_of_a_displaced_connection_and_a_refused_hello_say_nothing_of_the_background() {
+    let t = up();
+    let x = t.x();
+    runs_behind(&t, &x, "sleep 5", 1);
+    let old = t.consumer.borrow().bound(&x).unwrap().0;
+    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Disconnected);
+    t.connect(&x);
+    t.run();
+    let bound = t.consumer.borrow().bound(&x).unwrap();
+    assert_ne!(old, bound.0);
+    let told = t.agents_told.get();
+    let other = p::Background::new("another command", 3);
+    t.handle(Event::Frame { conn: old, frame: ToDaemon::Head { head: 100, background: other.clone() } });
+    let said = t.rig(&x, |r| r.sent.iter().find_map(|f| match f {
+        ToDaemon::Hello(h) => Some(h.clone()),
+        _ => None,
+    }))
+    .unwrap();
+    for (generation, head, why) in [(7, 100, "a start that is not its present one"), (1, 0, "a file older than what was taken from it")] {
+        let hello = Box::new(p::Hello { head, background: other.clone(), ..said.clone() });
+        t.handle(Event::Connected { conn: agents::Conn(9150 + head), agent: x.clone(), generation, hello });
+        assert_eq!((kept(&t, &x), t.consumer.borrow().bound(&x).unwrap()), (commands("sleep 5", 1), bound), "{why}");
+    }
+    assert_eq!(t.agents_told.get(), told + 1, "the older file alone");
+    t.no_failures();
+}
+
 /// A binding again forgets what the looks saw.
 #[test]
 fn a_binding_again_forgets_what_the_looks_saw() {
@@ -3573,7 +3723,7 @@ fn others(d: &agents::Daemon) {
 }
 
 fn poisoned(d: &agents::Daemon) {
-    d.put(Event::Frame { conn: POISON, frame: ToDaemon::Head { head: 0 } });
+    d.put(Event::Frame { conn: POISON, frame: ToDaemon::Head { head: 0, background: None } });
 }
 
 fn hung(t: &T) -> Vec<std::time::Instant> {
@@ -3802,6 +3952,59 @@ fn on_the_real_daemon_a_unit_that_panics_for_ever_begins_the_consumer_again_and_
     pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded, both are bound, and nothing keeps failing", || {
         t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager) && t.failing.since(SystemTime::now()).is_none()
     });
+    d.stop().unwrap();
+}
+
+/// On the real daemon, a panic ends every binding: what the page showed of the background is
+/// gone, and the page told, before any sidecar has said `hello` to the next consumer.
+#[test]
+fn on_the_real_daemon_background_commands_are_gone_after_a_panic_before_any_new_hello() {
+    use std::time::Duration;
+    let t = up();
+    let mut d = agents::Daemon::start_with(t.ag(), agents::Timings { begin_again: Duration::from_millis(20), ..agents::Timings::default() });
+    let mut restarts = 0;
+    let (x, manager, g) = bound_to_a_real_daemon(&t, &d, &mut restarts);
+    {
+        let mut cars = t.cars.borrow_mut();
+        let r = &mut cars.get_mut(&x).unwrap().r;
+        r.harness(json!({"t": "background", "text": "sleep 5"}));
+        r.in_background();
+    }
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "its background command is shown", || shown(&t, &x) == commands("sleep 5", 1));
+    let plain = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (n, looks, a) = (plain.clone(), t.looks, x.clone());
+    d.handle().on_notice(Box::new(move |_| {
+        if looks.of(&a, 1).background.is_none() {
+            n.fetch_add(1, Relaxed);
+        }
+    }));
+    t.k.things.panics.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    t.k.w.n.answer(&manager, g, 99, "accept");
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(20), "the consumer panicked", || !hung(&t).is_empty());
+    // Nothing is carried from here on: no sidecar says `hello` again.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while shown(&t, &x).is_some() || plain.load(Relaxed) == 0 {
+        assert!(std::time::Instant::now() < until, "still shown, or not told: {:?}, {} notices", shown(&t, &x), plain.load(Relaxed));
+        std::thread::sleep(MS);
+    }
+    assert_eq!(bindings(&t, &x), 1, "no hello came");
+    d.stop().unwrap();
+}
+
+/// What a handling changed of an agent's line before it panicked was told to nobody, so each
+/// beginning after a panic tells the page, whatever is still held.
+#[test]
+fn on_the_real_daemon_each_beginning_after_a_panic_is_told() {
+    let t = T::new();
+    let mut d = real_daemon(&t, MS, MS);
+    let told = told_agents(&d);
+    begun(&d, 1, std::time::Duration::from_secs(10), "the consumer began");
+    for n in 1..=3 {
+        poisoned(&d);
+        begun(&d, n + 1, std::time::Duration::from_secs(10), "the consumer began again");
+    }
+    // Three beginnings again, and once that something keeps failing.
+    assert_eq!(told.load(Relaxed), 4);
     d.stop().unwrap();
 }
 
@@ -4262,7 +4465,7 @@ fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
     *t.m.reads.lock().unwrap() = Some(tx);
     let mut d = agents::Daemon::start(t.ag());
     // An unbound frame makes the consumer end that connection.
-    d.put(Event::Frame { conn: agents::Conn(777), frame: ToDaemon::Head { head: 1 } });
+    d.put(Event::Frame { conn: agents::Conn(777), frame: ToDaemon::Head { head: 1, background: None } });
     let mut consumer = None;
     let mut observation = None;
     let mut deadline = None;
@@ -4731,7 +4934,7 @@ fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lif
     assert!(t.consumer.borrow().bound(&x).is_none());
     // Admission on the data side is by the current connection. The
     // sidecar itself waits for the give before sending its reports.
-    let head = Event::Frame { conn, frame: ToDaemon::Head { head: 0 } };
+    let head = Event::Frame { conn, frame: ToDaemon::Head { head: 0, background: None } };
     let handled = t.consumer.borrow_mut().handle(&t.ag(), head, t.clock.get());
     assert!(handled.failures.is_empty());
     t.after(handled);

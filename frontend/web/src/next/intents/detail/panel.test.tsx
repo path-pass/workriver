@@ -157,6 +157,14 @@ describe('its head', () => {
     expect(host.textContent).not.toContain('idle since')
   })
 
+  it('with what it runs in the background then, in the words of its line and the panel\'s form of the time', async () => {
+    await draw(whole(), { agent: worker({ state: 'idle', state_since_ms: 1_000, background: { text: 'Wait five\u202e seconds', count: 2 } }) })
+    const since = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(1_000)
+    const says = host.querySelector('[data-waits] span')!
+    expect(says.textContent).toBe(`idle since ${since} · 2 background commands running, first: “\u2068Wait five⟨U+202E⟩ seconds\u2069”`)
+    expect(says.getAttribute('title')).toBe(says.textContent)
+  })
+
   const trace = () => host.querySelector('[aria-label="Its agent: harness and model"]')?.textContent
   // The record is written at the delivery (`asked`, `ran_model`): until then what its agent runs says it.
   it.each([
@@ -241,7 +249,7 @@ describe('a gate it waits on', () => {
 
   it('is named beside since when its agent is idle would be, and opens its panel', async () => {
     const list = [...rows.filter(r => ![ID(7), ID(8), ID(9)].includes(r.id)), gate(7, 'waiting'), gate(8, 'waiting'), gate(9, 'answered')]
-    await draw(whole({ after: [ID(7), ID(8), ID(9)] }), { list, agent: worker({ state: 'idle' }) })
+    await draw(whole({ after: [ID(7), ID(8), ID(9)] }), { list, agent: worker({ state: 'idle', background: { text: 'x', count: 1 } }) })
     expect(says()).toBe('waiting for you: i14#7i14#8')
     await press(host.querySelectorAll('[data-waits] button')[1]!)
     expect(got.went.pop()).toMatchObject({ kind: 'intent', intent: 'i1', task: ID(8) })
