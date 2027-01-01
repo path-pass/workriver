@@ -1330,9 +1330,15 @@ record, the turns, the situation and the notices.
   | The session | The guide |
   |---|---|
   | A new thread | `developerInstructions` of `thread/start` (M10: the first request to the model carries it as a developer message). The `launch` event records which guide that was (`guide`: its hash) |
-  | A resumed thread, always | `developerInstructions` of `thread/resume`, for the thread's next automatic compaction: until then the start's stay, after it every request has the resume's, and with none given the model has no guide from then on (M24, 0.179.0) |
-  | A resumed thread whose recorded guide is this binary's | Nothing more: the thread has it |
-  | A resumed thread whose recorded guide is another, or is not recorded (the binary was upgraded; the file was lost) | **Not `thread/resume`'s `developerInstructions` alone**: before a compaction the field is accepted and does not reach the model; the start's stay (M10, 0.174.0, as on 0.172.0). While the session's recorded guide differs, the adapter prepends this binary's guide to the next prompt it writes. The delivery's text follows unchanged (chat.md 3.2). The `prompt` event carries the hash in `guide`. Only that message's `effect` makes the hash the session's recorded guide. A message that is to do again, or ends otherwise, leaves it, and the next one written carries the guide again |
+  | A resumed thread whose recorded guide is this binary's | Nothing goes before a prompt: the thread has it |
+  | A resumed thread whose recorded guide is another, or is not recorded (the binary was upgraded; the file was lost) | **Not `thread/resume`'s `developerInstructions` alone**: before a compaction the field is accepted and does not reach the model; the thread's own stay (M10, 0.174.0, as on 0.172.0). While the session's recorded guide differs, the adapter prepends this binary's guide to the next prompt it writes. The delivery's text follows unchanged (chat.md 3.2). The `prompt` event carries the hash in `guide`. Only that message's `effect` makes the hash the session's recorded guide. A message that is to do again, or ends otherwise, leaves it, and the next one written carries the guide again |
+
+  Every resume also gives this binary's guide, as `developerInstructions` of
+  `thread/resume`, for after the thread's next automatic compaction. Until then the thread
+  keeps the instructions it has: the start's, or those an earlier compaction put in their
+  place. From then on every request has the resume's, or none if the resume gave none (M24,
+  on 0.179.0 alone. That a later resume finds an earlier one's in place after a compaction
+  was seen in a trace on 0.179.0; no use case holds it).
 
   Nothing is written to the agent that is not a delivery: the head rides on
   one.
@@ -1364,7 +1370,7 @@ schemas), and written into this file where each belongs:
 | Question | Answer | Where |
 |---|---|---|
 | Can a start and a resume set the tool shell's environment? | Yes, for an ordinary local configuration | Above |
-| Developer instructions on both calls? | Both accept them; a start delivers them, a resume only from the thread's next compaction on (M24) | Above |
+| Developer instructions on both calls? | Both accept them; only a start delivers them. Learnt later, on 0.179.0 alone: a resume's reach the model after the thread's next automatic compaction (M24) | Above |
 | `excludeTurns`, and how long a start and a resume take | It exists. Fresh process to the start's reply: about 40 to 50 ms; to a resume's reply of a 128-turn thread: about 70 to 110 ms (local, warm caches, small turns) | Above; the sidecar has no limit of its own on it (2.4) |
 | Does Codex start a turn with no `turn/start` of ours? | Yes: with a goal set on the thread it did. Not shown for an ordinary idle thread | 5.3, 5.4 |
 | Is `serverRequest/resolved` before `turn/completed` proof that the answer was taken? | **No**: in 4 of 8 races of an answer against an interrupt the frames came in that order while Codex logged that the request was cancelled before it received a response | 5.5: the frame says the request is over, and no record says more |
@@ -3824,9 +3830,10 @@ hash the session's recorded guide.
 
 What row 8 adds: in three resumes of Claude the answers did not follow the guide given
 with the resume. It does not say what the resumed session holds. Learnt since (5A.3
-row 17): the start's guide until its next automatic compaction, then the one of the
-resume's argument, or none. So Claude's adapter takes 5.1's third row and gives the
-guide at a resume too (5B.1).
+row 17): the guide it has at the resume (the start's, or what an earlier compaction left
+it with) until its next automatic compaction, then the one of the resume's argument, or
+none. So Claude's adapter takes 5.1's third row and gives the guide at a resume too
+(5B.1).
 
 Two things an existing rule gives:
 
@@ -5385,12 +5392,13 @@ Codex, and the cases that hold the product.
 
 **The use cases, and what 0.174.0 gave** (commit 4, merged; all on the real binary, no
 adapter; `tests/codex_real.rs` has each case's doc and `tests/codex/expected.rs` each
-point's verdict). The second column is what the case is given; the third is the
+point's verdict). M22, M23 and M24 came later and ran on 0.179.0 alone, as their rows
+say. The second column is what the case is given; the third is the
 verdicts, in the list's words; the fourth is what in this file rests on them. A use
 case tests no code of the product, so it has no change that turns it red: its guard is
 `every_case_can_fail`.
 
-| # | Given | 0.174.0 | What rests on it |
+| # | Given | 0.174.0, or the version the row names | What rests on it |
 |---|---|---|---|
 | M1 | The handshake with and without `experimentalApi`; `thread/start` and `thread/resume` with `excludeTurns`, in both modes; a command sent for approval | Found: `userAgent` gives the version; a start and a resume give the thread, its model and the mode asked for, and no turns. **Found with `experimentalApi` true and false alike: `availableDecisions`**, the same three | 5.1 (corrected), T1, A1 |
 | M2 | 20 turns; then a `turn/start` while a turn runs | Found: always the reply, then `turn/started`, then the echo; the echo 17 to 167 ms after the write (a scripted stream: Codex's own share). Found: the second start's reply names the running turn and no second `turn/started` comes | 5.2, 5.3, T12. The echo names the turn and ends nothing; its times are not what decision 149's hint is set against ([delivery.md](delivery.md) section 10); nothing is built on them |
@@ -5400,7 +5408,7 @@ case tests no code of the product, so it has no change that turns it red: its gu
 | M7 | Two stdio MCP servers of the user's configuration, the marker forwarded to one by the start's configuration; a start and a resume | Found for the forwarded one, not found for the other, at both, by the server's report and by the system's read | 6.2's sentence |
 | M8 | An error reply to each request a client can provoke: a question; an MCP form (a decline, and an error); a tool the client registered | Found: the model is given `{"answers":{}}`; the form's server gets a decline both times; the tool's item fails; **the turn completes each time**. `resolved` once before the end: found for the question and the form, **unknown** for the tool. The other four kinds: not provoked, no point | 5.5 "Refused"; R1, R2 |
 | M9 | One model step with two commands that need approval | Found: both arrive before either is answered; two ids, two items; each `resolved` names its own | 5.5; A8 |
-| M10 | Developer instructions at a start and at a resume; a `turn/start` whose text is a guide and then a delivery, after each | Found: the start's instructions reach the model; the user message is the text, whole, once, after a start and after a resume. **Not found: a resume's instructions reach the model** (after a compaction they do: M24) | 5.1's way to give a resumed session its guide; T8, X3 |
+| M10 | Developer instructions at a start and at a resume; a `turn/start` whose text is a guide and then a delivery, after each | Found: the start's instructions reach the model; the user message is the text, whole, once, after a start and after a resume. **Not found: a resume's instructions reach the model** (after a compaction they do, on 0.179.0: M24) | 5.1's way to give a resumed session its guide; T8, X3 |
 | M11 | Every frame of a full run | Found: the largest, a reply to `experimentalFeature/list`, 35,885 bytes, against the line reader's 64 MiB | 4.1's bound |
 | M12 | The model's stream answers 429 `usage_limit_reached`; then `account/rateLimits/read` with no account | Found: the echo, then an error classed `usageLimitExceeded`, the turn `failed`. Found: the read is refused without an account | 8.2; T7, T11, X6 |
 | M13 | A command approval, answered once with each option offered | Found: exactly `accept`, the amendment, `cancel` are offered. `accept` and the amendment: the item `completed` with the command's own output, the turn `completed`. `cancel`: the item `declined`, no output, the turn `interrupted`. `decline`, `acceptForSession`: not triggered (not offered; baseline only) | 5.5: the options a command's card offers, and that `cancel` stops the turn; A1, A2. Nothing is said of an answer from how its item ended |
