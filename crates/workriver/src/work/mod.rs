@@ -789,7 +789,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let mut team = finished(row, id, team.as_ref())?.clone();
             self.in_open_project(view, row, &intent)?;
             let handoff = team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
-            let mut text = format!("This intent is open again: there is more work to do in it. This is not a failure, and what the team finished stays done. The new work is in this channel, or comes next. Add its tasks as before, in a new line or in one you reopen. Your workers are closed: start new ones, under new names. When the new work is done, run `workriver team finish` again. If you do not remember this intent, run `workriver brief`, then read the last handoff with `workriver chat show {handoff}`: the brief does not show it.");
+            let mut text = format!("This intent is open again: there is more work to do in it. Run `workriver brief` first: the goal and the project's rules may have changed. This is not a failure, and what the team finished stays done. The new work is in this channel, or comes next. Add its tasks as before, in a new line or in one you reopen. Your workers are closed: start new ones, under new names. When the new work is done, run `workriver team finish` again. If you do not remember this intent, read the last handoff with `workriver chat show {handoff}`: the brief does not show it.");
             let stays = found("machine", &old, projects::machine(self.b, view, &old)?)?;
             match machine.filter(|m| **m != old) {
                 None if stays.state == MachineState::Removed => return Err(projects::removed(&old)),

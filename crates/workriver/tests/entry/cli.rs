@@ -575,6 +575,7 @@ mod manager;
 
 #[path = "roles.rs"]
 mod roles;
+mod brief_rules;
 
 #[path = "messages.rs"]
 mod messages;

@@ -492,7 +492,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |
 | A change of one of the project's texts of rules suggested (`rules`, W2c): the manager's own message, its text the reason, its record the suggestion | The project channel | The user |
 | A text of the rules in force by the user's save (`rules`, W2b); a suggestion accepted or declined (W2d) | The project channel; an answer: the suggestion's thread | The manager |
-| The same, when the text is one the teamleads read: the rules for everyone, or for running the work | The channel of each intent that takes work (delegated, its team not finished or stopped for good) on a machine that is not removed, whatever became of its teamlead's process or its machine's connection | The teamlead |
+| The rules for everyone, or for running the work, in force by the user's save or by an accepted suggestion (`rules`). Not a declined one | The channel of each intent that takes work (delegated, its team not finished or stopped for good) on a machine that is not removed, whatever became of its teamlead's process or its machine's connection | The teamlead |
 | Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, except for a stop with `turn_ended`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
@@ -523,9 +523,14 @@ everyone", "rules for running the work" or "rules for the manager"; the number i
 | The rules for everyone come in force, either way | The teamleads | ``The user changed this project's rules for everyone: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Tell your workers at work, by a note on the task, to run it too. A blind worker does not see them: note what changes for its task.`` |
 | The rules for running the work, either way | The teamleads | ``The user changed this project's rules for running the work: they are version 5 now. Run `workriver brief` to read them. They hold for what you do from now on. Your workers do not see them: note on a task what changes for it.`` |
 
-They are written in the write that changes the rules, which fails when one of them does. A change
-written before a delegation is in the brief the teamlead starts with; one after it is told, also
-when the team has not started. A team that finished is told nothing: when its intent is opened
+They are written in the write that changes the rules, which fails when one of them does: `projects`
+posts through its port `RulesPosts`, which `work` implements, for it knows the teamleads at work.
+One suggestion of each text waits at a time, but each new one is a message to the user, as any
+other of the manager's. Finished work is not done again because of a change: the user says so in
+the channel when it should be.
+
+A change written before a delegation is in the brief the teamlead starts with; one after it is told,
+also when the team has not started. A team that finished is told nothing: when its intent is opened
 again, that notice says to run `workriver brief` first. Workers are told by their teamlead, who
 knows which work a change touches. The intent's ordinary workers can read the notice there (R14),
 and so learn that the rules changed and their version, never their text.

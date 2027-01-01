@@ -93,7 +93,7 @@ fn parse(line: &str) -> Result<(),String> {
             Some("BASE_BRANCH") => "main",
             Some("SHA"|"ACTUAL") => "abcd1234",
             Some("HARNESS_NAME"|"NAME") => "sample",
-            Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"PURPOSE"|"DIR"|
+            Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"BRIEF"|"ANSWER"|"TITLE"|"PURPOSE"|"DIR"|
                 "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
             Some(key) => ids.iter().find(|(name,_,_)| *name == key)
                 .ok_or_else(|| format!("unknown placeholder: {word}"))?.2.as_str(),
@@ -190,7 +190,7 @@ fn all_guides_parse() {
 fn manager_leaves_the_users_check_to_the_gate() {
     let guide = run(&mut cli(&["guide","manager-work"]),0);
     assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer. \
-        A gate is a task the user answers on the page, and workriver gives the answer to the teamlead. Do not have the teamlead report to you in its place."),"{guide}");
+        The user answers a gate on the page, and workriver tells the teamlead. Do not have the teamlead report to you in its place."),"{guide}");
 }
 
 /// Every role is told where a reply goes and which language it writes in; the recipes say how, and none of
@@ -285,7 +285,7 @@ fn a_teamlead_follows_each_repositorys_own_rules() {
     let merge = run(&mut cli(&["guide","merge"]),0);
     assert!(merge.contains("On “merge now”, do as the repository's agent instructions say (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
     let manager = run(&mut cli(&["guide","manager"]),0);
-    assert!(manager.contains("The team knows only your brief's and repositories' rules."),"{manager}");
+    assert!(manager.contains("Teams know project, intent and repository rules only."),"{manager}");
 }
 
 /// A manager closes no teamlead: what the user does, and where the manager may do it itself.
@@ -329,6 +329,19 @@ fn an_example_makes_one_intent_and_delegates_it() {
         let ways = one_intent_each(&guide).unwrap_or_else(|why| panic!("{name}: {why}"));
         assert_eq!(ways, if name == "manager-work" { 2 } else { 0 }, "{name}");
     }
+}
+
+/// The goal and the brief are two texts: an example that gave one file for both would hand the team
+/// its goal twice. And the brief is not named for the rules, which workriver gives by itself.
+#[test]
+fn the_goal_and_the_brief_of_an_example_are_two_files() {
+    let guide = run(&mut cli(&["guide","manager-work"]),0);
+    let file = |example: &[&str],option: &str| example.iter().find_map(|l| l.split_once(option)).map(|(_,rest)| rest.split(' ').next().unwrap().to_owned());
+    for example in fences(&guide) {
+        let brief = file(&example," --brief-file ");
+        assert!(brief.is_none() || (brief.as_deref() == Some("\"$BRIEF\"") && brief != file(&example," --file ")),"{example:?}");
+    }
+    assert!(guide.contains("The intent's brief holds what only this intent needs."),"{guide}");
 }
 
 #[test]

@@ -89,6 +89,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
   The always-on machine can run code on every joined one. Join only machines you trust.
 - **A removed machine's login.** Removing a machine on the page does not take its ssh key
   off the always-on machine. Do that yourself.
+- **Who reads a project's rules.** workriver gives each of the three texts to certain agents
+  only, but that is no secrecy: an agent can pass a rule on to any other, in a task. Put no
+  password or token in them.
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
 - **What Codex keeps.** Codex itself marks the folder it starts in as trusted in your

@@ -16,7 +16,7 @@ fn resume_id(f:&Fx,s:&Serve,user:&str,id:&AgentId) -> String {
     settled(s,user,id,row["generation"].as_u64().unwrap() as u32)
 }
 
-fn both(f: &Fx, s: &Serve, token: &str) -> (Value, String) {
+pub(super) fn both(f: &Fx, s: &Serve, token: &str) -> (Value, String) {
     let raw = get(s.port, &format!("/api/brief?agent={}&role=manager", f.w.manager.id), token);
     assert!(raw.body.len() <= 1922 * 1024);
     let b = ok(raw);

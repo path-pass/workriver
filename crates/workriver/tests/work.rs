@@ -2265,7 +2265,8 @@ fn w13_reopen_by_the_state_the_caller_and_the_machine() {
             let team = team_of(&w, &t.intent).unwrap();
             assert_eq!((team.state, &team.machine, team.handoff.as_ref()), (TeamState::Working, machine, Some(&handoff)), "the last handoff stays");
             let text = told(&w, &t);
-            assert!(text.starts_with("This intent is open again: ") && text.contains(&format!("`workriver chat show {handoff}`")), "{text}");
+            assert!(text.starts_with("This intent is open again: there is more work to do in it. Run `workriver brief` first: the goal and the project's rules may have changed. "), "{text}");
+            assert!(text.contains(&format!("If you do not remember this intent, read the last handoff with `workriver chat show {handoff}`: the brief does not show it.")), "{text}");
             let there = "You now run on b, in a new conversation. Worktrees and work that was not pushed stay on here.";
             assert_eq!((text.contains("new conversation"), text.ends_with(there)), (to.is_some(), to.is_some()), "{text}");
 

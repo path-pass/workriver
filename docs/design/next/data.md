@@ -188,9 +188,14 @@ A change takes four steps for each affected database in this group. N is the new
 
 1. Write the step from the version before to N, including any conversion of old values.
    No backup is made before it: the user decided so for version 2
-   ([services.md](services.md) U19). A step that fails leaves the file at the version it had,
-   and the next start runs it again.
+   ([services.md](services.md) U19). A copy would serve only until the first work under the new
+   program. After that it is behind what the machines recorded, and the service pauses work or
+   refuses their commands ([machines.md](machines.md) 7.3). A step that fails leaves the file at
+   the version it had, and the next start runs it again.
    There is no way back by the program: an older one refuses a newer file (`SchemaTooNew`).
+   The text of the release has to say so: who wants a way back stops workriver and its agents and
+   copies the data directory before upgrading, and that copy serves to go back at once, not
+   after work was done.
 2. Register version N's tables. In the main store an owner whose tables change has its
    released registration (`V1`) and the current one (`TABLES`), whose commits tell the page;
    `store/schema.rs` lists which of the two each version takes.
@@ -281,9 +286,15 @@ the manager suggests: (new) --> proposed --> in_force             (the user acce
 ```
 
 - **The three are apart**: each has its own numbers, its own version in force and its own open
-  suggestion. A change is to one of them.
+  suggestion. A change is to one of them, so moving a rule from one to another is two.
 - **Version 0** means that the text was never in force, and nothing else. A text the user emptied
   keeps its number, so an old window or an old command cannot pass for a fresh one.
+- **What the number holds off.** The user's save names the version it was started from, and a
+  manager's suggestion the newest number of all ([permissions.md](permissions.md) W2b, W2c). So
+  neither puts an old text back unseen, and a suggestion that was kept on a machine the manager
+  has since left, or is given again after a lost answer, pushes nothing newer aside. An answer of
+  the user's makes no new number: a corrected text that crosses it is taken and waits as any
+  suggestion, its change shown against the text then in force.
 - **Length.** At most 16 KiB as JSON, quotes and escapes included: the bound of a body in a
   brief ([agents-cli.md](agents-cli.md) section 6), by the same constant, so that a brief shows
   each whole.
