@@ -30,7 +30,7 @@ text; notes an agent writes would be another thing, with another owner.
 |---|---|---|
 | One text or several | Three, by who reads them | **One**: it was the first draft. Workers could not be given it, for much of it is for who runs the work; so a teamlead had to pass on what every coder must keep to, and could forget. **Any number, each with a description, of which an agent picks**: a wrong pick loses a rule in silence. A text for one repository or one intent has its place: the repository's agent instructions, the intent's goal and brief |
 | Where they are | The main database, a table of `projects` | **A `CLAUDE.md` or `AGENTS.md` that workriver writes** into the folders agents start in. A harness would load it by itself, and again after a compaction. But any agent can write that file, so it would not be the user's alone; the folder above the worktrees is read by one harness and not by the other; a blind reviewer would be given it; and it must be kept in step on every machine. **Columns on `project`**: a suggestion needs a second text and a state. The page shows the three as files are shown, one tab each |
-| How an agent gets it | The brief, read at each start and whenever a message says so | **The start guide in the system prompt**: it is fixed for a session, and a resumed Claude session keeps the old one ([sidecar.md](sidecar.md) 5A.3, item 17) |
+| How an agent gets it | The brief, read at each start and whenever a message says so | **The start guide in the system prompt**: it is given when the process starts, so it cannot follow an edit of the rules, and a resumed Claude session goes on with its old one until a compaction (section 5) |
 | Who passes them to a team | The service, from the record | The manager, in the brief of each intent: that is what fails today |
 | What a running agent is told | One fixed sentence that says to read the brief, as for a changed goal | The whole text in the message: a second copy, which is old after the next change |
 | How long it may be | What the brief shows whole. Longer is refused when it is saved | A cut when it is read: a rule would be lost in silence |
@@ -290,9 +290,10 @@ names no rules, so a blind worker learns nothing by it.
 - **It is a reminder and no more.** Codex's comes as soon as it can, and nothing is built on its
   coming before the agent's next act. It is not written again into a later turn.
 - **The start guide** is in Codex's requests after a compaction as before it, and in those of a
-  Claude session that was started. In a resumed Claude session it is gone from them, with this
-  change and without it: the guide is an argument of the start alone, and what a resume keeps of
-  it is lost at the compaction. So **the guide is an argument of Claude's resume too**. Measured:
+  Claude session that was started. In a resumed Claude session it is gone from them as long
+  as the guide is an argument of the start alone, as today, with the hook and without it: what a
+  resume keeps of it is lost at the compaction. So **the guide is an argument of Claude's resume
+  too**. Measured:
   until the compaction the session goes on with the guide of its start, after it with the one the
   resume gave. Before it, the guide of a newer program still goes before the next message
   ([sidecar.md](sidecar.md) 5.1).
