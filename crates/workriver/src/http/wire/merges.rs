@@ -98,7 +98,7 @@ pub struct MergeAsked {
     pub branch: String,
     pub base: String,
     pub repository: String,
-    /// The line was dropped: this commit will not be merged from it, whatever the answer.
+    /// The line was dropped: no merge of it can be requested any more, whatever the answer.
     pub dropped: bool,
     pub shows: Shows,
     #[serde(skip_serializing_if = "Option::is_none")]

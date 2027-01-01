@@ -1281,7 +1281,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             return refuse(format!("{} is a spike's branch; a spike is never merged", line.branch));
         }
         if line.state == LineState::Dropped {
-            return refuse(format!("line {no} is dropped: nothing of it is to be merged"));
+            return refuse(format!("line {no} is dropped: no merge of it can be requested any more"));
         }
         match asked_to_merge(&self.b.merge_gates(O, view, &line.id)?, commit).map(|g| (&g.id, g.result)) {
             Some((gate, None)) => return refuse(format!("gate {gate} already asks about {commit} on line {no}: workriver task show {gate}. To ask in another way, drop it first")),

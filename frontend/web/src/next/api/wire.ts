@@ -944,7 +944,7 @@ export type MergeAgreed = { gate: TaskId, no: number, commit: string, };
  */
 export type MergeAsked = { branch: string, base: string, repository: string, 
 /**
- * The line was dropped: this commit will not be merged from it, whatever the answer.
+ * The line was dropped: no merge of it can be requested any more, whatever the answer.
  */
 dropped: boolean, shows: Shows, before?: MergeAgreed, };
 

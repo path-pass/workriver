@@ -603,13 +603,13 @@ fn what_was_requested_goes_on_and_a_dropped_line_takes_nothing() {
     w.answer(&gate, Verdict::Done(None));
     let no = no_of(&w, &one);
     assert_eq!(why(w.merges().request(&t.tl, &one, "feat/x", &sha("c2"))), format!("T12: line {no} is Dropped, not closed"));
-    assert_eq!(why(w.ask_to_merge(&t, &one, &sha("c3"))), format!("T5: line {no} is dropped: nothing of it is to be merged"));
+    assert_eq!(why(w.ask_to_merge(&t, &one, &sha("c3"))), format!("T5: line {no} is dropped: no merge of it can be requested any more"));
 }
 
-/// Dropping a line stops what is not requested yet, and no request already made: of its gate for one commit it
-/// is true that this commit will not be merged from it, and the request for another goes on to its result.
+/// Dropping a line stops what is not requested yet, and no request already made. What is said of it with an answer
+/// is true of each of its gates: of the last one, and of the one whose own request goes on to its result.
 #[test]
-fn a_dropped_line_s_earlier_request_for_another_commit_goes_on() {
+fn a_dropped_line_s_earlier_request_goes_on() {
     let w = World::new();
     let t = w.team("one");
     let line = closed_line(&w, &t, &w.remote);
@@ -621,9 +621,11 @@ fn a_dropped_line_s_earlier_request_for_another_commit_goes_on() {
     w.pass();
     w.work().drop_line(&t.tl, &line, "another way").unwrap();
     w.answer(&second, Verdict::Done(None));
-    let told = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, &second)).unwrap().0.told;
-    let told: Vec<String> = told.into_values().filter_map(|t| t.2).collect();
-    assert!(matches!(&told[..], [said] if said.contains(" The line is dropped: this commit will not be merged from it.\n")), "{told:?}");
+    for gate in [&yes, &second] {
+        let told = w.n.b.read(|v| workriver::views::task_alone(w.n.b, v, w.n.others, w.n.chat, &w.user, gate)).unwrap().0.told;
+        let told: Vec<String> = told.into_values().filter_map(|t| t.2).collect();
+        assert!(matches!(&told[..], [said] if said.contains(" The line is dropped: no merge of it can be requested any more.\n")), "{told:?}");
+    }
     assert!(why(w.merges().request(&t.tl, &line, "feat/x", &sha("c2"))).contains("is Dropped, not closed"));
     w.merges().done(&t.tl, &first, &sha("m1"), Way::MergeCommit).unwrap();
     assert!(shown(&w, &w.user, &first).result.is_some());

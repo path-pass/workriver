@@ -480,7 +480,7 @@ the head and the body.
   the target branch has moved. Take that in only on a conflict or where the repository demands it, and ask again then.` After a
   no: `Next: do what the note asks. Only if the merge is still wanted, ask with a new merge gate; no merge of this commit on
   this line can be requested before a yes.` Of a line that was dropped it says after either, and no step: `The line is dropped:
-  this commit will not be merged from it.` The text below says `The user agreed to merge SHA on line N, in gate ID.` or
+  no merge of it can be requested any more.` The text below says `The user agreed to merge SHA on line N, in gate ID.` or
   `The user did not agree to merge …`, with the note apart.
 - With an addition to a finding the line is
   `[workriver] Added to finding P2-1 of task ID.`
