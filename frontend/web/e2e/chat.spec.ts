@@ -1847,6 +1847,7 @@ test(`topics_are_blocks_on_the_ground_of_a_channel_${scheme}`, async ({ page, d 
   }
   // The heading over who and when, and 12 px to the next row of a block.
   await expect.poll(async () => (await one.locator('.md-first').boundingBox())!.y < (await one.locator('time').boundingBox())!.y).toBe(true)
+  await expect(one.locator('.md-first')).toHaveCSS('font-weight', '650')
   await expect(one.locator('xpath=..')).toHaveCSS('padding', '0px')
   await expect(one).toHaveCSS('margin', '6px 12px')
   // A folded run and workriver's own line lie on the ground.
@@ -1876,19 +1877,35 @@ test.describe('the line one reads at', () => {
     },
   })
 
-  /** The first message in view and where it stands; how many pictures are in view. */
-  const reading = (page: Page) =>
-    list(page).locator('[data-scroller]').evaluate(s => {
+  /**
+   * The first line of text whole in view, of `message` when it is given: whose it is, its first
+   * sign's place in the text, and where it stands; how many pictures are in view. With `at`, that
+   * line: the row may stand still while what is in it moves.
+   */
+  const reading = (page: Page, message?: string, at?: number) =>
+    list(page).locator('[data-scroller]').evaluate((s, [message, at]) => {
       const v = s.getBoundingClientRect()
-      const row = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(r => r.getBoundingClientRect().bottom > v.top + 1)!
       const pictures = [...s.querySelectorAll('[data-message] img')].map(i => i.getBoundingClientRect()).filter(b => b.height > 0 && b.bottom > v.top && b.top < v.bottom).length
-      return { id: row.dataset.message!, y: row.getBoundingClientRect().top - v.top, pictures }
-    })
+      for (const text of s.querySelectorAll(`[data-message${message ? `="${message}"` : ''}] .md`)) {
+        const row = text.closest<HTMLElement>('[data-message]')!
+        if (row.getBoundingClientRect().bottom < v.top) continue
+        const nodes = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+        for (let before = 0, n = nodes.nextNode() as Text | null; n; before += n.length, n = nodes.nextNode() as Text | null)
+          for (let k = at === undefined ? 0 : Math.max(0, at - before); k < n.length; k++) {
+            const sign = document.createRange()
+            sign.setStart(n, k)
+            sign.setEnd(n, k + 1)
+            const { top, height } = sign.getBoundingClientRect()
+            if (at !== undefined || (height > 0 && top >= v.top)) return { id: row.dataset.message!, at: before + k, y: top - v.top, pictures }
+          }
+      }
+      throw new Error('no line of text is in view')
+    }, [message, at] as const)
 
-  async function stays(page: Page, was: { id: string; y: number; pictures: number }) {
+  async function stays(page: Page, was: Awaited<ReturnType<typeof reading>>) {
     expect(was.pictures, 'a picture is in view').toBeGreaterThan(0)
     await settled(page)
-    await expect.poll(async () => Math.abs((await page.locator(`[data-message="${was.id}"]`).boundingBox())!.y - (await list(page).locator('[data-scroller]').boundingBox())!.y - was.y)).toBeLessThanOrEqual(1)
+    await expect.poll(async () => Math.abs((await reading(page, was.id, was.at)).y - was.y)).toBeLessThanOrEqual(1)
   }
 
   test('stays_where_it_is_while_topics_are_drawn_again_come_above_are_unfolded_and_after_a_jump', async ({ page, d }) => {
@@ -1930,7 +1947,7 @@ test.describe('the line one reads at', () => {
     // A long one jumped to, far up, then unfolded.
     const long = messages.findLast((m, k) => m.long && m.kind === 'text' && k > 60 && k < messages.length - 120)!
     await jumpTo(page, `/p/${harbor.id}/i/${i1.id}`, long)
-    was = await reading(page)
+    was = await reading(page, long.id)
     await stays(page, was)
     await page.locator(`[data-message="${long.id}"] [data-show-all]`).click()
     await expect(page.locator(`[data-message="${long.id}"] [data-show-all]`)).toHaveCount(0)
