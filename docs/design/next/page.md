@@ -310,7 +310,7 @@ the intents are the list under it.
   now). Esc on the left column also goes back.
   - The project's name as the column's title (larger than a row's title, 17 px against
     13 px) and its menu "⋯" (settings, W2, W2a, W3, W5: title, the manager's and the teamlead's
-    default harness and model, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
+    default harness and model, whether a merge needs the user's yes, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
     `active` one; changed only while the manager is closed or stopped, [services.md](services.md) 6.5),
     repositories, archive). Starting the manager again is not in it: it is the manager's action, on the
     line below.
@@ -2123,7 +2123,7 @@ all the same and refused in place.
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
-| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded, so a refused press moves nothing | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |

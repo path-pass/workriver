@@ -1088,7 +1088,7 @@ not designed here.
 |---|---|---|
 | `kind` | `implement`, `review`, `tests`, `gate`, `design`, `research` | `--kind` |
 | `reviewer`, of a review | `code-review` (when none is given), `security-review`, `architecture-review` | `--reviewer` |
-| `gate`, of a gate | `deploy`, `test`, `decide`; needed | `--gate` |
+| `gate`, of a gate | `deploy`, `test`, `decide`, `merge` (with the commit it asks about: README 5.6); needed | `--gate` |
 
 **Stored** as `task.kind` and one column, `subkind?`: the reviewer or the gate's kind **as its name**, a text that
 `work` checks against the list in code for that kind. No closed column: no `CHECK` with the values in the
@@ -1097,11 +1097,11 @@ schema, so that a longer list later needs no change of data. That is the one thi
 as they are. **On the wire** the same strings, `subkind` absent where it does not apply, in the
 task and in `GateNeed`. `kind` stays a string: a command line of an earlier build prints `design` as
 it prints `research`, and cannot make one. It sends `--kind gate` without a kind of gate and is
-refused with the three.
+refused with the four.
 
 What makes the later step small, read in `main`: no rule reads a review's sub-kind (there is only the default,
 `work/tasks.rs`), and none reads a gate's `deploy` or `test`. Only `decide` carries rules (options, its tie to a design, its
-messages): it stays in code. A name defined outside only adds a name under a kind, so it never makes a gate of
+messages), and `merge` (README 5.6): they stay in code. A name defined outside only adds a name under a kind, so it never makes a gate of
 something else.
 
 **Shown** in the present words and icons, from the page's dictionaries in three languages: a review

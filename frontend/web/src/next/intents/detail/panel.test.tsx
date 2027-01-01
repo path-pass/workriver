@@ -781,7 +781,7 @@ describe('its output', () => {
   })
 })
 
-// Its upper part is workriver's record, and says only what that knows; the teamlead's text is set apart from it (merge-consent.md 5).
+// Its upper part is workriver's record, and says only what that knows; the teamlead's text is set apart from it (page.md 5.1a).
 describe('a merge gate', () => {
   const sha = (c: string) => c.repeat(40)
   const [asked, before] = [sha('b'), sha('c')]

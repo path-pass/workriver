@@ -574,17 +574,27 @@ the run's page, say so: `no macOS machine was given, no test failed` (or, when a
 pass, that no macOS test ran). When it is not proven, that line gives the reason. In the list of jobs `macos` stays cancelled also when `macos-again`
 passed: read `whole-suite`.
 
-**Merge only when green.** Nothing on GitHub enforces it yet: before a merge the manager reads
-`whole-suite` of the last run of the pull request's last commit. For GitHub to hold it, the
-repository's owner would set the following rule for both `next` and `main`:
+**Merge only when green, and only what the user said yes to** (README section 5.6). This
+repository's own steps:
+
+1. Open the pull request as a draft. When the work is done, take `main` in and mark it ready.
+2. Ask with a merge gate for that commit once `whole-suite` is green in its last run.
+3. After the yes, request the merge. On "merge now": `gh pr merge --merge --match-head-commit SHA`,
+   which merges nothing but that commit.
+
+Nothing on GitHub enforces the check yet. For GitHub to hold it, the repository's owner would set
+the following rule for both `next` and `main`:
 
 - a pull request is required, and no direct push;
 - the check `whole-suite` is required, with GitHub Actions as its source. Not `result` and no
   other job: GitHub takes a skipped check for a passed one, and a draft's `result` is green;
-- the branch must be up to date with the pull request's base before the merge;
 - nobody bypasses the rule, administrators included;
 - a change under `.github/` needs a review: whoever changes the workflow changes what the check
   means.
+
+The rule does not ask for a branch up to date with its base: each merge before it would then make a
+new commit, and the user would be asked again. The price is that two changes git joins by itself are
+first tested together by the run on the push.
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by

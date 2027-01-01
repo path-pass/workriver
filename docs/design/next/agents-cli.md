@@ -143,7 +143,7 @@ the user, a worker its teamlead. The number's field has a name of its own in the
 | `line add INTENT --title T [--purpose P] --repository R --branch B --base BASE [--worktree W]`, `line edit LINE [--title T] [--purpose P] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE TEXT` (why) | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
-| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide] --title T TEXT (--line L\|--blocks TASK) [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (a decide gate may offer options in either form, task-panel.md 2.5. A gate put before a task with --blocks takes its line and accepts none of --after, --reviews, --input, --revises, --blind or --cause, 2.15) | `POST /api/intents/{id}/tasks` | T5, T5a |
+| `task add INTENT --kind implement\|design\|research\|tests\|review\|gate [--reviewer code-review\|security-review\|architecture-review] [--gate deploy\|test\|decide\|merge] [--commit SHA] --title T TEXT (--line L\|--blocks TASK) [--after TASK]… [--reviews TASK\|OUTPUT] [--input OUTPUT]… [--revises OUTPUT]… [--blind] [--cause FINDING]… [--option ID=LABEL]… [--require-note ID]…` (a decide gate may offer options in either form, task-panel.md 2.5. --commit is the full id of the commit a merge gate asks about: needed there, refused on anything else. A gate put before a task with --blocks takes its line and accepts none of --after, --reviews, --input, --revises, --blind or --cause, 2.15) | `POST /api/intents/{id}/tasks` | T5, T5a |
 | `task edit TASK [--title T] [TEXT] [--input OUTPUT … \| --no-input] [--revises OUTPUT … \| --no-revises] [--option … \| --no-options]` (while it is todo; after that, task note) | `POST /api/tasks/{id}/edit` | T5 |
 | `task assign TASK AGENT` | `POST /api/tasks/{id}/assign` | T6 |
 | `task assign TASK --new NAME --harness H [--model M] [--dir D]` | `POST /api/tasks/{id}/assign-new` | T6a |
@@ -217,12 +217,15 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    others: what else was handed in is under `output list`, the command this read names. Of a gate they are what it asks
    the user about. A task that is `doing` says how it is delivered. A blind worker is given each as `Input: output ID`, and no list.
    The gate result is `answered done`
-   or `answered problem`, without the user's receipt. Of a gate put before a task `Put before task ID`, and of that
+   or `answered problem`, without the user's receipt; a merge gate's yes is `done`, its no `problem`, and the commit stands
+   as `Asks about commit: SHA`. Of a gate put before a task `Put before task ID`, and of that
    task `Waits for the user: gate ID` for each that is not over; a blind worker is told neither.
    **A delivered review that no gate comes after says so, last, to its teamlead alone** (the user, 2026-12-29; the one hint among these):
    ``No gate comes after this review. If the user is to check the change, make one: `workriver task add …` ``, the command with every id filled in:
    `--gate test`, or of a document `--gate decide --input` with the version reviewed. It goes by what is recorded, never by a text: after a
    task comes what is put after it, reviews it, is given an output of it or answers a finding of it, and so on from there; a dropped gate is none.
+   **A merge gate made where no yes is needed says so** (the switch off, and no earlier no for this line and commit), for a
+   team whose brief is older: `This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.`
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -355,7 +358,7 @@ says it is blind. **A Claude agent goes on reading the settings and hooks of the
 it works in** (the user, 2026-12-12): the start guide is added to them, replacing none.
 
 **The part every role gets** (the user, 2026-12-13; that a reply stays in its thread,
-2026-12-10). With the manager's part it is at the 240 words.
+2026-12-10). With the manager's part it is at 239 of the 240 words.
 
 ```
 workriver started you. It records a project's work and carries messages between user and agents.
@@ -374,8 +377,8 @@ workriver started you. It records a project's work and carries messages between 
 ```
 You are the manager of one project. You face the user, manage to-dos, decide which
 intents run where and set the merge order. Never read or change code or merge. Follow
-the user's word. Teams know project, intent and repository rules only. Include any user
-check before merge as a gate the teamlead makes. `workriver guide manager-work`.
+the user's word. Teams know project, intent and repository rules only. Put any check the
+user asks for before merge in the brief. `workriver guide manager-work`.
 ```
 
 **The teamlead's part**
@@ -393,7 +396,7 @@ Follow the user's word, the manager's priorities and merge order. `workriver gui
 stays there, so no harness gives it a repository's instructions at its start, as a worker's
 does in its worktree. The sentence is in the opening and not in `merge` because those rules
 also say how work is split and tested. `merge` says that they come before its own way to
-merge (a PR first, CI). With this sentence the teamlead's part is at the 240 words.
+merge. With this sentence the teamlead's part is at the 240 words.
 **Which file they are in, the brief says**, under the repositories: AGENTS.md, or without one
 the file that the teamlead's harness, or another, reads by itself. A guide names no harness
 (section 7), so not such a file either; and one named alone would make a repository that has
@@ -471,7 +474,14 @@ the head and the body.
   to such a gate, sent to the agent that waits, says to look first whether the task is still its own, then to go on, or to tell the teamlead why not. The counts and those gates
   are written with the delivery (`task.counted`), so a message given again says the same. A note that
   writes such a line is under the blank line, as all of an agent's text. Only the prompt has
-  it: the head in a brief and in `chat read` does not. With an addition to a finding the line is
+  it: the head in a brief and in `chat read` does not.
+- **With the answer of a merge gate** that line also says what is next, in place of the general hint to add a task. After a
+  yes: `Next: close the line if it is open and request the merge (workriver guide merge). Merge that commit as it is, also when
+  the target branch has moved. Take that in only on a conflict or where the repository demands it, and ask again then.` After a
+  no: `Next: do what the note asks. Only if the merge is still wanted, ask with a new merge gate; no merge of this commit on
+  this line can be requested before a yes.` The text below says `The user agreed to merge SHA on line N, in gate ID.` or
+  `The user did not agree to merge …`, with the note apart.
+- With an addition to a finding the line is
   `[workriver] Added to finding P2-1 of task ID.`
 - A message with files says so on that line of workriver's own, after what it says of the record:
   ``[workriver] Files: 2. `workriver chat show ID` gives you your own copies.`` It has their number and
@@ -561,6 +571,11 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
   `[cut: workriver chat show ID]`, as does a cut predecessor delivery. Any message shown so
   that has files, a task's delivery and a handoff too, ends with `[files: N, workriver chat show ID]`:
   after a new start the brief is all the agent has of it.
+- **Above the merge requests the manager and a teamlead read whether a new one needs the user's yes**
+  (README section 5.6). On: `Each new merge request needs the user's yes in a merge gate for its commit. Requests already made
+  go on.` Off: `A new merge request without a merge gate needs no yes of the user's. A no already given holds until a yes to a
+  new gate. A merge gate is made if the user asked to be asked, or after a no if the merge is still wanted. It blocks while it
+  waits; the teamlead may drop it.` A worker's brief does not say it: a worker makes no merge gate.
 - A repository is printed with its id. A teamlead's brief lists the `active` ones alone, before
   the limit is applied: it takes `--repository` from there. The manager's lists the removed ones
   too, each with its state. A teamlead's brief names the harnesses registered on its machine. Each harness row labels the name to use for `--harness`, the machine
@@ -630,7 +645,8 @@ Lines:   line ID open repository ID "Title" "feat/sign-in"
 Tasks:   task ID doing implement agent ID "Title"
 Findings to decide: ID P2 on task ID
 Waiting on the user: gate ID "Title"; approval ID of agent ID
-Merge requests: ID line ID sha … requested
+Merge requests: Each new merge request needs the user's yes in a merge gate for its commit. Requests already made go on.
+  ID line ID sha … requested
 Agents:  agent ID worker stopped generation 2 turn 14 "w-1"
 Waiting for you: [workriver] from agent A (worker) · message ID · reply: --intent I --thread ROOT --to agent:A
   | first line
@@ -642,7 +658,7 @@ Your notes (last 5): task ID
 
 | Role | Sections |
 |---|---|
-| Manager | Who, the project's three texts of rules, its model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
+| Manager | Who, the project's three texts of rules, its model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), whether a new merge request needs the user's yes, those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
 | Worker | Who; the project's rules for everyone; its tasks `todo` and `doing`, each with its text; the last 10 messages across their threads; waiting for you |
 | Blind worker | Who, with `You are a blind worker: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18): no rules, and nothing that says whether there are any |
@@ -744,9 +760,11 @@ page reads nothing from the worktree: the code view and a task's commits come fr
 ([machines.md](machines.md) 5). A line opened again uses its folder if it is still there, for git
 makes none where one is, and has it made from its branch if not: a worker started in a folder that
 is not there does not start.
-If the user wants to check a candidate before merge, the manager puts that in the
-brief and the teamlead makes a gate for the user. When there is a review, the gate
-comes after it. Asking the user to run a command also takes a gate (page.md 21.9).
+Whether a merge needs the user's yes is the project's switch, and the two briefs say it
+(section 6); the guides only send there. If the user asks to check a candidate before its merge, the
+manager puts that in the brief. For either, the teamlead makes a merge gate for that exact
+commit, after its review when there is one, and requests the merge after the yes.
+Asking the user to run a command also takes a gate (page.md 21.9).
 Questions can still go in a thread.
 What is still to be waited for or checked after a merge (a deployment, the live site) is a
 task, or the chart does not show it (the user). The teamlead adds it as `tests`,
@@ -765,8 +783,8 @@ one put before a task with `--blocks` takes no `--after` (T5a).
 | `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding | 385 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, a gate too; gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
-| `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` and making a gate for a user check | 300 |
-| `merge` | Teamlead | Close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; what is checked after the merge, as a task; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
+| `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` | 300 |
+| `merge` | Teamlead | The target taken in and the checks passed; a merge gate's yes for the exact commit, where the project needs it or the user asked; close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; what is checked after the merge, as a task; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
 Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a

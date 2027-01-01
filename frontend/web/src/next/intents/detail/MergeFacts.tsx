@@ -1,4 +1,4 @@
-// What a merge gate is decided by (merge-consent.md 5): from workriver's record and the data service's
+// What a merge gate is decided by (page.md 5.1a): from workriver's record and the data service's
 // copy of the code alone, above what the teamlead wrote. It claims only what those know: a commit is a
 // link, and the commits between two are named, only where the copy lists them on the line as it is now.
 import { Fragment, type ReactNode } from 'react'
