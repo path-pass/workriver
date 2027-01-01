@@ -216,10 +216,11 @@ fn fails(l: &mut Lines, entry: &str, turn: &str, error: Value) {
 // ---- T1 ---------------------------------------------------------------------------------
 
 /// T1 (Lines; M1's and M19's shapes). A resume, then a start: both calls carry the folder,
-/// the mode's three parameters and the five of the value the adapter was made with; the resume
-/// `excludeTurns`; the start the guide as developer instructions, and `Up` names it. A resume
+/// the mode's three parameters, the five of the value the adapter was made with and the guide
+/// as developer instructions; the resume `excludeTurns`; `Up` names the start's guide. A resume
 /// Codex refuses falls back to a new thread, `resumed: false`. Red: the resume's failure taken
-/// for a failed start; the environment set at the start and not at the resume.
+/// for a failed start; the environment or the guide (M24) given at the start and not at the
+/// resume.
 #[test]
 fn t1_a_failed_resume_falls_back_to_a_new_thread() {
     let mut l = rig(launch(Some("th-old"), Some(guide("g1"))));
@@ -229,14 +230,13 @@ fn t1_a_failed_resume_falls_back_to_a_new_thread() {
     let resume = l.calls("thread/resume").pop().unwrap();
     assert_eq!(resume["params"]["threadId"], "th-old");
     assert_eq!(resume["params"]["excludeTurns"], true);
-    assert!(resume["params"].get("developerInstructions").is_none());
     l.error("thread/resume", "no rollout found for thread id th-old");
     assert!(l.rows("launch").is_empty(), "a failed resume is not up");
     assert!(!l.r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })), "nor a failed launch");
     let start = l.calls("thread/start").pop().unwrap();
-    assert_eq!(start["params"]["developerInstructions"], "GUIDE g1");
     for call in [&resume, &start] {
         let p = &call["params"];
+        assert_eq!(p["developerInstructions"], "GUIDE g1", "{}", call["method"]);
         assert_eq!((p["cwd"].as_str(), p["sandbox"].as_str(), p["approvalPolicy"].as_str(), p["approvalsReviewer"].as_str()), (Some("/work"), Some("workspace-write"), Some("on-request"), Some("auto_review")));
         let set = &p["config"]["shell_environment_policy.set"];
         for (n, v) in environment().vars() {
@@ -248,9 +248,10 @@ fn t1_a_failed_resume_falls_back_to_a_new_thread() {
     assert_eq!((launch["session"].as_str(), launch["resumed"].as_bool(), launch["guide"].as_str(), launch["version"].as_str(), launch["model"].as_str()), (Some("th-new"), Some(false), Some("g1"), Some(VERSION), Some("gpt-6.2-sol")));
 }
 
-/// T1 (Lines). A resume Codex takes is up on that thread, `resumed: true`, and gives no guide.
-/// Every agent runs under `auto`, the reviewer `auto_review` (5.1). Red: a resumed session
-/// given a guide of its own; another reviewer at the resume.
+/// T1 (Lines). A resume Codex takes is up on that thread, `resumed: true`, and reports no
+/// guide: until a compaction the thread holds its old one (M24). Every agent runs under `auto`,
+/// the reviewer `auto_review` (5.1). Red: a guide reported of a resumed session; another
+/// reviewer at the resume.
 #[test]
 fn t1_a_resume_is_up_on_its_thread_with_no_guide() {
     let mut l = rig(launch(Some("th-old"), Some(guide("g1"))));
@@ -264,8 +265,9 @@ fn t1_a_resume_is_up_on_its_thread_with_no_guide() {
 }
 
 /// T1 (Lines; M23). The launch's model is in the resume, and in the start a refused resume falls
-/// back to; a launch that names none names none in either. Red: the model at the start alone, so
-/// that a thread resumed with another goes on with the one before.
+/// back to; a launch that names none names none in either, and one with no guide gives none. Red:
+/// the model at the start alone, so that a thread resumed with another goes on with the one
+/// before.
 #[test]
 fn t1_a_resume_names_the_model_of_its_launch() {
     for model in [Some("gpt-other"), None] {
@@ -276,6 +278,7 @@ fn t1_a_resume_names_the_model_of_its_launch() {
         l.error("thread/resume", "no rollout found for thread id th-old");
         for call in ["thread/resume", "thread/start"] {
             assert_eq!(l.calls(call)[0]["params"].get("model").and_then(Value::as_str), model, "{call}");
+            assert!(l.calls(call)[0]["params"].get("developerInstructions").is_none(), "{call}");
         }
     }
 }

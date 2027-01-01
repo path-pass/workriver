@@ -491,10 +491,10 @@ minute). The `merge` recipe names it: try again at the next prompt (the idle rem
 ### 5.3 After a restart, a compaction, an upgrade
 
 A restarted agent is told by the restart message (decision 90); an upgraded binary's
-guide goes before the next prompt (sidecar.md 5.1). A resumed Claude session is given the
-guide again at the resume: without it no guide is sent after its next compaction (sidecar.md
-5A.3, row 17). **Whether a session still follows its start guide after a compaction is not
-measured** (sidecar.md 5A.5).
+guide goes before the next prompt (sidecar.md 5.1). A resumed session, Claude's or Codex's,
+is given the guide again at the resume: without it no guide is sent after its next
+compaction (sidecar.md 5A.3, row 17; 5.1). **Whether a session still follows its start
+guide after a compaction is not measured** (sidecar.md 5A.5).
 `workriver guide manager|teamlead|worker` prints the file the start gave.
 
 ## 6. The brief

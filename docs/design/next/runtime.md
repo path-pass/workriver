@@ -345,8 +345,8 @@ The product records and shows:
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
 
-How the guide reaches a resumed session is sidecar.md 5.1. Claude is also given it in the
-resume's argument, which holds from the session's next compaction on (sidecar.md 5B.1).
+How the guide reaches a resumed session is sidecar.md 5.1. It is also given in the resume
+itself, which holds from the session's next compaction on (sidecar.md 5.1, 5B.1).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
 Leftovers are found by workriver's marker, or by the `harness.json` record (section 5).

@@ -389,7 +389,7 @@ fn guide(name: &str) -> Guide {
 /// again); the model's input for that turn ends with one user message, guide B then the
 /// delivery's text unchanged; the next prompt's input carries no guide; the command's output
 /// has the five of start 2. Red: the environment not set at a resume; the guide not given,
-/// or as developer instructions.
+/// or as developer instructions alone.
 pub fn x3_a_killed_sidecar_resumed(case: &Case) {
     let q = super::stream::Queue::new();
     q.push(super::stream::items("resp_q", vec![crate::question_call("call_q", crate::shade_question())]));
