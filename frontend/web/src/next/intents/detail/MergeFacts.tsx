@@ -25,7 +25,10 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
   const items = copy?.items ?? []
   const [at, was] = [sha, before?.commit].map(h => items.findIndex(c => c.hash === h)) as [number, number]
   // What comes while it is open moves nothing under it: the commits wait, and the sentence has the room of the longest.
-  const { shown, again, ...lists } = useKept(at >= 0 && was > at ? items.slice(at, was).reverse() : [], c => c.hash)
+  // They belong to one comparison: they go when an end is another, or is listed no more.
+  const listed = at >= 0 && was > at
+  const { shown, again, ...lists } = useKept(listed ? items.slice(at, was).reverse() : [], c => c.hash, before && `${before.commit}:${sha}`)
+  if (!listed && shown.length > 0) again()
   const commit = (hash: string, text = hash.slice(0, 8)) => items.some(c => c.hash === hash)
     ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => go({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line, commit: hash })} data-commit-link="">{text}</button>
     : <span className="font-mono">{text}</span>

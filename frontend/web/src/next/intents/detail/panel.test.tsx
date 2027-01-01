@@ -901,10 +901,37 @@ describe('a merge gate', () => {
     expect(fact('before')!.textContent).toContain(NONE)
     await press(host.querySelector('[data-act="redraw"]'))
     expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
-    // Rebased since: what was listed stays where it is, and is no link any more.
-    await draw(gate(yes), { commits: copy([commit(sha('d'))]) })
+    // One more in the same comparison waits as well.
+    await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before)]) })
+    expect(fact('before')!.textContent).toMatch(/Since then, 1 commit:/)
     expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
-    expect([links('commit'), links('before')]).toEqual([[], []])
+  })
+
+  it('the commits since belong to one comparison: when the copy lists an end no more they go, and wait again when they are back', async () => {
+    const now = copy([commit(asked), commit(before)])
+    await draw(gate(yes), { commits: now })
+    expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
+    for (const gone of [copy([commit(sha('d'))]), copy([commit(asked), commit(sha('d'))])]) {
+      await draw(gate(yes), { commits: gone })
+      expect(fact('before')!.textContent).toContain(NONE)
+      expect(fact('before')!.querySelector('li, [data-act="redraw"]')).toBeNull()
+    }
+    await draw(gate(yes), { commits: now })
+    expect(fact('before')!.querySelector('li')).toBeNull()
+    await press(host.querySelector('[data-act="redraw"]'))
+    expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
+  })
+
+  it('another yes before it, given while it is open, is another comparison: its own commits, and none of the old one’s', async () => {
+    const commits = copy([commit(asked), commit(sha('d')), commit(before)])
+    await draw(gate(yes), { commits })
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
+    await again(gate({ before: { gate: ID(3), no: 3, commit: sha('d') } }))
+    expect(fact('before')!.textContent).toMatch(/^You said yes to dddddddd in i14#3.*Since then, 1 commit:/)
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
+    await again(gate({ before: { gate: ID(3), no: 3, commit: sha('e') } }))
+    expect(fact('before')!.textContent).toContain(NONE)
+    expect(fact('before')!.querySelector('li')).toBeNull()
   })
 
   it('the reviews and the tests of this commit, apart, and the findings of the whole line', async () => {

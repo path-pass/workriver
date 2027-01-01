@@ -664,7 +664,9 @@ the present page's panel: the same order, words and marks, on what the new recor
     in the copy" for everything else (nothing copied, a copy that cannot be read, one of a branch or base the line had
     before, another than the commits were read from). A commit is a link to the code view, and the commits between two
     are named, only where that copy lists them; else "The commits between them cannot be shown." The sentence keeps
-    the room of the longest, and commits that arrive later wait behind "list changed" (section 10).
+    the room of the longest, and commits that arrive later wait behind "list changed" (section 10). They belong to one
+    comparison: they go at once when either end is another, or when the copy lists the two no more. **On a line that was
+    dropped** the gate can still be answered, and both answers say that nothing of the line will be merged.
   - **What is written is kept by task** while the page is open: closing the panel or picking
     another task loses neither the option, the note nor the files, until the service has accepted the answer
     or the gate no longer waits.
