@@ -345,9 +345,8 @@ The product records and shows:
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
 
-How the guide reaches a resumed session is sidecar.md 5.1, for Codex. For Claude it is
-N3's: ahead of N3, in three resumes the answers did not follow a guide given with the
-resume (sidecar.md 10.1, row 8).
+How the guide reaches a resumed session is sidecar.md 5.1. It is also given in the resume
+itself, which holds from the session's next compaction on (sidecar.md 5.1, 5B.1).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
 Leftovers are found by workriver's marker, or by the `harness.json` record (section 5).
@@ -484,9 +483,10 @@ Kept from revision 2, with the review's narrowing (P2-7):
 
 - The command (sidecar.md 5B.1): `claude -p --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --replay-user-messages
-  --permission-prompt-tool stdio --permission-mode auto [--model …]`, then at a start
-  `[--append-system-prompt <guide>] --session-id <a UUID of the adapter's>`, at a resume
-  `--resume <session>` alone; the user's own `claude` and login. The mode is `auto` always.
+  --permission-prompt-tool stdio --permission-mode auto [--model …]
+  [--append-system-prompt <guide>]`, then at a start `--session-id <a UUID of the
+  adapter's>`, at a resume `--resume <session>`; the user's own `claude` and login. The
+  mode is `auto` always.
 - **What the handshake can check** (sidecar.md 5B.1): `initialize` succeeds, before any
   input. Its answer gives the version and a list that resolves a model named by the
   launch. With none named, "up" gives the session and version alone. With an input,

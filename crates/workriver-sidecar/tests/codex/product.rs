@@ -140,7 +140,7 @@ const PRINT: &str = "printf '%s\\n' \"WORKRIVER_TOKEN=$WORKRIVER_TOKEN\" \"WORKR
 /// there). Expected (5.1): `Up` with the thread, the model and the version Codex gave, the
 /// guide for the start only; the mode asked in both calls; the five of the adapter's value in
 /// the tool's output at both. Red: the environment set at the start and not at the resume; the
-/// resume up on another thread; a guide given to a resumed session.
+/// resume up on another thread; a guide reported of a resumed session.
 pub fn t1_start_and_resume(case: &Case) {
     let q = stream::Queue::new();
     let tables = "[shell_environment_policy]\nexclude = [\"WORKRIVER_*\"]\nset = { PATH = \"/usr/bin:/bin\" }\n";
@@ -396,8 +396,8 @@ const T8_P: [&str; 3] = ["MEASURED-T8-DELIVERY-1: whole.", "MEASURED-T8-DELIVERY
 /// scripted stream receives the model's requests. Expected (5.1): after the start the guide is
 /// the developer message and the user message the text alone; after the resume the user
 /// message is the new guide and then the delivery's text, once; the prompt after the echo
-/// carries none. Red: the guide given as developer instructions at a resume; given again after
-/// its echo.
+/// carries none. Red: the guide given at a resume as developer instructions alone, which reach
+/// the model only after a compaction (M24); given again after its echo.
 pub fn t8_guide_before_a_prompt(case: &Case) {
     let (s, home) = run_stream(case, stream::once(vec![]), "", "", "");
     let file = home.root.join("output.sqlite");
@@ -562,7 +562,7 @@ pub fn counters() -> Vec<crate::Counter> {
     let n = "T1 resume: up on the thread Codex gave, with its model and version, the guide only for a start".to_owned();
     let v = |g: &Got| judge_t1_up("resume", g, Some("th"), None).verdict();
     let base = v(&up("thread/resume", "th", launch_row("th", true, None)));
-    row("t1", &n, "a guide given to the resumed session", base, v(&up("thread/resume", "th", launch_row("th", true, Some("g")))), NotFound);
+    row("t1", &n, "a guide reported of the resumed session", base, v(&up("thread/resume", "th", launch_row("th", true, Some("g")))), NotFound);
     row("t1", &n, "up on another thread, not resumed", base, v(&up("thread/resume", "th2", launch_row("th2", false, None))), NotFound);
     for (label, call) in [("start", "thread/start"), ("resume", "thread/resume")] {
         let n = format!("T1 {label}: Codex reports the mode asked");

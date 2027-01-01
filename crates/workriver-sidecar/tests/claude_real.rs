@@ -6475,6 +6475,20 @@ fn counter_s15() -> Vec<Counter> {
 
 // ---- Automatic compaction ---------------------------------------------------------------
 
+/// A script that says "Done.", its reply to `prompt` reporting 60,000 input tokens: at a limit of
+/// 3% the CLI compacts by itself in the turn after it.
+fn full_at(prompt: String) -> stream::Script {
+    Box::new(move |call| {
+        if call.main() && call.texts().last().is_some_and(|(role, t)| role == "user" && t.contains(&prompt)) {
+            let mut steps = stream::events(&[text("Done.")], s_at(&call.body, "/model"), call.n, None);
+            let stream::Step::Event(start) = &mut steps[0] else { unreachable!() };
+            start["message"]["usage"]["input_tokens"] = json!(60_000);
+            return Reply::Steps(steps);
+        }
+        says("Done.")
+    })
+}
+
 /// With a delivery head even /compact is chat. Only the third reply reports 60,000 input
 /// tokens. At 3% expect an automatic boundary in the fourth turn, then a fifth turn.
 fn compaction_at_the_automatic_limit(case: &Case) {
@@ -6483,16 +6497,7 @@ fn compaction_at_the_automatic_limit(case: &Case) {
     };
     let slash = message("two", "/compact");
     let high = message("three", "Continue.");
-    let prompt = high.clone();
-    let r = Rig::scripted(case, Box::new(move |call| {
-        if call.main() && call.texts().last().is_some_and(|(role, t)| role == "user" && t.contains(&prompt)) {
-            let mut steps = stream::events(&[text("Done.")], s_at(&call.body, "/model"), call.n, None);
-            let stream::Step::Event(start) = &mut steps[0] else { unreachable!() };
-            start["message"]["usage"]["input_tokens"] = json!(60_000);
-            return Reply::Steps(steps);
-        }
-        says("Done.")
-    }));
+    let r = Rig::scripted(case, full_at(high.clone()));
     let session = new_session();
     let mut c = r.start_with(case, &product(&session), &[("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", Some("3"))]);
     c.initialize().unwrap_or_else(|| claude::point::broken("no answer to the handshake"));
@@ -6593,6 +6598,102 @@ fn counter_compaction() -> Vec<Counter> {
     ])
 }
 
+// ---- S16: the guide after a resume and a compaction ---------------------------------------
+
+/// The guide S16's sessions are started with; the one a resume gives is [`GUIDE`].
+const S16_FIRST: &str = "GUIDE-MARK-S16: the guide of the start.";
+
+/// S16. Given, of two sessions: a start with one guide, a turn and the close; a resume, of the
+/// first with another guide in the argument, of the second (the control) without the argument;
+/// then three turns, the second of which the CLI compacts in by itself. 2.1.346 and 2.1.354:
+/// until the compaction the model is sent the start's guide; after it the resume's, and in the
+/// control none, which is why the adapter gives the guide at a resume too. Should Claude Code
+/// change: the first point fails when a resume's guide is sent at once (5.1's guide before the
+/// next message is then not needed), the second when a resumed agent loses its guide at a
+/// compaction though it is given one, the last when the CLI keeps the start's by itself.
+fn s16_the_guide_after_a_resume_and_a_compaction(case: &Case) {
+    let r = Rig::scripted(case, full_at("Turn two.".into()));
+    let runs = [true, false].map(|given| {
+        let x = new_session();
+        let mut c = r.up(case, &client::line(&["--permission-mode", "auto", "--append-system-prompt", S16_FIRST, "--session-id", &x]));
+        c.turn("Turn one.");
+        c.close(Duration::from_secs(10));
+        let args = if given { product_resume(&x) } else { client::line(&["--permission-mode", "auto", "--resume", &x]) };
+        let mut c = r.start_with(case, &args, &[("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", Some("3"))]);
+        c.initialize().unwrap_or_else(|| claude::point::broken("no answer to the handshake"));
+        let turns = ["Turn two.", "Turn three.", "Turn four."].map(|t| {
+            let (from, before) = (c.mark(), r.stream.main_calls().len());
+            c.turn(t);
+            let auto = c.frames()[from..].iter().any(|f| sub(f) == "compact_boundary" && s_at(f, "/compact_metadata/trigger") == "auto");
+            let held = r.stream.main_calls()[before..].iter().map(|call| {
+                let body = call.body.to_string();
+                [S16_FIRST, GUIDE].into_iter().filter(|g| body.contains(g)).collect()
+            }).collect();
+            (auto, held)
+        });
+        c.close(Duration::from_secs(10));
+        turns
+    });
+    case.points(judge_s16(&runs));
+    common(case, &r.stream);
+}
+
+const S16: [&str; 4] = [
+    "S16 a resume with another guide: until the compaction every request holds the start's alone",
+    "S16 a resume with another guide: after the compaction every request holds the resume's alone",
+    "S16 a resume without the argument: until the compaction every request holds the start's alone",
+    "S16 a resume without the argument: after the compaction no request holds a guide",
+];
+
+/// Of each resume, its three turns: whether an automatic boundary came, and the guides found
+/// anywhere in each request.
+type S16Seen = [[(bool, Vec<Vec<&'static str>>); 3]; 2];
+
+/// In the turn of the compaction the last request is the turn's own, sent after it; those
+/// before ask for the summary.
+fn judge_s16(runs: &S16Seen) -> Vec<Point> {
+    let mut out = Vec::new();
+    for (k, ([two, three, four], after)) in runs.iter().zip([vec![GUIDE], vec![]]).enumerate() {
+        let (summary, own) = three.1.split_at(three.1.len().saturating_sub(1));
+        for (name, first, second, want) in [(S16[2 * k], &two.1[..], summary, vec![S16_FIRST]), (S16[2 * k + 1], own, &four.1[..], after)] {
+            let all = |held: &[Vec<&str>]| Seen::is(Some(!held.is_empty() && held.iter().all(|h| *h == want)), format!("{held:?}"));
+            out.push(
+                Point::new(name)
+                    .trigger("an automatic boundary in the second turn alone", Seen::is(Some((two.0, three.0, four.0) == (false, true, false)), ""))
+                    .part("the requests of the earlier turn", all(first))
+                    .part("the requests of the later one", all(second)),
+            );
+        }
+    }
+    out
+}
+
+fn counter_s16() -> Vec<Counter> {
+    let base = || -> S16Seen {
+        [vec![GUIDE], vec![]].map(|after| {
+            let first = || vec![S16_FIRST];
+            [(false, vec![first()]), (true, vec![first(), after.clone()]), (false, vec![after])]
+        })
+    };
+    rows_of(
+        "s16",
+        base,
+        judge_s16,
+        vec![
+            ch(S16[0], "the resume's sent at once", NotFound, |b: &mut S16Seen| b[0][0].1[0] = vec![GUIDE]),
+            ch(S16[0], "none in the request for the summary", NotFound, |b: &mut S16Seen| b[0][1].1[0] = vec![]),
+            ch(S16[0], "no compaction", NotTriggered, |b: &mut S16Seen| b[0][1].0 = false),
+            ch(S16[1], "none in the compaction's turn", NotFound, |b: &mut S16Seen| b[0][1].1[1] = vec![]),
+            ch(S16[1], "none in the next turn", NotFound, |b: &mut S16Seen| b[0][2].1[0] = vec![]),
+            ch(S16[1], "the start's kept", NotFound, |b: &mut S16Seen| b[0][2].1[0] = vec![S16_FIRST]),
+            ch(S16[1], "no request in the next turn", NotFound, |b: &mut S16Seen| b[0][2].1.clear()),
+            ch(S16[2], "none from the resume on", NotFound, |b: &mut S16Seen| b[1][0].1[0] = vec![]),
+            ch(S16[3], "the start's kept", NotFound, |b: &mut S16Seen| b[1][1].1[1] = vec![S16_FIRST]),
+            ch(S16[3], "no compaction", NotTriggered, |b: &mut S16Seen| b[1][1].0 = false),
+        ],
+    )
+}
+
 // ---- the cases, by name -----------------------------------------------------------------
 
 macro_rules! cases {
@@ -6635,6 +6736,7 @@ mod run {
         compaction_at_the_automatic_limit,
         s14_interrupt_meets_next,
         s15_a_resume_with_another_model,
+        s16_the_guide_after_a_resume_and_a_compaction,
         f4_inherited,
         s12_mcp_form,
         p1_message,
@@ -7123,6 +7225,7 @@ fn counters() -> Vec<Counter> {
         counter_compaction(),
         counter_s14(),
         counter_s15(),
+        counter_s16(),
         counter_f4(),
         counter_s12(),
         counter_l0(),
