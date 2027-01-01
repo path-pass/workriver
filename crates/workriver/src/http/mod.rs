@@ -23,6 +23,7 @@ mod needs;
 mod outputs;
 mod projects;
 mod put_off;
+mod rules;
 pub(crate) mod session;
 mod shell;
 pub(crate) mod sidecar;
@@ -206,7 +207,7 @@ type Operation = (&'static str, axum::routing::MethodRouter<Arc<Entry>>);
 type Operations = Vec<Operation>;
 
 fn operations() -> impl Iterator<Item = Operation> {
-    chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes())
+    chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes()).chain(rules::writes())
 }
 
 fn base_queries() -> impl Iterator<Item = Operation> {
@@ -238,6 +239,7 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
     let router = router
         .merge(session::routes())
         .merge(projects::routes())
+        .merge(rules::routes())
         .merge(inputs::routes())
         .merge(agents::routes())
         .merge(chat::routes())

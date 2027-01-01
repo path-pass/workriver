@@ -13,7 +13,7 @@ const { shown } = await import('./messages')
 type Wire = import('./wire').Message
 type Records = import('./wire').Records
 
-const none = { tasks: {}, findings: {}, todos: {}, approvals: {} }
+const none = { tasks: {}, findings: {}, todos: {}, rules: {}, approvals: {} }
 const records = { ...none, tasks: { t1: { id: 't1', title: 'one' } } } as unknown as Records
 const list = [{ id: 'm1', record: { kind: 'delivered', id: 't1' } }, { id: 'm2', record: { kind: 'task_noted', id: 't1' } }, { id: 'm3', record: null }] as unknown as Wire[]
 const c = { channel: 'intent', id: 'i1' } as Parameters<typeof calls.chat>[0]

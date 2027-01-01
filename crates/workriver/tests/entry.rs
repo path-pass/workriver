@@ -15,6 +15,8 @@ mod product;
 mod harnesses;
 #[path = "entry/brief.rs"]
 mod brief;
+#[path = "entry/rules.rs"]
+mod rules;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
@@ -509,6 +511,11 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/projects/{p}/todos?state=archived")),
         ("POST", format!("/api/projects/{p}/todos")),
         ("GET", format!("/api/projects/{p}/put-off")),
+        ("GET", format!("/api/projects/{p}/rules")),
+        ("POST", format!("/api/projects/{p}/rules")),
+        ("POST", format!("/api/projects/{p}/rules/propose")),
+        ("POST", format!("/api/rules/{}/accept", workriver::ids::RulesId::new())),
+        ("POST", format!("/api/rules/{}/decline", workriver::ids::RulesId::new())),
         ("POST", "/api/findings/together".into()),
         ("POST", "/api/findings/drop".into()),
         ("GET", format!("/api/todos/{todo}")),

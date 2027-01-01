@@ -13,6 +13,7 @@ use crate::agents::question::Asked;
 use crate::agents::{AgentNotice, AgentState};
 use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
+use crate::projects::Audience;
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::names::{Named, Resolved};
 use crate::views::{self, MessageParts, Messages, Read};
@@ -100,6 +101,8 @@ pub struct Records {
     pub tasks: BTreeMap<String, TaskCard>,
     pub findings: BTreeMap<String, FindingCard>,
     pub todos: BTreeMap<String, TodoCard>,
+    /// The user's alone.
+    pub rules: BTreeMap<String, RulesCard>,
     pub approvals: BTreeMap<String, Approval>,
 }
 
@@ -108,7 +111,7 @@ impl From<&views::Records> for Records {
         fn cards<'t, T, C: From<&'t T>>(read: &'t Read<T>) -> BTreeMap<String, C> {
             read.iter().filter_map(|(id, t)| Some((id.clone(), t.as_ref()?.into()))).collect()
         }
-        Records { tasks: cards(&r.tasks), findings: cards(&r.findings), todos: cards(&r.todos), approvals: cards(&r.approvals) }
+        Records { tasks: cards(&r.tasks), findings: cards(&r.findings), todos: cards(&r.todos), rules: cards(&r.rules), approvals: cards(&r.approvals) }
     }
 }
 
@@ -192,6 +195,20 @@ pub struct TodoCard {
 impl From<&crate::projects::Todo> for TodoCard {
     fn from(t: &crate::projects::Todo) -> TodoCard {
         TodoCard { id: t.id.clone(), intent: t.intent.as_ref().map(ToString::to_string) }
+    }
+}
+
+/// What a card draws of a suggested change of the project's rules, past ones too: which of the
+/// three texts it is for. Whether it still waits is R2b's (`projects/{id}/rules`).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct RulesCard {
+    pub audience: Audience,
+}
+
+impl From<&Audience> for RulesCard {
+    fn from(a: &Audience) -> RulesCard {
+        RulesCard { audience: *a }
     }
 }
 

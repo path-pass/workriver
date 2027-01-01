@@ -1,17 +1,20 @@
 //! `projects` (code.md 4.3): the project-level records and commands.
 //!
-//! It owns `machine`, `project`, `repository`, `todo` and `project_rules`, all the project
-//! stream's (data.md 2 and 6.1). Its commands are permissions.md W1-W3, W5-W7, W18 and W18a. Its reads are R1's
-//! open projects, R2, R2a, R3's machines and R21, and the reads other modules call with their
-//! own unit or view.
+//! It owns `machine`, `project`, `repository`, `todo` and `project_rules` (in [`rules`]), all
+//! the project stream's (data.md 2 and 6.1). Its commands are permissions.md W1-W3 with W2b to
+//! W2d, W5-W7, W18 and W18a. Its reads are R1's open projects, R2, R2a, R2b, R3's machines and
+//! R21, and the reads other modules call with their own unit or view.
 //!
 //! Every command resolves its target, authorizes it, then checks the state, in its one
 //! unit; a refusal says which it was. Facts of records `projects` does not own (an open
 //! line in a repository, whether a manager is closed) are asked of the caller as a function
 //! of the same view.
 
+mod rules;
 pub(crate) mod store;
 
+pub use rules::{BRIEF_TEXT_MOST, Proposed, RulesPosts, TextRules, answer_rules, project_rules, propose_rules, save_rules};
+pub(crate) use rules::rules_audience;
 pub use store::{AddedBy, Audience, Machine, MachineState, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
 
 use store::{Own, Port};
@@ -558,7 +561,7 @@ fn at_the_end<B: ProjectsStore>(b: &B, view: &B::View<'_>, project: &ProjectId) 
     after_last(b.last_open_rank(O, view, project)?, "the to-dos' rank")
 }
 
-/// W18's and W18a's state that every to-do write shares: the project open.
+/// The state that every write of a to-do and of the rules shares: the project open.
 fn project_open<B: ProjectsStore>(b: &B, view: &B::View<'_>, row: &Row, project: &ProjectId) -> Result<(), Error> {
     let proj = found("project", project, b.project(O, view, project)?)?;
     if proj.state != ProjectState::Open {
