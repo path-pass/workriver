@@ -741,6 +741,123 @@ fn t2_a_line_with_a_merge_gate_keeps_its_branch_and_base() {
     kept(&gate);
 }
 
+/// README 5.6, in any order: what a team and the user do to two lines and two commits, at random, against
+/// what the table says of each step. A request is taken, a gate made, and a branch or base changed exactly
+/// when it says so; after every step no open request stands beside a gate with no answer or a no.
+#[test]
+fn no_order_of_steps_takes_a_request_the_user_did_not_agree_to() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Gate { Open, No, Yes, Dropped }
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Request { Open, Over }
+    // A generator of its own, so that a walk that fails is walked again as it was.
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut pick = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        usize::try_from(seed % n as u64).unwrap()
+    };
+    let (mut taken, mut refused, mut asked, mut unasked) = (0, 0, 0, 0);
+    for walk in 0..WALKS {
+        let w = World::new();
+        let t = w.team("one");
+        let lines = [0, 1].map(|_| w.line(&t, &w.remote));
+        let mut line_state = [work::LineState::Open; 2];
+        let mut place = [["feat/x", "main"]; 2];
+        let mut on = true;
+        // Each of a line (its place in `lines`) and a commit, in the order made.
+        let mut gates: Vec<(usize, usize, TaskId, Gate)> = Vec::new();
+        let mut requests: Vec<(usize, usize, MergeRequestId, Request)> = Vec::new();
+        let mut steps: Vec<String> = Vec::new();
+        for _ in 0..STEPS {
+            let (l, c) = (pick(2), pick(2));
+            let (line, commit) = (&lines[l], sha(&format!("c{c}")));
+            let stands = |gates: &[(usize, usize, TaskId, Gate)]| gates.iter().rfind(|g| (g.0, g.1) == (l, c) && g.3 != Gate::Dropped).map(|g| g.3);
+            let open = |requests: &[(usize, usize, MergeRequestId, Request)]| requests.iter().any(|r| (r.0, r.1, r.3) == (l, c, Request::Open));
+            match pick(12) {
+                0 | 1 => {
+                    let may = line_state[l] != work::LineState::Dropped && matches!(stands(&gates), None | Some(Gate::No)) && !open(&requests);
+                    let made = w.ask_to_merge(&t, line, &commit);
+                    steps.push(format!("ask l{l} c{c}: {}", made.is_ok()));
+                    assert_eq!(made.is_ok(), may, "walk {walk}: {steps:#?} {made:?}");
+                    if let Ok(g) = made { asked += 1; gates.push((l, c, g, Gate::Open)) } else { unasked += 1 }
+                }
+                2 | 3 => {
+                    let may = line_state[l] == work::LineState::Closed && match stands(&gates) { Some(g) => g == Gate::Yes, None => !on };
+                    let made = w.merges().request(&t.tl, line, place[l][0], &commit);
+                    steps.push(format!("request l{l} c{c}: {}", made.is_ok()));
+                    assert_eq!(made.is_ok(), may, "walk {walk}: {steps:#?} {made:?}");
+                    if let Ok(r) = made { taken += 1; requests.push((l, c, r, Request::Open)) } else { refused += 1 }
+                }
+                4 | 5 => if let Some(g) = gates.iter_mut().find(|g| (g.0, g.1, g.3) == (l, c, Gate::Open)) {
+                    let yes = pick(2) == 0;
+                    steps.push(format!("answer l{l} c{c}: {yes}"));
+                    w.answer(&g.2, if yes { Verdict::Done(None) } else { Verdict::Problem("no".into()) });
+                    g.3 = if yes { Gate::Yes } else { Gate::No };
+                },
+                // By the teamlead or by the user; an answer is not dropped.
+                6 => if let Some(g) = gates.iter_mut().rfind(|g| (g.0, g.1) == (l, c) && g.3 != Gate::Dropped) {
+                    let by = if pick(2) == 0 { &t.tl } else { &w.user };
+                    let dropped = w.work().drop_task(by, &g.2, "not now");
+                    steps.push(format!("drop the gate of l{l} c{c}: {}", dropped.is_ok()));
+                    assert_eq!(dropped.is_ok(), g.3 == Gate::Open, "walk {walk}: {steps:#?}");
+                    if dropped.is_ok() { g.3 = Gate::Dropped }
+                },
+                7 => if let Some(r) = requests.iter_mut().find(|r| (r.0, r.3) == (l, Request::Open)) {
+                    let how = pick(3);
+                    steps.push(format!("end a request of l{l}: {how}"));
+                    match how {
+                        0 => w.merges().withdraw(&t.tl, &r.2).unwrap(),
+                        1 => w.merges().failed(&t.tl, &r.2, "the push failed").unwrap(),
+                        _ => w.merges().done(&t.tl, &r.2, &sha("m"), Way::MergeCommit).unwrap(),
+                    }
+                    r.3 = Request::Over;
+                },
+                8 => {
+                    let n = pick(8);
+                    let (now, done) = match line_state[l] {
+                        // Seldom, for nothing follows it.
+                        work::LineState::Open if n == 0 => (work::LineState::Dropped, w.work().drop_line(&t.tl, line, "another way").is_ok()),
+                        work::LineState::Open => (work::LineState::Closed, w.work().close_line(&t.tl, line, "the handoff").is_ok()),
+                        // Nor often: no request is taken of an open one.
+                        work::LineState::Closed if n > 2 => (work::LineState::Closed, w.work().close_line(&t.tl, line, "again").is_err()),
+                        work::LineState::Closed => (work::LineState::Open, w.work().reopen_line(&t.tl, line).is_ok()),
+                        work::LineState::Dropped => (work::LineState::Dropped, w.work().reopen_line(&t.tl, line).is_err()),
+                    };
+                    steps.push(format!("l{l} is {now:?}"));
+                    assert!(done, "walk {walk}: {steps:#?}");
+                    line_state[l] = now;
+                }
+                9 => {
+                    let to = [["feat/x", "feat/y"][pick(2)], ["main", "release"][pick(2)]];
+                    let free = to == place[l] || gates.iter().all(|g| g.0 != l || g.3 == Gate::Dropped);
+                    let edited = w.work().edit_line(&t.tl, line, &LineEdit { branch: Some(to[0].into()), base: Some(to[1].into()), ..LineEdit::default() });
+                    steps.push(format!("l{l} is {to:?}: {}", edited.is_ok()));
+                    assert_eq!(edited.is_ok(), free, "walk {walk}: {steps:#?} {edited:?}");
+                    if free { place[l] = to }
+                }
+                _ => {
+                    on = pick(3) != 0;
+                    steps.push(format!("the switch is on: {on}"));
+                    w.merges_need(if on { MergeYes::User } else { MergeYes::None });
+                }
+            }
+            // By the records alone, whatever was worked out above.
+            let beside: i64 = w.n.raw().query_row(
+                "SELECT count(*) FROM merge_request r JOIN task g ON g.line_id = r.line_id AND g.reviewed_sha = r.head_sha AND g.subkind = 'merge' AND g.state <> 'dropped'
+                 WHERE r.state = 'requested' AND NOT EXISTS (SELECT 1 FROM merge_result x WHERE x.request_id = r.id) AND g.result IS NOT 'done'
+                   AND NOT EXISTS (SELECT 1 FROM task y WHERE y.line_id = g.line_id AND y.reviewed_sha = g.reviewed_sha AND y.subkind = 'merge' AND y.result = 'done' AND y.no > g.no)",
+                [], |r| r.get(0)).unwrap();
+            assert_eq!(beside, 0, "walk {walk}: a request stands beside a gate without a yes: {steps:#?}");
+        }
+    }
+    assert!([taken, refused, asked, unasked].iter().all(|n| *n > WALKS), "each was tried");
+}
+
+const WALKS: usize = 12;
+const STEPS: usize = 60;
+
 /// README 9.1 item 12. The entry tests check the command tree, its help and all embedded guides.
 #[test]
 fn schema_holds_no_merge_queue_or_turn() {
