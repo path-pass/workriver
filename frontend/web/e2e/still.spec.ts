@@ -351,6 +351,12 @@ test("the state block's link to the held message keeps its place and its message
   const block = page.locator('[data-state-block]')
   const link = block.locator('[data-act="heldLink"]')
   const redraw = block.locator('[data-act="redrawLink"]')
+  // Where the made-up messages are, as the link reads it: in the intent's channel.
+  const harbor = await project(d, 'harbor')
+  const place = { channel: { kind: 'intent', id: harbor.intent(13).id }, root: null }
+  await page.route('**/api/messages/message-*', r =>
+    r.fulfill({ json: { message: { id: r.request().url().split('/').pop(), project: harbor.id, place, record: null }, records: { tasks: {}, findings: {}, todos: {}, approvals: {} } } }),
+  )
   const fresh = async () => {
     await s.open([A], undefined, `&agent=${s.real}`)
     await expect(link).toBeVisible()

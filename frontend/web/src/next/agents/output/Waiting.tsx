@@ -13,11 +13,12 @@ import * as calls from '../../api/calls'
 import type { Agent, WaitingItem } from '../../api/wire'
 import { useLive } from '../../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../../app/frames'
+import { useOpening } from '../../app/openMessage'
 import { useMinute } from '../../lib/clock'
 import { waitingCount, type NameOf } from '../line'
 import { useAgentsText, useNotice, useSince } from '../text'
 
-export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Agent; open: boolean; onOpen: (open: boolean) => void; nameOf: NameOf; onMessage: (m: string) => void }) {
+export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Agent; open: boolean; onOpen: (open: boolean) => void; nameOf: NameOf; onMessage: (m: string) => Promise<void> }) {
   const { t } = useAgentsText()
   const count = waitingCount(agent)
   const list = useLive(open ? `waiting:${agent.id}` : null, ['deliveries'], () => calls.waiting(agent.id))
@@ -46,10 +47,11 @@ export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Age
   )
 }
 
-function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessage: (m: string) => void }) {
+function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessage: (m: string) => Promise<void> }) {
   const { t } = useAgentsText()
   const since = useSince()
-  const act = useAct()
+  const take = useAct()
+  const opening = useOpening(onMessage)
   const who = w.sender === 'human' ? t('wait.you') : w.sender === 'workriver' ? t('wait.workriver') : nameOf(w.sender)
   const notice = useNotice()
   const text = w.notice ? notice(w.notice, nameOf) : (w.first_line ?? '')
@@ -59,7 +61,7 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
         <span className="text-ink-2">{t(`wait.kind.${w.kind}` as never)}</span>
         <span className="font-[600]">{visible(who)}</span>
         {w.message ? (
-          <button type="button" className="min-w-0 truncate text-left underline decoration-dotted underline-offset-2" onClick={() => onMessage(w.message!)}>
+          <button type="button" className="min-w-0 truncate text-left underline decoration-dotted underline-offset-2" onClick={() => opening.open(w.message!)}>
             {visible(text)}
           </button>
         ) : (
@@ -67,7 +69,7 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
         )}
         <span className="ml-auto flex-none text-ink-2">{t('wait.for', { time: since(Date.parse(w.created_at)) })}</span>
         {w.take_back === 'offered' ? (
-          <Button variant="outline" size="xs" disabled={act.busy} onClick={() => void act.run(() => calls.takeBack(w.id))} data-act="takeBack">
+          <Button variant="outline" size="xs" disabled={take.busy} onClick={() => void take.run(() => calls.takeBack(w.id))} data-act="takeBack">
             {t('acts.takeBack')}
           </Button>
         ) : w.take_back ? (
@@ -76,7 +78,8 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
           </span>
         ) : null}
       </span>
-      {act.error !== null && <RefusalLine error={act.error} />}
+      {opening.refused !== null && <RefusalLine error={opening.refused} />}
+      {take.error !== null && <RefusalLine error={take.error} />}
     </li>
   )
 }

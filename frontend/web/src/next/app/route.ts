@@ -7,7 +7,8 @@ import { keptText } from './kept'
 import { format, parse, type Address } from './address'
 
 const LAST = 'workriver.next.last'
-const MOVED = 'workriver:address'
+/** Told at each `go`, also to where the page is already. */
+export const MOVED = 'workriver:address'
 
 function here(): Address {
   return parse(window.location.pathname, window.location.search, window.location.hash)

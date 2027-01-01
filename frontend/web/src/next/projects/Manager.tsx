@@ -10,7 +10,7 @@ import { useActed } from '../agents/acted'
 import { AgentLine } from '../agents/AgentLine'
 import { Output } from '../agents/output/Output'
 import { FailedRead, Placeholder } from '../app/frames'
-import { go } from '../app/route'
+import { useOpenMessage } from '../app/openMessage'
 import { useAgents } from '../chat/agents'
 import { useState } from 'react'
 
@@ -20,11 +20,11 @@ export function Manager({ project }: { project: string }) {
   const named = useAgents(project)
   const [waiting, setWaiting] = useState(false)
   const acted = useActed()
+  const openMessage = useOpenMessage()
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
   const m = live.data
   const nameOf = (id: string) => named.byId?.get(id)?.name ?? id.slice(0, 8)
-  const toMessage = (message: string) => go({ kind: 'project', project, view: 'manager', right: 'conversation', message })
   const about = { agent: m, machines: machines.data?.items, intentNo: 0, tasks: [], nameOf, acted: acted(m.id) }
   return (
     <Announced>
@@ -33,7 +33,7 @@ export function Manager({ project }: { project: string }) {
           <AgentLine {...about} picked={false} open onPick={() => {}} onWaiting={() => setWaiting(true)} />
         </ul>
         <section className="min-h-0 flex-1">
-          <Output key={m.id} {...about} waiting={waiting} onWaiting={setWaiting} onMessage={toMessage} />
+          <Output key={m.id} {...about} waiting={waiting} onWaiting={setWaiting} onMessage={openMessage} />
         </section>
       </div>
     </Announced>

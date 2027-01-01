@@ -931,9 +931,10 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
     expect(three).toHaveLength(3)
     const of = Object.keys(words) as (keyof typeof words)[]
     await page.route(`**/api/intents/${i.id}/tasks`, r => rewrite(r, b => {
+      // Under way: a done one has no agent's mark.
       for (const t of b.items) {
         const k = three.findIndex(x => x.id === t.id)
-        if (k >= 0) Object.assign(t, { kind: 'review', subkind: of[k], blind: true, no: 567 + k })
+        if (k >= 0) Object.assign(t, { kind: 'review', subkind: of[k], blind: true, no: 567 + k, state: 'doing' })
       }
     }))
     await page.route(`**/api/intents/${i.id}`, r => rewrite(r, b => { b.intent.no = 1234 }))

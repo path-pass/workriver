@@ -524,7 +524,8 @@ everywhere (section 3.4).
   violet for waiting for the user, neutral for not started, a dropped task as today.
   On it: **its name `i14#5`** in mono, **its kind** (the icon and the word, below), its title
   (two lines at most), and **its line**: the
-  branch under the title, quiet, cut from the left when long (`…/offline-ui`). The agent's mark on a node with an agent; a blind task says
+  branch under the title, quiet, cut from the left when long (`…/offline-ui`). The agent's mark on a node with an agent, until the task
+  is done or dropped; it flashes only on a task under way whose agent is working. A blind task says
   "blind", beside the branch. A review's node has its reviewer's short word ("Code", "Sec.", "Arch."), never cut; hover and
   focus show the whole name. Delivered implement work with no check run has the present small mark, "No tests run",
   at its corner. Nothing else: the rest of a task is in its panel (5.1a).
@@ -570,8 +571,9 @@ everywhere (section 3.4).
   the nodes in view from the first draw on (it draws every node whose handles it has not
   measured). The wheel moves the graph both ways; pinch zooms. An address that names
   a task whose node is not wholly in view centres it. The agent's mark on a node is drawn
-  for an agent among the intent's live agents (the agents read, R12); a task whose agent is
-  closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
+  for an agent among the intent's live agents (the agents read, R12), on a task that is not done
+  or dropped; a task whose agent is closed shows none, and a done one shows none though its agent
+  is open. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
 - **The lines.** Solid is the main prerequisite, the first of the row's `after`, but never a gate put before the task (the gate's `blocks`); dashed is any other prerequisite or a line for a review, finding or input alone. That is all a dash
   says. The state of the work a line leads into is its colour and weight, as in the present page: under way, amber
@@ -955,8 +957,10 @@ acts take two lines, they do on every line):
 What is cut is whole in the hint of the name (hover and focus) and in **the state block** at the
 head of the agent's output: a row for the link to the message it is held at, then the facts in
 three lines that scroll by themselves and take the focus (Escape gives it back to the name). The
-link keeps the message it was drawn with; "redraw" beside it takes the new one. "Copy details" of
-a refusal has its place in that row.
+link keeps the message it was drawn with; "redraw" beside it takes the new one. Why the message
+last asked for there could not be opened is said first among the facts, until the link is used
+again. "Copy details" has its place in the link's row: one button, for every refusal shown among
+the facts, in their order.
 
 One quiet live region says, with the agent's name, a "not done" with its reason, a "turn 7 ended"
 and a "may be stuck" when they appear; and for the agent whose output is open its whole text when
@@ -982,8 +986,10 @@ count: everything that waits for this agent, in the order its sidecar will take 
 ([delivery.md](delivery.md) R4: the order number, then the written number). **The list is not a
 reference: it is the one place of the order of what waits for this agent** (section 3.2).
 Each row refers to its thing in one line (its kind: message, answer, stop, close; who sent
-it; the first line; a click goes to it in the conversation) and shows how long it has
-waited beside it. **As built (P5)**: the list scrolls within a bounded height (30 % of the
+it; the first line; a click goes to it in the conversation, where it is (7.2), and a refusal is said
+in its row) and shows how long it has
+waited beside it. Opening a message and taking it back are apart: neither holds the other back,
+nor clears what the other was refused. **As built (P5)**: the list scrolls within a bounded height (30 % of the
 window), so the output below keeps its room; it is not windowed: on the `year` data (seed 1,
 served) the longest list of its 203 live agents holds 6 (a teamlead's), 108 hold one, 73 none. "Take back" is drawn as the
 service gives it with each row (the rule of a message's state, 7.1): the button while it is
@@ -1665,10 +1671,19 @@ alone, not here.
 
 - **A request or a message of the project or the intent the middle shows changes the right
   alone** (the user, 2026-12-29): the view, the open panel and what is picked stay, from a row
-  here, from a notification and from a link in the conversation (`goToMessage`, `app/route.ts`,
-  is the one way to a message's place). One of another place opens that place; a request asked in the
+  here, from a notification, from a link in the conversation and from one in an agent's output
+  (`goToMessage`, `app/route.ts`, is the one way to a message's place). A link that knows the
+  message's id alone reads its place first (`app/openMessage.ts`), and whether its thread is a
+  task's own by that thread's first message; when that one cannot be read, the thread is opened
+  without the task's panel. One of another place opens that place; a request asked in the
   thread of its task, that task's panel with it. The address holds both sides, so a reload and
   "back" keep them.
+- **Opening a message is a move of the page, not a write**: it holds no control back, and the
+  last click wins, from the same link too. One whose place is still being read ends when another
+  is asked for, when the page moves (a click that leads somewhere, back, forward; also away and
+  back to the same address) and when the view that holds its link is left without that (on a
+  narrow page, another part); not when its row alone goes, its message delivered meanwhile. One
+  that ended says nothing, also when its read fails.
 - A waiting gate or pending approval tells the user through its own row and the
   numbers in section 4. A gate selects its task and opens its panel. An approval
   opens its card in the thread. Neither has a second row under messages.
@@ -1723,7 +1738,7 @@ alone, not here.
   the user's was found for the manager's rule of 2026-12-10 from the review of P6): a row shows
   its summary on one line, without the folder it runs in, its reason, an amendment or a
   file's change, and an answer there would be given to what was not shown (17 P4); it is
-  answered on its card, which its head opens, reading the card's message once, on the
+  answered on its card, which its head opens, reading the card's message, on the
   click, for its place. A message's author and place are named by the answer's `names` (R14: the
   agents who wrote the messages and the intents that hold them), a project's place by its
   title, **which the list's own answer carries** (`project_titles`: the open projects, of the

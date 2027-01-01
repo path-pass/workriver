@@ -13,6 +13,7 @@ import { isNotHere, Unreachable } from '../api/client'
 import { FailedRead, NotHere, Placeholder } from '../app/frames'
 import { Announced } from '../app/Announced'
 import { Redraw } from '../app/Placed'
+import { useOpenMessage } from '../app/openMessage'
 import { go } from '../app/route'
 import { joined, useAgents } from '../chat/agents'
 import { changes, useKept } from '../lib/kept'
@@ -63,6 +64,7 @@ function Agents({ address, parts, machines }: { address: IntentAddress; parts: I
   const inLive = new Set(groups.live.shown.map(s => s.row.id))
   const shut = groups.closed.shown.filter(s => !inLive.has(s.row.id))
   const acted = useActed()
+  const openMessage = useOpenMessage()
   const list = useRef<HTMLElement>(null)
   for (const r of [agents, tasks]) if (r.error !== undefined && r.data === undefined) return <FailedRead error={r.error} retry={r.retry} />
   if (agents.data === undefined || tasks.data === undefined) return <Placeholder />
@@ -70,7 +72,6 @@ function Agents({ address, parts, machines }: { address: IntentAddress; parts: I
   const all = [...live.agents, ...(closed ?? [])]
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
-  const toMessage = (m: string) => go({ ...address, right: 'conversation', message: m })
   const about = (agent: Agent) => ({ agent, machines, intentNo: parts.intent.no, tasks: live.tasks, nameOf, acted: acted(agent.id) })
   // An agent that left its group is as it is now: closed among the live ones, or started again among the closed.
   const lines = (shown: { row: Agent }[]) =>
@@ -114,7 +115,7 @@ function Agents({ address, parts, machines }: { address: IntentAddress; parts: I
           {address.agent === undefined ? (
             <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>
           ) : (
-            <Picked key={address.agent} id={address.agent} listed={all} machines={machines} tasks={live.tasks} intentNo={parts.intent.no} nameOf={nameOf} acted={acted(address.agent)} waiting={waitingOf === address.agent} onWaiting={o => setWaitingOf(o ? address.agent! : null)} onMessage={toMessage} />
+            <Picked key={address.agent} id={address.agent} listed={all} machines={machines} tasks={live.tasks} intentNo={parts.intent.no} nameOf={nameOf} acted={acted(address.agent)} waiting={waitingOf === address.agent} onWaiting={o => setWaitingOf(o ? address.agent! : null)} onMessage={openMessage} />
           )}
         </section>
       </div>
