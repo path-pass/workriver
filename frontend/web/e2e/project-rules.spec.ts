@@ -143,6 +143,8 @@ test('a mark that comes moves no tab', async ({ page, d }) => {
   await enter(page, d, 'harbor')
   await open(page)
   const places = () => dialog(page).getByRole('tab').evaluateAll(tabs => tabs.map(x => { const { x: left, y } = x.getBoundingClientRect(); return [left, y] }))
+  // The window is there before its text is read, and has no tabs until then.
+  await expect(dialog(page).getByRole('tab')).toHaveCount(3)
   // once: the window is drawn and nothing new has come yet.
   const before = await places()
   const suggested = tab(page, 'Everyone').getByText('suggestion')

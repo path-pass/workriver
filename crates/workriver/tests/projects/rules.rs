@@ -399,22 +399,27 @@ fn to_teamlead(a: Audience, no: i64) -> String {
     format!("{} {more}", changed(a, no))
 }
 
-/// One notice: to whom, where, under which message, the number of the version that is its record,
-/// its text.
-type Told = (String, Option<IntentId>, Option<String>, i64, String);
+/// One notice: to whom, where, under which message, the version that is its record, its text.
+type Told = (String, Option<IntentId>, Option<String>, String, String);
+
+/// A version by its text and its number: each text counts from 1.
+fn version(a: Audience, no: i64) -> String {
+    format!("{} {no}", serde_json::to_value(a).unwrap().as_str().unwrap())
+}
 
 fn notices(w: &World) -> Vec<Told> {
     let raw = w.n.raw();
-    let no = |id: Option<String>| raw.query_row("SELECT no FROM project_rules WHERE id = ?1", [id], |r| r.get(0)).expect("a notice's record is a version");
-    posted(w).into_iter().filter(|m| m.author == "system").map(|m| (m.recipient.unwrap(), m.intent, m.root.map(|r| r.to_string()), no(m.record), m.text)).collect()
+    let record = |id: Option<String>| raw.query_row("SELECT audience || ' ' || no FROM project_rules WHERE id = ?1", [id], |r| r.get(0)).expect("a notice's record is a version");
+    posted(w).into_iter().filter(|m| m.author == "system").map(|m| (m.recipient.unwrap(), m.intent, m.root.map(|r| r.to_string()), record(m.record), m.text)).collect()
 }
 
 #[test]
 fn the_manager_is_told_of_each_change_and_answer() {
+    // One project for the three: each number is there once in each text.
+    let w = World::new();
+    let mut told = Vec::new();
     for a in ALL {
-        let w = World::new();
-        let manager = |under: Option<&Proposed>, no: i64, text: String| -> Told { ("manager".into(), None, under.map(|p| p.message.to_string()), no, text) };
-        let mut told = Vec::new();
+        let manager = |under: Option<&Proposed>, no: i64, text: String| -> Told { ("manager".into(), None, under.map(|p| p.message.to_string()), version(a, no), text) };
 
         save(&w, a, 0, "one").unwrap();
         told.push(manager(None, 1, changed(a, 1) + to_manager(a)));
@@ -479,6 +484,10 @@ fn the_teamleads_at_work_are_told_of_what_they_read() {
             let theirs = w.work().add_intent(&w.user, &other, &new_intent("theirs")).unwrap();
             w.work().delegate(&w.user, &theirs, &w.n.me, None, None).unwrap();
 
+            if a != Audience::Manager {
+                // The same number of another text, of which no teamlead is told.
+                save(&w, Audience::Manager, 0, "one").unwrap();
+            }
             if accepted {
                 let p = suggest(&w, a, 0, "one").unwrap();
                 answer(&w, &p.id, true).unwrap();
@@ -490,7 +499,7 @@ fn the_teamleads_at_work_are_told_of_what_they_read() {
                 assert_eq!(told, []);
                 continue;
             }
-            let mut want: Vec<Told> = [at_work, stopped.intent, failed, cut_off, not_started].map(|i| ("teamlead".into(), Some(i), None, 1, to_teamlead(a, 1))).into();
+            let mut want: Vec<Told> = [at_work, stopped.intent, failed, cut_off, not_started].map(|i| ("teamlead".into(), Some(i), None, version(a, 1), to_teamlead(a, 1))).into();
             let mut told = told;
             told.sort();
             want.sort();
