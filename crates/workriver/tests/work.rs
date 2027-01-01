@@ -1086,6 +1086,27 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     invalid(w.work().drop_task(&t.tl, &task, "not needed"), "Dropped");
 }
 
+/// What the user said yes or no to is the record of their answer: nothing is added to it afterwards. Another
+/// gate takes both as before.
+#[test]
+fn t10_nothing_is_added_to_a_merge_gate_once_it_is_answered() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let both = |gate: &TaskId| [w.work().add_evidence(&t.tl, gate, "cargo test", "12 passed", None).map(drop), w.work().add_note(&t.tl, gate, "and this").map(drop)];
+    for (commit, verdict) in [("c1", Verdict::Done(None)), ("c2", Verdict::Problem("no".into()))] {
+        let gate = w.ask_to_merge(&t, &line, &sha(commit)).unwrap();
+        for r in both(&gate) { r.unwrap() }
+        w.answer(&gate, verdict);
+        for r in both(&gate) { invalid(r, "is answered, and what the user was shown is not added to: put this on the task it belongs to") }
+        // The user's own addition keeps its own refusal.
+        assert!(matches!(w.work().add_note(&w.user, &gate, "and this"), Err(Error::Invalid(why)) if why.code() == "work.task_over"));
+    }
+    let test = w.task(&t, Kind::Gate, Some(&line));
+    w.answer(&test, Verdict::Done(None));
+    for r in both(&test) { r.unwrap() }
+}
+
 /// T21, W40: a commit whose message names no task is linked to one by hand, by the task's agent,
 /// the teamlead or the user; the later link stands, and it is taken back by the beginning of its id.
 #[test]

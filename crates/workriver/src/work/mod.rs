@@ -2439,6 +2439,10 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
     if task.state == TaskState::Dropped {
         return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no).into()));
     }
+    // The record of what the user said yes or no to. W39 refuses whatever is over, in its own words.
+    if row.id == "T10" && task.subkind.as_deref() == Some(kinds::MERGE) && task.state == TaskState::Answered {
+        return Err(Error::Invalid(format!("{row}: merge gate {} is answered, and what the user was shown is not added to: put this on the task it belongs to", task.no).into()));
+    }
     Ok(())
 }
 
@@ -2611,10 +2615,6 @@ fn own_branch(row: &Row, branch: &str, base: &str, named: bool) -> Result<(), Er
     Ok(())
 }
 
-/// Whether `branch` is a spike's: an experiment, never merged (T12).
-pub fn is_spike(branch: &str) -> bool {
-    branch.starts_with("spike/")
-}
 /// T2: a branch and a base, where they are written: they stand in the record the user decides a merge
 /// by, and no sentence can stand there as one. 255 bytes is what git can keep as a file's name.
 fn plain_names(row: &Row, branch: Option<&str>, base: Option<&str>) -> Result<(), Error> {
@@ -2634,6 +2634,10 @@ fn plain_names(row: &Row, branch: Option<&str>, base: Option<&str>) -> Result<()
     Ok(())
 }
 
+/// Whether `branch` is a spike's: an experiment, never merged (T12).
+pub fn is_spike(branch: &str) -> bool {
+    branch.starts_with("spike/")
+}
 
 /// A task as R7 returns it, with what is recorded of it: its findings, evidence and notes.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -753,7 +753,8 @@ merge gate.** A gate can be made, and counts, on or off; a dropped one is as non
   the switch. An answer is for one line: switched off, the same change on another is not checked.
 - **The yes is for what the user was shown.** While a line has a merge gate that is not dropped, its
   branch and base cannot be changed, also when it is closed or opened again: another target is a new
-  line. The user alone can move the repository's source (W3); no rule looks at that.
+  line. Once the gate is answered, nobody adds a note or a check to it. The user alone can move the
+  repository's source (W3); no rule looks at that.
 - **The order**: the teamlead takes the target branch in, opens a pull request where the repository
   wants one, passes the checks and reviews on that commit, asks, closes the line and requests. A
   closed line can be given a gate. **If the target branch moves after the yes, the agreed commit is
