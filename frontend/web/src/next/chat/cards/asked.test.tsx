@@ -64,7 +64,8 @@ async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'worki
     )
   })
 }
-const text = () => host.querySelector('[data-card="question"]')!.textContent!
+const text = () => host.querySelector('[data-message]')!.textContent!
+const times = (words: string) => text().split(words).length - 1
 const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)
 const click = (label: string) => act(async () => button(label)!.click())
 const pick = (label: string) => act(async () => [...host.querySelectorAll('label')].find(l => l.textContent === label)!.click())
@@ -74,6 +75,27 @@ const type = (k: number, value: string) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, value)
     box.dispatchEvent(new Event('input', { bubbles: true }))
   })
+
+describe('its first question is the heading of the message', () => {
+  it('said once, with its answers under it: open, its agent closed, and answered', async () => {
+    const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
+    for (const state of ['working', 'closed'] as const) {
+      await draw(two, state)
+      expect(host.querySelector('.md-first')!.textContent).toBe('Which colour?')
+      expect([times('Which colour?'), times('Why?'), times('blue')]).toEqual([1, 1, 1])
+    }
+    await draw(answered)
+    expect(host.querySelector('.md-first')!.textContent).toBe('Which colour?')
+    await click('see the choices')
+    expect(times('blue')).toBe(1)
+  })
+
+  it('asked in a thread it is a reply: no heading, its question in the form', async () => {
+    await draw({ ...open, place: { ...open.place, root: 'r1' } })
+    expect(host.querySelector('.md-first')).toBeNull()
+    expect(times('Which colour?')).toBe(1)
+  })
+})
 
 describe('not answered', () => {
   it('a choice sent is a message to the agent in the card’s own thread, once', async () => {

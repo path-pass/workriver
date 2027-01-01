@@ -1437,6 +1437,17 @@ conversation stays the one that was open.
   (`replies_shown`, counted by the service by the same rule, chat.md 3.4). The root of a
   task's own thread is not drawn in it, its head saying the same, unless an address names it.
   This changes neither "needs you" nor what counts as read nor what is delivered.
+- **In a channel a topic is a block** (`--talk-block` on `--talk-ground`), its replies line in
+  it; so is a card the user answers: a request, a question, a gate. What workriver says and a
+  run of folded messages lie on the ground between them, without one. A thread is one topic and
+  has no blocks.
+- **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
+  and in its thread; a question's card has its first question there. It ends at `。？！`, or at `.?!` before a space or
+  the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
+  code or emphasis ends it, and one that ends within 12 columns (a full-width character is two)
+  goes on to the next. Without an end the paragraph is the heading whole, up to 160 characters, and above that there is none.
+  A heading or a wholly bold line at the start is it; a list, a table or code at the start: none. The source is never cut:
+  the parser's tree is (`content/first.ts`), so a link in it works wherever in what was read its address stands.
 - **Messages** are real rows: each message shown is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
   it is turned off: with it a jump to an old message ended out of view in Chromium). They are
@@ -1945,7 +1956,8 @@ One that waits already says so and is still answerable.
 
 **A question the agent does not wait for** (record `question`, chat.md 7; the user,
 2026-12-13 and 2026-12-29). There is no request and no approval (sidecar.md 5.5); the agent
-works on, and the card says so beside "send": "it goes on without waiting".
+works on, and the card says so beside "send": "it goes on without waiting". Its first question
+is the message's heading (7.1) and is not said again in the card; asked in a thread, it is in the form.
 
 - **Not answered**: the form below, its choices always one of several, with "another answer".
   "Send", once all are answered and the agents are read (before, a closed one is not known to

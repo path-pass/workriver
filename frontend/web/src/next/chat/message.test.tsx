@@ -178,6 +178,42 @@ describe('a message (7.1)', () => {
   })
 })
 
+describe('a topic (7.1)', () => {
+  const two = { text: 'The parser keeps each row once. It reads them back.' }
+  const drawn = () => [host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), host.querySelector('.md-first')?.textContent]
+
+  it('in a channel is a block with its first sentence as its heading; what workriver says lies on the ground', async () => {
+    await draw(message(two), {}, () => {})
+    expect(drawn()).toEqual([true, 'The parser keeps each row once.'])
+    await draw(message({ ...two, kind: 'system', author: { kind: 'system' } }), {}, () => {})
+    expect(drawn()).toEqual([false, undefined])
+  })
+
+  it('in its thread is no block and keeps its heading; a reply has none', async () => {
+    await draw(message(two))
+    expect(drawn()).toEqual([false, 'The parser keeps each row once.'])
+    await draw(message({ ...two, place: { channel: { kind: 'intent', id: I }, root: 'r' } }))
+    expect(drawn()).toEqual([false, undefined])
+  })
+
+  it('just sent is a block already', async () => {
+    const pending = { outbox: new Outbox(vi.fn()), get: () => undefined }
+    await draw(message({ ...two, id: pendingId('d1'), draft: 'd1' }), {}, () => {}, pending)
+    expect(drawn()).toEqual([true, 'The parser keeps each row once.'])
+  })
+
+  it('of a long message, a link whose address is not in what was read is as written, and a link once "show all" has the rest', async () => {
+    const beginning = 'See [the plan][1] before you start. Then begin.'
+    full.mockResolvedValue({ message: message({ text: `${beginning}\n\n${'A line of it.\n'.repeat(400)}\n[1]: https://example.invalid/plan` }), names })
+    await draw(message({ text: beginning, long: true }), {}, () => {})
+    expect(drawn()).toEqual([true, 'See [the plan][1] before you start.'])
+    expect(host.querySelector('.md a')).toBeNull()
+    await act(async () => (host.querySelector('[data-show-all]') as HTMLButtonElement).click())
+    await vi.waitFor(() => expect(host.querySelector('.md-first a')?.getAttribute('href')).toBe('https://example.invalid/plan'))
+    expect(drawn()).toEqual([true, 'See the plan before you start.'])
+  })
+})
+
 describe('unread replies (7.1)', () => {
   const said: [string, string][] = [['en', '3 replies · unread'], ['zh-CN', '3 条回复 · 有未读'], ['ja', '返信 3 件 · 未読あり']]
   it.each(said)('are said beside the count, in %s, and nothing of the last reply', async (lng, words) => {

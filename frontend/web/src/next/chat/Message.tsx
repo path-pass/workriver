@@ -21,7 +21,7 @@ import { useMinute } from '../lib/clock'
 import { pendingId, type Outbox, type Pending } from './outbox'
 import type { Seen } from './seen'
 import { Card, type Carded } from './cards/Card'
-import { CHAT_MARKDOWN, RefsContext, Unnamed, type Lookup } from './refs'
+import { CHAT_MARKDOWN, RefsContext, TOPIC_MARKDOWN, Unnamed, type Lookup } from './refs'
 import { useOpened } from './opened'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
@@ -91,11 +91,18 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   )
   const pending = m.draft !== null && m.id === pendingId(m.draft) ? out?.get(m.draft) : undefined
   const system = m.author.kind === 'system'
+  // A topic's first sentence, and the question of a card, are its heading: over who and when.
+  const topic = m.place.root === null && m.kind === 'text'
+  const asked = m.place.root === null ? m.record?.question?.questions[0]?.title : undefined
+  const block = openThread !== undefined && (topic || answered(m))
   return (
-    <div ref={watch} className={cn('relative px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
+    <div ref={watch} className={cn('relative px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state} data-talk-block={block ? '' : undefined}>
       <span className="absolute inset-x-0 top-0 h-0" data-top="" aria-hidden />
-      <Head m={m} />
-      {m.kind === 'system' && m.record !== null ? <Card m={m as Carded} /> : <MessageText m={m} />}
+      {asked !== undefined && <p className="md-first whitespace-pre-wrap">{visible(asked)}</p>}
+      <div data-topic={topic ? '' : undefined}>
+        <Head m={m} />
+        {m.kind === 'system' && m.record !== null ? <Card m={m as Carded} /> : <MessageText m={m} topic={topic} />}
+      </div>
       {/* A gate's answer's files and a delivery's are drawn with them, in the task's panel. */}
       {m.record?.kind !== 'gate_answered' && m.record?.kind !== 'delivered' && <Files list={m.attachments} />}
       {pending && out && (pending.state === 'held' || pending.state === 'refused') ? <NotSent p={pending} outbox={out.outbox} /> : <StateLine m={m} />}
@@ -103,6 +110,9 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
     </div>
   )
 }
+
+/** A card the user answers: a request, a question, a gate. */
+const answered = ({ record: r }: Message) => r?.kind === 'approval' || r?.kind === 'question' || (r?.kind === 'task' && r.task?.kind === 'gate')
 
 /** A post held while the service cannot be reached ("not sent yet"), or refused: send again, or remove it. */
 export function NotSent({ p, outbox }: { p: Exclude<Pending, { state: 'sent' }>; outbox: Outbox }) {
@@ -177,8 +187,8 @@ function relative(lang: string, ms: number): string {
   return Math.abs(minutes) < 60 ? f.format(minutes, 'minute') : f.format(Math.round(minutes / 60), 'hour')
 }
 
-/** The text, as Markdown with its chips; a long one's beginning and "show all". */
-export function MessageText({ m }: { m: Message }) {
+/** The text, as Markdown with its chips; a long one's beginning and "show all". `topic`: its first sentence is its heading. */
+export function MessageText({ m, topic = false }: { m: Message; topic?: boolean }) {
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
   // Kept outside the row: a row dropped with its page and read again shows it whole still.
@@ -201,10 +211,10 @@ export function MessageText({ m }: { m: Message }) {
   return (
     <div className={cn('min-w-0 break-words', m.author.kind === 'system' ? 'text-xs' : 'text-sm')} data-text="">
       <RefsContext.Provider value={names === lookup.names ? lookup : { ...lookup, names }}>
-        <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
+        <MarkdownView text={text} compact extend={topic ? TOPIC_MARKDOWN : CHAT_MARKDOWN} webLinks />
       </RefsContext.Provider>
       {m.long && shown === null && (
-        <button type="button" className="text-xs text-you-ink underline underline-offset-2" disabled={asking} onClick={() => void read()} data-show-all="">
+        <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" disabled={asking} onClick={() => void read()} data-show-all="">
           {t('showAll')}
         </button>
       )}

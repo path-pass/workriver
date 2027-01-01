@@ -8,6 +8,7 @@ import { createContext, useContext, type ComponentProps, type ReactNode } from '
 import type { Components, ExtraProps } from 'react-markdown'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
+import { firstSentence } from '@/content/first'
 import { notProse } from '@/content/inProse'
 import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
@@ -230,3 +231,5 @@ export const CHAT_MARKDOWN = {
   remarkPlugins: [references],
   components: { 'wr-ref': Ref, code: Code } as unknown as Components,
 }
+/** A topic's: its first sentence is its heading (page.md 7.1). */
+export const TOPIC_MARKDOWN = { ...CHAT_MARKDOWN, remarkPlugins: [references, firstSentence] }

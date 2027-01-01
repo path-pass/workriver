@@ -80,13 +80,13 @@ afterEach(() => {
   host.remove()
 })
 
-async function draw(m: Message) {
+async function draw(m: Message, openThread?: () => void) {
   await act(async () => {
     root.render(
       <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
-            <RowContext.Provider value={{}}>
+            <RowContext.Provider value={{ openThread }}>
               <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <ShowWork.Provider value={shown}><MessageRow m={m} at={false} /></ShowWork.Provider>
@@ -114,6 +114,18 @@ it('every card is the record, with "copy id" of its record', async () => {
     await draw(m)
     expect(card().getAttribute('data-card'), m.text).toBe(m.record!.kind)
     expect(card().querySelector('[data-copy-id]')!.getAttribute('data-copy-id')).toBe(m.record!.id)
+  }
+})
+
+it('in a channel a card the user answers is a block: a request, a question, a gate; every other lies on the ground', async () => {
+  const gate = (m: Message) => m.record?.kind === 'task' && m.record.task?.kind === 'gate'
+  const top = every.filter(m => m.record !== null && m.place.root === null)
+  expect(top.some(gate)).toBe(true)
+  for (const m of top) {
+    await draw(m, () => {})
+    expect(host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), `${m.record!.kind}: ${m.text}`).toBe(['approval', 'question'].includes(m.record!.kind) || gate(m))
+    await draw(m)
+    expect(host.querySelector('[data-talk-block]')).toBeNull()
   }
 })
 

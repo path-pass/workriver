@@ -42,12 +42,12 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   if (agents !== undefined && (agents.get(agent)?.state ?? 'closed') === 'closed') {
     return (
       <>
-        <Choices q={q} />
+        <Choices m={m} q={q} />
         <p className="text-xs text-ink-2">{t('agent.closed')}</p>
       </>
     )
   }
-  const form = { questions: q.questions.map((x, k) => ({ id: String(k), text: x.title, options: x.options?.map(label => ({ label })), multi: false, other: true })) }
+  const form = { questions: q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.map(label => ({ label })), multi: false, other: true })) }
   const send = (given: Record<string, string[]>) => {
     const text = q.questions.map((x, k) => `> ${x.title.replaceAll('\n', '\n> ')}\n\n${given[k]!.join(', ')}`).join('\n\n')
     const recipient = `agent:${agent}` as const
@@ -77,18 +77,21 @@ function Answered({ m, q, answer }: { m: Carded; q: wire.QuestionCard; answer: M
           {t('ask.choices')}
         </button>
       </div>
-      {open && <Choices q={q} />}
+      {open && <Choices m={m} q={q} />}
       <MessageText m={answer} />
       <StateLine m={answer} />
     </>
   )
 }
 
+/** Its first question is the message's heading (Message.tsx), and not said again. */
+const headed = (m: Message, k: number) => k === 0 && m.place.root === null
+
 /** What was asked, to read only. */
-function Choices({ q }: { q: wire.QuestionCard }) {
+function Choices({ m, q }: { m: Message; q: wire.QuestionCard }) {
   return q.questions.map((x, k) => (
     <div key={k} className="text-sm" data-question={k}>
-      <p className="whitespace-pre-wrap">{visible(x.title)}</p>
+      {!headed(m, k) && <p className="whitespace-pre-wrap">{visible(x.title)}</p>}
       {x.options && (
         <ul className="list-disc pl-5">
           {x.options.map((o, i) => <li key={i}>{visible(o)}</li>)}

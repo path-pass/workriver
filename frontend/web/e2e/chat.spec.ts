@@ -1,9 +1,9 @@
 // The long channel (page.md 21.7, P2a): a jump lands on its message wherever it is in the
 // conversation, and a tab hidden while more than three pages came catches up to the newest
 // when shown again (rule 4: page after page, until a page has no `newer`).
-import type { Page, Request } from '@playwright/test'
+import type { Locator, Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test, visibility } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, managersRestarted, rewrite, settled, test, visibility } from './fixtures'
 
 interface Message {
   id: string
@@ -873,7 +873,7 @@ test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue
   })
   await page.goto(`${d.origin}/p/${harbor.id}`)
   const last = await read
-  const placeholder = page.locator('[data-conversation-title] ~ [data-placeholder]')
+  const placeholder = page.locator('[data-conversation-title] ~ * [data-placeholder]')
   await expect(placeholder).toBeVisible()
   // A real controlled input update every frame, starting before the read is released.
   await page.locator('[data-box]').evaluate(box => {
@@ -1822,6 +1822,123 @@ test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lan
   await jumpInside(page, far)
 })
 
+for (const scheme of ['light', 'dark'] as const)
+test(`topics_are_blocks_on_the_ground_of_a_channel_${scheme}`, async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const intent = harbor.intents.find(i => i.state === 'delegated')!
+  const place = `intent:${intent.id}`
+  const wide = `${'unbroken'.repeat(20)} and a table.\n\n| a | b |\n| - | - |\n| ${'cell '.repeat(30)} | ${'w'.repeat(80)} |\n\n\`\`\`\n${'make '.repeat(60)}\n\`\`\``
+  const ids: string[] = []
+  for (const text of ['The parser keeps each row once. It reads them back.', `A first line here. ${wide}`]) ids.push(await say(d, place, text))
+  await page.emulateMedia({ colorScheme: scheme })
+  await signedIn(page, d)
+  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${intent.id}?view=flow`)
+  const [one, two] = ids.map(id => page.locator(`[data-message="${id}"]`)) as [Locator, Locator]
+  await expect(two.locator('.md-first')).toHaveText('A first line here.')
+  await settled(page)
+  const css = (e: Locator, of: string) => e.evaluate((x, of) => getComputedStyle(x).getPropertyValue(of), of)
+  const ground = list(page).locator('xpath=ancestor::*[contains(@class, "talk-ground")]')
+  const clear = 'rgba(0, 0, 0, 0)'
+  for (const block of [one, two]) {
+    await expect(block).toHaveCSS('border-radius', '10px')
+    await expect(block).toHaveCSS('padding', '12px 14px')
+    await expect.poll(async () => [clear, await css(ground, 'background-color')].includes(await css(block, 'background-color')), 'its own colour').toBe(false)
+  }
+  // The heading over who and when, and 12 px to the next row of a block.
+  await expect.poll(async () => (await one.locator('.md-first').boundingBox())!.y < (await one.locator('time').boundingBox())!.y).toBe(true)
+  await expect(one.locator('xpath=..')).toHaveCSS('padding', '0px')
+  await expect(one).toHaveCSS('margin', '6px 12px')
+  // A folded run and workriver's own line lie on the ground.
+  await expect(list(page).locator('[data-folded]').first()).toHaveCSS('background-color', clear)
+  await expect(list(page).locator('[data-message][data-author="system"]:not([data-talk-block])').first()).toHaveCSS('background-color', clear)
+  // What is wide scrolls in its own box.
+  const over = () => list(page).evaluate(e => [e.querySelector('[data-scroller]')!, ...e.querySelectorAll('[data-message]')].filter(x => x.scrollWidth > x.clientWidth).map(x => x.outerHTML.slice(0, 200)))
+  await expect.poll(over).toEqual([])
+  // Its thread: no block, the heading stays.
+  await one.locator('[data-reply]').click()
+  await expect(page.locator('[data-back]')).toBeVisible()
+  await expect(one.locator('.md-first')).toHaveText('The parser keeps each row once.')
+  await expect(one).toHaveCSS('background-color', clear)
+  await expect(page.locator('.talk-ground, [data-talk-block]')).toHaveCount(0)
+})
+
+test.describe('the line one reads at', () => {
+  const inI1 = `from message m where m.intent_id = (select i.id from intent i where i.project_id = (select id from project where title = 'harbor') and i.no = 1) and m.thread_root is null and m.void_at is null`
+  // Every second message of harbor's first intent has a picture.
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `insert into attachment select lower(hex(randomblob(4))) || '-0000-7000-8000-' || lower(hex(randomblob(6))), a.created_at, a.owner, x.id, 0, a.sha256, a.name, a.mime, a.size
+          from (select m.id ${inI1} and m.pos % 2 = 0 and not exists (select 1 from attachment where owner_id = m.id)) x, (select * from attachment where owner = 'message' and mime = 'image/svg+xml' limit 1) a;`,
+      },
+    },
+  })
+
+  /** The first message in view and where it stands; how many pictures are in view. */
+  const reading = (page: Page) =>
+    list(page).locator('[data-scroller]').evaluate(s => {
+      const v = s.getBoundingClientRect()
+      const row = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(r => r.getBoundingClientRect().bottom > v.top + 1)!
+      const pictures = [...s.querySelectorAll('[data-message] img')].map(i => i.getBoundingClientRect()).filter(b => b.height > 0 && b.bottom > v.top && b.top < v.bottom).length
+      return { id: row.dataset.message!, y: row.getBoundingClientRect().top - v.top, pictures }
+    })
+
+  async function stays(page: Page, was: { id: string; y: number; pictures: number }) {
+    expect(was.pictures, 'a picture is in view').toBeGreaterThan(0)
+    await settled(page)
+    await expect.poll(async () => Math.abs((await page.locator(`[data-message="${was.id}"]`).boundingBox())!.y - (await list(page).locator('[data-scroller]').boundingBox())!.y - was.y)).toBeLessThanOrEqual(1)
+  }
+
+  test('stays_where_it_is_while_topics_are_drawn_again_come_above_are_unfolded_and_after_a_jump', async ({ page, d }) => {
+    test.setTimeout(120_000)
+    const harbor = await project(d, 'harbor')
+    const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+    const i1 = ended.items.find(i => i.no === 1)!
+    const messages = (await whole(d, `intent:${i1.id}`)) as (Message & { long: boolean; kind: string })[]
+    await signedInWithAllMessages(page, d)
+    let release!: () => void
+    const held = new Promise<void>(ok => (release = ok))
+    let asked = false
+    await page.route(u => u.pathname === '/api/chat', async r => {
+      if (r.request().url().includes('before=')) {
+        asked = true
+        await held
+      }
+      await r.continue()
+    })
+    // What the rows drawn are read again from.
+    await page.route(u => u.pathname === '/api/messages', r => rewrite(r, (b: { items: { replies: number | null }[] }) => b.items.forEach(m => (m.replies = 7))))
+    await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+    await expect(list(page)).toHaveAttribute('data-count', '50')
+    await settled(page)
+
+    // An older page comes above.
+    await wheelUntil(page, -600, () => asked)
+    let was = await reading(page)
+    release()
+    await expect.poll(() => count(page)).toBeGreaterThan(50)
+    await stays(page, was)
+
+    // Every topic is drawn again: each has replies now.
+    was = await reading(page)
+    await say(d, `project:${harbor.id}`, 'A notice of a message')
+    await expect(page.locator(`[data-message="${was.id}"] [data-reply]`)).toHaveText('7 replies')
+    await stays(page, was)
+
+    // A long one jumped to, far up, then unfolded.
+    const long = messages.findLast((m, k) => m.long && m.kind === 'text' && k > 60 && k < messages.length - 120)!
+    await jumpTo(page, `/p/${harbor.id}/i/${i1.id}`, long)
+    was = await reading(page)
+    await stays(page, was)
+    await page.locator(`[data-message="${long.id}"] [data-show-all]`).click()
+    await expect(page.locator(`[data-message="${long.id}"] [data-show-all]`)).toHaveCount(0)
+    await stays(page, was)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+})
+
 test('references_stay_in_their_sentence_in_the_narrowest_column', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const intent = harbor.intents.find(i => i.state === 'delegated')!
@@ -1849,7 +1966,7 @@ test('references_stay_in_their_sentence_in_the_narrowest_column', async ({ page,
     ].map(x => x.outerHTML.slice(0, 200))
   })
   await expect.poll(faults).toEqual([])
-  await expect(row.locator('.md p')).toHaveCount(1)
+  await expect(row.locator('.md p:has([data-chip="task"])'), 'the sentence is one paragraph').toHaveCount(1)
   const tip = page.locator('[role="tooltip"]')
   const whole = `i${intent.no}#${named[0]!.no} ${named[0]!.title}`
   await chips.first().hover()

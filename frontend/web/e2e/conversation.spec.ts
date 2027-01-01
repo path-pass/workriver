@@ -240,7 +240,9 @@ test('a question the agent does not wait for is answered on its card, once, whil
   // The fake harness asks two questions without waiting and works on; the teamlead is in its channel.
   await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, text: 'see to the button: asides', draft: crypto.randomUUID() })
   const card = page.locator('[data-conversation-list] [data-card="question"]')
-  await expect(card).toContainText('Which colour should the button be?')
+  // The question is the heading over its card, in a block of its own.
+  const asked = page.locator('[data-conversation-list] [data-talk-block]', { has: page.locator('[data-card="question"]') })
+  await expect(asked.locator('.md-first')).toHaveText('Which colour should the button be?')
   await expect(card).toContainText('it goes on without waiting')
   const send = card.getByRole('button', { name: 'send', exact: true })
   await expect(send).toBeDisabled()

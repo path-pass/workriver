@@ -20,6 +20,8 @@
   --canvas: light-dark(oklch(97.4% 0.006 232), oklch(17% 0.012 242));
   --surface: light-dark(oklch(100% 0 0), oklch(21% 0.015 242));
   --sunken: light-dark(oklch(95.4% 0.008 232), oklch(24.5% 0.017 242));
+  --talk-ground: light-dark(oklch(95.4% 0.008 232), oklch(13.5% 0.02 242));
+  --talk-block: var(--surface);
   --line: light-dark(oklch(89.5% 0.01 232), oklch(30% 0.018 242));
   --line-2: light-dark(oklch(76% 0.016 232), oklch(44% 0.022 242));
   --ink: light-dark(oklch(24% 0.022 242), oklch(93.5% 0.008 232));
