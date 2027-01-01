@@ -19,7 +19,7 @@ import { useOpening } from '../app/openMessage'
 import { goToMessage } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
-import { useChatText } from '../chat/text'
+import { useChatText, useFoundMerged } from '../chat/text'
 import { useAgentsText, useCause, useNotice } from '../agents/text'
 import { kindIcon, kindName } from '../intents/kinds'
 import { useIntentText } from '../intents/text'
@@ -87,6 +87,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
   const agents = useAgentsText()
   const cause = useCause()
   const notice = useNotice()
+  const foundMerged = useFoundMerged()
   const work = useContext(ShowWork)
   const project = (id: string) => titles[id] ?? id
   const middle = () => {
@@ -191,7 +192,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
       return { kind: 'machine', level: 'warn', icon: 'machine', title: t('failing'), meta: <span className="truncate" title={t('failingLog')}>{t('failingLog')}</span>, under: LOG, open: middle }
     case 'message': {
       const m = r.message
-      const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.text.split('\n')[0]!
+      const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.record?.merged ? foundMerged(m.record.merged) : m.text.split('\n')[0]!
       const c = m.place.channel
       return {
         kind: 'message', icon: 'talk',

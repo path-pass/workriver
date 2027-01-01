@@ -17,7 +17,7 @@ import { useIntentText } from '../../intents/text'
 import { MessageText } from '../Message'
 import { NotHere, RefsContext, Unnamed } from '../refs'
 import { SaidLine } from '../StateLine'
-import { useChatText } from '../text'
+import { useChatText, useFoundMerged } from '../text'
 import { CardPlace, type Carded } from './Card'
 import { ApprovalCard } from './Approval'
 import { QuestionCard } from './Asked'
@@ -56,6 +56,7 @@ function Link({ to, work = true, children }: { to: Address | (() => void); work?
 export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
   const { t } = useChatText()
   const notice = useNotice()
+  const foundMerged = useFoundMerged()
   const r = m.record
   switch (kind) {
     case 'task':
@@ -112,6 +113,9 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
           <Link to={{ kind: 'project', project: m.project, view: 'merges' }}>{t('card.merges')}</Link>
         </>
       )
+    // As text, not Markdown: it holds the names of a branch and a machine.
+    case 'found_merged':
+      return r.merged ? <div className="min-w-0 break-words text-xs">{visible(foundMerged(r.merged))}</div> : <MessageText m={m} />
     case 'agent':
       return (
         <>

@@ -1,6 +1,7 @@
 // The cards that are only shown (page.md 8.1), drawn from the messages the service wrote in its
 // own tests (__fixtures__/cards.json): each record kind the service posts is a card, with what
 // its record carries and "copy id"; a system message with no record stays one quiet line.
+import i18n from 'i18next'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -282,6 +283,37 @@ it("a merge asked and ended: the service's line and a link to the project's merg
     await click('merges')
     expect(moved.pop()).toEqual({ kind: 'project', project: m.project, view: 'merges' })
   }
+})
+
+describe("a merge without the user's yes", () => {
+  const found = { line: 2, branch: 'feat/x', commit: '3f9c2a7184d05be6c1f7a90be2d4416f0c83d5a9', base: 'main', machine: 'shop-server' }
+  const said = (merged?: typeof found): Message => ({ ...f.todo, text: "the service's line", record: { kind: 'found_merged', id: 'l2', merged } })
+
+  it.each([
+    ['en', 'You have not said yes to merging commit 3f9c2a71, but it is in the base main. It is the change of line feat/x, seen on machine shop-server.'],
+    ['zh-CN', '你没有同意过合并提交 3f9c2a71，但它已经在基线 main 里。这是线 feat/x 的改动，在机器 shop-server 上看到的。'],
+    ['ja', 'コミット 3f9c2a71 のマージには同意していませんが、すでにベース main に入っています。ライン feat/x の変更で、マシン shop-server で確認しました。'],
+  ])('is said in %s', async (lang, words) => {
+    const previous = i18n.language
+    await i18n.changeLanguage(lang)
+    try {
+      await draw(said(found))
+      expect(text()).toContain(words)
+      expect(text()).not.toContain("the service's line")
+    } finally {
+      await i18n.changeLanguage(previous)
+    }
+  })
+
+  it('is drawn as text: a name is no Markdown, and hides nothing', async () => {
+    await draw(said({ ...found, base: 'a`b`', machine: '**shop**\u202e' }))
+    expect(text()).toContain('it is in the base a`b`. It is the change of line feat/x, seen on machine **shop**⟨U+202E⟩.')
+  })
+
+  it("is the service's line when its facts are not there", async () => {
+    await draw(said())
+    expect(text()).toContain("the service's line")
+  })
 })
 
 it("an intent ended, an agent's event, a to-do started: the service's line, and where it leads", async () => {
