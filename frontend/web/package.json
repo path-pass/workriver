@@ -6,7 +6,6 @@
   "packageManager": "pnpm@12.18.0",
   "scripts": {
     "dev": "vite",
-    "dev:mock": "VITE_MOCK=1 vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "vitest run",
