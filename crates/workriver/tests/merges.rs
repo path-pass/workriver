@@ -483,7 +483,8 @@ fn a_request_without_the_users_yes_says_what_is_there_and_what_to_do() {
     assert_eq!(asked(&one), unanswered(&first));
     w.answer(&first, Verdict::Problem("name it better".into()));
     assert_eq!(asked(&one), format!("T12: the user said no to merging {one} on line {no}, in gate {first}: workriver task show {first}. Do what the note asks; only if the merge is still wanted, ask with a new merge gate: workriver guide merge"));
-    // The no holds until a yes to a new gate.
+    // The no holds until a yes to a new gate: it is not dropped with its gate.
+    invalid(w.work().drop_task(&t.tl, &first, "not needed"), "is Answered; only work not done yet is dropped");
     let second = w.ask_to_merge(&t, &line, &one).unwrap();
     assert_eq!(asked(&one), unanswered(&second));
     w.answer(&second, Verdict::Done(None));
