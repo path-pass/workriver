@@ -653,8 +653,8 @@ nothing. Of a change found in its base it says that change's head too (`merged`,
 machine service from before it leaves it out, and a data service from before it does not read it. It is taken
 of an open line only, and at the next pass, if the copy here holds a change with that head
 and something to show, `merges` decides whether the user is told ([README.md](README.md) 5.6). One that
-does not count is dropped; the look after the next list says it again. One that could not be looked at, its copy
-not read or the record not written, stays for a later pass: five minutes after the one, five seconds after the
+does not count is dropped, and so is one of a line that a `stale` has since put in doubt; the look after the next list says it again. One that could not be looked at, its copy
+not read or the record not written, stays for a later pass: at the latest five minutes after the one, five seconds after the
 other, as for a list. All of them go when another list is given. A success is no longer shown once the line has another end. `failed`: with a typed reason, git's own words in it cleaned again here to
 one line of 200 characters with no path and no hidden or direction-changing character; a version
 is digits and dots, and the one required is the data service's own. `stale`: the mirror does not

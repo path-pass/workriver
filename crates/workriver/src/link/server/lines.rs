@@ -400,7 +400,15 @@ impl Server {
     /// the look after the next list finds it again.
     fn tell_merged(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors) -> Option<Duration> {
         let (parts, _) = self.data.get()?;
-        let mut found = self.given(id, opening, |b| std::mem::take(&mut b.given.merged))?;
+        let mut found = self.given(id, opening, |b| {
+            let mut found = std::mem::take(&mut b.given.merged);
+            // What the machine said of a line before a stale answer is in doubt.
+            found.retain(|_, lines| {
+                lines.retain(|line, _| !b.given.stale.contains(line));
+                !lines.is_empty()
+            });
+            found
+        })?;
         let mut wait = None;
         found.retain(|repository, lines| {
             let Ok(pairs) = mirrors.pairs(repository) else {

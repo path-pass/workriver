@@ -892,6 +892,40 @@ fn a_merge_that_could_not_be_looked_at_is_told_of_once_when_it_can_be() {
     }
 }
 
+/// A stale answer takes back what the machine said of the line before, a merge too: also one that waits because
+/// a look at it failed.
+#[test]
+fn a_merge_of_a_line_that_is_in_doubt_waits_for_the_next_list() {
+    for failed in [true, false] {
+        let r = Rig::new();
+        let (t, w) = (r.w.team("t"), &r.w);
+        let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
+        let mirrors = Fake::with(&w.remote);
+        mirrors.holds(&w.remote, &line, &pair('a'));
+        let mut peer = r.takes(A);
+        let mut says = |n, what| {
+            say(&mut peer, n, what);
+            r.hears(&mut peer, A, &other, n);
+        };
+        let in_base = || merged(&line, &pair('a').pair.head);
+        let told = || w.n.posted("found_merged").len();
+        r.lists(&mirrors, later());
+        says(1, in_base());
+        if failed {
+            mirrors.0.lock().unwrap().unreadable = Some(Reason::Locked);
+            r.lists(&mirrors, later());
+            mirrors.0.lock().unwrap().unreadable = None;
+        }
+        says(1, stale(&line));
+        // This pass makes the next list.
+        r.lists(&mirrors, later());
+        assert_eq!(told(), 0, "a look failed before: {failed}");
+        says(2, in_base());
+        for _ in 0..2 { r.lists(&mirrors, later()); }
+        assert_eq!(told(), 1, "a look failed before: {failed}");
+    }
+}
+
 #[test]
 fn a_merge_that_was_looked_at_with_the_switch_off_is_told_of_by_the_next_list() {
     let r = Rig::new();
