@@ -663,8 +663,8 @@ the present page's panel: the same order, words and marks, on what the new recor
     yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the
     teamlead's, the gate's text and its checks, which an agent writes too. That text, the checks and what was added
     are **whole, never behind "Show more"** as another gate's text is: a merge cannot be taken back, so whoever
-    answers has had all of it before them, and the panel scrolls; a check that comes while it is open waits with the
-    additions. **The gate claims only what it knows**: under the commit stands "the head of its branch, as last
+    answers has had all of it before them, and the panel scrolls; a check that comes while it is open, the first one
+    too, waits with the additions and by their rule. **The gate claims only what it knows**: under the commit stands "the head of its branch, as last
     copied", "the head last copied is another: …", or "could not be verified in the copy" for everything else (nothing
     copied, a copy that cannot be read, one of a branch or base the line had before, another than the commits were
     read from). A commit is a link to the code view, and the commits between two are named, only where that copy lists

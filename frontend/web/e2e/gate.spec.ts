@@ -433,6 +433,37 @@ test.describe('a merge gate', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     })
 
+  // The first check to come makes the list: above the answer in a narrow panel, above the next cause where there are several.
+  for (const [width, causes] of [[420, 0], [420, 2], [1440, 2]] as const)
+    test(`at ${width} px, with ${causes} causes: the first check of the teamlead's comes while it is answered: nothing pressed moves`, async ({ page, d }) => {
+      const g = await asked(d)
+      let added = false
+      await page.route(`**/api/tasks/${g.gate}`, r => rewrite(r, b => {
+        const cause = (n: number) => ({ id: `f${n}`, task: 'aaaaaaaa-0000-7000-8000-0000000000aa', no: n, name: `P2-${n}`, level: 'p2', text: 'it is slow', impact: 'a wait', places: ['a.rs'], state: 'accepted', decided_note: null, notes: [] })
+        b.task.cause_findings = Array.from({ length: causes }, (_, k) => cause(k + 1))
+        b.task.causes = b.task.cause_findings.map((f: { id: string }) => f.id)
+        b.task.evidence = added ? [{ id: 'e1', task: g.gate, by: 'x', command: 'the first check', result: 'green', outcome: 'passed' }] : []
+      }))
+      await page.setViewportSize({ width, height: 900 })
+      await signIn(page, d)
+      await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?view=flow&task=${g.gate}`)
+      if (width < 1000) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
+      const panel = page.locator(`[data-task-panel="${g.gate}"]`), check = panel.locator('[data-of-lead] .check')
+      await expect(panel.locator('[data-cause-of]')).toHaveCount(causes)
+      await settled(page)
+      const before = await places(panel)
+      added = true
+      expect((await d.api.post(`/api/intents/${g.intent}/edit`, { goal: `A goal changed at ${width}, ${causes}.` })).status).toBe(200)
+      await expect(check).toHaveCount(1)
+      await settled(page)
+      // once: the same layout, still.
+      expect(await moved(panel, before)).toEqual([])
+      await expect(check).toBeHidden()
+      await panel.getByRole('button', { name: '1 new addition' }).click()
+      await expect(check).toBeVisible()
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
   for (const width of [1440, 420])
     test(`at ${width} px: its code arrives, its branch goes on, its copy is no longer the line's: nothing pressed moves, and nothing is claimed that is not known`, async ({ page, d, net }) => {
       const g = await asked(d)

@@ -867,6 +867,21 @@ describe('a merge gate', () => {
   })
 
   it('while it waits the user is not offered to call it no longer needed: a no is there for it', async () => {
+  it('the first check to come waits with its list, as the first addition does: where the answer is under it, and with several causes at any width', async () => {
+    const cause = (n: number) => ({ id: `f${n}`, task: ID(3), no: n, name: `P2-${n}`, level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, notes: [] })
+    const one = { id: 'e1', task: ID(1), by: 'lead', command: 'npm test', result: 'green', outcome: 'passed' }
+    for (const [causes, wide] of [[[cause(1)], true], [[cause(1), cause(2)], false]] as const) {
+      const of = (evidence: object[]) => gate({}, { evidence, causes: causes.map(c => c.id), cause_findings: causes } as never)
+      await draw(of([]), { commits: copy([commit(asked)]) })
+      await again(of([one]))
+      const list = input().querySelector('[data-of-lead] ul')!
+      for (const e of [list, list.querySelector('li')!]) expect([e.classList.contains('hidden'), e.classList.contains('@min-[560px]/task:flex')]).toEqual([true, wide])
+      await press(input().querySelector('[data-came]'))
+      for (const e of [list, list.querySelector('li')!]) expect(e.classList.contains('hidden')).toBe(false)
+      act(() => root.render(null))
+    }
+  })
+
     const drop = () => [...host.querySelectorAll('[data-foot] button')].map(b => b.textContent).includes('No longer needed')
     for (const [o, offered] of [[{}, false], [{ state: 'todo' }, true], [{ subkind: 'test', merge: undefined }, true]] as const) {
       await draw(gate({}, o as Partial<TaskDetail>), { commits: copy([commit(asked)]) })
