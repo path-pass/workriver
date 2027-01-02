@@ -646,6 +646,8 @@ describe("a model's question (8.4)", () => {
     expect(send().disabled).toBe(true)
     await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
     expect(send().disabled).toBe(false)
+    // Words take a pick's place here: the field never asks for a note to it.
+    expect(card().querySelector<HTMLInputElement>('input[type="text"]')!.placeholder).toBe('another answer')
     await press('Answer')
     expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { shade: ['Blue'] } }]])
   })

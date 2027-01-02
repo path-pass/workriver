@@ -243,10 +243,23 @@ describe('not answered', () => {
     expect(posts[0]!.text).toBe('> Which colour?\n\ngreen\n\n> Why?\n\nit is')
   })
 
-  it('each group has its question’s title as its name, also where that is the heading, and each "another answer" has it too', async () => {
+  it('each group has its question’s title as its name, also where that is the heading, and each field has it too', async () => {
     await draw(asking([{ title: 'Which\u200b colour?', options: ['red', 'blue'] }, { title: 'Why?' }]))
     expect([...host.querySelectorAll('fieldset')].map(f => f.getAttribute('aria-label'))).toEqual(['Which⟨U+200B⟩ colour?', 'Why?'])
-    expect([...host.querySelectorAll('input[type=text]')].map(f => f.getAttribute('aria-label'))).toEqual(['Which⟨U+200B⟩ colour? another answer', 'Why? another answer'])
+    expect([...host.querySelectorAll('input[type=text]')].map(f => f.getAttribute('aria-label'))).toEqual(['Which⟨U+200B⟩ colour? another answer', 'Why? Answer'])
+  })
+
+  it('the field says what its words will be: the answer, another answer, or a note with the choice; it is one field, and keeps them', async () => {
+    await draw(asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }]))
+    const fields = () => [...host.querySelectorAll<HTMLInputElement>('input[type=text]')]
+    const says = () => fields().map(f => f.placeholder)
+    const [first] = fields()
+    expect(says()).toEqual(['another answer', 'Answer'])
+    await type(0, 'the dark one')
+    await pick('blue')
+    expect([says(), fields()[0]!.getAttribute('aria-label')]).toEqual([['Add a note', 'Answer'], 'Which colour? Add a note'])
+    await pick('None of these')
+    expect([says(), fields()[0] === first, first!.value]).toEqual([['another answer', 'Answer'], true, 'the dark one'])
   })
 
   it('the keys answer from inside the form, once for one press, and only what "Answer" would send', async () => {

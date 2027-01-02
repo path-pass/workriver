@@ -121,7 +121,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const row = draft && rowOf(draft)
   const words = needed(row)
   const lacks = missing && !late && words !== undefined
-  const prompt = words?.prompt ?? t('gate.note')
+  const prompt = words?.prompt ?? (choice ? shared('choice.addNote') : t('gate.note'))
   const picks = { picked: row, onPick: pick, disabled: late !== undefined, missing: !late && row === undefined && written(draft?.note) !== '' }
   const said = (r: 'done' | 'problem') => gateResult(t, gate.its, r)
   return (

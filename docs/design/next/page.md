@@ -731,7 +731,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   - **A gate with options is a decision** (the user, 2026-12-26: «关卡给几个选项让你点 需要»): its options, an agent's
     words as text, with "say why" beside those that need a note; then, apart by a line as an option may have the same
     words, the page's own two: "None of these", "say what instead", and the last, "Problem", "say what is wrong". Each
-    needs its note: what to do instead; what is wrong, or why it cannot be decided. **"Problem" is a result, not an
+    needs its note: what to do instead; what is wrong, or why it cannot be decided. While the pick needs no note,
+    and before anything is picked, the field says "Add a note". **"Problem" is a result, not an
     option**: no option is picked with it, and its value in the list is one no option's id can be. Its kind reads
     "Decision", as "Question" is what an agent asks by message (8.4). Answered: "Chose:" and the option's words, or "None of these". A pick
     answers; it is not a go.
@@ -2130,8 +2131,10 @@ row of "needs you" (7.2), read or not.
   only takes a pick back: alone it is no answer, and nothing is marked or asked for. Without choices it is not there.
   "Answer" or its keys (5.1a), once all are answered, send one message to that agent through the outbox (7.1): for
   each question its title as a quote, an empty line, the answer: the choice, the choice, an empty line and the
-  words, or the words. Each question's group has its title as its name for a screen reader, also where that is the heading, and each
-  "another answer" has it too. It goes to the thread the
+  words, or the words. The field is one and keeps its words when the pick changes; it says what they will be:
+  "another answer"; with a choice picked "Add a note"; without choices "Answer". In an approval that is a form
+  it always says "another answer", as words take a pick's place there. Each question's group has its title as its
+  name for a screen reader, also where that is the heading, and its field has it too. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft, from the second
   opening on with the opening behind it (`CARD:2`): an opening has one answer. Another word on an
   answer that stands is written in the box. **What is written never leaves the

@@ -12,6 +12,7 @@ export const en = {
   choice: {
     pick: 'Options',
     answer: 'Answer',
+    addNote: 'Add a note',
     withNote: 'say why',
     chose: 'Chose: {{label}}',
     noteNeeded: 'Why (needed for this answer)',

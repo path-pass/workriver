@@ -67,6 +67,9 @@ function One({ q, off, g, set }: { q: Asked; off: boolean; g: Given; set: (g: Gi
   const shared = useT().t
   const name = useId()
   const title = visible(q.asked ?? (q.text || (q.header ?? '')))
+  const lists = (q.options ?? []).length > 0
+  // What the typed words will be.
+  const words = q.asked === undefined || (lists && g.picked.length === 0) ? t('ask.other') : shared(lists ? 'choice.addNote' : 'choice.answer')
   const pick = (label: string, on: boolean) =>
     set({ picked: q.multi ? (on ? [...g.picked, label] : g.picked.filter(l => l !== label)) : on ? [label] : [], typed: g.typed })
   return (
@@ -82,7 +85,7 @@ function One({ q, off, g, set }: { q: Asked; off: boolean; g: Given; set: (g: Gi
           </span>
         </label>
       ))}
-      {q.asked !== undefined && q.options !== undefined && q.options.length > 0 && (
+      {q.asked !== undefined && lists && (
         <label className="mt-0.5 flex items-baseline gap-2 border-t border-line pt-1.5 text-sm" data-apart="">
           <input type="radio" name={name} checked={g.none === true} onChange={() => set({ picked: [], none: true, typed: g.typed })} />
           {shared('choice.other')}
@@ -92,8 +95,8 @@ function One({ q, off, g, set }: { q: Asked; off: boolean; g: Given; set: (g: Gi
         <input
           type="text"
           value={g.typed}
-          placeholder={t('ask.other')}
-          aria-label={`${title} ${t('ask.other')}`}
+          placeholder={words}
+          aria-label={`${title} ${words}`}
           onChange={e => set({ ...g, typed: e.target.value })}
           className="rounded-sm border border-input bg-transparent px-2 py-1 text-sm"
         />

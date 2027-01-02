@@ -10,6 +10,7 @@ export const ja: OneForm<typeof en> = {
   choice: {
     pick: '選択肢',
     answer: '回答する',
+    addNote: 'メモを追加',
     withNote: '理由が必要',
     chose: '選択：{{label}}',
     noteNeeded: '理由（この回答には必須）',

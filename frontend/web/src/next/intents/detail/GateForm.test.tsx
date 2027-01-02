@@ -551,6 +551,19 @@ describe('a gate with options', () => {
     expect(form()).toBeNull()
   })
 
+  it('the field offers a note until a pick needs one; without options it has its own words', async () => {
+    const says = () => { const f = el.querySelector('textarea')!; return [f.placeholder, f.getAttribute('aria-label')] }
+    const twice = (w: string) => [w, w]
+    await open(question())
+    expect(says()).toEqual(twice('Add a note'))
+    await option('long')
+    expect(says()).toEqual(twice(app.choice.noteNeeded))
+    await option('short')
+    expect(says()).toEqual(twice('Add a note'))
+    await open()
+    expect(says()).toEqual(twice(W.gate.note))
+  })
+
   // What each pick asks of the note, and what then goes out.
   it.each([
     ['nothing picked', undefined, '', undefined, undefined],

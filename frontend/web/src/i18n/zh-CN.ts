@@ -10,6 +10,7 @@ export const zhCN: OneForm<typeof en> = {
   choice: {
     pick: '选项',
     answer: '回答',
+    addNote: '补充一句',
     withNote: '要写原因',
     chose: '选了：{{label}}',
     noteNeeded: '原因（选这一项要写）',

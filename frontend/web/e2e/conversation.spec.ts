@@ -312,7 +312,7 @@ test('an answer taken back opens its question again with what was given, and the
   await expect(card.getByRole('radio', { name: 'yes' })).toBeChecked()
   // Words go with a choice, and the keys send both from the field; the keyboard then stands at the answer.
   await card.getByRole('radio', { name: 'no', exact: true }).check()
-  await card.getByRole('textbox', { name: 'Drop the old format? another answer' }).fill('as I *said*')
+  await card.getByRole('textbox', { name: 'Drop the old format? Add a note' }).fill('as I *said*')
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect(card.locator('[data-answered]')).toBeVisible()
   await expect(card.locator('[data-text]')).toHaveText(['no', 'as I said'])
