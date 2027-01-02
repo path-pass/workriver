@@ -615,7 +615,8 @@ means.
 request, by a merge commit, with a green `whole-suite` from GitHub Actions; no approval counted, no
 push forced. No other job is asked for: GitHub takes a skipped check for a passed one, and a draft's
 `result` is green. A new `release/x.y` is pushed without it (not tried yet). The merge deletes the
-head branch; `main` cannot be deleted.
+head branch. An older protection of `main` also keeps it from being deleted and lists who may push to
+it, which holds for the merge of a pull request too: the owner alone.
 
 A branch need not be up to date with its base: each merge before it would make a new commit to ask
 the user for. So two changes git joins by itself are first tested together by the run on the push.

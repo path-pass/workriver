@@ -166,6 +166,10 @@ for says in 1 2 137; do
 done
 on hub 'rm ~/says'
 
+# While the data service runs, no command copies its data.
+! said=$(on hub "${next%/*}/$build/workriver check-data --data ~/workriver-data --stopped" 2>&1) || fail "the data service runs: $said"
+[[ $said == *'(`serve`)'* ]] || fail "the data service is not named: $said"
+
 # A version that changes the format: the data are at version 1, with all that is recorded. The agent
 # runs on, and the data service does not: it would bring them to the newest version by itself.
 on hub 'systemctl --user stop workriver-data && node --no-warnings /srv/first.cjs ~/workriver-data'
