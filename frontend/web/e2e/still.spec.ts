@@ -476,7 +476,7 @@ test("the state block's link to the held message keeps its place and its message
   const harbor = await project(d, 'harbor')
   const place = { channel: { kind: 'intent', id: harbor.intent(13).id }, root: null }
   await page.route('**/api/messages/message-*', r =>
-    r.fulfill({ json: { message: { id: r.request().url().split('/').pop(), project: harbor.id, place, record: null }, records: { tasks: {}, findings: {}, todos: {}, rules: {}, approvals: {} } } }),
+    r.fulfill({ json: { message: { id: r.request().url().split('/').pop(), project: harbor.id, place, record: null }, records: { tasks: {}, findings: {}, todos: {}, rules: {}, schedules: {}, approvals: {} } } }),
   )
   const fresh = async () => {
     await s.open([A], undefined, `&agent=${s.real}`)

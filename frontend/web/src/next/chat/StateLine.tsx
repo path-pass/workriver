@@ -41,17 +41,23 @@ export function StateLine({ m }: { m: Message }) {
 /** What a delivery's line needs of the message it is on. */
 type About = Pick<Message, 'id' | 'project' | 'place'>
 
+/** Where a delivery is, or how it ended, in section 9's words. */
+export function useSaidWords() {
+  const { t } = useChatText()
+  return (s: Said) => (s.reason === null ? t(`word.${s.word}`) : known(s.reason) ? t(`reason.${s.reason}`) : t('reason.other', { word: t(`word.${s.word}`), reason: s.reason }))
+}
+
 /** A delivery's words (section 9), of `m` or of something on it (an answer on its card). */
 export function SaidLine({ m, s, quiet }: { m: About; s: Said; quiet: boolean }) {
   const { t, lang, waited, when } = useChatText()
+  const words = useSaidWords()
   const show = useContext(ShowWork)
   useMinute(timed(s))
   const appearance = look(s)
   const since = s.since === null ? undefined : Date.parse(s.since)
   const parts: string[] = []
-  if (s.reason !== null) parts.push(known(s.reason) ? t(`reason.${s.reason}`) : t('reason.other', { word: t(`word.${s.word}`), reason: s.reason }))
   // An answer has no place in line to say that it only waits its turn.
-  else parts.push(t(s.kind === 'answer' && s.word === 'not_delivered' && appearance === 'waiting' ? 'answerWaits' : `word.${s.word}`))
+  parts.push(s.reason === null && s.kind === 'answer' && s.word === 'not_delivered' && appearance === 'waiting' ? t('answerWaits') : words(s))
   if (s.word === 'in_progress' && since !== undefined) parts.push(waited(since))
   if (s.beside) parts.push(beside(s.beside))
   if (s.word === 'not_delivered' && s.beside?.kind === 'place' && since !== undefined) parts.push(waited(since))

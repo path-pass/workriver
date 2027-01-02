@@ -3,9 +3,11 @@
 //! [`super::ProjectsStore`] and nothing more, and every method takes [`Own`], which only
 //! `projects` can make (code.md 4.5 item 2).
 
+use std::time::SystemTime;
+
 use workriver_unit::{Backend, Fault};
 
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TodoId};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, ScheduleId, TodoId};
 
 /// The witness of a call from inside `projects`.
 #[derive(Clone, Copy)]
@@ -229,6 +231,50 @@ pub struct Rules {
     pub updated_at: String,
 }
 
+/// When a schedule is due: in one of two shapes, which the table holds too.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export_to = "wire.ts")]
+pub enum ScheduleRule {
+    /// Each day at `at` (`HH:MM`) in the time zone `zone`, by its IANA name.
+    Daily { at: String, zone: String },
+    /// Every so many minutes of real time, in half hours from 30 to 1440.
+    Every { minutes: i64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum ScheduleState {
+    Active,
+    Paused,
+    Deleted,
+    /// The manager suggests it, and the user has not answered.
+    Proposed,
+    Declined,
+    /// A suggestion another took the place of before it was answered.
+    Outdated,
+}
+
+/// An instruction to a project's manager, which workriver sends when it is due.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    pub id: ScheduleId,
+    pub project: ProjectId,
+    /// The instruction.
+    pub text: String,
+    pub rule: ScheduleRule,
+    /// When the rule was put in force or the schedule resumed; None: it never was in force.
+    pub counts_from: Option<SystemTime>,
+    pub state: ScheduleState,
+    /// None: the user made it.
+    pub suggested: Option<Suggested>,
+    /// When the next run is due: there exactly when `Active`.
+    pub next_at: Option<SystemTime>,
+    /// The message of the last run.
+    pub last: Option<MessageId>,
+}
+
 pub trait Port: Backend {
     fn insert_project(&self, own: Own, unit: &mut Self::Unit<'_>, project: &Project) -> Result<(), Fault>;
     /// Writes every field of a project that is here.
@@ -286,6 +332,17 @@ pub trait Port: Backend {
     /// The highest number of one text, 0 with none.
     /// Needs: read in a unit, no other unit takes the next before it commits.
     fn last_rules(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, audience: Audience) -> Result<i64, Fault>;
+
+    fn insert_schedule(&self, own: Own, unit: &mut Self::Unit<'_>, schedule: &Schedule) -> Result<(), Fault>;
+    /// Writes every field of a schedule that is here but its project and who suggested it.
+    fn update_schedule(&self, own: Own, unit: &mut Self::Unit<'_>, schedule: &Schedule) -> Result<(), Fault>;
+    /// Needs: read in a unit, it cannot change before that unit commits (the state check).
+    fn schedule(&self, own: Own, view: &Self::View<'_>, id: &ScheduleId) -> Result<Option<Schedule>, Fault>;
+    /// A project's schedules, active, paused and proposed, by the time they were made, then id.
+    /// Needs: read in a unit, no other unit adds one before it commits (how many may wait).
+    fn schedules(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Schedule>, Fault>;
+    /// The active schedules of the open projects, the one due first before the others.
+    fn active_schedules(&self, own: Own, view: &Self::View<'_>) -> Result<Vec<Schedule>, Fault>;
 
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);

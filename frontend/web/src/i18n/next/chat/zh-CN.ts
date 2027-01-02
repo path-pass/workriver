@@ -158,6 +158,8 @@ const zhCN: OneForm<typeof en> = {
       intent: '意图已结束',
       todo: '待办已开始',
       rules: '规矩的修改',
+      schedule: '定时指令',
+      schedule_suggestion: '定时指令的建议',
       merge_request: '请求合并',
       merge_result: '合并已结束',
       found_merged: '没经你同意的合并',

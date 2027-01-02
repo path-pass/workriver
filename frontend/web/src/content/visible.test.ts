@@ -63,7 +63,7 @@ describe('visibleStrict: for a command, a folder, a path (no emoji exception)', 
 
   it('shows a space that could pass for the plain one, and the marks of an annotation', () => {
     expect(visibleStrict('rm -rf ./build\u00a0cache')).toBe('rm -rf ./build⟨U+00A0⟩cache')
-    const marked = [0x00a0, 0x1680, ...Array.from({ length: 11 }, (_, k) => 0x2000 + k), 0x202f, 0x205f, 0xfff9, 0xfffa, 0xfffb, 0xfffc]
+    const marked = [0x00a0, 0x1680, ...Array.from({ length: 11 }, (_, k) => 0x2000 + k), 0x202f, 0x205f, 0x2800, 0xfff9, 0xfffa, 0xfffb, 0xfffc]
     for (const c of marked) expect(visibleStrict(`a${String.fromCodePoint(c)}b`)).toBe(`a⟨U+${c.toString(16).toUpperCase().padStart(4, '0')}⟩b`)
   })
 

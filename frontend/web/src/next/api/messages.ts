@@ -6,7 +6,7 @@ import { notRead, type Receipt } from './client'
 import type * as wire from './wire'
 
 /** A card's record: with what it draws of it, absent when the reader may not read that. */
-export type CardRecord = wire.Record & { task?: wire.TaskCard; finding?: wire.FindingCard; todo?: wire.TodoCard; rules?: wire.RulesCard; approval?: wire.Approval }
+export type CardRecord = wire.Record & { task?: wire.TaskCard; finding?: wire.FindingCard; todo?: wire.TodoCard; rules?: wire.RulesCard; schedule?: wire.ScheduleCard; approval?: wire.Approval }
 export type Message = Omit<wire.Message, 'record'> & { record: CardRecord | null }
 type Held<T extends { records: wire.Records }> = Omit<T, 'records' | 'messages' | 'items' | 'message'>
 export type ChatPage = Held<wire.ChatPage> & { messages: Message[] }
@@ -14,7 +14,7 @@ export type MessagePage = Held<wire.MessagePage> & { items: Message[] }
 export type MessageOne = Held<wire.MessageOne> & { message: Message }
 export type Needs = Omit<wire.Needs, 'messages'> & { messages: MessagePage }
 
-function recordOf(r: wire.Record, { tasks, findings, todos, rules, approvals }: wire.Records): CardRecord {
+function recordOf(r: wire.Record, { tasks, findings, todos, rules, schedules, approvals }: wire.Records): CardRecord {
   switch (r.kind) {
     case 'task':
     case 'assigned':
@@ -33,6 +33,8 @@ function recordOf(r: wire.Record, { tasks, findings, todos, rules, approvals }: 
       return { ...r, todo: todos[r.id] }
     case 'rules':
       return { ...r, rules: rules[r.id] }
+    case 'schedule_suggestion':
+      return { ...r, schedule: schedules[r.id] }
     case 'approval':
       return { ...r, approval: approvals[r.id] }
     default:

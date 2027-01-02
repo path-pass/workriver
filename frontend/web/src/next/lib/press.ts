@@ -3,9 +3,10 @@
 // Space or Enter on it, while the act is open; it records its target. Each pointer and each key
 // has a press of its own, from its start to its click: only the click that ends that press does
 // the act, once, on that target. Whatever else ends it (a release elsewhere, a cancel, a context
-// menu, the window or the button losing the focus) forgets it, and a pointer's click with no
-// press on record does nothing. An activation that is no pointer's and no key's (a screen
-// reader, a voice command) takes what is shown at that moment, if the act is open then.
+// menu, the window losing the focus, or the button, but for a pointer's press when the focus goes
+// to nothing or to what holds the button) forgets it, and a pointer's click with no press on
+// record does nothing. An activation that is no pointer's and no key's (a screen reader, a voice
+// command) takes what is shown at that moment, if the act is open then.
 //
 // Our own and not React Aria's `usePress` (react-aria 3.54.0, read and run on 2026-12-25), which
 // does not hold these rules: its click ends the press there is, whichever pointer the click
@@ -128,8 +129,8 @@ export function usePress<T>(shown: T, open: boolean, act: (target: T) => void) {
       },
       onBlur: (e: FocusEvent<HTMLElement>) => {
         at.focused = false
-        // To nothing: WebKit takes the focus off a button the mouse presses.
-        forget(by => isKey(by) || e.relatedTarget !== null)
+        // To nothing, or to what holds it: WebKit takes the focus off a button the mouse presses.
+        forget(by => isKey(by) || (e.relatedTarget !== null && !e.relatedTarget.contains(e.currentTarget)))
       },
       onClick: (e: MouseEvent<HTMLElement>) => {
         const { virtual, press } = read(e)

@@ -400,6 +400,35 @@ fn a_kept_suggestion_of_the_rules_does_not_push_a_newer_one_aside() {
     assert_eq!(r.rows("SELECT count(*) FROM message WHERE text LIKE '%Check command 2 on here.%'"), [[Cell::Integer(1)]]);
 }
 
+/// Suggested schedules that the machine the manager left still keeps come after the manager's next
+/// ones: each takes the place of the one it names alone, and that only while it waits.
+#[test]
+fn a_kept_suggested_schedule_takes_nothing_newer_away() {
+    let pair = Pair::new();
+    let r = &pair.r;
+    let suggest = |mut head: Value, text: &str, replaces: Option<&str>| {
+        head["path"] = json!(format!("/api/projects/{}/schedules/propose", r.w.project));
+        r.send(&head, &json!({"text":text,"rule":{"kind":"every","minutes":60},"why":"it helps","replaces":replaces}).to_string(), 200)
+    };
+    let first = suggest(r.head(1), "first", None)["recorded"]["id"].as_str().unwrap().to_owned();
+    let [mut late, mut alone] = [2, 3].map(|n| r.head(n));
+    (late["kept"], alone["kept"]) = (json!(true), json!(true));
+    r.life("closed", true);
+    pair.to(B);
+    pair.start(B, 2);
+    r.life("running", false);
+    let mut there = r.head(1);
+    (there["machine"], there["table"], there["generation"]) = (json!(B), json!(pair.table), json!(2));
+    assert!(suggest(there, "from the new machine", Some(&first))["recorded"].is_object());
+    let refused = suggest(late, "late, for the first", Some(&first));
+    assert!(refused["refused"].as_str().unwrap().contains("is no suggested schedule of this project that waits"), "{refused}");
+    assert!(suggest(alone, "late, for none", None)["recorded"].is_object());
+    let states = r.rows("SELECT text || ' ' || state FROM schedule ORDER BY created_at, id");
+    assert_eq!(states, ["first outdated", "from the new machine proposed", "late, for none proposed"].map(|s| [Cell::Text(s.into())]));
+    // The manager is told, as of any kept command that was refused.
+    assert_eq!(r.rows("SELECT count(*) FROM message WHERE text LIKE '%Check command 2 on here.%'"), [[Cell::Integer(1)]]);
+}
+
 /// Replacing a boundary would give A's first start to B. Counting
 /// processes instead of claims would forget B's failed second start.
 #[test]

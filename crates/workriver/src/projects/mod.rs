@@ -1,9 +1,10 @@
 //! `projects` (code.md 4.3): the project-level records and commands.
 //!
-//! It owns `machine`, `project`, `repository`, `todo` and `project_rules` (in [`rules`]), all
-//! the project stream's (data.md 2 and 6.1). Its commands are permissions.md W1-W3 with W2b to
-//! W2d, W5-W7, W18 and W18a. Its reads are R1's open projects, R2, R2a, R2b, R3's machines and
-//! R21, and the reads other modules call with their own unit or view.
+//! It owns `machine`, `project`, `repository`, `todo`, `project_rules` (in [`rules`]) and
+//! `schedule` (in [`schedules`]), all the project stream's (data.md 2 and 6.1). Its commands are
+//! permissions.md W1-W3 with W2b to W2d, W5-W7, W18 and W18a, and W42 with `agents`. Its reads are
+//! R1's open projects, R2, R2a, R2b, R3's machines, R21 and R28, and the reads other modules call
+//! with their own unit or view.
 //!
 //! Every command resolves its target, authorizes it, then checks the state, in its one
 //! unit; a refusal says which it was. Facts of records `projects` does not own (an open
@@ -11,11 +12,14 @@
 //! of the same view.
 
 mod rules;
+mod schedules;
 pub(crate) mod store;
 
 pub use rules::{BRIEF_TEXT_MOST, BriefRules, Proposed, RulesPosts, TextRules, answer_rules, project_rules, propose_rules, save_rules};
 pub(crate) use rules::{brief_rules, rules_audience};
-pub use store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
+pub use schedules::{INSTRUCTION_MOST, SUGGESTION_MOST, SUGGESTIONS_MOST, ScheduleOrder, SchedulePosts, ScheduleProposed, answer_schedule, first_run, make_schedule, propose_schedule};
+pub(crate) use schedules::{active_schedule, active_schedules, brief_schedules, change_schedule, project_schedules, project_suggestion, schedule_begun, schedule_next, schedule_sent, schedule_to_write, suggestion_state};
+pub use store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Schedule, ScheduleRule, ScheduleState, Size, Source, Suggested, Todo, TodoState};
 
 use store::{Own, Port};
 

@@ -101,6 +101,8 @@ One term per concept, used in every file.
 | cut off | Of a machine: its connection to the data service is down. Nothing new is known of it and nothing can be given to it ([services.md](services.md) section 6.3) | — |
 | project | One or more repositories and their goal | `project` |
 | project's rules | Three texts the user writes on how the project's work is run: **for everyone** (what holds for whoever writes, runs or commits something), **for running the work** (branches, reviews, merges, when the user is asked) and **for the manager** (what comes first, what it may decide, how it reports). Each role's brief has its own ([agents-cli.md](agents-cli.md) 6.1) | `project_rules` |
+| schedule | An instruction to a project's manager and when it is due: every day at a time of a zone, or every so many hours. Only the user puts one in force; the manager can suggest one, which is nothing before the user accepts it. The page calls it a scheduled instruction ([runtime.md](runtime.md) 6.1) | `schedule` |
+| run | One sending of a schedule's instruction to the manager: a message that workriver signs, with its delivery | `message`, `delivery` |
 | repository | One of a project's repositories: a name and a code source. A project with one is a list of one | `repository` |
 | code source | Where a repository's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/<repository name>/` (remote) or at that path (local) | `repository.source` |
 | manager | A project's agent, facing the user. It coordinates across intents (priorities, the order of merges, conflicts between intents) and never touches code | `agent` |
@@ -368,7 +370,7 @@ row above says otherwise, these hold.
 | 2026-12-12, «a» | Sign-in by the account's password with stored sessions is built before the cutover; the standing token, the one-time codes and their exchange are removed | [services.md](services.md) §4.2; [permissions.md](permissions.md) §1.1 |
 | 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
 | 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
-| 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
+| 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote (but for the user's own note, to a gate, a task or a finding, and the text of a schedule's run as stored, which the user wrote, or was shown whole and accepted); the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 | 2026-12-13, «b» | Show both an expired Claude sign-in and an exhausted Claude quota in "needs you", whichever harness it is that says so. Keep the quota message. Agents continue with waiting work after sign-in, or once the quota is back. Recognition after model output remains open | [sidecar.md](sidecar.md) §5B.4, [page.md](page.md) §7.2 |
 
 ## 4. Architecture
@@ -864,7 +866,7 @@ ordinary approval.
 - **Three columns** (the user's decision 101 of 2026-12-02, with its correction): left,
   projects and the intents that have started (the one place the intents are listed);
   middle, the work (an intent's flow, one DAG drawn top to bottom with each node's line
-  shown by its branch, never by a colour (a line is seen by picking it in the key), its code, its agents; a project's merges, to-dos and manager; the machines);
+  shown by its branch, never by a colour (a line is seen by picking it in the key), its code, its agents; a project's merges, to-dos, manager and schedules; the machines);
   right, the conversation, with "needs you" as its second choice. One thing is shown in
   one place only. Agents see and write full ids only (decision 133); the page draws a
   task's id as `i14#5` (decision 128), an intent's as `i14`, an agent's as its name.

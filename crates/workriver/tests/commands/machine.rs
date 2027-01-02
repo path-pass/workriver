@@ -376,7 +376,11 @@ fn queries_stream_the_message_and_list_with_the_agents_rights() {
         assert!(message["message"]["text"] == text);
         let todos = call(&m,get(&list),200).await;
         assert!(todos["items"][0]["text"] == text);
-        call(&m,get("/api/machines"),404).await;
+        // The page's alone: this service has no such route.
+        let schedules = format!("/api/projects/{}/schedules", w.project);
+        for page in ["/api/machines", &schedules, &format!("{schedules}/first?at=08:00&zone=UTC"), &format!("{schedules}/{}", workriver::ids::ScheduleId::new())] {
+            call(&m,get(page),404).await;
+        }
         call(&m,request("GET",&path,&a.1.sidecar_token,"",""),401).await;
         let mut wrong = get(&path);
         wrong.headers_mut().insert("host","elsewhere".parse().unwrap());

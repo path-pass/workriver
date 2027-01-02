@@ -171,10 +171,25 @@ impl<B: ChatStore> Chat<B> {
         if m.author != Author::Human || m.recipient.is_none() || m.recipient == Some(Recipient::Human) {
             return refuse(Refusal::NotVoidable);
         }
-        if !m.void_requested {
-            self.b.void(OWN, tx, &message)?;
+        self.void(tx, &m)
+    }
+
+    /// The user asks back a message workriver sent for them on a record of `kind`, a run of a
+    /// schedule: as [`Chat::request_void`], which refuses it. Who may is the caller's to check.
+    pub fn ask_back(&self, tx: &mut B::Unit<'_>, message: &MessageId, kind: &str) -> Result<()> {
+        let Some(m) = self.b.message(OWN, B::view(tx), message)? else { return refuse(Refusal::NoSuchMessage) };
+        if m.author != Author::System || m.record.as_ref().is_none_or(|r| r.kind != kind) {
+            return refuse(Refusal::NotVoidable);
         }
-        let a = self.b.addressed_one(OWN, B::view(tx), &message)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {message}: to an agent or a role and not addressed")))?;
+        self.void(tx, &m)
+    }
+
+    fn void(&self, tx: &mut B::Unit<'_>, m: &Message) -> Result<()> {
+        let id = &m.id;
+        if !m.void_requested {
+            self.b.void(OWN, tx, id)?;
+        }
+        let a = self.b.addressed_one(OWN, B::view(tx), id)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {id}: to an agent or a role and not addressed")))?;
         (self.deliver.0)(self, tx, &a)
     }
 }

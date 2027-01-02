@@ -21,6 +21,8 @@ pub fn text(t: std::time::SystemTime) -> String {
 /// Replaces `strftime(format, 'now')` on the unit's connection, the store's one write
 /// connection, by [`crate::ids::now`].
 pub fn install(u: &Unit<'_>) -> Result<(), Fault> {
+    // A statement prepared before keeps the function it was prepared with.
+    u.conn().flush_prepared_statement_cache();
     u.conn().create_scalar_function("strftime", 2, FunctionFlags::SQLITE_UTF8, |ctx| {
         let (format, at) = (ctx.get::<String>(0)?, ctx.get::<String>(1)?);
         if format != FORMAT || at != "now" {

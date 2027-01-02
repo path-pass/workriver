@@ -73,9 +73,12 @@ export interface RulesPlace {
 
 export const RulesContext = createContext<RulesPlace>({ open: () => {}, ask: () => () => {}, project: null, rules: undefined })
 
-/** Whether suggestion `id` still waits for the user. */
-export function useWaits(project: string, id: string): boolean {
+/** The rules of `project`, once read. */
+export function useRules(project: string): readonly Rules[] | undefined {
   const { ask, project: of, rules } = useContext(RulesContext)
   useEffect(() => ask(project), [ask, project])
-  return of === project && rules !== undefined && rules.items.some(r => r.suggestion?.id === id)
+  return of === project ? rules?.items : undefined
 }
+
+/** Whether suggestion `id` still waits for the user. */
+export const useWaits = (project: string, id: string): boolean => useRules(project)?.some(r => r.suggestion?.id === id) ?? false

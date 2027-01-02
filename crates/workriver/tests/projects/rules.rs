@@ -314,14 +314,14 @@ fn a_text_is_stored_in_one_form() {
 }
 
 /// Every principal the rules are refused to, each with what it is refused.
-struct Refused {
+pub(super) struct Refused {
     /// W2b, W2d and R2b are the user's alone.
-    not_user: Vec<Calling>,
+    pub(super) not_user: Vec<Calling>,
     /// W2c is the project's manager's alone.
-    not_manager: Vec<Calling>,
+    pub(super) not_manager: Vec<Calling>,
 }
 
-fn principals(w: &World, t: &Team) -> Refused {
+pub(super) fn principals(w: &World, t: &Team) -> Refused {
     let worker = w.worker(t, &model("codex")).1;
     let blind = w.n.agent_caller(&agent(Role::Worker, &w.project, Some(&t.intent), &w.n.me), Some(BlindTask { task: TaskId::new(), intent: t.intent.clone(), thread_root: message_id() }));
     let other = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "two".into(), manager: model("claude"), lead: model("codex") }).unwrap();

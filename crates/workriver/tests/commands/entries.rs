@@ -247,7 +247,7 @@ fn ordinary_page_writes_keep_their_identity_during_and_after_a_panic() {
 fn parse_failures_and_user_only_operations_never_enter_a_business_unit() {
     let r = Rig::new();
     let w = &r.w;
-    for path in [format!("/api/projects/{}/todos", w.project), format!("/api/projects/{}/rules/propose", w.project), format!("/api/intents/{}/edit", new_id()),
+    for path in [format!("/api/projects/{}/todos", w.project), format!("/api/projects/{}/rules/propose", w.project), format!("/api/projects/{}/schedules/propose", w.project), format!("/api/intents/{}/edit", new_id()),
                  format!("/api/tasks/{}/deliver", new_id()), POST.to_owned()] {
         let a = r.twice(&r.command(&w.manager.id, &path), "{", "application/json", 0);
         assert_ne!(a["refused"], "no such route", "{path}");
@@ -257,6 +257,7 @@ fn parse_failures_and_user_only_operations_never_enter_a_business_unit() {
                   "projects/{}/start-again", "projects/{}/repositories", "repositories/{}/edit", "repositories/{}/remove",
                   "machines", "machines/{}/remove", "machines/{}/harnesses", "machines/{}/sweep", "approvals/{}/answer",
                   "projects/{}/rules", "rules/{}/accept", "rules/{}/decline",
+                  "projects/{}/schedules", "schedules/{}/accept", "schedules/{}/decline", "schedules/{}/edit", "schedules/{}/run", "schedules/{}/pause", "schedules/{}/resume", "schedules/{}/delete",
                   "tasks/{}/answer", "codes", "sign-in", "sign-out"] {
         let path = format!("/api/{}", route.replace("{}", w.project.as_str()));
         let a = r.twice(&r.command(&w.manager.id, &path), "{}", "application/json", 0);
@@ -315,6 +316,12 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM project_rules r JOIN message c ON r.message_id=c.id WHERE r.id=?1 AND r.no=?2 AND c.id=?3 AND r.state='proposed'
            AND r.text='our rules' AND r.agent_id=?4 AND c.author=?4 AND c.text='they help' AND c.record_kind='rules' AND c.record_id=r.id",
           &[&id(rules["id"].clone()), &rules["no"].to_string(), &id(rules["message"].clone()), m.as_str()]);
+
+    let rule = json!({"kind":"daily","at":"08:00","zone":"UTC"});
+    let schedule = call("W43", m, "projects/{}/schedules/propose", p.as_str(), json!({"text":"look","rule":rule,"why":"they wait","replaces":null}));
+    r.one("SELECT count(*) FROM schedule s JOIN message c ON s.message_id=c.id WHERE s.id=?1 AND c.id=?2 AND s.state='proposed' AND s.text='look'
+           AND s.agent_id=?3 AND c.author=?3 AND c.text='they wait' AND c.record_kind='schedule_suggestion' AND c.record_id=s.id",
+          &[&id(schedule["id"].clone()), &id(schedule["message"].clone()), m.as_str()]);
 
     let new = json!({"title":"intent","goal":"test"});
     let i = id(call("W8", m, "projects/{}/intents", p.as_str(), new.clone()));
@@ -420,5 +427,5 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let expected = access::rows().iter().filter(|row| matches!(row.section, Section::TeamMachine | Section::UserAndManagers)
         && row.allowed.iter().any(|(who, _)| *who != Who::User)).map(|row| row.id).collect::<BTreeSet<_>>();
     assert_eq!(seen, expected);
-    assert_eq!(paths.len(), 44, "{paths:?}");
+    assert_eq!(paths.len(), 45, "{paths:?}");
 }

@@ -4,6 +4,8 @@ import type { Tone } from '../projects/words'
 
 /** What is picked: the ink bar and a semibold title (`picked-title` on the title). */
 export const PICKED = 'picked'
+/** Keeps the room of the words in `data-room`, which are not drawn, under those that are: what comes, goes or is another word moves nothing. */
+export const ROOM = 'grid *:col-start-1 *:row-start-1 before:invisible before:col-start-1 before:row-start-1 before:content-[attr(data-room)]'
 /** A switch's picked choice: ink text; the switch draws its line in `var(--mark)`. */
 export const CHOICE = 'picked-choice'
 /** The needs-you number. */

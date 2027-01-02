@@ -30,6 +30,8 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'sign-in' },
       { kind: 'project', project: P },
       { kind: 'project', project: P, view: 'merges', thread: 'm1', message: 'm2' },
+      { kind: 'project', project: P, view: 'schedules' },
+      { kind: 'project', project: P, view: 'schedules', schedule: 's1', thread: 'm1', message: 'm2' },
       { kind: 'intent', project: P, intent: I, view: 'agents', agent: 'a1' },
       { kind: 'intent', project: P, intent: I, thread: 'm1', message: 'm3' },
       { kind: 'intent', project: P, intent: I, task: 't1', talk: 'channel' },
