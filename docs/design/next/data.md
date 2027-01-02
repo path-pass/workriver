@@ -734,8 +734,9 @@ the data directory are synced on every store, also when the bytes were there alr
 each start, before the port is listened on, a file there that no row
 names is removed (a write refused or lost leaves one). `attachments` is a directory of its
 own, never a link, and holds only what the store writes (a 64-digit lower-case hex name, or
-its temporary `.tmp` name): anything else there refuses the start, naming it, before
-anything is removed.
+its temporary `.tmp` name). A regular file macOS writes by itself into a folder somebody opens
+(`.DS_Store`, `._*`) is passed over and left there. Anything else, also a directory or a link of
+such a name, refuses the start, naming it, before anything is removed.
 
 **`token`** — an agent's tokens ([runtime.md](runtime.md) section 4).
 
