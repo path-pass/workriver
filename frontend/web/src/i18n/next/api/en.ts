@@ -4,6 +4,7 @@ const en = {
   signedOut: 'the session ended; sign in again',
   sessionMoved: 'this browser signed in again meanwhile; nothing was sent, try again',
   superseded: 'nothing was sent: the agent was started or closed meanwhile',
+  unreadable: 'nothing was sent: {{name}} was changed or deleted after it was attached',
   unknown: 'something went wrong',
   broken: 'the service answered without {{field}}',
   codes: {

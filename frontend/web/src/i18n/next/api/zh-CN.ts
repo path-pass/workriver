@@ -6,6 +6,7 @@ const zhCN: OneForm<typeof en> = {
   signedOut: '会话已结束，请重新登录',
   sessionMoved: '这个浏览器刚刚重新登录了；这次什么也没发送，请再试一次',
   superseded: '什么也没有发出：agent 在这期间已经启动过或关闭了',
+  unreadable: '什么也没有发出：{{name}} 在附上之后被改动或删除了',
   unknown: '出了点问题',
   broken: '服务的答复缺少 {{field}}',
   codes: {

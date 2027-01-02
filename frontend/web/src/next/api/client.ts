@@ -39,6 +39,13 @@ export function isNotHere(e: unknown): boolean {
 /** A request that got no answer: the service cannot be reached. */
 export class Unreachable extends Error {}
 
+/** A write that was not sent: a file of it was changed or deleted on the disk since it was picked. */
+export class Unreadable extends Error {
+  constructor(readonly file: string) {
+    super(`${file} can no longer be read`)
+  }
+}
+
 /**
  * The requests of one read, together: it ends when all of them have (Promise.all ends at the
  * first failure, the others still on their way). A failure that is an answer, a refusal, is told
@@ -147,7 +154,11 @@ export function client(d: Deps): Client {
     bytes: path => request(path, { method: 'GET' }, true, r => r.arrayBuffer()),
     post: (path, body) =>
       request(path, body === undefined ? { method: 'POST' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-    postForm: (path, form) => request(path, { method: 'POST', body: form }),
+    // The browser says the same of a file it cannot read as of a service that does not answer.
+    postForm: <T>(path: string, form: FormData) => request<Receipt<T>>(path, { method: 'POST', body: form }).catch(async (e: unknown): Promise<never> => {
+      if (e instanceof Unreachable) for (const f of form.values()) if (f instanceof File) await f.arrayBuffer().catch(() => { throw new Unreadable(f.name) })
+      throw e
+    }),
     signOut: async () => {
       // A session that already ended is signed out too: the 401 has gone to the sign-in path.
       if (d.stop.stopped) return never()

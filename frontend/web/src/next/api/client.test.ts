@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Outbox } from '../chat/outbox'
 import { BUILD_HEADER, Stop } from './build'
-import { client, type Deps, Refused, SessionMoved, SignedOut, together, Unreachable } from './client'
+import { client, type Deps, Refused, SessionMoved, SignedOut, together, Unreachable, Unreadable, withFiles } from './client'
 import type { Post } from './conversation'
 import { Live } from './live'
 import type { Message } from './messages'
@@ -603,4 +603,21 @@ describe('nothing from the service for 40 s (page.md 11): the connection is lost
     await wait(0)
     expect(vi.getTimerCount()).toBe(0)
   })
+})
+
+// A browser says of a file that changed or went on the disk only that nothing was sent, as of a
+// service that is not there.
+it('a write whose file can no longer be read says so and names it; one whose files are there has no answer', async () => {
+  const c = client({ storage: { getItem: () => 't', setItem: () => {}, removeItem: () => {} }, navigate: () => {}, build: 'dev', stop: new Stop(), fetch: async () => Promise.reject(new TypeError('Failed to fetch')) })
+  const there = new File(['x'], 'there.txt'), gone = new File(['x'], 'gone.txt')
+  vi.spyOn(File.prototype, 'arrayBuffer').mockImplementation(function (this: File) { return this.name === 'gone.txt' ? Promise.reject(new DOMException('', 'NotReadableError')) : Promise.resolve(new ArrayBuffer(1)) })
+  const why = (...files: File[]) => c.postForm('/api/chat/post', withFiles('post', {}, files)).catch((e: unknown) => e)
+  expect(await why(there)).toBeInstanceOf(Unreachable)
+  expect(await why(there, gone)).toEqual(new Unreadable('gone.txt'))
+  vi.restoreAllMocks()
+  // It is the post's own refusal: it does not wait for the service to come back.
+  const outbox = new Outbox(() => Promise.reject(new Unreadable('gone.txt')))
+  outbox.add({ draft: 'd', message: { id: 'd' } as Message, post: async () => ({}) as Post })
+  await tick()
+  expect(outbox.snapshot()).toMatchObject([{ state: 'refused', error: { file: 'gone.txt' } }])
 })
