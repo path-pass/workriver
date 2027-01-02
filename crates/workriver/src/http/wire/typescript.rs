@@ -131,6 +131,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     rules::RulesIn::export_all(cfg)?;
     rules::RulesProposeIn::export_all(cfg)?;
     schedules::ScheduleIn::export_all(cfg)?;
+    schedules::ScheduleEditIn::export_all(cfg)?;
     schedules::RunNowIn::export_all(cfg)?;
     schedules::ScheduleProposeIn::export_all(cfg)?;
     todos::RankIn::export_all(cfg)?;

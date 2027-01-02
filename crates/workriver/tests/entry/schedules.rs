@@ -54,8 +54,10 @@ fn schedules_are_made_read_changed_run_and_deleted_by_the_user_alone() {
 
     let write = |what: &str, body: Value| post(s.port, &format!("/api/schedules/{id}/{what}"), &user, &body);
     // A new text alone keeps the time.
-    let edited = ok(write("edit", json!({"text": "three", "rule": daily})));
-    assert_eq!((&edited["items"][0]["text"], &edited["items"][0]["next_at_ms"]), (&json!("three"), &json!(first)));
+    let edited = ok(write("edit", json!({"text": "three"})));
+    assert_eq!((&edited["items"][0]["text"], &edited["items"][0]["rule"], &edited["items"][0]["next_at_ms"]), (&json!("three"), &daily, &json!(first)));
+    // The rule it has already, sent alone, keeps both.
+    assert_eq!(ok(write("edit", json!({"rule": daily})))["items"], edited["items"]);
 
     // Run now, pressed twice on a page that shows no run.
     ok(write("run", json!({"last": null})));

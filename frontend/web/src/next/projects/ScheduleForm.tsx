@@ -11,7 +11,7 @@ import { Refused, type Receipt } from '../api/client'
 import type { ProjectSchedules, Schedule, ScheduleRule } from '../api/wire'
 import { FailedLine, RefusalLine } from '../app/frames'
 import { ROOM } from '../app/roles'
-import { Choice, Field } from './forms'
+import { changed, Choice, Field } from './forms'
 import { RulesContext, useRules } from './rules'
 import { INTERVALS, mostRuns, runs, sameRule, useFirstRun, type First } from './schedule'
 import { useProjectsText } from './text'
@@ -64,7 +64,7 @@ export function ScheduleForm({ project, schedule, next, onSaved, onCancel }: { p
     e.preventDefault()
     if (!text.trim() || first.owed) return
     had.current = document.activeElement
-    const done = await act.run(() => (schedule ? calls.editSchedule(schedule.id, { text, rule }) : calls.makeSchedule(project, { text, rule })))
+    const done = await act.run(() => (schedule ? calls.editSchedule(schedule.id, changed({ text: schedule.text, rule: schedule.rule }, { text, rule })) : calls.makeSchedule(project, { text, rule })))
     if (done) onSaved(done.value)
   }
   return (

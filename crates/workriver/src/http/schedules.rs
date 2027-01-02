@@ -94,13 +94,12 @@ async fn first(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<
     .await
 }
 
-/// A schedule as the user puts it in force: one made, or one changed.
+/// A schedule as the user makes it.
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ScheduleIn {
     text: String,
-    /// The rule it has already keeps the next time; another counts from now.
     rule: ScheduleRule,
 }
 
@@ -115,9 +114,19 @@ async fn make(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<S
     .await
 }
 
+/// What an edit changes: a field that is not sent stays as it is.
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct ScheduleEditIn {
+    text: Option<String>,
+    /// The rule it has already keeps the next time; another counts from now.
+    rule: Option<ScheduleRule>,
+}
+
 /// W42: a new text, a new rule or both.
 async fn edit(state: State<Arc<Entry>>, called: Called, schedule: Path<String>, b: Bytes) -> Answer<Receipt<ProjectSchedules>> {
-    let s: ScheduleIn = body(&b)?;
+    let s: ScheduleEditIn = body(&b)?;
     order(state, called, schedule, ScheduleOrder::Change { text: s.text, rule: s.rule }).await
 }
 

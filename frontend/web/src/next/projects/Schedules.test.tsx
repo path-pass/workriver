@@ -404,6 +404,19 @@ describe('the form', () => {
     expect(svc.asked).toEqual([])
   })
 
+  it('sends what the user changed alone: what another page wrote, not read here yet, stays', async () => {
+    const rule = { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' } as const
+    svc.list = list(schedule('a', { rule }))
+    await show()
+    await change('a')
+    await write(time(), '11:00')
+    await press(button('Save'))
+    await change('a')
+    await write(area(), 'another text')
+    await press(button('Save'))
+    expect(svc.posts).toEqual([['edit', 'a', { rule: { ...rule, at: '11:00' } }], ['edit', 'a', { text: 'another text' }]])
+  })
+
   it('shows a refusal beside what it is of, until that is changed; any other by Save', async () => {
     await add()
     await write(area(), 'x')

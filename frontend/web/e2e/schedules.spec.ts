@@ -128,6 +128,15 @@ test('the first run is in the browser’s time, whatever the rule’s zone; the 
   await expect(comes).toHaveText(/^First run if you save now: .* 8:30/)
   await page.getByLabel('Time', { exact: true }).fill('08:00')
   await expect(comes).toHaveText(/^Next: .* 9:00/)
+
+  // Its words are changed elsewhere and this page still shows the old ones: saving the time leaves them.
+  await page.route(u => u.pathname === `/api/projects/${id}/schedules`, r => rewrite(r, (b: ProjectSchedules) => { for (const s of b.items) s.text = 'over the sea' }))
+  const [one] = (await read(d, id)).items
+  expect((await d.api.post(`/api/schedules/${one!.id}/edit`, { text: 'over the hills' })).status).toBe(200)
+  await page.getByLabel('Time', { exact: true }).fill('07:30')
+  await page.locator('[data-schedule-form]').getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('[data-schedule-form]')).toBeHidden()
+  expect((await read(d, id)).items.map(s => [s.text, s.rule])).toEqual([['over the hills', { kind: 'daily', at: '07:30', zone: 'Etc/GMT+4' }]])
 })
 
 test('an old page’s run is refused in its row, and what another page made or deleted moves nothing', async ({ page, d }) => {

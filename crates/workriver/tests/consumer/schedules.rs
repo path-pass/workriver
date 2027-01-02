@@ -78,7 +78,7 @@ fn order(t: &T, id: &ScheduleId, order: ScheduleOrder) -> Result<(), String> {
 }
 
 fn change(text: &str, rule: ScheduleRule) -> ScheduleOrder {
-    ScheduleOrder::Change { text: text.into(), rule }
+    ScheduleOrder::Change { text: Some(text.into()), rule: Some(rule) }
 }
 
 /// The schedules as the page reads them.
@@ -540,6 +540,15 @@ fn a_new_text_keeps_the_time_and_a_new_rule_counts_from_now() {
     assert_eq!(next(&t).as_deref(), Some("09:00"));
     order(&t, &id, change("other words", every(30))).unwrap();
     assert_eq!(next(&t).as_deref(), Some("09:10"));
+    // Each alone leaves the other as it is now, whatever it was when its page was read.
+    let is = || (one(&t).schedule.text, one(&t).schedule.rule, next(&t).unwrap());
+    goes(&t, "08:45");
+    order(&t, &id, ScheduleOrder::Change { text: Some("new words".into()), rule: None }).unwrap();
+    assert_eq!(is(), ("new words".into(), every(30), "09:10".into()));
+    order(&t, &id, ScheduleOrder::Change { text: None, rule: Some(every(60)) }).unwrap();
+    assert_eq!(is(), ("new words".into(), every(60), "09:45".into()));
+    order(&t, &id, ScheduleOrder::Change { text: None, rule: None }).unwrap();
+    assert_eq!(is(), ("new words".into(), every(60), "09:45".into()));
     order(&t, &id, ScheduleOrder::Pause).unwrap();
     assert_eq!(next(&t), None);
     order(&t, &id, change("other words", every(90))).unwrap();

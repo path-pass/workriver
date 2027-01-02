@@ -32,7 +32,8 @@ pub const SUGGESTIONS_MOST: usize = 5;
 /// What the user does to a schedule (W42).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleOrder {
-    Change { text: String, rule: ScheduleRule },
+    /// What of it is new; the rest stays as it is.
+    Change { text: Option<String>, rule: Option<ScheduleRule> },
     Pause,
     Resume,
     /// Due at once. `last`: the last run the user knows of, or none.
@@ -151,8 +152,12 @@ pub(crate) fn change_schedule<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, r
     let active = s.state == ScheduleState::Active;
     match order {
         ScheduleOrder::Change { text, rule } => {
-            s.text = instruction(text, INSTRUCTION_MOST)?;
-            s.rule = rule.clone().checked()?;
+            if let Some(text) = text {
+                s.text = instruction(text, INSTRUCTION_MOST)?;
+            }
+            if let Some(rule) = rule {
+                s.rule = rule.clone().checked()?;
+            }
             // A new text alone keeps the time.
             if s.rule != was.rule {
                 let next = first(&s.rule, now)?;

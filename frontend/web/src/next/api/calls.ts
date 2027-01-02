@@ -7,7 +7,7 @@ import type * as Sent from './wire'
 import type {
   Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, CloseIn, CommitLinked, CommitNow, DelegateIn, InputOne, Intent, IntentLine, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineCode, LineNow, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, ModelIn, OutputOne, OutputPage, OutputRow,
-  DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, ProjectRules, ProjectSchedules, FirstRun, RulesIn, Schedule, ScheduleIn, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
+  DropIn, PutOffs, TogetherIn, TogetherOut, Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, ProjectRules, ProjectSchedules, FirstRun, RulesIn, Schedule, ScheduleEditIn, ScheduleIn, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskDropIn, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, UnlinkIn, WaitingItem, WholeFile,
 } from './wire'
 
@@ -179,7 +179,7 @@ export const schedules = (project: string) => http().get<ProjectSchedules>(`/api
 export const schedule = (project: string, id: string) => http().get<Schedule>(`/api/projects/${enc(project)}/schedules/${enc(id)}`)
 export const firstRun = (project: string, at: string, zone: string) => http().get<FirstRun>(withQuery(`/api/projects/${enc(project)}/schedules/first`, { at, zone }))
 export const makeSchedule = (project: string, s: ScheduleIn): Promise<Receipt<ProjectSchedules>> => http().post(`/api/projects/${enc(project)}/schedules`, s)
-export const editSchedule = (id: string, s: ScheduleIn): Promise<Receipt<ProjectSchedules>> => http().post(`/api/schedules/${enc(id)}/edit`, s)
+export const editSchedule = (id: string, s: ScheduleEditIn): Promise<Receipt<ProjectSchedules>> => http().post(`/api/schedules/${enc(id)}/edit`, s)
 export const setSchedule = (id: string, act: 'pause' | 'resume' | 'delete' | 'accept' | 'decline'): Promise<Receipt<ProjectSchedules>> => http().post(`/api/schedules/${enc(id)}/${act}`)
 /** `last`: the message of the last run the page shows, so that two presses on one start one. */
 export const runSchedule = (id: string, last: string | null): Promise<Receipt<ProjectSchedules>> => http().post(`/api/schedules/${enc(id)}/run`, { last })

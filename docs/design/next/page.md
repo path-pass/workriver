@@ -1374,8 +1374,8 @@ none does. Where the switch and that room do not fit beside the project's name, 
     the rule stands what it comes to: for a daily one its first run if it is saved now, which the
     service tells (R28), in the browser's time, asked again once it has passed; for an interval that it
     counts from the save, and how many regular runs 24 hours can have. The rule it has already keeps
-    and shows Next; a paused schedule shows "Paused". What the user leaves alone in the form is sent
-    as it is now, not as it was when the form opened. A refusal stands beside the field it is of.
+    and shows Next; a paused schedule shows "Paused". Save sends what the user changed and no more: what
+    another window changed meanwhile stays (W42). A refusal stands beside the field it is of.
     There is no Save before the first run that is owed is shown; one that could not be read says so in
     its place, with "try again". While the form is being saved it takes no change and no Cancel.
   - **What a write leaves running** is said by Pause (the button's tip), by Save and by Delete, once the

@@ -1619,19 +1619,24 @@ message: string, };
 export type ScheduleCard = { state: ScheduleState, };
 
 /**
+ * What an edit changes: a field that is not sent stays as it is.
+ */
+export type ScheduleEditIn = { text?: string | null, 
+/**
+ * The rule it has already keeps the next time; another counts from now.
+ */
+rule?: ScheduleRule | null, };
+
+/**
  * A project's schedule, a suggested one too (data.md 6.1).
  * On the wire, its text (wire.md 2 item 3).
  */
 export type ScheduleId = string;
 
 /**
- * A schedule as the user puts it in force: one made, or one changed.
+ * A schedule as the user makes it.
  */
-export type ScheduleIn = { text: string, 
-/**
- * The rule it has already keeps the next time; another counts from now.
- */
-rule: ScheduleRule, };
+export type ScheduleIn = { text: string, rule: ScheduleRule, };
 
 export type ScheduleProposeIn = { text: string, rule: ScheduleRule, 
 /**

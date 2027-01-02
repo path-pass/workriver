@@ -68,7 +68,7 @@ fn an_archived_projects_schedules_are_read_and_not_changed() {
         other => panic!("{other:?}"),
     };
     refused(make().map(|_| ()));
-    for order in [ScheduleOrder::Change { text: "x".into(), rule: every.clone() }, ScheduleOrder::Pause, ScheduleOrder::Resume, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
+    for order in [ScheduleOrder::Change { text: Some("x".into()), rule: Some(every.clone()) }, ScheduleOrder::Pause, ScheduleOrder::Resume, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
         refused(order_schedule(b, w.n.chat, &w.user, &id, &order).map(|_| ()));
     }
     let all = b.read(|v| views::schedules(b, v, w.n.chat, &w.user, &w.project)).unwrap();
@@ -173,7 +173,7 @@ fn a_declined_suggestion_is_never_in_force_and_a_closed_manager_is_told() {
     for accept in [true, false] {
         refused(answer(&w, &one.id, accept), "projects.schedule_answered");
     }
-    for order in [ScheduleOrder::Change { text: "x".into(), rule: hourly() }, ScheduleOrder::Resume, ScheduleOrder::Pause, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
+    for order in [ScheduleOrder::Change { text: Some("x".into()), rule: Some(hourly()) }, ScheduleOrder::Resume, ScheduleOrder::Pause, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
         for id in [&one.id, &two.id] {
             refused(order_schedule(w.n.b, w.n.chat, &w.user, id, &order), "projects.schedule_ended");
         }
@@ -288,7 +288,7 @@ fn a_suggestion_is_the_managers_and_its_answer_and_every_schedule_the_users() {
                 note(w.n.b.read(|v| views::suggestion(w.n.b, v, w.n.chat, c, &w.project, id)).map(|_| ()));
             }
             for id in [schedule, &none] {
-                for order in [ScheduleOrder::Change { text: "x".into(), rule: hourly() }, ScheduleOrder::Pause, ScheduleOrder::Resume, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
+                for order in [ScheduleOrder::Change { text: Some("x".into()), rule: Some(hourly()) }, ScheduleOrder::Pause, ScheduleOrder::Resume, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
                     note(order_schedule(w.n.b, w.n.chat, c, id, &order).map(|_| ()));
                 }
             }
