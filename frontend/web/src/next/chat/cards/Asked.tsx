@@ -35,7 +35,7 @@ export function QuestionCard({ m, q }: { m: Carded; q: wire.QuestionCard }) {
     <>
       {/* Its output came late: the card stands where it came, and says when it was asked. */}
       {Date.parse(m.created_at) - asked >= MINUTE && <p className="text-xs text-ink-2" data-asked-at="">{t('ask.askedAt', { time: when(asked) })}</p>}
-      {q.questions.length === 1 && m.text.startsWith(title) && <div className="border-l-2 border-line pl-2.5" data-background=""><MessageText m={m} said={title} /></div>}
+      {q.questions.length === 1 && m.text.startsWith(title) && <div className="my-1 border-l-2 border-line pl-2.5" data-background=""><MessageText m={m} said={title} /></div>}
       {q.answer !== undefined ? <Answered m={m} q={q} mine={mine} answer={q.answer} /> : q.state === 'open' ? <Open m={m} q={q} mine={mine} /> : <Ended m={m} q={q} mine={mine} />}
       {(sent?.state === 'held' || sent?.state === 'refused') && <NotSent p={sent} outbox={outbox} />}
     </>
