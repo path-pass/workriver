@@ -579,6 +579,25 @@ describe('the harness text drawn as text', () => {
     }
   })
 
+  it('a row whose pictures are drawn again unchanged works nothing out again', () => {
+    const made = vi.spyOn(Intl, 'NumberFormat')
+    try {
+      const body = { item: 'a', tool: 'other', phase: 'completed', output: [mcp, mcp], pictures: [0, 1] }
+      const items = [row('tool', body)]
+      draw(items)
+      expect(output()).toHaveLength(1)
+      const first = made.mock.calls.length
+      draw(items)
+      expect(made.mock.calls.slice(first)).toEqual([])
+      expect(JSON.parse(output()[0]!)).toEqual(['a picture, JPEG, 4.9 kB', 'a picture, JPEG, 4.9 kB'])
+      // What did change is drawn: here the places named.
+      draw([{ ...items[0]!, body: { ...body, pictures: [1] } }])
+      expect(JSON.parse(output()[0]!)).toEqual([mcp, 'a picture, JPEG, 4.9 kB'])
+    } finally {
+      made.mockRestore()
+    }
+  })
+
   it('only the blocks the sidecar names are such pictures: what a tool said of one is drawn as it came', () => {
     // The same output with the field and without it, in both lists; a tool that gives a picture's
     // data about it and no picture; and one beside a picture that was taken out.
