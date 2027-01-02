@@ -32,7 +32,7 @@ use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment, Owner};
 use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TaskId, ThingId, TodoId};
-use crate::inputs::{self, ApprovalView};
+use crate::inputs::{self, ApprovalView, question};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Audience, Machine, ProjectView, Repository, Todo};
 use intent::Again;
@@ -425,7 +425,8 @@ pub struct MessageParts {
     /// The notice of what the user sent and did not get through (`delivery_failed`), R24's
     /// part: how it ended, and what it was.
     pub failed: Option<Failed>,
-    /// The user's answer to what this card asks (`question`).
+    /// What this card asks (`question`): how it stands, whether it may wait, and the user's answer.
+    pub question: Option<(question::Row, bool)>,
     pub answer: Option<Box<MessageParts>>,
 }
 
@@ -628,8 +629,10 @@ pub fn messages(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_,
     // The answers to the questions among them are read as they are, then each put on its card.
     let listed = messages.len();
     let asked: Vec<MessageId> = messages.iter().filter(|m| m.record.as_ref().is_some_and(|r| RecordKind::of(&r.kind) == Some(RecordKind::Question))).map(|m| m.id.clone()).collect();
-    if !asked.is_empty() {
-        messages.extend(chat.answers(view, &access_chat::scope(&p)?, &asked)?);
+    let questions = question::of_cards(b, view, &asked)?;
+    let answers: Vec<MessageId> = questions.values().filter_map(|(q, _)| q.answer().cloned()).collect();
+    if !answers.is_empty() {
+        messages.extend(chat.beginnings(view, &access_chat::scope(&p)?, &answers)?);
     }
     // The ids in the texts, and each agent that wrote one and each intent whose conversation
     // holds one: a list over several places ("needs you") has no conversation to name them by.
@@ -670,13 +673,15 @@ pub fn messages(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_,
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
             let head = head.as_ref().map(|heads| heads.of(&message)).transpose()?;
-            Ok(MessageParts { message, head, kind, attachments, delivery, failed, answer: None })
+            Ok(MessageParts { message, head, kind, attachments, delivery, failed, question: None, answer: None })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(also.iter().map(String::as_str)))?;
     let answers = items.split_off(listed);
-    for card in &mut items {
-        card.answer = answers.iter().find(|a| a.message.draft.as_deref() == Some(card.message.id.as_str())).cloned().map(Box::new);
+    for card in items.iter_mut().filter(|m| m.kind == Some(RecordKind::Question)) {
+        let stands = questions.get(&card.message.id).ok_or_else(|| Fault::new(FaultKind::Broken, format!("the question {} has no row", card.message.id)))?;
+        card.answer = answers.iter().find(|a| Some(&a.message.id) == stands.0.answer()).cloned().map(Box::new);
+        card.question = Some(stands.clone());
     }
     Ok(Messages { items, records, names })
 }

@@ -132,14 +132,15 @@ fn wait_before_start(short_runs: u32) -> Duration {
 /// (runtime.md 12.2; two-way: N2 sets it).
 pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
-/// The agent waits on the user (runtime.md 6): an approval of it is pending (`inputs`), or a gate
-/// waits (`work`): any of its intent for a teamlead, one its held task depends on for a worker.
-pub(crate) fn waits_on_user<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
+/// The agent waits on the user (runtime.md 6): an approval of it is pending or a question of it
+/// waits (`inputs`), or a gate waits (`work`): any of its intent for a teamlead, one its held task
+/// depends on for a worker.
+pub(crate) fn waits_on_user<B: AgentsStore + InputsStore + WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
     let gate = match &a.scope {
         RoleScope::Teamlead(intent) => work::gates_in(b, view, intent)?.waits,
         _ => work::waits_on_gate(b, view, &a.id)?,
     };
-    Ok(gate || inputs::pending_of(b, view, &a.id)?)
+    Ok(gate || inputs::pending_of(b, view, &a.id)? || !inputs::question::waiting(b, view, Some(&a.id))?.is_empty())
 }
 
 /// What a reminder's message holds beside its text: how `delivery` knows it from something new.

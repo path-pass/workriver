@@ -130,6 +130,8 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   project_titles: first.project_titles,
   gates: first.gates,
   approvals: first.approvals,
+  questions: first.questions ?? [],
+  rules: first.rules ?? [],
   stopped: first.stopped ?? [],
   leads: first.leads ?? [],
   managers: first.managers ?? [],
@@ -186,7 +188,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} })
+    await draw({ gates: [], approvals: [], questions: [], rules: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -530,7 +532,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} }
+    const none = { gates: [], approvals: [], questions: [], rules: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')
@@ -540,7 +542,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
 
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
-    svc.needs = { ...f.waits.first, quota: [], cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
+    svc.needs = { ...f.waits.first, questions: [], rules: [], quota: [], cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
     svc.pages = [...f.waits.pages]
     let got: LiveRead<AllNeeds> | undefined
     function Reader() {

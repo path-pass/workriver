@@ -9,7 +9,7 @@ use workriver_chat as wc;
 
 use super::inputs::Approval;
 use super::ms;
-use crate::agents::question::Asked;
+use crate::inputs::{Asked, question};
 use crate::agents::{AgentNotice, AgentState};
 use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
@@ -83,12 +83,26 @@ pub struct Record {
     pub question: Option<QuestionCard>,
 }
 
-/// What an agent asks the user and does not wait for (page.md 8.4), and the user's answer.
+/// How a question stands; `over`: open, and its agent, its intent or its project has ended.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum QuestionState {
+    Open,
+    Answered,
+    Settled,
+    Over,
+}
+
+/// What an agent asks the user and does not wait for (page.md 8.4), and the user's answer. An
+/// answer is a message under the draft `ID` of its card, from the second `opening` on `ID:2`.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct QuestionCard {
     #[serde(flatten)]
     pub asked: Asked,
+    pub state: QuestionState,
+    pub opening: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub answer: Option<Box<Message>>,
@@ -290,7 +304,17 @@ impl From<&MessageParts> for Message {
             id: r.id.clone(),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
             notice: r.said.as_deref().and_then(AgentNotice::of),
-            question: r.said.as_deref().and_then(Asked::of).map(|asked| QuestionCard { asked, answer: p.answer.as_deref().map(|a| Box::new(a.into())) }),
+            question: p.question.as_ref().zip(r.said.as_deref().and_then(Asked::of)).map(|((q, may_wait), asked)| QuestionCard {
+                asked,
+                state: match q.state {
+                    question::State::Open if *may_wait => QuestionState::Open,
+                    question::State::Open => QuestionState::Over,
+                    question::State::Answered(_) => QuestionState::Answered,
+                    question::State::Settled => QuestionState::Settled,
+                },
+                opening: q.opening,
+                answer: p.answer.as_deref().map(|a| Box::new(a.into())),
+            }),
         });
         Message {
             id: m.id.to_string(),

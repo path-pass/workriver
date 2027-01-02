@@ -1856,6 +1856,10 @@ fn a_worker_idle_on_its_task_after_its_teamlead_was_told_needs_the_user() {
     assert_eq!(stopped_rows(&t), none);
     w.n.raw().execute("UPDATE agent SET unusable_reason = NULL, unusable_since = NULL WHERE id = ?1", [x.as_str()]).unwrap();
     assert_eq!(stopped_rows(&t).1, 1);
+    let card = asks_the_user(&t, &x, "Which colour?");
+    assert_eq!(stopped_rows(&t), (vec![], 1, 1), "its question is that row");
+    workriver::inputs::question::settle(w.n.b, w.n.chat, &w.n.caller_of(&workriver::agents::reference(&t.agent(&x))), &card).unwrap();
+    assert_eq!(stopped_rows(&t).0.len(), 1);
     // Written to, and idle again after that: the reminders of the time before say nothing of it.
     t.send(t.lead(), Recipient::Agent(x.clone()), "go on");
     assert_eq!(stopped_rows(&t), none);
@@ -1868,6 +1872,34 @@ fn a_worker_idle_on_its_task_after_its_teamlead_was_told_needs_the_user() {
         w.n.raw().execute("UPDATE agent SET state = ?1, unusable_reason = ?2, unusable_since = state_since WHERE id = ?3", [state, reason, x.as_str()]).unwrap();
         assert_eq!(stopped_rows(&t).0, rows, "{state}, {reason}");
     }
+}
+
+/// `a`'s question to the user in its team's channel.
+fn asks_the_user(t: &T, a: &AgentId, title: &str) -> workriver::ids::MessageId {
+    let n = &t.k.w.n;
+    let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.crew.team.intent.clone()));
+    let ask = Some(workriver::inputs::Question { title: title.into(), options: vec![] });
+    workriver::inputs::post(n.b, n.chat, &n.caller_of(&workriver::agents::reference(&t.agent(a))), &workriver::inputs::Post { place, to: None, text: String::new(), draft: None, files: vec![], ask }).unwrap()
+}
+
+/// An agent that asked the user and is idle on its task waits for them, as one whose request is
+/// pending: neither it nor its teamlead is reminded, until it settled what it asked.
+#[test]
+fn an_agent_that_asked_the_user_is_reminded_of_nothing_while_its_question_waits() {
+    let t = up();
+    let x = t.x();
+    let id = holds(&t, &x);
+    let card = asks_the_user(&t, &x, "Which colour?");
+    for d in [agents::FIRST_REMINDER, agents::SECOND_REMINDER] {
+        idle_for(&t, &x, d + PAST);
+        pass_reminding(&t);
+        assert_eq!(reminded(&t), vec![]);
+    }
+    let n = &t.k.w.n;
+    workriver::inputs::question::settle(n.b, n.chat, &n.caller_of(&workriver::agents::reference(&t.agent(&x))), &card).unwrap();
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(id.to_string(), "task".into(), 1)]);
 }
 
 /// runtime.md 6, the manager's reading: an agent whose task comes after a waiting gate waits

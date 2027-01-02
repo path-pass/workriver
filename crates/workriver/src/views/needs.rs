@@ -1,7 +1,8 @@
 //! What waits for the user (page.md 7.2, 4; the user's alone, R1): "needs you" and the left
 //! column's numbers, from the owners' reads in one view.
 //!
-//! The kinds built here: a gate waiting (`work`), an approval pending (`inputs`), an unread
+//! The kinds built here: a gate waiting (`work`), an approval pending and a question that waits
+//! (`inputs`), a change of the rules suggested (`projects`), an unread
 //! message to the user (chat, A3a), a sign-in expired (`agents`), a quota used up while messages
 //! wait for it (`agents`, `delivery`), a machine cut off for two minutes while work waits for it
 //! (`projects`, `agents`), a task its agent stopped on and an
@@ -11,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
 
-use workriver_chat::{Channel, Chat, Scope, UnreadAt, Within};
+use workriver_chat::{Channel, Chat, MOST_PER_PAGE, Message, Scope, UnreadAt, Within};
 use crate::store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
@@ -21,7 +22,7 @@ use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent, AgentState};
 use crate::delivery;
 use crate::ids::{AgentId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId};
-use crate::inputs;
+use crate::inputs::{self, Asked, question};
 use crate::projects;
 use crate::work::{self, Decider, FindingState, Intent, Level, Line, Phase, Task};
 
@@ -48,6 +49,17 @@ pub struct Pending {
     pub task: Option<(TaskId, String)>,
     pub project: ProjectId,
     pub intent: Option<IntentId>,
+    pub since: String,
+}
+
+/// A question that waits (page.md 7.2): how it stands, its agent, the task that agent is doing with
+/// its page name, the first thing its card asks and how many more, since when.
+pub struct Asking {
+    pub row: question::Row,
+    pub agent: Agent,
+    pub task: Option<(TaskId, String)>,
+    pub title: String,
+    pub more: u32,
     pub since: String,
 }
 
@@ -122,6 +134,9 @@ pub struct Needs {
     pub project_titles: BTreeMap<String, String>,
     pub gates: Vec<Gate>,
     pub approvals: Vec<Pending>,
+    pub questions: Vec<Asking>,
+    /// The changes of the projects' rules that are suggested (W2c).
+    pub rules: Vec<projects::Rules>,
     pub halted: Halted,
     pub findings: Vec<ToDecide>,
     pub messages: Messages,
@@ -254,11 +269,14 @@ pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sq
     }
     let now = crate::ids::machine_now();
     let approvals = approvals(b, view, &open)?;
-    let halted = halted::halted(b, view, &open, &approvals.iter().map(|a| a.request.agent.clone()).collect(), now)?;
+    let questions = questions(b, view, chat, &scope)?;
+    let asking = approvals.iter().map(|a| &a.request.agent).chain(questions.iter().map(|q| &q.agent.id)).cloned().collect();
+    let halted = halted::halted(b, view, &open, &asking, now)?;
+    let rules = projects::suggestions(b, view, &open)?;
     let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, chat, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, quota: quotas(b, view)?, cut_off: cut_off(b, view, now)? })
+    Ok(Needs { project_titles, gates, approvals, questions, rules, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, quota: quotas(b, view)?, cut_off: cut_off(b, view, now)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an
@@ -284,32 +302,58 @@ pub(super) fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -
 }
 
 /// The approvals pending in the open projects (`open`), oldest first, each with its agent's
-/// name and the task its agent is doing (its first by number), read together by their agents'
-/// distinct ids.
+/// name and the task its agent is doing.
 fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
     let waiting = waiting(b, view, open)?;
-    let mut ids: Vec<AgentId> = waiting.iter().map(|(_, a)| a.id.clone()).collect();
-    ids.sort();
-    ids.dedup();
+    let doing = doing(b, view, waiting.iter().map(|(_, a)| &a.id))?;
+    Ok(waiting
+        .into_iter()
+        .map(|(w, agent)| Pending { intent: agent.intent().cloned(), task: doing.get(&agent.id).cloned(), agent: agent.name, project: agent.project, since: w.since, request: w.approval })
+        .collect())
+}
+
+/// The cards of these questions and what they ask, read together.
+pub(super) fn cards(view: &View<'_>, chat: &Chat<Sqlite>, scope: &Scope, questions: Vec<question::Row>) -> Result<Vec<(question::Row, Message, Asked)>, Error> {
+    let mut out = Vec::with_capacity(questions.len());
+    for rows in questions.chunks(MOST_PER_PAGE as usize) {
+        let cards = chat.beginnings(view, scope, &rows.iter().map(|q| q.card.clone()).collect::<Vec<_>>())?;
+        let mut cards: BTreeMap<MessageId, Message> = cards.into_iter().map(|m| (m.id.clone(), m)).collect();
+        for q in rows {
+            let asked = cards.remove(&q.card).and_then(|m| Some((Asked::of(m.record.as_ref()?.said.as_deref()?)?, m)));
+            let (asked, card) = asked.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the card of question {} is not here, or asks nothing", q.card)))?;
+            out.push((q.clone(), card, asked));
+        }
+    }
+    Ok(out)
+}
+
+/// The questions that wait, oldest first, read together: their agents, their tasks, their cards.
+fn questions(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, scope: &Scope) -> Result<Vec<Asking>, Error> {
+    let waiting = question::waiting(b, view, None)?;
+    let doing = doing(b, view, waiting.iter().map(|q| &q.agent))?;
+    let agents = waiting.iter().map(|q| q.agent.clone()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+    let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &agents)?.into_iter().map(|a| (a.id.clone(), a)).collect();
+    Ok(cards(view, chat, scope, waiting)?
+        .into_iter()
+        .map(|(row, card, asked)| Asking { agent: agents[&row.agent].clone(), task: doing.get(&row.agent).cloned(), title: asked.title().into(), more: asked.questions.len().saturating_sub(1) as u32, since: card.created_at, row })
+        .collect())
+}
+
+/// The task each of these agents is doing, its first by number, with its page name.
+fn doing<'a>(b: &Sqlite, view: &View<'_>, agents: impl Iterator<Item = &'a AgentId>) -> Result<BTreeMap<AgentId, (TaskId, String)>, Error> {
+    let ids = agents.cloned().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     let mut doing: BTreeMap<AgentId, Task> = BTreeMap::new();
     for t in work::doing_in(b, view, &ids)? {
         let agent = t.agent.clone().ok_or_else(|| Fault::new(FaultKind::Broken, format!("task {} is doing and held by no agent", t.id)))?;
         doing.entry(agent).or_insert(t);
     }
     let intents = intents_of(b, view, doing.values().map(|t| t.intent.clone()).collect())?;
-    Ok(waiting
-        .into_iter()
-        .map(|(w, agent)| {
-            let task = doing.get(&agent.id).map(|t| (t.id.clone(), super::names::task_name(intents[&t.intent].no, t.no)));
-            Pending { intent: agent.intent().cloned(), agent: agent.name, task, project: agent.project, since: w.since, request: w.approval }
-        })
-        .collect())
+    Ok(doing.into_iter().map(|(agent, t)| (agent, (t.id, super::names::task_name(intents[&t.intent].no, t.no)))).collect())
 }
 
 /// How many things wait for the user in each scope (page.md 4, the needs-you number): gates
-/// waiting, approvals pending, tasks and teams that stand still ([`halted`]), reviews to decide
-/// ([`ToDecide`]) and unread
-/// messages to the user, by project (over its channel
+/// waiting, approvals pending, questions that wait, changes of the rules suggested, tasks and
+/// teams that stand still ([`halted`]), reviews to decide ([`ToDecide`]) and unread messages to the user, by project (over its channel
 /// and all its intents) and by intent (its channel and threads). A manager's approval, which
 /// has no intent, counts for its project alone.
 #[derive(Default)]
@@ -356,7 +400,15 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
     for (_, a) in &asking {
         counts.add(&a.project, a.intent(), 1);
     }
-    let halted = halted::halted(b, view, open, &asking.into_iter().map(|(_, a)| a.id).collect(), crate::ids::machine_now())?;
+    let questions = question::waiting(b, view, None)?;
+    for q in &questions {
+        counts.add(&q.project, q.intent.as_ref(), 1);
+    }
+    for r in projects::suggestions(b, view, open)? {
+        counts.add(&r.project, None, 1);
+    }
+    let asking = asking.into_iter().map(|(_, a)| a.id).chain(questions.into_iter().map(|q| q.agent)).collect();
+    let halted = halted::halted(b, view, open, &asking, crate::ids::machine_now())?;
     for s in &halted.stopped {
         counts.add(&s.project, Some(&s.task.intent), 1);
     }

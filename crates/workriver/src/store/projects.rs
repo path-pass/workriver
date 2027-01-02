@@ -542,6 +542,11 @@ impl Port for Sqlite {
         row.map(rules).transpose()
     }
 
+    fn suggestions(&self, _: Own, view: &View<'_>) -> Result<Vec<Rules>, Fault> {
+        let mut st = view.conn().prepare_cached(&format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE state = 'proposed' ORDER BY updated_at, rowid")).map_err(fault)?;
+        st.query_map([], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?.into_iter().map(rules).collect()
+    }
+
     fn standing_rules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault> {
         let mut st = view.conn().prepare_cached(&standing_sql()).map_err(fault)?;
         let rows = st.query_map([project.as_str()], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;

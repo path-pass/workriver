@@ -29,7 +29,7 @@
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
 mod kinds;
-mod options;
+pub(crate) mod options;
 mod outputs;
 mod posts;
 mod cause;
@@ -233,9 +233,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// The record card of a started to-do, in the project's channel (decision 134). No
     /// recipient (W18a).
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
-    /// A suggested text of the project's rules, by the manager to the user; or what became of
-    /// one, to the manager or a teamlead (W2b to W2d).
-    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error>;
+    /// A suggested text of the project's rules, by the manager, a card to nobody: its own row is
+    /// what waits for the user; or what became of one, to the manager or a teamlead (W2b to W2d).
+    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Option<Recipient>, rules: &RulesId, text: &str) -> Result<MessageId, Error>;
 }
 
 /// What a note is added to.
@@ -2495,12 +2495,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
 /// W2b's to W2d's messages, posted in `projects`' unit.
 impl<B: WorkStore + ProjectsStore + MergesStore> RulesPosts<B> for Work<'_, B> {
     fn suggested(&self, unit: &mut B::Unit<'_>, by: &Poster, project: &ProjectId, rules: &RulesId, why: &str) -> Result<MessageId, Error> {
-        self.posts.rules(unit, by, &Place::main(Channel::Project(project.clone())), Recipient::Human, rules, why)
+        self.posts.rules(unit, by, &Place::main(Channel::Project(project.clone())), None, rules, why)
     }
 
     fn manager_told(&self, unit: &mut B::Unit<'_>, project: &ProjectId, under: Option<&MessageId>, rules: &RulesId, text: &str) -> Result<(), Error> {
         let place = Place { channel: Channel::Project(project.clone()), root: under.cloned() };
-        self.posts.rules(unit, &system()?, &place, Recipient::Manager, rules, text).map(drop)
+        self.posts.rules(unit, &system()?, &place, Some(Recipient::Manager), rules, text).map(drop)
     }
 
     fn teamleads_told(&self, unit: &mut B::Unit<'_>, project: &ProjectId, rules: &RulesId, text: &str) -> Result<(), Error> {
@@ -2515,7 +2515,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> RulesPosts<B> for Work<'_, B> {
             }
         }
         for place in told {
-            self.posts.rules(unit, &system()?, &place, Recipient::Teamlead, rules, text)?;
+            self.posts.rules(unit, &system()?, &place, Some(Recipient::Teamlead), rules, text)?;
         }
         Ok(())
     }

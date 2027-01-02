@@ -3,7 +3,7 @@
 // once). `GET /api/needs` gives everything but the messages whole and the unread
 // messages' first page; the read goes on through `GET /api/unread?after=` to the end (21.2
 // rule 4), one request at a time. It names every kind of what it draws (14.3): gates and findings to decide (`work`),
-// requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins and
+// requests, their answers and questions (`inputs`, `deliveries`), changes of the rules suggested (`projects`), unread messages (`chat`), sign-ins and
 // quotas (`agents`, `deliveries`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
 // notification is on (14.3's exception): otherwise neither could tell of a row while the user
 // looks elsewhere.
@@ -40,7 +40,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, stopped: first.stopped, leads: first.leads, managers: first.managers, findings: first.findings, sign_in: first.sign_in, quota: first.quota, cut_off: first.cut_off, failing: first.failing, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, questions: first.questions, rules: first.rules, stopped: first.stopped, leads: first.leads, managers: first.managers, findings: first.findings, sign_in: first.sign_in, quota: first.quota, cut_off: first.cut_off, failing: first.failing, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )

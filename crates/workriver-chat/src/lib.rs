@@ -264,6 +264,12 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(self.b.message(OWN, read, message)?)
     }
 
+    /// Whether the user wrote in the thread `place` at `since` or later, for a caller who may post there.
+    pub fn user_wrote(&self, read: &B::View<'_>, place: &Place, since: &str) -> Result<bool> {
+        let (Some(key), Some(root)) = (self.info(read, &place.channel)?, &place.root) else { return Ok(false) };
+        Ok(self.b.user_wrote(OWN, read, &key, root, since)?)
+    }
+
     /// A message's place, when `scope` may read the message: whether a recipient may see the
     /// message it is given, and where a notice about it goes. None when `scope` may not read
     /// it. Its ids are those a delivery holds: one that names no message is a broken store.
@@ -411,16 +417,6 @@ impl<B: ChatStore, P> Chat<B, P> {
     /// per channel; at most [`MOST_PER_PAGE`] ids.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
         self.batch(read, scope, messages, CUT)
-    }
-
-    /// The user's answers to these messages, each as [`Chat::beginnings`] gives it: an answer is
-    /// the user's message whose draft is the id of the one it answers.
-    pub fn answers(&self, read: &B::View<'_>, scope: &Scope, asked: &[MessageId]) -> Result<Vec<Message>> {
-        let mut ids = Vec::new();
-        for m in asked {
-            ids.extend(self.b.drafted(OWN, read, &Author::Human, m.as_str())?);
-        }
-        self.beginnings(read, scope, &ids)
     }
 
     /// Like beginnings, without the page's cut for a long message.

@@ -6,6 +6,8 @@
 //! suggestion. A number is asked of whoever writes, so that nobody puts an old text back
 //! without knowing it.
 
+use std::collections::BTreeSet;
+
 use workriver_unit::{Backend, Fault};
 
 use super::store::{Audience, Rules, RulesState, Suggested};
@@ -286,6 +288,12 @@ pub fn project_rules<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Calle
     found("project", project, b.project(O, view, project)?)?;
     authorize(&p, Action::ReadRules, &Target::project(project))?;
     Ok(standing(b, view, project)?)
+}
+
+/// The suggestions not answered in the projects `open`, oldest first, for a caller `views`
+/// authorized (R1).
+pub(crate) fn suggestions<B: ProjectsStore>(b: &B, view: &B::View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Rules>, Fault> {
+    Ok(b.suggestions(O, view)?.into_iter().filter(|r| open.contains(&r.project)).collect())
 }
 
 /// R2b, of a message that shows version or suggestion `id`, past ones too: which text it is of.

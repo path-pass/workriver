@@ -7,14 +7,15 @@
 use serde_json::{Value, json};
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::chat::Card;
-use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
+use crate::store::{NOW, Sqlite, json as list, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::{Fault, FaultKind};
 
+use crate::inputs::question::{self, State};
 use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
 use crate::agents::{CloseOutcome, Listed};
 use crate::work::{GateRefusal, GateResult, Verdict};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, MachineId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -161,6 +162,43 @@ fn offer_columns(o: &Offer) -> (&'static str, String) {
         ),
         Offer::Form(f) => ("form", f.to_string()),
     }
+}
+
+// --- question ---
+
+const QUESTION_COLUMNS: &str = "id, agent_id, project_id, intent_id, state, opening, answer";
+const OPEN: &str = "SELECT id, agent_id, project_id, intent_id, state, opening, answer FROM question WHERE state = 'open' ORDER BY created_at, rowid";
+const OPEN_OF: &str = "SELECT id, agent_id, project_id, intent_id, state, opening, answer FROM question WHERE state = 'open' AND agent_id = ?1 ORDER BY created_at, rowid";
+
+fn question_state(s: &State) -> (&'static str, Option<&str>) {
+    match s {
+        State::Open => ("open", None),
+        State::Answered(m) => ("answered", Some(m.as_str())),
+        State::Settled => ("settled", None),
+    }
+}
+
+fn questions(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<Vec<question::Row>, Fault> {
+    const T: &str = "question";
+    let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
+    let rows = st.query_map(args, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?, r.get(5)?, r.get::<_, Option<String>>(6)?)))
+        .map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+    rows.into_iter().map(|(card, agent, project, intent, state, opening, answer)| {
+        let state = match (state.as_str(), answer) {
+            ("open", None) => State::Open,
+            ("settled", None) => State::Settled,
+            ("answered", Some(m)) => State::Answered(id(T, &m, MessageId::parse)?),
+            _ => return Err(broken(T, "a state")),
+        };
+        Ok(question::Row {
+            card: id(T, &card, MessageId::parse)?,
+            agent: id(T, &agent, AgentId::parse)?,
+            project: id(T, &project, ProjectId::parse)?,
+            intent: intent.map(|i| id(T, &i, IntentId::parse)).transpose()?,
+            state,
+            opening,
+        })
+    }).collect()
 }
 
 // --- approval_answer ---
@@ -438,6 +476,37 @@ impl Port for Sqlite {
         let mut st = view.conn().prepare_cached(WAITING).map_err(fault)?;
         let rows = st.query_map([], |r| Ok((approval_row(r)?, r.get::<_, String>(16)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(|(a, since)| Ok(Waiting { approval: approval(a)?, since })).collect()
+    }
+
+    fn insert_question(&self, _: Own, unit: &mut Unit<'_>, q: &question::Row) -> Result<(), Fault> {
+        let (state, answer) = question_state(&q.state);
+        unit.conn().prepare_cached(&format!("INSERT INTO question VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7)")).map_err(fault)?
+            .execute(params![q.card.as_str(), q.agent.as_str(), q.project.as_str(), q.intent.as_ref().map(|i| i.as_str()), state, q.opening, answer]).map(drop).map_err(fault)
+    }
+
+    fn questions_in(&self, _: Own, view: &View<'_>, cards: &[MessageId]) -> Result<Vec<question::Row>, Fault> {
+        questions(view, &format!("SELECT {QUESTION_COLUMNS} FROM question WHERE id IN (SELECT value FROM json_each(?1))"), [list(cards)])
+    }
+
+    fn open_questions(&self, _: Own, view: &View<'_>, agent: Option<&AgentId>) -> Result<Vec<question::Row>, Fault> {
+        match agent {
+            Some(a) => questions(view, OPEN_OF, [a.as_str()]),
+            None => questions(view, OPEN, []),
+        }
+    }
+
+    fn answer_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId, message: &MessageId) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE question SET state = 'answered', answer = ?2, updated_at = {NOW} WHERE id = ?1 AND state = 'open'"), [card.as_str(), message.as_str()]).map_err(fault)?;
+        one(n, "open question")
+    }
+
+    fn settle_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE question SET state = 'settled', updated_at = {NOW} WHERE id = ?1 AND state = 'open'"), [card.as_str()]).map_err(fault)?;
+        one(n, "open question")
+    }
+
+    fn reopen_question(&self, _: Own, unit: &mut Unit<'_>, message: &MessageId) -> Result<(), Fault> {
+        unit.conn().execute(&format!("UPDATE question SET state = 'open', opening = opening + 1, answer = NULL, updated_at = {NOW} WHERE answer = ?1"), [message.as_str()]).map(drop).map_err(fault)
     }
 
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {

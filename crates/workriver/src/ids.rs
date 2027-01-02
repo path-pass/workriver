@@ -75,10 +75,6 @@ id!(
     ApprovalId: "approval id"
 );
 id!(
-    /// The page's id of a draft (page.md P5): its author's one message.
-    DraftId: "draft id"
-);
-id!(
     /// An input's id (inputs.md 1.1): a gate's answer names it.
     InputId: "input id"
 );
@@ -91,6 +87,37 @@ id!(
     /// message, answer or order row, or one made for a thing that has no row of its own.
     ThingId: "thing id"
 );
+
+/// The page's id of a draft (page.md P5): its author's one message. The answer to a question has
+/// the id of its card, and from the question's second opening on `ID:2`, `ID:3`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftId(String);
+
+impl DraftId {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> DraftId {
+        DraftId(new_id())
+    }
+
+    /// One spelling of each: a number below 2, or with anything before it, is refused.
+    pub fn parse(s: &str) -> Result<DraftId, BadId> {
+        let id = match s.split_once(':') {
+            Some((id, no)) if no.parse::<u32>().is_ok_and(|n| n > 1 && n.to_string() == no) => id,
+            _ => s,
+        };
+        canonical_id("draft id", id).map(|_| DraftId(s.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The card it answers, if it is one's, and at which opening.
+    pub fn opening(&self) -> (MessageId, u32) {
+        let (id, no) = self.0.split_once(':').unwrap_or((&self.0, "1"));
+        (MessageId::parse(id).expect("a draft begins with an id"), no.parse().expect("an opening's number"))
+    }
+}
 
 /// A new id of a record this machine writes, for the ids `workriver-unit` holds (which
 /// only parse there): `AgentId::new()` with this trait in scope.
@@ -207,6 +234,20 @@ mod tests {
         assert_ne!(ProjectId::new(), id);
         assert_eq!(ProjectId::parse(id.as_str()), Ok(id));
         assert!(canonical_id("id", AgentId::new().as_str()).is_ok() && canonical_id("id", IntentId::new().as_str()).is_ok());
+    }
+
+    #[test]
+    fn a_draft_is_an_id_and_from_the_second_opening_on_its_number() {
+        let id = TaskId::new();
+        for (draft, opening) in [(id.to_string(), 1), (format!("{id}:2"), 2), (format!("{id}:30"), 30)] {
+            let parsed = DraftId::parse(&draft).unwrap();
+            let (card, no) = parsed.opening();
+            assert_eq!((parsed.as_str(), card.as_str(), no), (draft.as_str(), id.as_str(), opening));
+        }
+        for bad in ["", ":", ":1", ":0", ":02", ":+2", ":-2", ":2:2", ":2 ", ":99999999999"] {
+            assert!(DraftId::parse(&format!("{id}{bad}")).is_err() || bad.is_empty(), "{bad:?}");
+        }
+        assert!(DraftId::parse(":2").is_err());
     }
 
     #[test]

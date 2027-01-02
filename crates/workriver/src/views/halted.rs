@@ -66,7 +66,7 @@ fn here(b: &Sqlite, view: &View<'_>) -> Result<Vec<MachineId>, Fault> {
 }
 
 /// The rows of the open projects (`open`) at `now`, the oldest first. `asking`: the agents a
-/// request of which waits for the user, who are not stopped but wait.
+/// request or a question of which waits for the user, who are not stopped but wait.
 pub fn halted(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>, asking: &BTreeSet<AgentId>, now: SystemTime) -> Result<Halted, Error> {
     let machines = here(b, view)?;
     let intents: BTreeMap<IntentId, Intent> = work::delegated_in(b, view, open)?.into_iter().map(|i| (i.id.clone(), i)).collect();

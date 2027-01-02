@@ -205,6 +205,7 @@ fn fourth_schema_is_kept() {
 /// its card and a suggested change of the rules are to the user no more: each has a row of its own
 /// in what waits. What else is there stays. Red: a card without a row, one answered that reads as
 /// open or the reverse, or a message to the user that is lost from what is unread.
+#[cfg(test)]
 #[test]
 fn a_question_asked_before_version_4_has_its_state() {
     let dir = tempfile::tempdir().unwrap();
