@@ -211,7 +211,10 @@ test('closed, the keyboard is back where the window was opened from, but after a
   // The card of one that was replaced opens the window; of the one that waits it leads to its page.
   await suggest(d, id, 'everyone', 0, 'The first.')
   await suggest(d, id, 'everyone', 1, 'The second.')
-  const card = page.locator('[data-card="rules"]').getByRole('button', { name: 'see it' })
+  // The page has read that the second waits: until then its card says "see it" too.
+  await expect(page.locator('[data-card="rules"]').last()).toContainText('because of 2')
+  await expect(page.locator('[data-card="rules"]').last()).toContainText('Waits for your answer')
+  const card = page.locator('[data-card="rules"]').first().getByRole('button', { name: 'see it' })
   await byKeys(card)
   await expect(dialog(page)).toBeVisible()
   await page.keyboard.press('Escape')

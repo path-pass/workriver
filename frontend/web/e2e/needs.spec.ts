@@ -295,6 +295,7 @@ test("a request's notification, clicked with the conversation folded, opens its 
   await page.getByRole('tab', { name: 'Code' }).click()
   const talk = page.locator('[data-conversation-title]')
   await expect(talk).toBeVisible()
+  await page.locator('[data-box]').pressSequentially('half a')
   await page.keyboard.press('Control+\\')
   await expect(talk).toBeHidden()
   await front(page, false)
@@ -307,7 +308,7 @@ test("a request's notification, clicked with the conversation folded, opens its 
   await expect.poll(click).toBe(true)
   const title = page.locator(`[data-answer-page="${card}"] h1`)
   await expect(title).toBeFocused()
-  // The last thing pressed here was a key, and it did not lead there.
+  // Words were typed last, and they did not lead there.
   await expect(title).toHaveCSS('outline-style', 'none')
   await expect(page).toHaveURL(new RegExp(`/i/${intent}\\?view=answer&message=${card}#m-${card}$`))
   await expect(talk).toBeHidden()

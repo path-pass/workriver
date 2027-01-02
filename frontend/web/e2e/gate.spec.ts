@@ -56,9 +56,9 @@ test('from "needs you" to its page: a note and a pasted picture, taken back, sen
   const viewer = page.locator('[data-viewer]')
   await viewer.locator('[tabindex="0"]').focus()
   await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(form, 'no answer stands in its place').toBeVisible()
   await viewer.getByRole('button', { name: 'Close' }).click()
   await expect(viewer).toHaveCount(0)
-  await expect(panel.locator('[data-sent]')).toHaveCount(0)
   await expect(form.locator('textarea')).toHaveValue('the page is blank')
   await expect(picture).toBeVisible()
   // Its panel in the flow has the same words, and kept them for the page.
