@@ -931,7 +931,9 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   OPEN 12). A delta is a frame that carries one piece of an item's text or output while
   it streams, and gives `delta` rows only. **Only a piece that is kept loses its frame**: a
   delta of a kind the adapter does not know, or with no text or no item to name, is an
-  `other` row with its frame, whole. What the user wants kept is the complete
+  `other` row with its frame, whole. **One kind leaves nothing at all**: Claude's
+  `signature_delta`, neither frame nor row: by the vendor's schema the thinking block's own frame
+  has the signature (5B.3). What the user wants kept is the complete
   output, and that is the frame of the **completed item**, which is kept whole and holds
   the whole text and output. So a `delta` row's `raw` is always NULL, and **one `delta` row
   holds the pieces of several delta frames**: the core adds a piece's text to the newest row
