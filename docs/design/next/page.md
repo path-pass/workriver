@@ -2124,9 +2124,10 @@ row of "needs you" (7.2), read or not.
   and the words that were given, or those written since.
 - **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. What is sent to a card's one question and is one of its choices, letter for
-  letter, is drawn as the form drew it; other words are Markdown, and so is an answer to several questions. When the
-  answer runs, [delivery.md](delivery.md) section 5 says: to what Codex asked in its present start, in the turn it is in; to `--ask`, as
-  any message, once the agent is free.
+  letter, is drawn as the form drew it, but for a choice long enough to be cut, which is drawn as any long message;
+  other words are Markdown, and so is an answer to several questions. When the answer runs,
+  [delivery.md](delivery.md) section 5 says: to what Codex asked in its present start, in the turn it is in; to
+  `--ask`, as any message, once the agent is free.
 - **Settled by its asker**: what was asked, to read, and "Settled by teamlead" (a worker by its name
   and role), without a form and without a word of an answer.
 - **Over** (nobody waits for it any more: its agent closed, its intent ended, its project archived): what
