@@ -33,20 +33,8 @@ fn write(w: &mut Writer, rows: Vec<Row>) {
     w.commit(&Tx { rows, entries: vec![] }).unwrap();
 }
 
-/// The SQL of each format's files, as SQLite keeps it. Format 3's is of the released version
-/// that wrote them last, and no code makes such a file any more.
-const FORMAT_3: &str = include_str!("__fixtures__/output/format-3.sql");
+/// The SQL of a file of format 4, as SQLite keeps it ([`FORMAT_3`] is the older one's).
 const FORMAT_4: &str = include_str!("__fixtures__/output/format-4.sql");
-
-/// An empty file of format 3, as that version left it.
-fn old_file(path: &std::path::Path) -> rusqlite::Connection {
-    let c = rusqlite::Connection::open(path).unwrap();
-    // SQLite makes its own table for AUTOINCREMENT.
-    let schema = FORMAT_3.replace("CREATE TABLE sqlite_sequence(name,seq);\n", "");
-    c.execute_batch(&format!("PRAGMA journal_mode = WAL; BEGIN; {schema}
-        INSERT INTO meta VALUES ('format', '3'), ('file', '0123456789abcdef0123456789abcdef'); COMMIT;")).unwrap();
-    c
-}
 
 fn sql_of(path: &std::path::Path) -> String {
     let c = rusqlite::Connection::open(path).unwrap();

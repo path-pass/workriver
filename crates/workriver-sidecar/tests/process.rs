@@ -2041,9 +2041,16 @@ fn scripted_claude() -> i32 {
 /// pieces, byte for byte, in fewer rows; every other line is in the `raw` of exactly one row, as
 /// it came; and a picture that left a row's body is read back from that row's `raw`, of the
 /// length and the SHA-256 the body gives. A count of thinking tokens is in no row a read without
-/// `raw` gives. Red: a piece dropped or out of its order; a picture taken from a row without its
-/// frame; a line with no row.
+/// `raw` gives. So in a new file, whose frames are compressed, and in one of format 3 that is
+/// written on, whose frames are not. Red: a piece dropped or out of its order; a picture taken
+/// from a row without its frame; a line with no row; a frame compressed in an older file.
 fn the_file_holds_every_piece_and_every_frame_of_a_claude_turn() {
+    for format in ["3", "4"] {
+        every_piece_and_every_frame(format);
+    }
+}
+
+fn every_piece_and_every_frame(format: &str) {
     use base64::prelude::*;
     use sha2::{Digest, Sha256};
     let ev = |event: Value| json!({"type": "stream_event", "event": event, "session_id": "s", "parent_tool_use_id": null});
@@ -2082,6 +2089,9 @@ fn the_file_holds_every_piece_and_every_frame_of_a_claude_turn() {
     let mut launch: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
     launch["harness"] = json!("claude");
     std::fs::write(&at, launch.to_string()).unwrap();
+    if format == "3" {
+        drop(old_file(&i.file()));
+    }
     let script = i.dir.join("lines");
     std::fs::write(&script, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
     let mut c = i.spawn_cmd(TOKEN, None);
@@ -2127,4 +2137,10 @@ fn the_file_holds_every_piece_and_every_frame_of_a_claude_turn() {
     let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(*source, json!({"type": "base64", "media_type": "image/png", "bytes": 300_000, "sha256": sha256}));
     assert_eq!(bytes.len(), 300_000);
+
+    let c = rusqlite::Connection::open(i.file()).unwrap();
+    let text = |sql: &str| c.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(text("SELECT value FROM meta WHERE key = 'format'"), format);
+    // The picture's frame, which is packed in a new file, comes out as it came in both.
+    assert_eq!(text(&format!("SELECT typeof(raw) FROM event WHERE seq = {}", tool.seq)), if format == "3" { "text" } else { "blob" });
 }
