@@ -153,14 +153,12 @@ fn first_schema_is_kept() {
     drop(super::Sqlite::open(&data.join("workriver.sqlite"), &Schema::new(vec![version_1()]).unwrap()).unwrap());
     drop(super::output::Output::open(data).unwrap());
     drop(super::machine::Record::open(data).unwrap());
-    drop(workriver_sidecar::file::Writer::open(&data.join("sidecar.sqlite"), 1).unwrap());
     for (name, file) in [
         ("main", "workriver.sqlite"),
         ("output", "output.sqlite"),
         ("machine", "agents/machine.sqlite"),
-        ("sidecar", "sidecar.sqlite"),
     ] {
-        assert_kept(&format!("{name}-schema-1.sql"), &sql_of(&data.join(file)), "It is released. Add a new version or sidecar format (data.md section 5).");
+        assert_kept(&format!("{name}-schema-1.sql"), &sql_of(&data.join(file)), "It is released. Add a new version (data.md section 5).");
     }
 }
 

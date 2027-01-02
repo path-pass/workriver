@@ -11,6 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 # The output file (sidecar.md 4.1). tool_item binds a usize byte limit via fallible_uint.
 rusqlite = { version = "0.43.0", features = ["bundled", "fallible_uint"] }
+# The harness's frames in it, compressed (sidecar.md 14.3). Without `legacy`, the formats from
+# before zstd 1.0, and `zdict_builder`: neither is used.
+zstd = { version = "0.14.6", default-features = false }
 # The loop around the core: the WebSocket, timers and signals on one thread.
 tokio = { version = "1.54.1", features = ["rt", "net", "sync", "signal", "time", "macros"] }
 # The sidecar's WebSocket client (sidecar.md 14.3): the version axum 0.8's `ws` builds on,

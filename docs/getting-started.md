@@ -51,6 +51,11 @@ it go on, enter `yes` in full. Going back loses everything recorded after the co
 while no other machine has joined: start an agent yourself with the skill
 [workriver-recover](../skills/workriver-recover/SKILL.md).
 
+**If you go back to an older version without being asked about the data**, it may not be able to
+start the agents that were first started with the newer one: they keep their output in a newer
+file format. Their output stays readable on the page, except for the harness's own frames.
+Nothing is lost: with the newer version they start again. The installer does not warn of this.
+
 **To stop**, press Ctrl+C in the window of `workriver machine`, then in the other. Agents
 keep running and can still commit. They continue their conversations when you start both
 services again. To end them too, run this once both services have stopped. It ends the
