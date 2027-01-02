@@ -526,9 +526,11 @@ test('who asks is read whole in the narrowest panel, however long the worker\'s 
         words.setStart(e.firstChild!, n)
         words.setEnd(e.firstChild!, e.textContent!.length)
         const boxes = [e, e.closest('.irow')!].map(x => x.getBoundingClientRect())
-        return [...words.getClientRects()].flatMap(w => boxes.filter(b => w.left < b.left - 1 || w.right > b.right + 1 || w.top < b.top - 1 || w.bottom > b.bottom + 1))
+        const out = [...words.getClientRects()].flatMap(w => boxes.filter(b => w.left < b.left - 1 || w.right > b.right + 1 || w.top < b.top - 1 || w.bottom > b.bottom + 1))
+        // WebKit gives words cut with an ellipsis a place inside the box.
+        return { out, wider: e.scrollWidth > e.clientWidth + 1 }
       }, name.length)
-      expect(cut, `${lang}, ${name}`).toEqual([])
+      expect(cut, `${lang}, ${name}`).toEqual({ out: [], wider: false })
       expect(await row.locator('.top > span').first().evaluate(e => Math.round(e.clientHeight / Number.parseFloat(getComputedStyle(e).lineHeight)))).toBe(2)
     }
   await page.unrouteAll({ behavior: 'ignoreErrors' })
