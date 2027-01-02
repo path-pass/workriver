@@ -16,7 +16,7 @@ pub(crate) struct Rig {
     server: Arc<Server>,
     pub(crate) rt: tokio::runtime::Runtime,
     pub(crate) _open: daemon::Opened,
-    entry: Arc<http::Entry>,
+    pub(crate) entry: Arc<http::Entry>,
     pub(crate) table: String,
     pub(crate) w: World,
 }
@@ -24,7 +24,7 @@ pub(crate) struct Rig {
 const POST: &str = "/api/chat/post";
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let r = Self::unbound();
         r.bind();
         r

@@ -153,13 +153,15 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
 /// How long a search reads before it answers with what it has, and how long the next one waits.
 const READS: Duration = Duration::from_secs(10);
 const WAITS: Duration = Duration::from_secs(10);
+static ONE: Semaphore = Semaphore::const_new(1);
 
 /// `GET /api/chat/find?words=&words=…` with `place=` (no `root`), `by=user` or `by=agent:<id>`,
 /// `since=`, `until=`, `all`, `before=<message id>` and `limit=` (R29): the messages and the gates
 /// in which every phrase stands, newest first, 10 by default, clamped to 1..50.
 async fn find(State(e): State<Arc<Entry>>, called: Called, Query(q): Query<Vec<(String, String)>>) -> Answer<views::find::Found> {
-    let s = search(q)?;
-    alone(WAITS, move || {
+    alone(&ONE, WAITS, move || {
+        // The patterns are work of the search's, done before its time and its connection are taken.
+        let s = search(q)?;
         let from = Instant::now();
         let time = || from.elapsed() < READS;
         Ok(axum::Json(e.parts.b.read(|v| views::find::find(e.parts.b, v, e.parts.chat, &called.caller, &s, &time))?))
@@ -206,9 +208,8 @@ fn moment(s: &str) -> Result<String, Refusal> {
 /// One search at a time: together they hold one read connection and one processor core at most. The
 /// next takes neither while it waits, for `wait` at most, and is then told. The permit ends with the
 /// reading, not with the request.
-async fn alone<T: Send + 'static>(wait: Duration, f: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, Refusal> {
-    static ONE: Semaphore = Semaphore::const_new(1);
-    let Ok(permit) = tokio::time::timeout(wait, ONE.acquire()).await else {
+async fn alone<T: Send + 'static>(one: &'static Semaphore, wait: Duration, f: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, Refusal> {
+    let Ok(permit) = tokio::time::timeout(wait, one.acquire()).await else {
         return Err(Fault::unavailable(Why::new("chat.find_busy", "another search is running: try again in a moment")).into());
     };
     blocking(move || {
@@ -509,11 +510,13 @@ mod tests {
     /// and the first holds its place until it has read, also when nobody waits for its answer.
     #[tokio::test]
     async fn a_second_search_waits_and_is_told_so_and_nothing_else_does() {
+        // Its own: the searches through the route have theirs.
+        static ONE: Semaphore = Semaphore::const_new(1);
         let dir = tempfile::tempdir().unwrap();
         let b: &'static B = Box::leak(Box::new(B::open_main(dir.path()).unwrap()));
         let (reached, mut reads) = tokio::sync::mpsc::unbounded_channel();
         let (release, held) = std::sync::mpsc::channel::<()>();
-        let first = tokio::spawn(alone(Duration::ZERO, move || {
+        let first = tokio::spawn(alone(&ONE, Duration::ZERO, move || {
             b.read(|_| {
                 reached.send(()).unwrap();
                 let _ = held.recv();
@@ -524,11 +527,11 @@ mod tests {
         first.abort();
         assert!(first.await.unwrap_err().is_cancelled());
 
-        let told = alone(Duration::ZERO, || Ok(())).await.expect_err("two at once").body().refused;
+        let told = alone(&ONE, Duration::ZERO, || Ok(())).await.expect_err("two at once").body().refused;
         assert_eq!((told.kind.as_str(), told.code.as_str()), ("unavailable", "chat.find_busy"));
         blocking(move || b.read(|_| Ok(()))).await.unwrap();
 
-        let next = alone(Duration::from_secs(600), || Ok(()));
+        let next = alone(&ONE, Duration::from_secs(600), || Ok(()));
         tokio::pin!(next);
         tokio::select! {
             biased;
@@ -536,6 +539,36 @@ mod tests {
             _ = std::future::ready(()) => release.send(()).unwrap(),
         }
         next.await.unwrap();
+    }
+
+    /// Through the routes: while another search reads, one waits its time, is told so, and has made
+    /// no pattern by then, for a phrase that is none is not refused before; `chat read` answers
+    /// meanwhile. The clock stands still, and goes on by itself when all there is waits for it.
+    #[test]
+    fn the_route_lets_one_search_read_and_chat_read_beside_it() {
+        use hyper::service::Service;
+        let r = crate::commands::Rig::new();
+        let app = hyper_util::service::TowerToHyperService::new(crate::http::agent_reads(r.entry.clone()));
+        let token = r.w.n.agent_token(&r.w.manager);
+        let get = async |path: &str| {
+            let asked = axum::http::Request::builder().uri(path).header("host", "localhost").header("authorization", format!("Bearer {token}")).body(axum::body::Body::empty()).unwrap();
+            let answer = app.call(asked).await.unwrap();
+            let status = answer.status().as_u16();
+            let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap();
+            (status, body["refused"]["code"].as_str().unwrap_or_default().to_string())
+        };
+        let (busy, read) = ((503, "chat.find_busy".to_string()), (200, String::new()));
+        let channel = format!("/api/chat?place=project:{}", r.w.project);
+        tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap().block_on(async {
+            let another = ONE.acquire().await.unwrap();
+            let from = tokio::time::Instant::now();
+            assert_eq!(tokio::join!(get("/api/chat/find?words=a"), get(&channel)), (busy.clone(), read.clone()));
+            assert!((WAITS..2 * WAITS).contains(&from.elapsed()), "{:?}", from.elapsed());
+            assert_eq!(get("/api/chat/find?words=").await, busy);
+            drop(another);
+            assert_eq!(get("/api/chat/find?words=a").await, read);
+            assert_eq!(get("/api/chat/find?words=").await, (422, "http.bad_words".into()));
+        });
     }
 
     #[test]
