@@ -39,12 +39,13 @@ on() { docker exec -i -u me "$id-hub" ssh "$@"; } # [-tt] MACHINE COMMAND, as it
 
 # What a run of release.yml builds, and what it says at its end.
 "$here/commit.sh"
-cp "$here/../../crates/workriver/tests/entry/__fixtures__/claude.cjs" "$here/Dockerfile" "$tmp"
+crate=$here/../../crates/workriver
+cp "$crate/tests/entry/__fixtures__/claude.cjs" "$crate"/src/store/__fixtures__/{main,output}-schema-1.sql "$here"/{Dockerfile,first.cjs} "$tmp"
 docker build -q -t "$id" "$tmp" >/dev/null
 docker run --rm -u me -e HOME=/home/me --network none -v "$here/../..:/repo:ro" "$id" /repo/packaging/test/pack.sh
 
-# The package, three times: the same program as versions 1 and 2, and as version 3 behind a stand-in
-# that says the format of the data would change. The program has no second format yet.
+# The package, three times with the same program. In version 3 `check-data` ends as `~/says` has it,
+# where there is one: a program that fails or is killed.
 case $(docker run --rm "$id" uname -m) in x86_64) build=linux-x86_64 ;; *) build=linux-arm64 ;; esac
 for v in 1 2 3; do
     mkdir -p "$tmp/$v/$build"
@@ -54,15 +55,8 @@ for v in 1 2 3; do
         mv "$tmp/3/$build/workriver" "$tmp/3/$build/real"
         cat >"$tmp/3/$build/workriver" <<'END'
 #!/bin/sh
-real=$(dirname "$(readlink -f "$0")")/real
-case $* in
-    *' --stopped') ;;
-    check-data*)
-        "$real" "$@" >/dev/null || exit
-        printf 'workriver.sqlite: version 1, to be 2\noutput.sqlite: version 1\n'
-        exit "$(cat ~/says 2>/dev/null || echo 3)" ;;
-esac
-exec "$real" "$@"
+case $* in check-data*) [ ! -e ~/says ] || exit "$(cat ~/says)" ;; esac
+exec "$(dirname "$(readlink -f "$0")")/real" "$@"
 END
         chmod 755 "$tmp/3/$build/workriver"
     fi
@@ -163,7 +157,7 @@ said=$(on work "$(from_hub 2 | sed 's/&& \([^&]*\)$/\&\& echo y | \1/')" 2>&1) |
 runs work machine 2 || fail "the upgrade: $said"
 within 60 'also on the working machine, by the command of its join' connected true
 
-# A version that changes the format of the data. What cannot be told is never taken for no change.
+# What cannot be told is never taken for no change of the data's format.
 on hub "$(get 3 | sed 's/ && [^&]*$//')"
 next=/home/me/workriver/3/install.sh
 for says in 1 2 137; do
@@ -171,6 +165,10 @@ for says in 1 2 137; do
     refuses hub 'or cannot tell. Nothing is changed' "echo yes | $next"
 done
 on hub 'rm ~/says'
+
+# A version that changes the format: the data are at version 1, with all that is recorded. The agent
+# runs on, and the data service does not: it would bring them to the newest version by itself.
+on hub 'systemctl --user stop workriver-data && node --no-warnings /srv/first.cjs ~/workriver-data'
 refuses hub 'Nothing is changed' "echo n | $next"
 refuses hub 'takes yes in full. Nothing is changed' "echo y | $next"
 refuses hub 'changes the format of the data in /home/me/workriver-data:' "$next </dev/null"
@@ -185,9 +183,10 @@ uncopied() { # WHAT: the command that copies fails, and does not say that it did
     [[ $said != *complete* ]] || fail "$1: $said"
 }
 printed
-uncopied 'a copy while workriver runs'
-[[ $said == *'(`serve`)'*'(`machine`)'*'agent '* ]] || fail "who still runs: $said"
-on hub '! ls -d ~/workriver-data-database-* 2>/dev/null' || fail 'a copy while workriver runs'
+[[ $said == *'workriver.sqlite: version 1, to be '* ]] || fail "$said"
+uncopied 'a copy while an agent runs'
+[[ $said == *'(`machine`)'*'agent '* ]] || fail "who still runs: $said"
+on hub '! ls -d ~/workriver-data-database-* 2>/dev/null' || fail 'a copy while an agent runs'
 on hub "$stop"
 on hub 'touch ~/workriver-data/closed && chmod 0 ~/workriver-data/closed'
 uncopied 'a copy with a file that cannot be read'
@@ -203,7 +202,7 @@ said=$(on hub "echo yes | $next" 2>&1) || fail "after the copy: $said"
 [[ $(on hub 'readlink ~/workriver/bin') == /home/me/workriver/3/* ]] || fail "after the copy: $said"
 within 60 'a version that changes the format of the data is installed after a copy, with the agent back' idle 3
 said=$(on hub "$next </dev/null" 2>/dev/null) || :
-[[ $said == *'installed here already; this change is still to come.'* ]] || fail "$said"
+[[ $said == *'The agents on this machine start again'* && $said != *format* ]] || fail "the service has not changed the data: $said"
 
 # Data elsewhere stays there: an upgrade's command does not say where it is.
 on work 'mkdir ~/disk && systemctl --user stop workriver-machine && mv ~/workriver-data ~/disk/data'
@@ -268,7 +267,8 @@ ok 'without systemd a run that does not say where the data is begins no other'
 # A link in the place of the directory itself is refused, as the services refuse it.
 docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
     mkdir -p ~/workriver "$1" && tar xz -C ~/workriver && ln -s "$1" ~/disk
-    ~/workriver/3/linux-*/real init --data ~/disk/data --name here
+    first() { ~/workriver/3/linux-*/workriver init --data "$1" --name here && node --no-warnings /srv/first.cjs "$1"; }
+    first ~/disk/data
     ! ~/workriver/3/install.sh --data ~/disk/data < /dev/null > /tmp/said
     grep "^  Press Ctrl+C in the windows" /tmp/said
     copy=$(grep "^  .* --stopped && " /tmp/said)
@@ -282,17 +282,17 @@ docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
     done
     # A database that is a link itself: the copy would hold the link alone, and there is no question.
     for file in workriver.sqlite output.sqlite; do
-        : > ~/elsewhere && ln -s ~/elsewhere ~/disk/data/$file
+        mv ~/disk/data/$file ~/elsewhere && ln -s ~/elsewhere ~/disk/data/$file
         ! echo yes | ~/workriver/3/install.sh --data ~/disk/data > /tmp/asked 2> /tmp/said
         grep "$file is a link.*Nothing is changed" /tmp/said
         [[ $(</tmp/asked) != *"Go on?"* ]]
-        rm ~/disk/data/$file
+        mv ~/elsewhere ~/disk/data/$file
     done
     # Above the directory, `..` is of what a link leads to, as the services take it, and not of the
     # folder that holds the link, where another workriver may have its data, or nothing is.
     mkdir -p ~/physical/child && ln -s physical/child ~/link
     for data in ~/physical/data ~/data; do
-        ~/workriver/3/linux-*/real init --data $data --name here && echo $data > $data/marker
+        first $data && echo $data > $data/marker
     done
     for other in there gone; do
         ! ~/workriver/3/install.sh --data ~/link/../data < /dev/null > /tmp/said
@@ -301,9 +301,13 @@ docker run --rm -i -u me -e HOME=/home/me --network none "$id" bash -euc '
         [ "$(echo ~/data-database-*)" = "$HOME/data-database-*" ]
         rm -r ~/physical/data-database-* && rm -rf ~/data
     done
+    echo 3 > ~/says
     ! echo yes | ~/workriver/3/install.sh --data ~/gone 2> /tmp/said
+    rm ~/says
     grep "gone cannot be entered. Nothing is changed" /tmp/said
     test ! -e ~/workriver/bin
     echo yes | ~/workriver/3/install.sh --data ~/disk/data > /tmp/said
-    [[ $(</tmp/said) != *"keeps its version"* ]]' - "/home/me/it's a \$disk" < "$tmp/3.tar.gz" >"$tmp/said" 2>&1 || fail "data behind a link: $(cat "$tmp/said")"
+    [[ $(</tmp/said) != *"keeps its version"* ]]
+    ! ~/workriver/3/install.sh --data ~/disk/data < /dev/null > /tmp/said
+    grep "installed here already; this change is still to come" /tmp/said' - "/home/me/it's a \$disk" < "$tmp/3.tar.gz" >"$tmp/said" 2>&1 || fail "data behind a link: $(cat "$tmp/said")"
 ok 'the copy of data behind a link is of the real directory'

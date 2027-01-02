@@ -11,6 +11,8 @@ mod node;
 mod account;
 #[path = "entry/product.rs"]
 mod product;
+#[path = "entry/first_release.rs"]
+mod first_release;
 #[path = "entry/harnesses.rs"]
 mod harnesses;
 #[path = "entry/brief.rs"]
