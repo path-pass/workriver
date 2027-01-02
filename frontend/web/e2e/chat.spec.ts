@@ -1270,6 +1270,52 @@ fixedTest('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
   await expect(list(page).locator('[data-to-newest]')).toHaveCount(0)
 })
 
+fixedTest('a_list_gone_up_again_before_its_next_page_came_marks_nothing', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedInWithAllMessages(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const to = list(page).locator('[data-to-newest]')
+  // The newest is seen; then up until its page is dropped.
+  await wheelUntil(page, -600, async () => (await to.count()) > 0, 'none')
+  const row = list(page).locator(`[data-message="${await looked(page)}"]`)
+  const last = (await list(page).getAttribute('data-last'))!
+  // Down to the last row held, while the page after it is on its way; then up again to where the
+  // reader was: the page comes, and is dropped at once.
+  const next = await held(page, u => u.pathname === '/api/chat' && u.searchParams.has('after'))
+  await wheelUntil(page, 600, () => list(page).locator('[data-row]').last().evaluate(r => r.getBoundingClientRect().bottom <= r.closest('[data-scroller]')!.getBoundingClientRect().bottom + 1))
+  await expect.poll(next.waiting).toBe(1)
+  await wheelUntil(
+    page,
+    -600,
+    async () =>
+      (await row.count()) > 0 &&
+      (await row.evaluate(r => {
+        const v = r.closest('[data-scroller]')!.getBoundingClientRect()
+        return r.getBoundingClientRect().bottom > v.top + v.height / 2
+      })),
+    'none',
+  )
+  const dropped = list(page).evaluate(
+    (el, last) =>
+      new Promise<void>(ok =>
+        new MutationObserver((_, o) => {
+          if (el.getAttribute('data-last') !== last) return
+          o.disconnect()
+          ok()
+        }).observe(el, { attributeFilter: ['data-last'] }),
+      ),
+    last,
+  )
+  next.letGo()
+  await dropped
+  await expect(to).toBeVisible()
+  await expect(to).not.toHaveAttribute('data-heard', '')
+})
+
 test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_drawn_there', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await managersRestarted(d, harbor.id)

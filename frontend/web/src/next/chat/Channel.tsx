@@ -263,7 +263,7 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     r.drawn(held.pages.flatMap((p, k) => {
       if (k >= first && k <= last) return p.items.map(x => x.id)
       return p.items.filter(x => x.place.root === null && betweenAgents(x) && !x.replies_shown).map(x => x.id)
-    }), m.last === drawn.length - 1 ? held.items.at(-1)!.id : undefined)
+    }), held.end && m.last === drawn.length - 1 ? held.items.at(-1)!.id : undefined)
     // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
     // zone reaches past (window.ts). The ends of a selection keep their pages too, and those
     // between them and the zone, until it is collapsed; the reads go on.
