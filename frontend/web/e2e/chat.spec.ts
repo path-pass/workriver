@@ -1283,35 +1283,28 @@ fixedTest('a_list_gone_up_again_before_its_next_page_came_marks_nothing', async 
   await wheelUntil(page, -600, async () => (await to.count()) > 0, 'none')
   const row = list(page).locator(`[data-message="${await looked(page)}"]`)
   const last = (await list(page).getAttribute('data-last'))!
-  // Down to the last row held, while the page after it is on its way; then up again to where the
-  // reader was: the page comes, and is dropped at once.
+  // Down to the last row held, while the page after it is on its way; then up again, half a view
+  // past where the reader was: the page comes, and is dropped at once.
   const next = await held(page, u => u.pathname === '/api/chat' && u.searchParams.has('after'))
   await wheelUntil(page, 600, () => list(page).locator('[data-row]').last().evaluate(r => r.getBoundingClientRect().bottom <= r.closest('[data-scroller]')!.getBoundingClientRect().bottom + 1))
   await expect.poll(next.waiting).toBe(1)
-  await wheelUntil(
-    page,
-    -600,
-    async () =>
-      (await row.count()) > 0 &&
-      (await row.evaluate(r => {
-        const v = r.closest('[data-scroller]')!.getBoundingClientRect()
-        return r.getBoundingClientRect().bottom > v.top + v.height / 2
-      })),
-    'none',
-  )
-  const dropped = list(page).evaluate(
-    (el, last) =>
-      new Promise<void>(ok =>
+  // (The row's own page went too, above the view, and is read again on the way.)
+  await wheelUntil(page, -600, async () => (await row.count()) > 0 && (await row.evaluate(r => r.getBoundingClientRect().bottom > r.closest('[data-scroller]')!.getBoundingClientRect().bottom)), 'none')
+  // Watched before the page is let go: it can come and go within a frame.
+  const watch = await list(page).evaluateHandle(
+    (el, last) => ({
+      dropped: new Promise<void>(ok =>
         new MutationObserver((_, o) => {
           if (el.getAttribute('data-last') !== last) return
           o.disconnect()
           ok()
         }).observe(el, { attributeFilter: ['data-last'] }),
       ),
+    }),
     last,
   )
   next.letGo()
-  await dropped
+  await watch.evaluate(w => w.dropped)
   await expect(to).toBeVisible()
   await expect(to).not.toHaveAttribute('data-heard', '')
 })
