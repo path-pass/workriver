@@ -600,9 +600,13 @@ starts the part's first job, `macos-P`: `gh run rerun --job DATABASE_ID`, with t
 `gh run view ID --json jobs --jq '.jobs[] | {name, databaseId}'`. The jobs that hang on it come
 along: its second ask, `result` and `whole-suite`. Never `gh run rerun ID --failed`: GitHub counts a
 first job without a machine as failed also when the part's second passed, and would run that part's
-tests again. Several such parts are started one after the other, each when the run has ended, and
-none once a test has failed. It needs the page tests' reports of the first attempt, which are kept
-3 days: after that a new run is needed.
+tests again. A run started again keeps its commit and its concurrency group: an old one would cancel
+the newer run of its pull request, and on `main` or a `release/x.y` take the place of a run that
+waits. So a part is started again only in the newest run of its pull request or branch, for its
+present head, and while no other run of it is under way or waiting; an older run is left as it is.
+Several such parts are started one after the other, each when the run has ended and after another
+look at all this, and none once a test has failed. It needs the page tests' reports of the first
+attempt, which are kept 3 days: after that a new run is needed.
 
 **Merge only when green, and only what the user said yes to** (README section 5.6). This
 repository's own steps:
