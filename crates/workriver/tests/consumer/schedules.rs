@@ -740,3 +740,41 @@ fn a_suggestion_sends_nothing_before_the_users_word() {
     assert_eq!((runs(&t).len(), next(&t).as_deref()), (1, Some("22:10")));
     assert!(said(&t).starts_with("Scheduled instruction put in force by the user (every hour). Due 2027-01-04T21:10Z, ") && said(&t).ends_with("\nlook at the issues"), "{}", said(&t));
 }
+
+// ---- beside a question of the manager's ------------------------------------------------------
+
+/// A run wakes a manager whose question waits, and is no word of the user: the question waits on,
+/// with its answer too when the run is taken back, and what begins with the answer covers no time.
+#[test]
+fn a_run_and_a_question_of_the_manager_leave_each_other_alone() {
+    if alone::in_parent() { return }
+    let (t, m) = with_manager("07:00");
+    let (n, project) = (&t.k.w.n, workriver_chat::Channel::Project(t.k.w.project.clone()));
+    let post = |by: &workriver::access::Caller<'_, _>, place, to, text: &str, draft, ask| workriver::inputs::post(n.b, n.chat, by, &workriver::inputs::Post { place, to, text: text.into(), draft, files: vec![], ask }).unwrap();
+    let ask = workriver::inputs::Question { title: "Which colour?".into(), options: vec![] };
+    let card = post(&t.k.w.mc, workriver_chat::Place::main(project.clone()), None, "", None, Some(ask));
+    let stands = || {
+        let q = n.b.read(|v| workriver::inputs::question::of_cards(n.b, v, std::slice::from_ref(&card))).unwrap()[&card].0.clone();
+        (q.answer().cloned(), q.opening)
+    };
+    let id = make(&t, every(60));
+    goes(&t, "08:00");
+    answers(&t, &m);
+    assert_eq!((state(&t, &runs(&t)[0]), stands()), (State::Effect, (None, 1)));
+    assert!(reminded(&t).iter().all(|(of, ..)| of != m.as_str()), "{:?}", reminded(&t));
+
+    // Both wait behind a turn: the run is taken back, the answer is not.
+    busy(&t, &m);
+    goes(&t, "09:00");
+    let thread = workriver_chat::Place::thread(project, card.clone());
+    let answer = post(&t.k.w.user, thread, Some(Recipient::Agent(m.clone())), "red", Some(workriver::ids::DraftId::parse(card.as_str()).unwrap()), None);
+    order(&t, &id, ScheduleOrder::Pause).unwrap();
+    assert_eq!((state(&t, &runs(&t)[1]), stands()), (State::TakenBack, (Some(answer.clone()), 1)));
+    order(&t, &id, ScheduleOrder::Resume).unwrap();
+    seeded::set(at("10:30"));
+    ends(&t, &m);
+    answers(&t, &m);
+    assert_eq!((state(&t, &answer), stands()), (State::Effect, (Some(answer.clone()), 1)));
+    assert_eq!((runs(&t).len(), next(&t).as_deref()), (3, Some("11:00")), "the run of 10:00 is sent: the answer's begin covers no time");
+    t.no_failures();
+}
