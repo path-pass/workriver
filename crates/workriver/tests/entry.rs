@@ -6,6 +6,7 @@
 //! the project's manager, a worker of an intent and a
 //! blind reviewer, each by its own token.
 
+mod alone;
 mod node;
 #[path = "entry/account.rs"]
 mod account;

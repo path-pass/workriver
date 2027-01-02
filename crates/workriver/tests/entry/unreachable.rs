@@ -435,6 +435,7 @@ fn unreachable_manager_stopped_on_another_machine() {
 /// was connected when the service stopped is counted from its start.
 #[test]
 fn unreachable_after_a_restart() {
+    if crate::alone::in_parent() { return }
     let (mut remote, fx) = Remote::new();
     let (fx, mut s, user) = serve_fx(fx);
     remote.connect(&s);
@@ -451,6 +452,9 @@ fn unreachable_after_a_restart() {
             child.kill().unwrap();
             child.wait().unwrap();
         }
+        node::released(&s.pair.data, node::DATA_LOCKS);
+        node::released(&s.pair.data, node::MACHINE_LOCK);
+        node::reserve_released(s.pair.port);
     };
     stop(&mut s);
     clock.write();

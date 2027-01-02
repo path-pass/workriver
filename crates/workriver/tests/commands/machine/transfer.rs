@@ -119,7 +119,8 @@ fn a_short_wrong_extra_or_oversize_answer_never_releases_the_head() {
             _ => {}
         }
         if !fault.starts_with(['4','5']) {
-            write!(x.0,"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n{body}").unwrap();
+            // In one write: the machine may close as soon as it has read the head.
+            x.0.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n{body}").as_bytes()).unwrap();
         }
         drop(x);
         let event = log.recv().unwrap();

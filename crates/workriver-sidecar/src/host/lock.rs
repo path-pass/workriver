@@ -338,6 +338,7 @@ mod tests {
     /// what cannot be tried is never free.
     #[test]
     fn whether_a_lock_is_held_is_asked_without_making_it() {
+        if crate::alone::in_parent() { return }
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("lock");
         assert!(!held(&path).unwrap() && !path.exists(), "made by the question");
