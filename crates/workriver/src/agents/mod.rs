@@ -918,7 +918,7 @@ const NOT_A_WORKER: [&str; 6] = ["workriver", "user", "you", "human", "manager",
 /// Whether `name` may be a new worker's (the page says "NAME asks" in its own sentences). One that
 /// is there stays as it is.
 fn may_be_named(name: &str) -> bool {
-    workriver_chat::one_line(name, NAME) && workriver_chat::clean(name) == name && !NOT_A_WORKER.contains(&name.trim().to_lowercase().as_str())
+    workriver_chat::one_line(name, NAME) && workriver_chat::clean(name) == name && name.trim() == name && !NOT_A_WORKER.contains(&name.to_lowercase().as_str())
 }
 
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
@@ -931,7 +931,7 @@ fn may_be_named(name: &str) -> bool {
 pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
     if !may_be_named(&new.name) {
-        return Err(Error::Invalid(format!("A worker's name is one line of 1 to {NAME} characters with nothing hidden in it, and not {} or {}.", NOT_A_WORKER[..5].join(", "), NOT_A_WORKER[5]).into()));
+        return Err(Error::Invalid(format!("A worker's name is one line of 1 to {NAME} characters with nothing hidden in it and no space at its ends, and not {} or {}.", NOT_A_WORKER[..5].join(", "), NOT_A_WORKER[5]).into()));
     }
     nonempty("the harness", &new.harness)?;
     let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();

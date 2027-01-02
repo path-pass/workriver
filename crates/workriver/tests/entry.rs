@@ -3025,11 +3025,11 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let new = json!({"name": "reviewer-two", "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T6a");
     // A name is read by a person, beside workriver's own words: by either way in it is one short
-    // line that hides nothing and is nobody else's. A joiner alone is none; one within a name stays.
+    // line that hides nothing, a space at its ends neither, and is nobody else's. A joiner alone is none; one within a name stays.
     let long = "n".repeat(41);
     for path in [path.clone(), format!("/api/intents/{i}/agents")] {
-        for name in ["", " ", "\u{200d}", "two\nlines", "two\u{2028}lines", "a\tb", "fire\u{202e}xof", "user\u{200b}", long.as_str(), "workriver", "User", "YOU", "human", "Manager", " teamlead "] {
-            refused_in_state(post(s.port, &path, tl, &json!({"name": name, "harness": "claude"})), "A worker's name is one line of 1 to 40 characters with nothing hidden in it, and not workriver, user, you, human, manager or teamlead.");
+        for name in ["", " ", "\u{200d}", "two\nlines", "two\u{2028}lines", "a\tb", "fire\u{202e}xof", "user\u{200b}", long.as_str(), "workriver", "User", "YOU", "human", "Manager", "teamlead", "builder ", " builder", "builder\u{a0}"] {
+            refused_in_state(post(s.port, &path, tl, &json!({"name": name, "harness": "claude"})), "A worker's name is one line of 1 to 40 characters with nothing hidden in it and no space at its ends, and not workriver, user, you, human, manager or teamlead.");
         }
     }
     let a = ok(post(s.port, &path, tl, &new));
