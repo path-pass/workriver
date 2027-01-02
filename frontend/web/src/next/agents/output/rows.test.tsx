@@ -626,19 +626,20 @@ describe('the harness text drawn as text', () => {
   })
 
   it.each([
-    ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'no frame of its own'],
-    ['zh-CN', '机器已断线。', '机器读取失败。', '没有自己的帧'],
-    ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', '固有のフレームなし'],
-  ])('a raw frame distinguishes a cut, failure and empty answer (%s)', async (lang, cut, failed, none) => {
+    ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'no frame of its own', 'a row that cannot be read'],
+    ['zh-CN', '机器已断线。', '机器读取失败。', '没有自己的帧', '一行读不出来'],
+    ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', '固有のフレームなし', '読めない行'],
+  ])('a raw frame distinguishes a cut, failure, an empty answer and a damaged one (%s)', async (lang, cut, failed, none, damaged) => {
     const previous = i18n.language
     try {
       await i18n.changeLanguage(lang)
       const refuse = (code: string) => new Refused(code === 'machine.read_failed' ? 503 : 422, { kind: code === 'machine.read_failed' ? 'unavailable' : 'invalid', code, params: { machine: 'far' }, message: 'unused' })
-      const rows = ['a', 'b', 'c'].map(id => row('tool', codex.command(id, 'started')))
+      const rows = ['a', 'b', 'c', 'd'].map(id => row('tool', codex.command(id, 'started')))
       vi.mocked(outputRow).mockRejectedValueOnce(refuse('machine.cut_off')).mockRejectedValueOnce(refuse('machine.read_failed')).mockResolvedValueOnce(rows[2])
+        .mockResolvedValueOnce({ file: 'a', generation: 1, seq: rows[3]!.seq, unreadable: true })
       draw(rows)
       for (const button of host.querySelectorAll<HTMLButtonElement>('[data-raw-ask]')) await act(async () => button.click())
-      expect([...host.querySelectorAll('[data-raw]')].map(r => r.textContent)).toEqual([cut, failed, none])
+      expect([...host.querySelectorAll('[data-raw]')].map(r => r.textContent)).toEqual([cut, failed, none, damaged])
     } finally {
       await act(async () => void (await i18n.changeLanguage(previous)))
     }

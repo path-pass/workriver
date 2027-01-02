@@ -318,7 +318,9 @@ function Raw({ agent, file, generation, seq }: { agent: string; file: string; ge
     <div className="mt-1 rounded-sm bg-sunken px-2 py-1" data-raw="">
       {error !== undefined ? (
         <p className="text-xs text-ink-2">{words(error)}</p>
-      ) : item === undefined ? null : 'large' in item ? (
+      ) : item === undefined ? null : 'unreadable' in item ? (
+        <Unreadable />
+      ) : 'large' in item ? (
         <p className="text-xs text-ink-2">{t('out.large', { kind: item.kind, body: bytes(item.large.body), raw: bytes(item.large.raw) })}</p>
       ) : 'raw' in item && item.raw !== undefined ? (
         <Plain text={item.raw} part={`raw-${seq}`} />
