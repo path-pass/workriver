@@ -13,10 +13,8 @@ const LINE: usize = 120;
 
 /// The marks of a text that are skipped wherever they stand.
 const MARKS: &str = "[*_~`]*";
-/// Blanks with at most one line end, and the quote marks after it.
-const BLANKS: &str = r"[\t\p{Zs}]*(?:\r?\n[\t\p{Zs}]*(?:>[\t\p{Zs}]*)*)?";
-/// The same, and not nothing.
-const SPACE: &str = r"(?:[\t\p{Zs}]+|[\t\p{Zs}]*\r?\n[\t\p{Zs}]*(?:>[\t\p{Zs}]*)*)";
+/// The same and blanks, in any order.
+const GAP: &str = r"[\t\p{Zs}*_~`]*";
 
 /// The phrases of one search, each a pattern of which every character asked for is escaped.
 pub struct Words(Vec<Regex>);
@@ -77,9 +75,10 @@ fn narrow(c: char) -> char {
 
 /// The pattern of a phrase (chat.md 10). Between two characters of which one is Chinese, Japanese or
 /// Korean: blanks, marks and one line end, or nothing. Between two others: marks, and where the
-/// phrase has a space blanks or one line end.
+/// phrase has a space a blank or the line end at least.
 fn pattern(phrase: &str) -> String {
     let wide = |c: char| c >= '\u{2E80}';
+    let end = format!(r"\r?\n{GAP}(?:>{GAP})*");
     let mut out = String::from("(?i)");
     let (mut before, mut space) = (None, false);
     for c in phrase.trim().chars().map(narrow) {
@@ -88,8 +87,8 @@ fn pattern(phrase: &str) -> String {
             continue;
         }
         match before {
-            Some(b) if wide(b) || wide(c) => out += &format!("{MARKS}{BLANKS}{MARKS}"),
-            Some(_) if space => out += &format!("{MARKS}{SPACE}{MARKS}"),
+            Some(b) if wide(b) || wide(c) => out += &format!("{GAP}(?:{end})?"),
+            Some(_) if space => out += &format!(r"{MARKS}(?:[\t\p{{Zs}}]{GAP}(?:{end})?|{end})"),
             Some(_) => out += MARKS,
             None => {}
         }
@@ -130,6 +129,11 @@ mod tests {
             ("backup plan", "backup\r\nplan"),
             ("backup plan", "the **backup** plan"),
             ("backup plan", "> the `backup`\n> > plan"),
+            ("备份", "备 ** 份"),
+            ("备份", "备 **\n> 份"),
+            ("备份", "备\n> ** 份"),
+            ("a b", "a ** b"),
+            ("a b", "a ** \n> _b"),
             ("store/chat.rs", "see `store/chat.rs`:12"),
             ("i14", "在i14里"),
             ("用manager", "先用 manager 说"),
@@ -152,6 +156,8 @@ mod tests {
             ("不要备份", "不要「备份」"),
             ("backup plan", "the backup\n\nplan"),
             ("backup plan", "the backup\n>\n> plan"),
+            ("备份", "备 **\n ** \n份"),
+            ("a b", "a**b"),
             ("a.*b", "a and b"),
         ] {
             assert!(!words(&[asked]).stand_in(&[text]), "{asked:?} in {text:?}");
