@@ -36,26 +36,23 @@ const GATE_KINDS = [...KINDS, 'deliveries', 'agents', 'projects'] as const
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function TaskPanel({ address, task, intentNo, decider, intent, team, lines, rows, commits, failed, narrow }: { address: IntentAddress; task: string; intentNo: number; decider: Decider; intent: IntentState; team: TeamState | undefined; lines: Line[]; rows: TaskRow[] | undefined; /** Of the open lines. */ commits?: Commits; failed?: { error: unknown; retry: () => void }; narrow: boolean }) {
-  const { t: text, when, lang } = useIntentText()
-  const { t: say } = useAgentsText()
-  const cause = useCause()
+/** What is around a task, as its intent's own reads have it. `commits`: of the open lines. */
+interface Around { intentNo: number; decider: Decider; intent: IntentState; team: TeamState | undefined; lines: Line[]; rows: TaskRow[] | undefined; commits?: Commits; failed?: { error: unknown; retry: () => void } }
+
+/** A task's own read with what is drawn of it: for its panel, and for a gate's page. */
+export function useTask(address: Pick<IntentAddress, 'project' | 'intent'>, task: string, { intentNo, decider, intent, team, lines, rows, commits, failed }: Around) {
   // Not known while the intent's tasks are not read, or could not be: it may be a gate.
   const kind = rows?.find(r => r.id === task)?.kind ?? 'gate'
-  const kinds = kind === 'gate' ? GATE_KINDS : KINDS
-  const read = useLive(`task-panel:${task}`, kinds, () => calls.taskWhole(task))
+  const read = useLive(`task-panel:${task}`, kind === 'gate' ? GATE_KINDS : KINDS, () => calls.taskWhole(task))
   const agents = useAgents(address.project, address.intent).byId
-  // Unpicked, the channel is back on the right, whatever was there; the flow stays, whatever view is kept.
-  const close = () => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow' })
-  useEscape('panel', close)
   // A gate this page found over after an answer no reply came for: drawn so until this read is as new.
-  const { sent, close: forget } = useContext(AnswersContext)!
+  const { sent, stop } = useContext(AnswersContext)!
   const found = sent[task]?.delivery
   const own = read.data?.task
   useEnded(address.intent, { intent, team }, own && [own])
   const stale = own?.state === 'waiting' && found?.step === 'over'
   const caught = own !== undefined && !stale && found?.step === 'over'
-  useEffect(() => { if (caught) forget(task) }, [caught, forget, task])
+  useEffect(() => { if (caught) stop(task) }, [caught, stop, task])
   const names = read.data?.names
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
   const t = stale ? found.gate : own
@@ -77,10 +74,27 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const reading = (t?.reviews && !rows && !failed) || Object.values(made).some(m => m && m.list === undefined) || (into && there.data === undefined && there.error === undefined)
   const drawn = useWaited() || !reading
   const elsewhere = t !== undefined && t.intent !== address.intent
-  if (t === undefined || elsewhere || !drawn)
+  return {
+    t, agents, lookup,
+    /** Drawn in its place while there is nothing of it to draw. */
+    instead: t !== undefined && !elsewhere && drawn ? undefined : elsewhere || (!t && isNotHere(read.error)) ? <NotHere /> : !t && read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />,
+    shown: t && { ...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider, intent, team }), made, merging },
+  }
+}
+
+export function TaskPanel({ address, task, narrow, ...around }: Around & { address: IntentAddress; task: string; narrow: boolean }) {
+  const { t: text, when, lang } = useIntentText()
+  const { t: say } = useAgentsText()
+  const cause = useCause()
+  const { intentNo, rows, failed } = around
+  // Unpicked, the channel is back on the right, whatever was there; the flow stays, whatever view is kept.
+  const close = () => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow' })
+  useEscape('panel', close)
+  const { t, agents, lookup, instead, shown } = useTask(address, task, around)
+  if (instead !== undefined || t === undefined || shown === undefined)
     return (
       <div className="flex min-h-0 flex-1 items-start overflow-y-auto bg-surface" data-task-panel="">
-        <div className="min-w-0 flex-1">{elsewhere || (!t && isNotHere(read.error)) ? <NotHere /> : !t && read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />}</div>
+        <div className="min-w-0 flex-1">{instead}</div>
         <Button variant="ghost" size="xs" className="m-2 flex-none" onClick={close} data-close="">{text('task.close')}</Button>
       </div>
     )
@@ -92,9 +106,7 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
       {failed && <div className="flex-none border-b border-line bg-surface"><FailedRead {...failed} /></div>}
       <Detail
         key={t.id}
-        {...unitOf(t, { project: address.project, intentNo, rows, lines, agents, names, decider, intent, team })}
-        made={made}
-        merging={merging}
+        {...shown}
         waits={t.state === 'doing' && <Waits t={t} gates={t.after.flatMap(id => (rows ?? []).filter(r => r.id === id && asksUser(r)))} name={r => taskName(intentNo, r)} pick={task => go({ kind: 'intent', project: address.project, intent: address.intent, task })} idle={rests && say(rests.key as never, written({ ...rests.values, since: when(agent!.state_since_ms) }, lang, cause))} open={card => go({ ...address, thread: undefined, talk: undefined, right: undefined, message: card })} />}
         link={new URL(format({ kind: 'intent', project: address.project, intent: address.intent, task }), window.location.href).href}
         finding={address.finding}

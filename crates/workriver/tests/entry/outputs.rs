@@ -35,7 +35,7 @@ fn listed_and_shown() {
     lead(&["task","deliver",&t,"--file",text.to_str().unwrap(),"--attach",shot.to_str().unwrap()],0);
     let answers = [
         (&gates[0],json!({"result":"answered","option":"now","text":"but gently"}),"answered\nOption (an agent's words):\n  | Do it now\nThe user's words:\n  | but gently"),
-        (&gates[1],json!({"result":"answered","option":"other","text":"never"}),"answered\nOption: Other, none of those offered\nThe user's words:\n  | never"),
+        (&gates[1],json!({"result":"answered","option":"other","text":"never"}),"answered\nOption: None of these\nThe user's words:\n  | never"),
         (&gates[2],json!({"result":"done"}),"done\nThe user wrote nothing with it."),
         (&fx.gate,json!({"result":"problem","text":"it is blank"}),"problem\nThe user's words:\n  | it is blank"),
     ];

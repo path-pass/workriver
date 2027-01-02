@@ -33,6 +33,9 @@ export function onScreen(row: RowEntry, top: boolean): boolean {
   return row.intersectionRatio === 1 || (row.boundingClientRect.height > row.rootBounds.height && top)
 }
 
+/** What a row has to be inside to be seen: its list; on the page of one thing (answer/Page.tsx) that page. */
+const boxOf = (row: Element) => row.closest('[data-answer-page], [data-conversation-list]')
+
 /** One conversation's rows to the user, watched; its read position moved as they are seen. */
 export class Seen {
   private io: IntersectionObserver | null = null
@@ -44,7 +47,6 @@ export class Seen {
   private readonly tops = new Set<string>()
   /** Rows on screen now, seen or not (another window may be in front). */
   private readonly now = new Set<string>()
-  private readonly seen = new Set<string>()
   private unread: readonly Message[] = []
   private sent = -1
   private asking = false
@@ -53,6 +55,8 @@ export class Seen {
     private readonly place: Conversation,
     private readonly failed: (e: unknown) => void,
     private readonly mark: (c: Conversation, upto: number) => Promise<unknown> = markRead,
+    /** What was seen; one set for every view of a place. */
+    private readonly seen = new Set<string>(),
   ) {}
 
   /** Watches while the conversation is drawn: its rows, and the page's window coming to the front. */
@@ -80,15 +84,15 @@ export class Seen {
   }
 
   private observe(row: Element) {
-    // The visible box is the list's own; a list drawn anew has a new one.
-    const root = row.closest('[data-conversation-list]')
+    // A list drawn anew has a new box.
+    const root = boxOf(row)
     if (this.io === null || root !== this.root) {
       this.io?.disconnect()
       this.root = root
       // One that was replaced may still have something to say: of before.
       const io: IntersectionObserver = new IntersectionObserver(entries => this.io === io && this.saw(entries), { root, threshold: [0, 1] })
       this.io = io
-      for (const e of this.ids.keys()) if (e.closest('[data-conversation-list]') === root) this.io.observe(e)
+      for (const e of this.ids.keys()) if (boxOf(e) === root) this.io.observe(e)
     } else {
       const w = this.ids.get(row)!
       this.io.observe(w.row)

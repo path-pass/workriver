@@ -5,6 +5,7 @@ import { useContext, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { contentLang } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { visible, visibleStrict } from '@/content/visible'
 import { Icon, Mark } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
@@ -14,9 +15,8 @@ import { markRead } from '../api/conversation'
 import { useLive } from '../api/useLive'
 import type { Message } from '../api/messages'
 import { RefusalLine } from '../app/frames'
-import { TONE } from '../app/roles'
-import { useOpening } from '../app/openMessage'
-import { goToMessage } from '../app/route'
+import { OrderContext } from '../app/order'
+import { PICKED, TONE } from '../app/roles'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useCalled, useChatText, useFoundMerged } from '../chat/text'
@@ -24,12 +24,11 @@ import { useAgentsText, useCause, useNotice } from '../agents/text'
 import { kindIcon, kindName } from '../intents/kinds'
 import { useIntentText } from '../intents/text'
 import { useMinute } from '../lib/clock'
-import { RulesContext } from '../projects/rules'
 import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
 import { GROUPS, LOG, type Group, type InboxRow } from './select'
-import { goToNeed, type AllNeeds } from './shared'
+import { goToNeed, inConversation, useNeeds, type AllNeeds } from './shared'
 
 /** A row as the list holds it. */
 export interface Listed {
@@ -47,13 +46,8 @@ interface Naming {
   machines: ReadonlyMap<string, string>
 }
 
-/** What a row does besides leading to the middle. */
-interface Acts {
-  /** The user marked it read. */
-  read: (r: InboxRow) => void
-  /** Opens a message in the conversation; refused when it cannot. */
-  onMessage: (message: string) => Promise<void>
-}
+/** What a row does besides leading there: `read`, the user marked it so. */
+interface Acts { read: (r: InboxRow) => void }
 
 /** An id's page name, as the answer names it; the id itself when it is not here. */
 function nameOf(names: AllNeeds['names'], id: string): string {
@@ -81,7 +75,7 @@ function Place({ project, thing }: { project: string; thing?: string }) {
   return <span className="unit"><span className="opacity-70"><span lang={contentLang(project)}>{visible(project)}</span>{thing && ' / '}</span>{thing && <span lang={contentLang(thing)}>{visible(thing)}</span>}</span>
 }
 
-function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage: (id: string) => void): Drawn {
+function useDrawn(r: InboxRow, { titles, names, machines }: Naming): Drawn {
   const { t, num, waited, lang } = useAttentionText()
   const chat = useChatText()
   const intents = useIntentText()
@@ -92,11 +86,10 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
   const called = useCalled()
   const foundMerged = useFoundMerged()
   const work = useContext(ShowWork)
-  const rules = useContext(RulesContext)
   const project = (id: string) => titles[id] ?? id
-  const middle = () => {
+  const open = () => {
     goToNeed(r, 'needs')
-    work()
+    if (!inConversation(r)) work()
   }
   switch (r.kind) {
     case 'approval': {
@@ -107,8 +100,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         meta: <>{a.task !== null && <span className="flex-none font-mono">{a.task.name}</span>}<Place project={project(a.project)} /></>,
         // What a question asks is on its card, whole.
         under: a.approval.kind === 'question' ? undefined : visibleStrict(a.approval.summary),
-        // Its card is where the request is shown whole and answered.
-        open: () => openMessage(a.approval.card),
+        open,
       }
     }
     case 'stopped': {
@@ -118,7 +110,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'stalled', icon: 'terminal',
         title: s.gone ? t('stoppedGone', { task: s.name, agent }) : t('stopped', { task: s.name, agent, ago: waited(r.since) }),
         meta: <Place project={project(s.project)} thing={s.title} />,
-        open: middle,
+        open,
       }
     }
     case 'gate': {
@@ -127,7 +119,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'gate', icon: kindIcon({ kind: 'gate', subkind: g.subkind }, 'you'),
         title: <><span className="font-mono">{g.name}</span> <span className="font-normal opacity-70">{kindName(intents.t, { kind: 'gate', subkind: g.subkind, choice: g.choice })}</span> {visible(g.title)}</>, lang: contentLang(g.title),
         meta: <>{g.commit && <span className="flex-none font-mono" data-commit="">{g.commit.slice(0, 8)}</span>}<Place project={project(g.project)} thing={g.line.title} /></>,
-        open: middle,
+        open,
       }
     }
     case 'question': {
@@ -137,7 +129,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         title: t('asks', { agent: called(q.agent_name, q.role) }),
         meta: <Place project={project(q.project)} thing={q.intent?.title} />,
         under: visible(q.title), asks: q,
-        open: () => openMessage(q.message),
+        open,
       }
     }
     case 'rules':
@@ -145,7 +137,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'gate', icon: 'pen',
         title: t(`rules.${r.rules.audience}`),
         meta: <Place project={project(r.rules.project)} />,
-        open: () => rules.open(r.rules.project, r.rules.audience),
+        open,
       }
     case 'lead': {
       const l = r.lead
@@ -155,7 +147,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'seat', icon: 'manager',
         title: l.tries === null ? t('leadGone', { intent: `i${l.no}` }) : t('leadKeepsStopping', { intent: `i${l.no}`, tries: num(l.tries) }),
         meta: <><span className={`truncate ${TONE[said.tone]}`} title={word}>{word}</span><Place project={project(l.project)} thing={l.title} /></>,
-        open: middle,
+        open,
       }
     }
     case 'manager': {
@@ -165,7 +157,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'seat', icon: 'manager',
         title: t('managerKeepsStopping', { project: visible(project(m.project)), tries: num(m.tries) }),
         meta: <span className={`truncate ${TONE.hold}`} title={word}>{word}</span>,
-        open: middle,
+        open,
       }
     }
     case 'findings': {
@@ -182,12 +174,12 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
             <Place project={project(f.project)} />
           </>
         ),
-        open: middle,
+        open,
       }
     }
     case 'cut_off': {
       const c = r.machine
-      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('cutOff', { machine: visible(c.name), when: chat.when(r.since) }), meta: t('waitingAgents', { count: c.agents }), open: middle }
+      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('cutOff', { machine: visible(c.name), when: chat.when(r.since) }), meta: t('waitingAgents', { count: c.agents }), open }
     }
     case 'sign_in': {
       const s = r.signIn
@@ -196,7 +188,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'machine', level: 'warn', icon: 'machine',
         title: t('signIn', { harness: visible(s.harness), machine: visible(machine) }),
         meta: <><span>{t('agents', { count: s.agents })}</span><span className="truncate">{t('noControl')}</span></>,
-        open: middle,
+        open,
       }
     }
     case 'quota': {
@@ -206,11 +198,11 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         kind: 'machine', level: 'warn', icon: 'machine',
         title: t('quota', { harness: visible(q.harness), machine: visible(machine) }),
         meta: <><span className="flex-none">{t('quotaAgents', { count: q.agents })}</span><span className="truncate">{t('goesOn')}</span></>,
-        open: middle,
+        open,
       }
     }
     case 'failing':
-      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('failing'), meta: <span className="truncate" title={t('failingLog')}>{t('failingLog')}</span>, under: LOG, open: middle }
+      return { kind: 'machine', level: 'warn', icon: 'machine', title: t('failing'), meta: <span className="truncate" title={t('failingLog')}>{t('failingLog')}</span>, under: LOG, open }
     case 'message': {
       const m = r.message
       const first = m.record?.notice ? notice(m.record.notice, id => nameOf(names, id)) : m.record?.merged ? foundMerged(m.record.merged) : m.text.split('\n')[0]!
@@ -224,25 +216,36 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
             <span className="unit">{c.kind === 'intent' ? nameOf(names, c.id) : t('projectChannel', { project: visible(project(c.id)) })}</span>
           </>
         ),
-        open: () => goToMessage(m),
+        open,
       }
     }
   }
 }
 
-function Row({ l, naming, read, onMessage }: { l: Listed; naming: Naming } & Acts) {
+const NO_MACHINES: Naming['machines'] = new Map()
+/** What a row that has a page is about, in its own words. */
+export function RowTitle({ r }: { r: InboxRow }) {
+  const { project_titles, names } = useNeeds().data!
+  const d = useDrawn(r, { titles: project_titles, names, machines: NO_MACHINES })
+  return <>{d.title}{d.under && ` ${d.under}`}</>
+}
+
+function Row({ l, naming, read }: { l: Listed; naming: Naming } & Acts) {
   const { t, waited, when } = useAttentionText()
   const { row: r, settled } = l
   const act = useAct()
-  const opening = useOpening(onMessage)
-  const d = useDrawn(r, naming, opening.open)
+  const d = useDrawn(r, naming)
+  const order = useContext(OrderContext)!
+  // Nothing is left to do for it: it has no ground of its own.
+  const quiet = settled || order.quiet(r)
+  const picked = order.opened === r.key
   return (
     <li data-row={r.kind} data-id={r.key.slice(r.key.indexOf(':') + 1)}>
-      <div className="irow-pair flex items-center gap-1">
-        {/* Settled, it has no ground of its own: nothing is left to do for it. */}
-        <button type="button" className="irow min-w-0" data-kind={settled ? undefined : d.kind} data-level={settled ? undefined : d.level} onClick={d.open}>
+      {/* Where "Next" leads has an outline, and nothing that is heard: the button has its title. */}
+      <div className={cn('irow-pair flex items-center gap-1', picked && PICKED, order.next?.key === r.key && 'outline -outline-offset-1 outline-(--mark)')} data-next={order.next?.key === r.key ? '' : undefined}>
+        <button type="button" className="irow min-w-0" data-kind={quiet ? undefined : d.kind} data-level={quiet ? undefined : d.level} aria-current={picked ? 'page' : undefined} onClick={d.open}>
           <Icon name={d.icon} />
-          <span className="title" lang={d.lang}>{d.title}</span>
+          <span className="title picked-title" lang={d.lang}>{d.title}</span>
           <span className="meta">
             {settled && <span className="flex-none font-semibold" data-done="">{t(l.here ? 'readHere' : 'settled')}</span>}
             {/* A quota that is back: nobody waits for it, and nothing is still to go on. */}
@@ -258,7 +261,6 @@ function Row({ l, naming, read, onMessage }: { l: Listed; naming: Naming } & Act
         </button>
         {r.kind === 'message' && !settled && <MarkRead m={r.message} act={act} done={() => read(r)} />}
       </div>
-      {opening.refused !== null && <RefusalLine error={opening.refused} />}
       {act.error !== null && <RefusalLine error={act.error} />}
     </li>
   )

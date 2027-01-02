@@ -39,7 +39,7 @@ vi.mock('../api/calls', () => ({
   },
   message: async (id: string) => ({ message: { id, project: 'p', record: null, place: { channel: { kind: 'project' }, root: null } } }),
 }))
-vi.mock('../app/route', () => ({ MOVED: 'moved', go: () => {}, goToMessage: (m: { id: string }) => void svc.went.push(m.id), goToTask: () => {} }))
+vi.mock('../app/route', () => ({ MOVED: 'moved', go: () => {}, goToMessage: (m: { id: string }) => void svc.went.push(m.id), goToTask: () => {}, answerable: (m: { id: string }) => m, goToAnswer: (m: { id: string }) => void svc.went.push(`the page of ${m.id}`) }))
 
 const SINCE = '2026-12-30T05:02:00.000Z'
 const suggestion = (id: string, text: string) => ({ id, no: 4, text, agent: 'a1', message: 'm1' })
@@ -247,32 +247,34 @@ describe('the window', () => {
 describe('the card', () => {
   const card = () => host.querySelector('[data-card="rules"]')!
 
-  it('says which text it is for, that it waits, and why; it opens the window on that tab and answers nothing itself', async () => {
+  it('says which text it is for, that it waits, and why; it leads to its page and answers nothing itself', async () => {
     svc.rules.p = rules({ leads: { suggestion: suggestion('s1', 'one') } })
     await draw(message())
     await vi.waitFor(() => expect(card().textContent).toContain('because of this'))
-    expect(card().textContent).toContain('Suggests a change to the project’s rules for running the work· waits for you')
-    expect([...card().querySelectorAll('button')].map(b => b.textContent)).toEqual(['open the rules', 'copy id'])
-    await press('open the rules')
-    expect(picked()).toContain('Running the work')
-    // The page reads them once for the cards and the window.
+    expect(card().textContent).toContain('Suggests a change to the project’s rules for running the work· Waits for your answer')
+    expect([...card().querySelectorAll('button')].map(b => b.textContent)).toEqual(['answer it', 'copy id'])
+    await press('answer it')
+    expect(svc.went).toEqual(['the page of m1'])
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(svc.reads).toEqual(['p'])
   })
 
-  it('an old one, after a later save and a reload: still of its text, and waiting no more', async () => {
+  it('an old one, after a later save and a reload: still of its text, and waiting no more; it opens the window on that tab', async () => {
     svc.rules.p = rules({ leads: { version: 5, text: 'theirs', since: SINCE } })
     await draw(message())
     expect(card().textContent).toContain('rules for running the work')
-    expect(card().textContent).not.toContain('waits for you')
-    await press('open the rules')
+    expect(card().textContent).not.toContain('Waits')
+    await press('see it')
     expect(picked()).toBe('Running the work')
     expect(field().value).toBe('theirs')
+    // The page reads them once for the cards and the window.
+    expect(svc.reads).toEqual(['p'])
   })
 
   it('stops waiting when a newer one takes its place', async () => {
     svc.rules.p = rules({ leads: { suggestion: suggestion('s1', 'one') } })
     await draw(message(), message({ id: 'm2', record: { kind: 'rules', id: 's2' } }, 's2'))
-    const waits = () => [...host.querySelectorAll('[data-card="rules"]')].map(c => c.textContent!.includes('waits for you'))
+    const waits = () => [...host.querySelectorAll('[data-card="rules"]')].map(c => c.textContent!.includes('Waits for your answer'))
     expect(waits()).toEqual([true, false])
     svc.rules.p = rules({ leads: { suggestion: suggestion('s2', 'two') } })
     await noticed()

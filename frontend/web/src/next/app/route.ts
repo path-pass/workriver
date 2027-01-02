@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { remember } from '@/lib/storage'
 import type { Message } from '../api/messages'
 import { keptText } from './kept'
-import { format, parse, type Address } from './address'
+import { format, parse, type Address, type Right } from './address'
 
 const LAST = 'workriver.next.last'
 /** Told at each `go`, also to where the page is already. */
@@ -12,6 +12,12 @@ export const MOVED = 'workriver:address'
 
 function here(): Address {
   return parse(window.location.pathname, window.location.search, window.location.hash)
+}
+
+/** What the right column has in front, to stay there when the middle goes on. */
+export function rightNow(): Right {
+  const a = here()
+  return ('right' in a && a.right) || 'conversation'
 }
 
 /** The last place kept in this browser, when it is a place of this origin. */
@@ -27,14 +33,24 @@ function lastPlace(): URL | null {
 }
 
 const LED = 'workriver:led'
+let notified = false
+for (const moved of [MOVED, 'popstate']) window.addEventListener(moved, () => (notified = false))
+/** Says what was led to. `from`: a notification led there, until the page moves. */
+function led(id: string, from = false) {
+  notified = from
+  window.dispatchEvent(new CustomEvent(LED, { detail: id }))
+}
+/** Whether a notification led to where the page is: the browser would draw a ring there by what was typed last, which has nothing to do with it. */
+export const fromOutside = () => notified
+
 /** `a`, whichever finding of its task is named; a task is in the flow, whether or not the address says so. */
 const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined, view: a.task !== undefined && a.view === 'flow' ? undefined : a.view } : a)
 
-/** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task. */
-export function go(a: Address) {
+/** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task, nor to `replace` what is there. */
+export function go(a: Address, replace = false) {
   const url = format(a)
   if (url !== window.location.pathname + window.location.search + window.location.hash) {
-    if (anyFinding(a) === anyFinding(here())) window.history.replaceState(null, '', url)
+    if (replace || anyFinding(a) === anyFinding(here())) window.history.replaceState(null, '', url)
     else window.history.pushState(null, '', url)
   }
   window.dispatchEvent(new Event(MOVED))
@@ -47,7 +63,7 @@ export function go(a: Address) {
  */
 export function goToTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
   toTask(project, t)
-  if (t.finding !== undefined) window.dispatchEvent(new CustomEvent(LED, { detail: t.finding }))
+  if (t.finding !== undefined) led(t.finding)
 }
 
 function toTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
@@ -58,6 +74,16 @@ function toTask(project: string, t: { id: string; intent: string; root?: string;
     if (a.thread !== undefined && a.thread === t.root) return go({ ...a, ...shown, task: t.id, talk: 'channel' })
   }
   go({ kind: 'intent', project, intent: t.intent, task: t.id, finding: t.finding })
+}
+
+/**
+ * A view of an intent: the flow, an agent's output, a commit of a line's code. In the intent that is
+ * shown now the middle alone changes: its task stays picked, with the finding that is unfolded, and
+ * the right column stays as it is; so it is there again, back at the flow.
+ */
+export function goToView(to: Address) {
+  const a = here()
+  go(to.kind === 'intent' && a.kind === 'intent' && a.intent === to.intent ? { ...a, line: undefined, commit: undefined, agent: undefined, ...to } : to)
 }
 
 /**
@@ -74,14 +100,29 @@ export function goToMessage({ id, project, place: { channel, root } }: Pick<Mess
   go({ ...to, thread: itsOwn ? undefined : thread, message: id, talk: to.task === undefined || itsOwn ? undefined : 'channel', right: undefined })
 }
 
-/** The project's schedules, at `schedule`, also when that is the one named already; the conversation stays as it is. */
-export function goToSchedule(project: string, schedule: string) {
-  const a = here()
-  go({ ...(a.kind === 'project' && a.project === project ? a : { kind: 'project', project }), view: 'schedules', schedule })
-  window.dispatchEvent(new CustomEvent(LED, { detail: schedule }))
+/** What the page of one thing is of: a gate's `task`, or its message, and that message (a gate's card) where it is. */
+export interface Answerable { project: string; intent?: string; task?: string; card: string; thread?: string }
+
+/** A message as what the page is of. */
+export const answerable = ({ id, project, place: { channel, root } }: Pick<Message, 'id' | 'project' | 'place'>): Answerable =>
+  ({ project, intent: channel.kind === 'intent' ? channel.id : undefined, card: id, thread: root ?? undefined })
+
+/** The page of one thing, in the middle, the conversation beside it at its card. `right`: what was there stays in front. `replace`: the address of that page, put right. `outside`: from a notification. */
+export function goToAnswer({ project, intent, task, card, thread }: Answerable, { right, replace, outside }: { right?: Right; replace?: boolean; outside?: boolean } = {}) {
+  const at = { project, view: 'answer', of: card, message: card, right } as const
+  // A gate's conversation is its own thread, by its task.
+  go(intent === undefined ? { kind: 'project', ...at, thread } : { kind: 'intent', intent, ...at, task, thread: task === undefined ? thread : undefined }, replace)
+  if (!replace) led(task ?? card, outside)
 }
 
-/** `then`, each time something led to `id`, a finding or a schedule, whether or not the address changed by it. */
+/** The project's schedules, at `schedule`, also when that is the one named already; the conversation stays as it is. `outside`: from a notification. */
+export function goToSchedule(project: string, schedule: string, outside = false) {
+  const a = here()
+  go({ ...(a.kind === 'project' && a.project === project ? a : { kind: 'project', project }), view: 'schedules', schedule })
+  led(schedule, outside)
+}
+
+/** `then`, each time something led to `id`, a finding, a schedule or what a page is of, whether or not the address changed by it. */
 export function useLedTo(id: string, then: () => void) {
   useEffect(() => {
     const on = (e: Event) => (e as CustomEvent<string>).detail === id && then()

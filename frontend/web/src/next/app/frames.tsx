@@ -4,7 +4,7 @@ import { visible } from '@/content/visible'
 import { CopyButton } from '@/ui/CopyButton'
 import { Button } from '@/ui/primitives/button'
 import { cn } from '@/lib/utils'
-import { Broken, Refused, SessionMoved, SignedOut, Superseded, Unreachable } from '../api/client'
+import { Broken, Refused, SessionMoved, SignedOut, Superseded, Unreachable, Unreadable } from '../api/client'
 import { reasonText, useApiText } from '../api/text'
 import { useAppText } from './text'
 
@@ -24,6 +24,7 @@ export function useRefusalWords() {
   const { t } = useApiText()
   const words = (e: unknown): string => {
     if (e instanceof Unreachable) return t('unreachable')
+    if (e instanceof Unreadable) return t('unreadable', { name: e.file })
     if (e instanceof Broken) return t('broken', { field: e.field })
     if (e instanceof SignedOut) return t('signedOut')
     if (e instanceof SessionMoved) return t('sessionMoved')

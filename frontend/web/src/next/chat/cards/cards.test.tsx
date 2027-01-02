@@ -26,7 +26,7 @@ const moved: unknown[] = []
 const full = vi.fn()
 /** One column at a time, the work comes into view (page.md 13). */
 const shown = vi.fn()
-vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }) }))
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToView: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }), answerable: (m: Message) => ({ card: m.id }), goToAnswer: (page: object) => void moved.push(page) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
@@ -209,7 +209,7 @@ describe("a task's events", () => {
     expect(moved.pop()).toEqual({ project: review.project, task: { id: review.record!.id, intent: review.place.channel.id, root: review.place.root } })
   })
 
-  it("a gate waiting: one line with a link to its panel, where it is answered; no text of it, no button that answers", async () => {
+  it("a gate waiting: one line with a link to its page, where it is answered; no text of it, no button that answers", async () => {
     const m = of(f.threads.waits, 'gate')
     const task = m.record!.task!
     await draw(m)
@@ -217,7 +217,7 @@ describe("a task's events", () => {
     expect(card().querySelector('[data-gate-state="waiting"]')!.className).toContain('text-you-ink')
     expect(card().querySelector('[data-text], textarea, form')).toBeNull()
     await click('answer it')
-    expect(moved.pop()).toEqual({ project: m.project, task: { id: task.id, intent: m.place.channel.id, root: m.place.root } })
+    expect(moved.pop()).toEqual({ card: m.id, task: task.id })
     expect(shown).toHaveBeenCalledOnce()
   })
 
@@ -226,7 +226,7 @@ describe("a task's events", () => {
     ['decide', false, 'OK', 'Needs changes'],
     ['deploy', false, 'done', 'problem'],
     ['merge', false, 'Yes', 'No'],
-    ['decide', true, 'Other', 'problem'],
+    ['decide', true, 'None of these', 'problem'],
   ] as const)('%s with options %s: the card and receipt agree on each result', async (subkind, choice, yes, no) => {
     for (const kind of ['gate', 'gate_answered'] as const) {
       const m = of(f.threads.gate, kind)
@@ -245,14 +245,14 @@ describe("a task's events", () => {
     expect(card().querySelector('[data-head-line]')!.textContent).toBe('i1#3· answered: problemsee it')
     expect(text()).not.toContain('the page is blank')
     expect(host.querySelector('[data-files]')).toBeNull()
-    // A question's: the words of the option picked, drawn as text; Other as such. Its kind is a question's, not a design's.
+    // With options: the words of the one picked, drawn as text; "None of these" as such. Its kind is a decision's, not a design's.
     const asked = of(f.threads.gate, 'gate')
     const which = (picked?: string) => ({ ...asked, record: { ...asked.record!, task: { ...asked.record!.task!, subkind: 'decide', choice: true, result: 'answered' as const, picked } } })
     await draw(which('Now, **with** <b>this</b> build'))
-    expect(text()).toContain('Question: ')
+    expect(text()).toContain('Decision: ')
     expect(text()).toContain('· answered: Now, **with** <b>this</b> buildsee it')
     await draw(which())
-    expect(text()).toContain('· answered: Othersee it')
+    expect(text()).toContain('· answered: None of thesesee it')
     await draw(m)
     await click('see it')
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })

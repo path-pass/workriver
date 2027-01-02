@@ -74,11 +74,12 @@ pub(super) struct IntentTitle {
 }
 
 /// A request that waits for the user: the request, its agent and the agent's name, its task,
-/// the intent and project it is of, since when.
+/// the intent and project it is of, since when. `answering`: an answer to it is on its way.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ApprovalNeed {
     approval: Request,
+    answering: bool,
     agent: String,
     agent_name: String,
     task: Option<TaskName>,
@@ -240,6 +241,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .iter()
             .map(|a| ApprovalNeed {
                 approval: (&a.request).into(),
+                answering: a.answering,
                 agent: a.request.agent.to_string(),
                 agent_name: a.agent.clone(),
                 task: a.task.as_ref().map(|(id, name)| TaskName { id: id.clone(), name: name.clone() }),

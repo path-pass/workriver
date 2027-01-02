@@ -6,6 +6,7 @@ const ja: OneForm<typeof en> = {
   signedOut: 'セッションが終了しました。もう一度サインインしてください',
   sessionMoved: 'このブラウザはその間にサインインし直しました。何も送っていません。もう一度試してください',
   superseded: '何も送っていません：その間にエージェントが起動または終了しました',
+  unreadable: '何も送っていません：{{name}} は添付した後に変更または削除されました',
   unknown: '問題が発生しました',
   broken: 'サービスの応答に {{field}} がありません',
   codes: {

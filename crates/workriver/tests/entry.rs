@@ -3764,7 +3764,14 @@ fn the_acceptance_reader_finds_an_approval_in_a_page_as_it_is_served() {
 fn an_approval_s_answers_say_their_words_to_the_user_alone() {
     let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
     let (id, card) = the_request(&fx);
+    // Whether an answer to it is on its way: nothing is left for the user to do then, whichever window it was given in.
+    let answering = || ok(get(s.port, "/api/needs", &user))["approvals"][0]["answering"].clone();
+    assert_eq!(answering(), json!(false));
     let got = ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+    for (state, on_its_way) in [("waiting", true), ("begun", true), ("not_done", false), ("waiting", true)] {
+        assert_eq!(store(&fx).execute("UPDATE delivery SET state = ?2 WHERE thing_id = ?1", [got["answer"].as_str().unwrap(), state]).unwrap(), 1);
+        assert_eq!(answering(), json!(on_its_way), "{state}");
+    }
     let said = &got["approval"]["answers"][0]["said"];
     assert_eq!((said["kind"].clone(), said["word"].clone(), said["reason"].clone()), (json!("answer"), json!("not_delivered"), Value::Null), "{got}");
     assert_eq!(said["agent"], json!(fx.worker_id.as_str()), "{got}");

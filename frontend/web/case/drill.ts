@@ -463,7 +463,8 @@ async function pass(n: number, no: number) {
   await page.getByRole('tab', { name: 'Flow' }).click()
   await page.getByRole('button', { name: new RegExp('^i' + n + '#' + no + ' ') }).click()
   const panel = page.locator('[data-task-panel]')
-  const submit = panel.getByRole('button', { name: 'Submit' }), yes = panel.getByRole('radio', { name: /^Yes/ })
+  // Of the version it began with, or of the new one.
+  const submit = panel.getByRole('button', { name: /^(Submit|Answer)$/ }), yes = panel.getByRole('radio', { name: /^(Yes|OK)/ })
   await submit.waitFor()
   if (await yes.count() > 0) await yes.click()
   await submit.click()

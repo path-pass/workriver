@@ -42,9 +42,10 @@ pub struct Gate {
 /// An approval pending (page.md 7.2): the request (R10) without its answers, which the row
 /// does not draw (its card does), its agent's name, the task its agent is doing with its page
 /// name (none for a manager, or an agent doing none), its project and its intent (none for a
-/// manager's), since when.
+/// manager's), since when; and whether an answer to it is on its way, from whichever window.
 pub struct Pending {
     pub request: inputs::Approval,
+    pub answering: bool,
     pub agent: String,
     pub task: Option<(TaskId, String)>,
     pub project: ProjectId,
@@ -308,9 +309,11 @@ pub(super) fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -
 fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
     let waiting = waiting(b, view, open)?;
     let doing = doing(b, view, waiting.iter().map(|(_, a)| &a.id))?;
+    let answers: Vec<_> = waiting.iter().flat_map(|(w, _)| w.answers.iter().cloned()).collect();
+    let on_its_way: BTreeSet<_> = delivery::of_things(b, view, &answers)?.into_iter().filter(|t| matches!(t.row.state, delivery::State::Waiting | delivery::State::Begun)).map(|t| t.row.thing).collect();
     Ok(waiting
         .into_iter()
-        .map(|(w, agent)| Pending { intent: agent.intent().cloned(), task: doing.get(&agent.id).cloned(), agent: agent.name, project: agent.project, since: w.since, request: w.approval })
+        .map(|(w, agent)| Pending { answering: w.answers.iter().any(|a| on_its_way.contains(a)), intent: agent.intent().cloned(), task: doing.get(&agent.id).cloned(), agent: agent.name, project: agent.project, since: w.since, request: w.approval })
         .collect())
 }
 

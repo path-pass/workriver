@@ -109,7 +109,7 @@ const en = {
     deploy: 'Manual deploy',
     test: 'Manual test',
     decide: 'Confirm design',
-    choice: 'Question',
+    choice: 'Decision',
     result: 'Result',
     done: 'Done',
     answered: 'Answer',
@@ -142,7 +142,6 @@ const en = {
     ofCommit: '(this commit)',
     ofLine: '(the whole line)',
     accepted: { all: '{{accepted}}, all handled', some: '{{accepted}}, {{left}}' },
-    submit: 'Submit',
     toLead: 'To the teamlead:',
     toAgent: 'To {{name}}:',
     refused: {

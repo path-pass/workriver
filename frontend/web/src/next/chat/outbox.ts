@@ -13,7 +13,9 @@
 // arrive, its card says what stands, and its words are in the card's draft (opened.ts). The outboxes are the page's (made where `Live` is, main.tsx): leaving a place loses
 // nothing that is not written yet. A reload loses it, and nothing is stored for it (the user,
 // 2026-12-10): while a post is held or sending, the page asks for the browser's own leave
-// warning, registered only then.
+// warning, registered only then. The files attached to a message that is not sent are kept here
+// too, by their draft: the text outlives a reload (Composer.tsx), they do not, so the warning is
+// there for them as well.
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { notRead, Refused, SignedOut, Unreachable } from '../api/client'
 import { post, type Post } from '../api/conversation'
@@ -196,11 +198,15 @@ export class Outbox {
   }
 }
 
+const NO_FILES: readonly File[] = []
+
 /** One outbox per conversation (a channel, or a thread of it), the page's, all posting through
  *  the page's one queue. */
 export class Outboxes {
   private readonly by = new Map<string, Outbox>()
   private readonly turns = new Turns()
+  private readonly heard = new Set<() => void>()
+  private readonly attached = new Map<string, readonly File[]>()
   private warning = false
 
   constructor(private readonly send: (p: Post) => Promise<unknown> = sendPost) {}
@@ -215,9 +221,25 @@ export class Outboxes {
     return o
   }
 
-  /** The browser's leave warning while a post is held or sending, and only then. */
+  readonly subscribe = (f: () => void) => {
+    this.heard.add(f)
+    return () => void this.heard.delete(f)
+  }
+  /** The drafts of the answers in questions' cards that were not refused: a text, alike while they are the same. */
+  readonly answers = () => [...this.by.values()].flatMap(o => o.snapshot().flatMap(i => (i.byReceipt && i.state !== 'refused' ? [i.draft] : []))).join(' ')
+
+  /** The files attached to the draft `key`. */
+  readonly files = (key: string) => this.attached.get(key) ?? NO_FILES
+  attach(key: string, files: readonly File[]) {
+    if (files.length > 0) this.attached.set(key, files)
+    else this.attached.delete(key)
+    this.changed()
+  }
+
+  /** The browser's leave warning while a post is held or sending, or files are attached, and only then. */
   private readonly changed = () => {
-    const unsent = [...this.by.values()].some(o => o.snapshot().some(i => i.state === 'held' || i.state === 'sending'))
+    for (const f of this.heard) f()
+    const unsent = this.attached.size > 0 || [...this.by.values()].some(o => o.snapshot().some(i => i.state === 'held' || i.state === 'sending'))
     if (unsent === this.warning) return
     this.warning = unsent
     if (unsent) window.addEventListener('beforeunload', warn)

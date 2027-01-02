@@ -1,6 +1,6 @@
-// A gate's answer on its way: held three seconds, so that it can be taken back, then sent. Of the
-// present page's app/App.tsx (what it holds) and api/actions.ts (the wait, the message). Kept for
-// the page, by task: closing the panel in those seconds does not stop it.
+// A gate's answer on its way: held three seconds, so that it can be taken back, then sent. Kept for
+// the page, by task: closing the panel in those seconds does not stop it. Stopping it is not
+// deleting what was written: that goes by the confirmed receipt of its own post or by "Discard".
 import { createContext, useEffect, useMemo, useRef, useState } from 'react'
 import * as calls from '../../api/calls'
 import { Broken, notRead, Refused, SessionMoved, SignedOut, Unreachable } from '../../api/client'
@@ -35,6 +35,9 @@ export type Delivery = { step: 'pending' | 'sending' } | { step: 'unknown'; erro
 export interface Sent {
   /** The gate's intent. */
   intent: string
+  /** The gate's title, and the words of what was picked, as the form had them. */
+  title: string
+  words: string
   result: GateResult
   /** The option picked, of an answer to a question. */
   picked?: string
@@ -62,13 +65,15 @@ export interface Answers {
   drafts: GateDrafts
   sent: Record<string, Sent & { delivery: Delivery }>
   /** `known`: the gate's answers as the form saw them, none of which is this one. */
-  submit(task: string, intent: string, draft: Picked, known: readonly string[]): void
+  submit(task: string, intent: string, draft: Picked, known: readonly string[], says: Pick<Sent, 'title' | 'words'>): void
   /** Takes back an answer still in its seconds; one on its way is not. */
   undo(task: string): void
   /** Reads the gate again to see whether it has the answer (`unknown`). */
   recheck(task: string): void
-  /** The gate no longer waits: what was written for it goes. */
-  close(task: string): void
+  /** The gate no longer waits: nothing more is sent or said of an answer from here. What was written stays. */
+  stop(task: string): void
+  /** The user lets go of what was written, and of nothing else: what is known of the gate stays until its own read has it. */
+  discard(task: string): void
 }
 
 export const AnswersContext = createContext<Answers | null>(null)
@@ -88,13 +93,18 @@ export function useAnswers(): Answers {
     return () => all.forEach(cancel => cancel())
   }, [])
   const acts = useMemo(() => {
-    const drop = (task: string) => setSent(all => { const { [task]: _gone, ...rest } = all; return rest })
+    const stop = (task: string) => {
+      held.current.delete(task)
+      cancels.current.get(task)?.()
+      cancels.current.delete(task)
+      setSent(all => { const { [task]: _gone, ...rest } = all; return rest })
+    }
     return {
-      submit(task: string, intent: string, draft: Picked, known: readonly string[]) {
+      submit(task: string, intent: string, draft: Picked, known: readonly string[], says: Pick<Sent, 'title' | 'words'>) {
         if (cancels.current.has(task)) return
         // What was written stays until the service has accepted it: taken back, not taken or
         // refused, the form is there again with all of it.
-        const r: Sent = { intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: written(draft.note), files: draft.files, at: new Date().toISOString() }
+        const r: Sent = { ...says, intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: written(draft.note), files: draft.files, at: new Date().toISOString() }
         let on = true
         let timer: ReturnType<typeof setTimeout>
         const unread = () => {
@@ -113,10 +123,6 @@ export function useAnswers(): Answers {
           }
           setSent(all => ({ ...all, [task]: { ...r, files: over ? [] : r.files, delivery } }))
         }
-        const recorded = ({ id, progress }: Recorded) => {
-          if (on && progress === 'confirmed') drafts.delete(task)
-          step({ step: 'recorded', id })
-        }
         const send = async () => {
           held.current.delete(task)
           step({ step: 'sending' })
@@ -125,7 +131,9 @@ export function useAnswers(): Answers {
               : r.picked !== undefined ? { result: 'answered', option: r.picked, text: r.note || null }
                 : { result: 'done', text: r.note || null }
             const got = await answerGate(task, said, r.files.map(f => f.file))
-            recorded(recordedOf(notRead(got) ? got.written.answer : got.answer))
+            const { id, progress } = recordedOf(notRead(got) ? got.written.answer : got.answer)
+            if (on && progress === 'confirmed') drafts.delete(task)
+            step({ step: 'recorded', id })
           } catch (error) {
             console.warn(error)
             if (refused(error)) return step({ step: 'failed', error })
@@ -143,13 +151,9 @@ export function useAnswers(): Answers {
             read: async () => {
               try {
                 const gate = (await calls.taskWhole(task)).task
-                if (gate.state !== 'waiting') {
-                  if (on) drafts.delete(task)
-                  return step({ step: 'over', gate })
-                }
+                if (gate.state !== 'waiting') return step({ step: 'over', gate })
                 const mine = gate.answers?.find(a => !known.includes(a.id) && a.result === r.result && a.option === r.picked && (a.text ?? '') === r.note)
-                if (mine) recorded(mine)
-                else step({ step: 'failed' })
+                step(mine ? { step: 'recorded', id: mine.id } : { step: 'failed' })
               } catch (error) {
                 console.warn(error)
                 if (error instanceof Unreachable) throw error
@@ -163,18 +167,13 @@ export function useAnswers(): Answers {
         timer = setTimeout(() => void send(), HOLD_MS)
       },
       undo(task: string) {
-        if (!held.current.delete(task)) return
-        cancels.current.get(task)?.()
-        cancels.current.delete(task)
-        drop(task)
+        if (held.current.has(task)) stop(task)
       },
       recheck: (task: string) => checks.current.get(task)?.poke(),
-      close(task: string) {
-        held.current.delete(task)
-        cancels.current.get(task)?.()
-        cancels.current.delete(task)
+      stop,
+      discard(task: string) {
         drafts.delete(task)
-        drop(task)
+        setSent(all => ({ ...all }))
       },
     }
   }, [drafts, live])

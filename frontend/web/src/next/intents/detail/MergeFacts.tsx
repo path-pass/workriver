@@ -8,7 +8,7 @@ import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import type { MergeAsked, Ran } from '../../api/wire'
 import { Redraw } from '../../app/Placed'
-import { go, goToTask } from '../../app/route'
+import { goToTask, goToView } from '../../app/route'
 import { changes, useKept } from '../../lib/kept'
 import { useProjectsText } from '../../projects/text'
 import type { copyOf } from '../commits'
@@ -21,7 +21,8 @@ import type { Unit } from './types'
 /** The gate's line, its intent's number, and the line's commits where they are known to be its own (commits.ts). */
 export interface Merging { line: string; intentNo: number; copy: ReturnType<typeof copyOf> }
 
-export function MergeFacts({ unit, sha, branch, base, repository, shows, before, line, intentNo, copy }: Merging & Omit<MergeAsked, 'dropped'> & { unit: Unit; sha: string }) {
+/** `record`: the gate was dropped. Its line may have another base since, and what would be merged into what is not said. */
+export function MergeFacts({ unit, sha, branch, base, repository, shows, before, line, intentNo, copy, record }: Merging & Omit<MergeAsked, 'dropped'> & { unit: Unit; sha: string; record: boolean }) {
   const { t } = useIntentText()
   const { t: merges } = useProjectsText()
   const items = copy?.items ?? []
@@ -33,7 +34,7 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
   const { shown, again, ...lists } = useKept(listed ? items.slice(at, was).reverse() : [], c => c.hash, before && `${before.commit}:${sha}`)
   const known = listed && shown.length > 0
   const commit = (hash: string, text = hash.slice(0, 8)) => items.some(c => c.hash === hash)
-    ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => go({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line, commit: hash })} data-commit-link="">{text}</button>
+    ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => goToView({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line, commit: hash })} data-commit-link="">{text}</button>
     : <span className="font-mono">{text}</span>
   const fact = (k: 'merge' | 'commit' | 'before' | 'reviewed' | 'findings', body: ReactNode) => (
     <>
@@ -51,7 +52,7 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
   const rest = (['rejected', 'deferred'] as const).map(k => f[k] > 0 && merges(`merges.findings.${k}`, { count: f[k] }))
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs" data-merge-facts="">
-      {fact('merge', <>
+      {!record && fact('merge', <>
         <Slot text={t('gate.into', { branch: slot(0), base: slot(1) })}>{[branch, base].map(b => <span key={b} className="font-mono">{visible(b)}</span>)}</Slot>
         <span className="text-ink-2"> ({visible(repository)})</span>
       </>)}

@@ -6,12 +6,22 @@ function RadioGroup({
   className,
   ...props
 }: React.ComponentProps<typeof RadioGroupPrimitive.Root>) {
+  // Radix clicks a radio that gets the focus while any arrow key is down, wherever it was pressed:
+  // that is for the way from one radio of the group to another. On any other way in, that click is
+  // dropped; the focus itself is left to Radix, which keeps by it where Tab comes back to.
+  const entering = React.useRef(false)
   return (
     // One column that may shrink below its content, as the dialog's: a long option stays
     // inside the group.
     <RadioGroupPrimitive.Root
       data-slot="radio-group"
       className={cn("grid w-full grid-cols-1 gap-2", className)}
+      onFocusCapture={(event) => {
+        const from = event.relatedTarget
+        entering.current = !(from?.matches("[role=radio]") && event.currentTarget.contains(from))
+      }}
+      onFocus={() => { entering.current = false }}
+      onClickCapture={(event) => { if (entering.current) event.stopPropagation() }}
       {...props}
     />
   )

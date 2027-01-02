@@ -1,6 +1,8 @@
 // A topic's first sentence, drawn as its heading (page.md 7.1). The source is not cut: the end is
 // looked for in the parse, in the first paragraph's own text (none in a link, code or emphasis),
 // and the nodes up to it become a paragraph of their own, `md-first`.
+import { parser } from './proseSpans'
+
 interface Node {
   type: string
   value?: string
@@ -55,4 +57,14 @@ export function firstSentence() {
     if (rest[0]?.type === 'text') rest[0].value = rest[0].value!.replace(SPACE, '')
     blocks.splice(0, 1, { type: 'paragraph', children: first, data }, ...(rest.length > 0 ? [{ type: 'paragraph', children: rest }] : []))
   }
+}
+
+/** A text's heading as text, for a place that draws no Markdown; without one, its first line with something in it. */
+export const headingText = (source: string): string => lead(parser.parse(source) as Node)
+
+function lead(n: Node): string {
+  const block = n.type === 'heading' || n.type === 'paragraph'
+  if (!block && n.children) return n.children.reduce((said, c) => said || lead(c), '')
+  const text = block ? ((n.type === 'paragraph' && cut(n.children!)?.[0]) || n.children!).map(words).join('').trim() : (n.value ?? '').trim().split('\n')[0]!
+  return [...text].length > MOST ? `${[...text].slice(0, MOST).join('')}…` : text
 }

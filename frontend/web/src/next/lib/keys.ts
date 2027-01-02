@@ -1,4 +1,19 @@
-// The page's own keys (page.md 13) are plain presses outside a field the user types in.
+// The page's own keys (page.md 13) are plain presses outside a field the user types in; those that
+// answer a form act from inside it.
+import type { KeyboardEvent as Pressed } from 'react'
+import { ofInputMethod } from '@/lib/keys'
+
+/**
+ * Enter pressed in a form with an "Answer": with Cmd or Ctrl it answers. Held down it is one press,
+ * on the button too, but where it `writes` lines. What a file opens into is not in the form, though
+ * its keys come by here.
+ */
+export function answerKeys(e: Pressed, answer: () => void, writes = false) {
+  if (e.key !== 'Enter' || ofInputMethod(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return
+  const sends = e.metaKey || e.ctrlKey
+  if (sends || (e.repeat && !writes)) e.preventDefault()
+  if (sends && !e.repeat) answer()
+}
 
 /** Whether `at` is a field the user types in. */
 export function typing(at: EventTarget | null): boolean {

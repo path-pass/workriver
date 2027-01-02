@@ -7,14 +7,15 @@
 // quotas (`agents`, `deliveries`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
 // notification is on (14.3's exception): otherwise neither could tell of a row while the user
 // looks elsewhere.
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useRef } from 'react'
 import { notifyWanted } from '@/attention/notice'
 import { soundWanted } from '@/attention/sound'
 import * as calls from '../api/calls'
 import { going } from '../api/live'
 import type { Needs } from '../api/messages'
 import { useLive, type LiveRead } from '../api/useLive'
-import { go } from '../app/route'
+import { answerable, go, goToAnswer, goToMessage, goToSchedule, goToView } from '../app/route'
+import type { Right } from '../app/address'
 import type { InboxRow } from './select'
 
 export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
@@ -26,13 +27,15 @@ export const SharedNeeds = createContext<LiveRead<AllNeeds> | null>(null)
 
 /** The page's one read of what waits (App.tsx). */
 export function useNeedsRead(): LiveRead<AllNeeds> {
+  // A row that left stays in its place (lib/kept.ts), and the next answer no longer names who wrote it.
+  const named = useRef<AllNeeds['names']>({})
   return useLive(
     'needs',
     NEEDS_KINDS,
     async life => {
       const first = await calls.needs()
       const messages = [...first.messages.items]
-      const names = { ...first.messages.names }
+      const names = (named.current = { ...named.current, ...first.messages.names })
       for (let after = first.messages.next; after !== undefined; ) {
         going(life)
         const page = await calls.unreadAll(after)
@@ -53,19 +56,36 @@ export function useNeeds(): LiveRead<AllNeeds> {
   return shared
 }
 
+/** Whether a row leads to the conversation: of a merge found without the user's yes there is nothing to answer. */
+export const inConversation = (r: InboxRow) => r.kind === 'message' && r.message.record?.kind === 'found_merged'
+
 /**
- * A row whose thing is dealt with in the middle, opened there. `right`: from the list, which
- * stays beside it, so that several can be gone through.
+ * A row, opened where its thing is dealt with: what is answered or read, on its page. `right`: what
+ * stays beside it, the list when it is from there, so that several can be gone through; none from a
+ * notification.
  */
-export function goToNeed(r: InboxRow, right?: 'needs') {
+export function goToNeed(r: InboxRow, right?: Right) {
+  const by = right === undefined ? { outside: true } : { right }
   switch (r.kind) {
     case 'gate':
-    case 'stopped': {
-      const t = r.kind === 'gate' ? r.gate : r.stopped
-      return go({ kind: 'intent', project: t.project, intent: t.intent, task: t.task, right })
+      return goToAnswer(r.gate, by)
+    // The thread of these is not in the row: their page puts it into the address.
+    case 'approval':
+      return goToAnswer({ project: r.approval.project, intent: r.approval.intent ?? undefined, card: r.approval.approval.card }, by)
+    case 'question':
+      return goToAnswer({ project: r.question.project, intent: r.question.intent?.id, card: r.question.message }, by)
+    case 'rules':
+      return goToAnswer({ project: r.rules.project, card: r.rules.message }, by)
+    case 'message': {
+      const { record, project } = r.message
+      // Answered where the schedules are.
+      if (record?.kind === 'schedule_suggestion') return goToSchedule(project, record.id, right === undefined)
+      return inConversation(r) ? goToMessage(r.message) : goToAnswer(answerable(r.message), by)
     }
+    case 'stopped':
+      return go({ kind: 'intent', project: r.stopped.project, intent: r.stopped.intent, task: r.stopped.task, right })
     case 'lead':
-      return go({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
+      return goToView({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
     case 'manager':
       return go({ kind: 'project', project: r.manager.project, view: 'manager', right })
     case 'findings':

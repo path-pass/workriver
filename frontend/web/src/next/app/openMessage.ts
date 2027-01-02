@@ -4,7 +4,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import * as calls from '../api/calls'
 import { SignedOut } from '../api/client'
-import { goToMessage, MOVED } from './route'
+import { answerable, goToAnswer, goToMessage, MOVED } from './route'
 import { ShowConversation } from './showConversation'
 
 /** The one being opened, until the page moves. `view`: where it was asked for. */
@@ -12,16 +12,17 @@ let opening: { view?: object } | null = null
 for (const moved of [MOVED, 'popstate']) window.addEventListener(moved, () => (opening = null))
 
 /**
- * Reads where message `id` is and goes there. Whether it went: not when another was asked for
+ * Reads where message `id` is and goes there, or with `page`, from a notification, to the page of it. Whether it went: not when another was asked for
  * since, nor when the user moved the page or left `view` meanwhile; then a refusal is not told
  * either. Else a message that cannot be read is the caller's to say.
  */
-export async function openMessage(id: string, view?: object): Promise<boolean> {
+export async function openMessage(id: string, view?: object, page = false): Promise<boolean> {
   const mine = (opening = { view })
   try {
-    const { m, own } = await read(id)
+    const { m, own } = page ? { m: (await calls.message(id)).message } : await read(id)
     if (opening !== mine) return false
-    goToMessage(m, own)
+    if (page) goToAnswer(answerable(m), { outside: true })
+    else goToMessage(m, own)
     return true
   } catch (e) {
     // Signed out, the page is on its way to sign in.

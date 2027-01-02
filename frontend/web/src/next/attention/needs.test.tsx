@@ -14,14 +14,16 @@ import { Live } from '../api/live'
 import type { Message, Needs as Answer } from '../api/messages'
 import type { Machine, ProjectList } from '../api/wire'
 import { LiveContext, type LiveRead } from '../api/useLive'
+import { OrderContext, useOrder } from '../app/order'
 import { ShowWork } from '../app/showConversation'
-import { RulesContext } from '../projects/rules'
+import { Outboxes, OutboxesContext } from '../chat/outbox'
+import type { Answers } from '../intents/detail/answers'
 import { SharedProjects } from '../projects/shared'
 import cards from '../chat/cards/__fixtures__/cards.json'
 import fx from './__fixtures__/needs.json'
 import { Needs } from './Needs'
 import { useNeedsNews } from './news'
-import { SharedNeeds, useNeedsRead, type AllNeeds } from './shared'
+import { SharedNeeds, useNeeds, useNeedsRead, type AllNeeds } from './shared'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -34,7 +36,7 @@ const f = fx as unknown as {
 }
 
 const { svc, record } = vi.hoisted(() => {
-  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, messageHeld: undefined as Promise<void> | undefined, threadOf: null as string | null }
+  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false, messageHeld: undefined as Promise<void> | undefined }
   /** A call of the service the test answers, recorded with what it was asked. */
   const record =
     (name: string, answer: (...a: unknown[]) => unknown = () => ({})) =>
@@ -48,11 +50,9 @@ vi.mock('../api/calls', () => ({
   needs: record('needs', () => svc.needs),
   unreadAll: record('unreadAll', () => svc.pages.shift()),
   machines: record('machines', () => f.waits.machines),
-  message: record('message', async id => {
+  message: record('message', async () => {
     await svc.messageHeld
     if (svc.messageFails) throw new Error('not read')
-    // The first message of the card's thread: the card of a task, whose own thread it then is.
-    if (id === 'r1') return { message: { id, record: svc.threadOf && { kind: 'task', id: svc.threadOf } } }
     return f.asks.card
   }),
   answerApproval: record('answerApproval'),
@@ -61,7 +61,7 @@ vi.mock('../api/calls', () => ({
 vi.mock('../api/conversation', () => ({ markRead: record('markRead') }))
 const moved: unknown[] = []
 // Where a message is, and what stays beside it: route.test.ts.
-vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }) }))
+vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: (a: unknown) => void moved.push(a), goToView: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }), goToAnswer: (page: object, o?: object) => void moved.push({ page, ...o }), goToSchedule: (project: string, schedule: string) => void moved.push({ project, schedule }) }))
 /** Holds the reads of a message until the answer is called. */
 function holdMessages() {
   let letGo!: () => void
@@ -105,6 +105,7 @@ beforeAll(async () => {
 let host: HTMLDivElement, root: Root
 const shown = vi.fn()
 beforeEach(() => {
+  on = { sent: {}, listed: true }
   shown.mockClear()
   host = document.createElement('div')
   document.body.append(host)
@@ -112,7 +113,6 @@ beforeEach(() => {
   svc.calls.splice(0)
   svc.messageFails = false
   svc.messageHeld = undefined
-  svc.threadOf = null
   localStorage.clear()
   window.history.replaceState(null, '', '/')
   moved.splice(0)
@@ -158,8 +158,15 @@ function frame(children: ReactNode, projects = f.waits.projects) {
     </LiveContext.Provider>
   )
 }
+/** What the page is of (App.tsx), and the answers given in it. */
+let on: { of?: string; sent: Record<string, { delivery: { step: string } }>; listed: boolean }
+const outboxes = new Outboxes()
+function Shell() {
+  const order = useOrder(useNeeds().data, { sent: on.sent, drafts: new Map() } as unknown as Answers, on.of)
+  return <OrderContext.Provider value={order}>{on.listed && <Needs />}</OrderContext.Provider>
+}
 const draw = (n: AllNeeds, projects = f.waits.projects) =>
-  act(async () => root.render(frame(<SharedNeeds.Provider value={{ data: n, error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>, projects)))
+  act(async () => root.render(frame(<SharedNeeds.Provider value={{ data: n, error: undefined, retry: () => {} }}><OutboxesContext.Provider value={outboxes}><Shell /></OutboxesContext.Provider></SharedNeeds.Provider>, projects)))
 const group = (k: string) => host.querySelector(`[data-group="${k}"]`)
 const rows = (k: string) => [...host.querySelectorAll(`[data-row="${k}"]`)]
 const head = (r: Element) => r.querySelector('button')!
@@ -204,7 +211,7 @@ describe('the groups and their rows (7.2)', () => {
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
-  it('a gate: its name, title, how long; it leads to its panel, "needs you" staying beside it, and holds no answer', async () => {
+  it('a gate: its name, title, how long; it leads to its page, "needs you" staying beside it, and holds no answer', async () => {
     const all = waits()
     const g = f.waits.first.gates[0]!
     await draw({ ...all, gates: [{ ...g, subkind: 'deploy' }, ...all.gates.slice(1)] })
@@ -214,7 +221,7 @@ describe('the groups and their rows (7.2)', () => {
     expect(r.querySelector('.age')!.textContent).toMatch(/\d/)
     expect(r.querySelectorAll('button, textarea, input')).toHaveLength(1)
     await act(async () => head(r).click())
-    expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, right: 'needs' }])
+    expect(moved).toEqual([{ page: expect.objectContaining({ project: g.project, intent: g.intent, task: g.task, card: g.card }), right: 'needs' }])
     expect(shown).toHaveBeenCalledOnce()
   })
 
@@ -242,7 +249,8 @@ describe('the groups and their rows (7.2)', () => {
     await act(async () => button(r, 'mark read').click())
     expect(svc.calls).toContainEqual(['markRead', { channel: m.place.channel.kind, id: m.place.channel.id, root: m.place.root ?? undefined }, m.pos])
     await act(async () => head(r).click())
-    expect(moved).toEqual([{ message: m.id }])
+    expect(moved).toEqual([{ page: { project: m.project, intent: m.place.channel.id, card: m.id, thread: m.place.root ?? undefined }, right: 'needs' }])
+    expect(shown).toHaveBeenCalledOnce()
   })
 
   it('an expired sign-in: the machine by its name, the harness, how many agents; no control; its head opens the machine', async () => {
@@ -304,58 +312,32 @@ describe('the groups and their rows (7.2)', () => {
     expect(rows('failing')[0]!.textContent).toContain('no longer waits')
   })
 
-  it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {
+  it('a request: its agent, what it asks; its head opens its page at once, and reads nothing for it', async () => {
     const n = asks()
     await draw(n, f.asks.projects)
     const a = n.approvals[0]!
     const r = rows('approval')[0]!
     expect(head(r).textContent).toContain(`${a.agent_name} asks to change a file`)
     await act(async () => head(r).click())
-    const card = f.asks.card.message
-    expect(svc.calls).toContainEqual(['message', a.approval.card])
-    expect(moved).toEqual([{ message: card.id }])
+    expect(moved).toEqual([{ page: { project: a.project, intent: a.intent ?? undefined, card: a.approval.card }, right: 'needs' }])
+    expect(shown).toHaveBeenCalledOnce()
+    expect(svc.calls.filter(c => c[0] === 'message')).toEqual([])
   })
 
-  it('a request clicked again while its card is still read, the page moved between: it opens, once', async () => {
-    await draw(asks(), f.asks.projects)
-    const letGo = holdMessages()
-    await act(async () => head(rows('approval')[0]!).click())
-    move()
-    await act(async () => head(rows('approval')[0]!).click())
-    await letGo()
-    expect(moved).toEqual([{ message: f.asks.card.message.id }])
-  })
-
-  it('a request whose card is still read when the list is left does not open', async () => {
-    await draw(asks(), f.asks.projects)
-    const letGo = holdMessages()
-    await act(async () => head(rows('approval')[0]!).click())
-    act(() => root.render(null))
-    await letGo()
-    expect(moved).toEqual([])
-  })
-
-  it('a request asked in the thread of its task: its card, as that task’s own', async () => {
-    const n = asks()
-    const card = f.asks.card.message
-    const a = { ...n.approvals[0]!, task: { id: 't1', name: 'i1#2' } }
-    const at = { ...card, place: { channel: { kind: 'intent' as const, id: 'i1' }, root: 'r1' } }
-    f.asks.card = { message: at }
-    try {
-      await draw({ ...n, approvals: [a] }, f.asks.projects)
-      svc.threadOf = 't1'
-      await act(async () => head(rows('approval')[0]!).click())
-      expect(moved.pop()).toEqual({ message: card.id, own: 't1' })
-      // Its agent does another task now: the card is where it was asked, in the earlier one's.
-      svc.threadOf = 't0'
-      await act(async () => head(rows('approval')[0]!).click())
-      expect(moved.pop()).toEqual({ message: card.id, own: 't0' })
-      svc.threadOf = null
-      await act(async () => head(rows('approval')[0]!).click())
-      expect(moved.pop()).toEqual({ message: card.id })
-    } finally {
-      f.asks.card = { message: card }
-    }
+  it('a message that has its answer elsewhere: a suggested schedule leads to the schedules, a merge without the user’s yes to the conversation', async () => {
+    const n = waits(), m = n.messages[0]!
+    const merged = { line: 2, branch: 'feat/x', commit: '3f9c2a7184d05be6c1f7a90be2d4416f0c83d5a9', base: 'main', machine: 'shop-server' }
+    await draw({ ...n, messages: [
+      { ...m, record: { kind: 'schedule_suggestion', id: 's1', schedule: { state: 'proposed' } } as Message['record'] },
+      { ...m, id: 'm2', record: { kind: 'found_merged', id: 'l2', merged } },
+    ] })
+    const [schedule, merge] = rows('message')
+    await act(async () => head(schedule!).click())
+    expect(moved.splice(0)).toEqual([{ project: m.project, schedule: 's1' }])
+    expect(shown).toHaveBeenCalledOnce()
+    await act(async () => head(merge!).click())
+    expect(moved).toEqual([{ message: 'm2' }])
+    expect(shown).toHaveBeenCalledOnce()
   })
 
   const none = () => ({ ...waits(), gates: [], messages: [], sign_in: [] })
@@ -474,6 +456,55 @@ describe('a row dealt with stays in its place until the list is opened again (P2
   })
 })
 
+describe('the page that is open, in the list (5.4)', () => {
+  const held = { delivery: { step: 'pending' } }
+  const three = () => {
+    const n = waits(), g = n.gates[0]!
+    return { ...n, approvals: [], sign_in: [], gates: ['g1', 'g2', 'g3'].map(task => ({ ...g, task })), messages: n.messages.slice(0, 1) }
+  }
+
+  it('its row has the picked mark, and is the current one; the next has an outline, which is not heard', async () => {
+    on.of = 'g1'
+    await draw(three())
+    const [one, two] = rows('gate')
+    expect([one!.querySelector('.picked') !== null, head(one!).getAttribute('aria-current')]).toEqual([true, 'page'])
+    expect(host.querySelectorAll('.picked, [aria-current]')).toHaveLength(2)
+    expect(host.querySelector('[data-next]')).toBeNull()
+    const heard = two!.textContent
+    on.sent = { g1: held }
+    await draw(three())
+    expect(two!.querySelector('[data-next]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-next]')).toHaveLength(1)
+    expect(two!.textContent).toBe(heard)
+    expect(two!.querySelector('[aria-current], [aria-label]')).toBeNull()
+  })
+
+  it('the row of an answer that is held is quiet, without a word; taken back, it is as before', async () => {
+    await draw(three())
+    const before = rows('gate')[1]!.innerHTML
+    on.sent = { g2: held }
+    await draw(three())
+    const [, two, last] = rows('gate')
+    expect([head(two!).hasAttribute('data-kind'), head(last!).hasAttribute('data-kind')]).toEqual([false, true])
+    expect(two!.querySelector('[data-done]')).toBeNull()
+    expect(two!.textContent).toBe(last!.textContent)
+    on.sent = {}
+    await draw(three())
+    expect(rows('gate')[1]!.innerHTML).toBe(before)
+  })
+
+  it('the list shown again is opened again, whatever was open meanwhile', async () => {
+    const n = three()
+    await draw({ ...n, gates: n.gates.slice(0, 2) })
+    on.listed = false
+    await draw({ ...n, gates: n.gates.slice(1) })
+    on.listed = true
+    await draw({ ...n, gates: n.gates.slice(1) })
+    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual(['g2', 'g3'])
+    expect(host.querySelector('[data-fresh]')).toBeNull()
+  })
+})
+
 describe('a machine cut off with work waiting for it', () => {
   const cut = { machine: 'far', name: 'desk\u202emini', since_ms: Date.parse('2026-12-10T13:58:00Z'), agents: 2 }
   const none = { ...waits(), gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [cut] }
@@ -566,6 +597,12 @@ describe('the one read (21.2 rule 4)', () => {
     expect(got!.data).toEqual({ ...waits(), questions: [question], rules: [change] })
     const afters = svc.calls.filter(c => c[0] === 'unreadAll').map(c => c[1])
     expect(afters).toEqual([f.waits.first.messages.next, ...f.waits.pages.slice(0, -1).map(p => p.next)])
+    // Its author's only message is read: the row that stays (lib/kept.ts) is drawn with the same names.
+    const { names } = got!.data!
+    svc.needs = { ...f.waits.first, messages: { items: [] } }
+    await act(async () => got!.retry())
+    await vi.waitFor(() => expect(got!.data!.messages).toEqual([]))
+    expect(got!.data!.names).toEqual(names)
   })
 })
 
@@ -597,7 +634,7 @@ const change: Answer['rules'][number] = { id: 'v1', project: 'p', audience: 'lea
 describe('a question that waits and a suggested change of the rules are one row each, among what blocks', () => {
   const only = (o: Partial<AllNeeds>): AllNeeds => ({ ...waits(), project_titles: { p: 'Har\u202ebor' }, gates: [], messages: [], sign_in: [], ...o })
 
-  it('a question: who asks, a worker with its role; what it asks, and how many more; its project and intent; it opens its card, and holds no answer', async () => {
+  it('a question: who asks, a worker with its role; what it asks, and how many more; its project and intent; it opens its page, and holds no answer', async () => {
     await draw(only({ questions: [question, { ...question, message: 'q2', agent_name: 'manager', role: 'manager', task: null, intent: null, more: 0 }] }))
     expect(group('blocking')!.querySelector('h3')!.textContent).toBe('Blocking 2')
     const [worker, manager] = rows('question')
@@ -607,32 +644,26 @@ describe('a question that waits and a suggested change of the rules are one row 
     expect(worker!.querySelector('.top')!.getAttribute('title')).toBe('Which colour⟨U+202E⟩ of the two?')
     expect(worker!.querySelectorAll('button, textarea, input')).toHaveLength(1)
     await act(async () => head(worker!).click())
-    expect(svc.calls).toContainEqual(['message', 'q1'])
-    expect(moved).toEqual([{ message: f.asks.card.message.id }])
+    expect(moved).toEqual([{ page: { project: 'p', intent: 'i14', card: 'q1' }, right: 'needs' }])
     // Answered or settled while the list is open: it no longer waits, and is not counted.
     await draw(only({}))
     expect(rows('question').map(r => r.textContent!.includes('no longer waits'))).toEqual([true, true])
     expect(group('blocking')!.querySelector('h3')!.textContent).toBe('Blocking 0')
   })
 
-  it('a change of the rules: of which text, its project; it opens the window of that text', async () => {
-    const opened: unknown[] = []
-    await act(async () => root.render(frame(
-      <RulesContext.Provider value={{ open: (...a) => void opened.push(a), ask: () => () => {}, project: null, rules: undefined }}>
-        <SharedNeeds.Provider value={{ data: only({ rules: [change, { ...change, message: 'm8', audience: 'everyone' }, { ...change, message: 'm7', audience: 'manager' }] }), error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>
-      </RulesContext.Provider>,
-    )))
+  it('a change of the rules: of which text, its project; it opens its page', async () => {
+    await draw(only({ rules: [change, { ...change, message: 'm8', audience: 'everyone' }, { ...change, message: 'm7', audience: 'manager' }] }))
     expect(rows('rules').map(r => r.querySelector('.title')!.textContent)).toEqual(['Change the rules for running the work', 'Change the rules for everyone', 'Change the rules for the manager'])
     expect(rows('rules')[0]!.querySelector('.meta')!.textContent).toBe('Har⟨U+202E⟩bor')
     expect(rows('rules')[0]!.querySelectorAll('button')).toHaveLength(1)
     await act(async () => head(rows('rules')[0]!).click())
-    expect(opened).toEqual([['p', 'leads']])
+    expect(moved).toEqual([{ page: { project: 'p', card: 'm9' }, right: 'needs' }])
   })
 })
 
 describe('a new row sounds and notifies (7.2, 18)', () => {
   function News({ n }: { n: AllNeeds }) {
-    useNeedsNews({ data: n, error: undefined, retry: () => {} }, () => void moved.push('the conversation'))
+    useNeedsNews({ data: n, error: undefined, retry: () => {} }, () => void moved.push('the conversation'), () => void moved.push('the work'))
     return null
   }
   const tell = (n: AllNeeds) => act(async () => root.render(frame(<News n={n} />)))
@@ -685,7 +716,7 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect([told.played.length, told.notified.length]).toEqual([1, 1])
   })
 
-  it('a question and a change of the rules are news once each, and not when they are settled; each opens its card', async () => {
+  it('a question and a change of the rules are news once each, and not when they are settled; each opens its page', async () => {
     const n = { ...waits(), project_titles: { p: 'Har\u202ebor' } }
     await tell(n)
     await tell({ ...n, questions: [question] })
@@ -695,7 +726,8 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect(told.notified.map(x => x.slice(0, 3))).toEqual([['fire⟨U+202E⟩fox worker asks', 'Which colour⟨U+202E⟩ of the two?', 'message:q1'], ['Change the rules for running the work', 'Har⟨U+202E⟩bor', 'message:m9']])
     for (const [, , , o] of told.notified) await act(async () => (o as { open: () => void }).open())
     expect(svc.calls.filter(c => c[0] === 'message').map(c => c[1])).toEqual(['q1', 'm9'])
-    expect(moved).toEqual([{ message: f.asks.card.message.id }, 'the conversation', { message: f.asks.card.message.id }, 'the conversation'])
+    const page = expect.objectContaining({ card: f.asks.card.message.id })
+    expect(moved).toEqual([{ page, outside: true }, 'the work', { page, outside: true }, 'the work'])
     await tell(n)
     expect([told.played.length, told.notified.length, told.closed]).toEqual([2, 2, ['message:q1', 'message:m9']])
   })
@@ -724,7 +756,7 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect(moved).toEqual([{ kind: 'machines', machine: 'far' }])
   })
 
-  it("a request's notification and a message's bring the conversation into view, where they are", async () => {
+  it("a request's notification and a message's bring their page into view", async () => {
     const all = waits(), m = all.messages.at(-1)!
     const before = { ...all, messages: all.messages.slice(0, -1) }
     await tell(before)
@@ -732,9 +764,9 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     await tell({ ...before, messages: [...before.messages, m], approvals: [asks().approvals[0]!] })
     const [message, request] = told.notified.map(x => x[3] as { open: () => void })
     message!.open()
-    expect(moved.splice(0)).toEqual([{ message: m.id }, 'the conversation'])
+    expect(moved.splice(0)).toEqual([{ page: expect.objectContaining({ card: m.id }), outside: true }, 'the work'])
     request!.open()
-    await vi.waitFor(() => expect(moved).toEqual([{ message: f.asks.card.message.id }, 'the conversation']))
+    await vi.waitFor(() => expect(moved).toEqual([{ page: expect.objectContaining({ card: f.asks.card.message.id }), outside: true }, 'the work']))
   })
 
   it('a notification does not stay until clicked; it is closed when its row leaves (P2-5)', async () => {

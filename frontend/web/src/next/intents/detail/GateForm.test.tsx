@@ -86,9 +86,38 @@ const choose = (...files: File[]) => {
   return act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
 }
 const files = () => [...el.querySelectorAll('[aria-label^="Remove "]')].map(b => b.getAttribute('aria-label')!.slice('Remove '.length))
-const picked = () => el.querySelector('[data-gate-form] [data-state=on]')?.textContent
 const form = () => el.querySelector('[data-gate-form]')
+const radios = () => [...el.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')]
+/** A row's own words, without what it asks of the note. */
+const words = (r: Element) => [...r.closest('label')!.children].find(c => c.tagName === 'SPAN')!.textContent!
+const rows = () => radios().map(words)
+const pick = (row: string) => act(async () => radios().find(r => words(r).startsWith(row))!.click())
+const picked = () => radios().filter(r => r.getAttribute('aria-checked') === 'true').map(words)[0]
+const marked = () => radios().filter(r => r.getAttribute('aria-invalid') === 'true').length
+const sender = () => form()!.querySelector<HTMLButtonElement>('button[type=submit]')!
+const send = () => act(async () => sender().click())
+/** A key pressed on `on`; whether the browser still does what it does by itself. */
+const key = async (on: Element, k: string, more: KeyboardEventInit = {}) => {
+  const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more })
+  await act(async () => void on.dispatchEvent(e))
+  return !e.defaultPrevented
+}
+const alert = () => el.querySelector('[role=alert]')?.textContent
 const note = () => el.querySelector('textarea')?.value
+
+it.each<[string, () => Task, string, string]>([
+  ['a test', () => gateOf(), 'OK', 'OK'],
+  ['a merge', () => gateOf({ its: { kind: 'gate', subkind: 'merge' } }), 'Yes', 'Yes'],
+  ['an option', () => question(), 'Long', 'Long'],
+  ['none of the options', () => question(), 'None of these', 'None of these'],
+  ['a problem', () => question(), 'Problem', 'Problem'],
+])('the strip gets the title and the words of what was picked: %s', async (_, of, row, words) => {
+  await open(of())
+  await pick(row)
+  typeText('And so on')
+  await send()
+  expect(held.sent.g1).toMatchObject({ title: 'Try it', words, note: 'And so on', delivery: { step: 'pending' } })
+})
 
 describe('an unsent gate draft', () => {
   // Its intent ended elsewhere: an answer is always refused then, so none can be written or sent; what was written is there.
@@ -100,7 +129,7 @@ describe('an unsent gate draft', () => {
   })
   it.each([['open as it ended', false], ['opened after', true]])('in an abandoned intent, %s: to be read, copied or discarded, and no more', async (_, remount) => {
     await open()
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     typeText('It is blank')
     await choose(file('blank.png'))
     const mine = el.querySelector('textarea')!
@@ -124,33 +153,33 @@ describe('an unsent gate draft', () => {
     expect([form(), el.textContent!.includes('The intent has ended')]).toEqual([null, true])
   })
 
-  it('starts at "OK", and keeps typing local and sends the latest text', async () => {
+  it('keeps typing local and sends the latest text', async () => {
     const reads = vi.fn()
     const watched = { ...gate, get id() { reads(); return gate.id } }
     await open(watched)
-    expect(picked()).toBe(W.gate.ok)
-    reads.mockClear()
+    await pick(W.gate.ok)
     typeText('Saw it')
+    reads.mockClear()
     typeText('Saw it again')
     expect(reads.mock.calls.length, 'the form is not drawn for a keystroke').toBe(0)
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     expect(posts()).toEqual([['g1', { result: 'done', text: 'Saw it again' }, []]])
   })
 
   it('keeps each gate’s result, note and files when its panel closes, until the answer is accepted', async () => {
     await open()
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     typeText('It is blank')
     await choose(file('blank.png'), file('log.txt', 'text/plain'))
     await open(gateOf({ id: 'g2' }))
-    expect([picked(), note(), files()]).toEqual([W.gate.ok, '', []])
+    expect([picked(), note(), files()]).toEqual([undefined, '', []])
     typeText('Another gate')
     await away()
     await open()
     expect([picked(), note()]).toEqual([W.gate.needsChanges, 'It is blank'])
     expect(files().sort()).toEqual(['blank.png', 'log.txt'])
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     expect(posts()[0]!.slice(0, 2)).toEqual(['g1', { result: 'problem', text: 'It is blank' }])
     expect(posts()[0]![2].map(f => f.name)).toEqual(['blank.png', 'log.txt'])
@@ -158,13 +187,41 @@ describe('an unsent gate draft', () => {
     expect(note()).toBe('Another gate')
   })
 
-  it('goes once the gate no longer waits, answered elsewhere', async () => {
+  it.each(['done', 'dropped'] as const)('the gate %s elsewhere: it stays under the answer that stands, to be read, copied or discarded, and no more', async state => {
+    const over = gateOf({ state }, [{ id: 'a9', result: 'done', at: '2026-11-21T10:00:00Z', files: [] }])
     await open()
+    await pick(W.gate.needsChanges)
     typeText('mine')
+    await choose(file('mine.png'))
+    const field = el.querySelector('textarea')!
+    field.focus()
+    await open(over)
+    expect([el.querySelector('textarea') === field, document.activeElement === field]).toEqual([true, true])
+    const stays = () => {
+      expect([picked(), note(), files(), el.querySelector('textarea')!.readOnly]).toEqual([W.gate.needsChanges, 'mine', ['mine.png'], true])
+      expect(el.querySelector('[data-answer="confirmed"]')!.compareDocumentPosition(form()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect([...form()!.querySelectorAll('button')].filter(b => !b.disabled && !b.closest('.invisible') && !b.dataset.file).map(b => b.textContent)).toEqual(['Copy the text', 'Discard'])
+    }
+    stays()
+    await away()
+    await open(over)
+    stays()
+    await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await pass(HOLD_MS)
+    expect(posts()).toEqual([])
+    await click('Discard')
+    expect([form(), held.drafts.has('g1'), el.querySelectorAll('[data-answer]').length]).toEqual([null, false, 1])
+    await away()
+    await open(over)
+    expect(form()).toBeNull()
+  })
+
+  it('opened and nothing written, or all of it taken out again: nothing is left under the answer', async () => {
+    await open()
+    typeText('x')
+    typeText('')
     await open(gateOf({ state: 'done' }))
     expect(form()).toBeNull()
-    await open()
-    expect(note()).toBe('')
   })
 
   it('takes files pasted, dropped and picked, of any kind, each with its way out', async () => {
@@ -186,7 +243,8 @@ describe('an unsent gate draft', () => {
   it('says which limit the files are over, and sends nothing', async () => {
     await open()
     await choose(...Array.from({ length: 21 }, (_, k) => file(`${k}.png`)))
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     expect(el.querySelector('[data-problem="tooMany"]')?.textContent).toContain('20')
     await pass(HOLD_MS)
     expect(posts()).toEqual([])
@@ -200,14 +258,14 @@ describe('a problem', () => {
     ['deploy', 'Done', 'Problem', 'A problem needs a note saying what is wrong.'],
   ])('%s: the second result needs a note and is recorded as a problem', async (subkind, yes, no, hint) => {
     await open(gateOf({ its: { kind: 'gate', subkind } }))
-    expect(picked()).toBe(yes)
-    await click(no)
-    await click(W.gate.submit)
+    expect(rows()).toEqual([yes, no])
+    await pick(no)
+    await send()
     await pass(HOLD_MS)
     expect(el.querySelector('[role=alert]')?.textContent).toBe(hint)
     expect(posts()).toEqual([])
     typeText('Change two colours')
-    await click(W.gate.submit)
+    await send()
     expect(el.querySelector('[data-answer="here"]')?.textContent).toContain(no)
     await pass(HOLD_MS)
     expect(posts()).toEqual([['g1', { result: 'problem', text: 'Change two colours' }, []]])
@@ -215,20 +273,20 @@ describe('a problem', () => {
 
   it('needs the note: files alone, or only invisible marks, do not say what failed', async () => {
     await open()
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     expect(el.querySelector('textarea')!.getAttribute('aria-required')).toBe('true')
     await choose(file('a.png'))
-    await click(W.gate.submit)
+    await send()
     expect(el.querySelector('[role=alert]')?.textContent).toBe(W.gate.needChangesNote)
     for (const nothing of ['\u200b\n\u202e', '\u2060', ' \u2063\n', '\u061c\u180e', '\u{e0041}']) {
       typeText('x')
       typeText(nothing)
-      await click(W.gate.submit)
+      await send()
       expect(el.querySelector('[role=alert]')?.textContent, JSON.stringify(nothing)).toBe(W.gate.needChangesNote)
     }
     // With words between the marks it goes as the teamlead gets it.
     typeText('It \u2060is\u2063 blank')
-    await click(W.gate.submit)
+    await send()
     expect(el.querySelector('[role=alert]')).toBeNull()
     await pass(HOLD_MS)
     expect(posts().map(p => p[1])).toEqual([{ result: 'problem', text: 'It is blank' }])
@@ -240,9 +298,9 @@ describe('a merge gate', () => {
     const copied: string[] = []
     vi.stubGlobal('navigator', { clipboard: { writeText: async (s: string) => void copied.push(s) } })
     await open(gateOf({ its: { kind: 'gate', subkind: 'merge' }, input: { ...gate.input, sha: 'abc', merge: { branch: 'feat/x', base: 'main', repository: 'app', dropped: false, shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } }))
-    await act(async () => [...el.querySelectorAll<HTMLElement>('[role=radio]')].find(r => r.closest('label')!.textContent!.startsWith(word))!.click())
+    await pick(word)
     typeText('after the release')
-    await click(W.gate.submit)
+    await send()
     expect(el.querySelector('[data-answer="here"]')!.textContent).toMatch(new RegExp(`^${word} · `))
     await click(W.deliver.copy)
     expect(copied).toEqual([`${says} abc.\n\nThe user's note:\nafter the release`])
@@ -254,10 +312,10 @@ describe('a merge gate', () => {
 describe('the seconds an answer can be taken back', () => {
   it('nothing is sent before them; taken back, nothing was, and the form is there with all of it', async () => {
     await open()
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     typeText('It is blank')
     await choose(file('blank.png'))
-    await click(W.gate.submit)
+    await send()
     expect(form()).toBeNull()
     expect(el.querySelector('[data-answer="here"]')!.textContent).toContain('It is blank')
     expect(el.querySelector('[data-sent="pending"]')!.textContent).toContain(W.deliver.pending)
@@ -269,14 +327,15 @@ describe('the seconds an answer can be taken back', () => {
     expect(posts()).toEqual([])
     expect([picked(), note(), files()]).toEqual([W.gate.needsChanges, 'It is blank', ['blank.png']])
     // Sent again after it: one answer.
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     expect(posts()).toHaveLength(1)
   })
 
   it('go on when the panel closes, and can still be taken back when it opens again', async () => {
     await open()
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await away()
     await open()
     expect(button(W.deliver.undo)).toBeDefined()
@@ -289,7 +348,8 @@ describe('the seconds an answer can be taken back', () => {
     let answered: (v: unknown) => void = () => {}
     svc.answer = () => new Promise(r => { answered = r })
     await open()
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     expect(el.querySelector('[data-sent="sending"]')).not.toBeNull()
     expect(button(W.deliver.undo)).toBeUndefined()
@@ -306,7 +366,8 @@ describe('the seconds an answer can be taken back', () => {
 
   it('a page that closes in them has sent nothing', async () => {
     await open()
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await act(async () => root.render(null))
     await pass(HOLD_MS * 2)
     expect(posts()).toEqual([])
@@ -314,7 +375,8 @@ describe('the seconds an answer can be taken back', () => {
 
   it('are not cut short by effects that run twice', async () => {
     await act(async () => root.render(<StrictMode>{page(<GateOutput unit={unit} gate={gate} />)}</StrictMode>))
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     expect(posts()).toHaveLength(1)
   })
@@ -324,10 +386,10 @@ describe('an answer the service did not take', () => {
   it('reopens the form with what was sent, files too, under the failed line and why; the same goes again', async () => {
     svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'inputs.problem_without_text', params: {}, message: 'no' }))
     await open()
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     typeText('Keep this')
     await choose(file('retry.png'))
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     await away()
     await open()
@@ -335,7 +397,7 @@ describe('an answer the service did not take', () => {
     expect(form()!.textContent).toContain(W.deliver.failed)
     expect(form()!.querySelector('[role=alert]')).not.toBeNull()
     svc.answer = async () => accepted()
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     expect(posts()[1]).toEqual(posts()[0])
   })
@@ -343,11 +405,13 @@ describe('an answer the service did not take', () => {
   it('shows the record of a gate that ended over this page’s failed attempt', async () => {
     svc.answer = () => Promise.reject(new Unreachable('lost'))
     await open()
-    await click(W.gate.submit)
+    typeText('Mine')
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     await open(gateOf({ state: 'done' }, [{ id: 'a9', result: 'done', at: '2026-11-21T10:00:00Z', files: [] }]))
     expect(el.textContent).not.toContain(W.deliver.failed)
-    expect(el.querySelectorAll('[data-answer]')).toHaveLength(1)
+    expect([el.querySelectorAll('[data-answer]').length, note()]).toEqual([1, 'Mine'])
   })
 })
 
@@ -355,10 +419,10 @@ describe('an answer no reply came back for', () => {
   const lost = async () => {
     svc.answer = () => Promise.reject(new Unreachable('lost'))
     await open()
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     typeText('It is blank')
     await choose(file('blank.png'))
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
   }
   const line = () => el.querySelector('[data-sent]')?.textContent ?? ''
@@ -366,17 +430,19 @@ describe('an answer no reply came back for', () => {
   it('is said to be on its way while it is, and not as one not sent yet', async () => {
     svc.answer = () => new Promise(() => {})
     await open()
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     expect(line()).toContain(W.deliver.sending)
     expect(line()).not.toContain(W.deliver.pending)
   })
 
-  /** What the page knows of its own answer once the gate is read as over: nothing it says of it. */
+  /** What the page knows of its own answer once the gate is read as over: nothing it says of it, and what was sent is there, files too. */
   const over = () => {
     expect(held.sent.g1!.delivery.step).toBe('over')
-    expect([form(), el.querySelector('[data-sent]'), el.querySelector('[data-answer="here"]')]).toEqual([null, null, null])
-    expect([held.drafts.has('g1'), held.sent.g1!.files, posts().length]).toEqual([false, [], 1])
+    expect([el.querySelector('[data-sent]'), el.querySelector('[data-answer="here"]')]).toEqual([null, null])
+    expect([picked(), note(), files(), el.querySelector('textarea')!.readOnly, button('Discard') !== undefined]).toEqual([W.gate.needsChanges, 'It is blank', ['blank.png'], true, true])
+    expect([held.sent.g1!.files, posts().length]).toEqual([[], 1])
   }
 
   it.each([
@@ -449,10 +515,10 @@ describe('an answer no reply came back for', () => {
     svc.answer = () => Promise.reject(new Refused(500, { kind: 'broken', code: 'http.500', params: {}, message: 'fault' }))
     svc.read = async () => whole({ id: 'a0', result: 'problem', text: 'It is blank', progress: 'not_accepted' })
     await open(gateOf({}, [before]))
-    await click(W.gate.needsChanges)
+    await pick(W.gate.needsChanges)
     typeText('It is blank')
     await choose(file('blank.png'))
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     expect(form()!.textContent).toContain(W.deliver.lost)
     expect(form()!.textContent).not.toContain(W.deliver.failed)
@@ -464,22 +530,18 @@ const choice = { surface: { version: '1.0', createSurface: { components: [{}, { 
 const question = (o: Partial<Task> = {}, answers: Answer[] = []) => gateOf({ its: { kind: 'gate', subkind: 'decide', choice: true }, input: { text: '', causes: [], notes: [], given: [], choice }, ...o }, answers)
 
 describe('a gate with options', () => {
-  const pick = (value: string) => act(async () => el.querySelector<HTMLButtonElement>(`[data-slot=radio-group-item][value="${value}"]`)!.click())
-  const option = () => el.querySelector('[data-slot=radio-group-item][data-state=checked]')?.getAttribute('value')
-  // The form's own Answer, after the options (the result toggle reads Answer too).
-  const answer = () => act(async () => [...el.querySelectorAll('button')].filter(b => b.textContent === app.choice.answer).at(-1)!.click())
-  const alert = () => el.querySelector('[role=alert]')?.textContent
+  const option = (value: string) => act(async () => el.querySelector<HTMLButtonElement>(`[data-slot=radio-group-item][value="${value}"]`)!.click())
 
   it('keeps each gate’s note and picked option until the answer is accepted', async () => {
     await open(question())
-    await pick('long')
+    await option('long')
     typeText('Run the longer check')
     await open(question({ id: 'g2' }))
-    expect([option(), note()]).toEqual([undefined, ''])
+    expect([picked(), note()]).toEqual([undefined, ''])
     typeText('Another gate')
     await open(question())
-    expect([option(), note()]).toEqual(['long', 'Run the longer check'])
-    await answer()
+    expect([picked(), note()]).toEqual(['Long', 'Run the longer check'])
+    await send()
     await pass(HOLD_MS)
     expect(posts()).toEqual([['g1', { result: 'answered', option: 'long', text: 'Run the longer check' }, []]])
     await open(question({ id: 'g2' }))
@@ -489,18 +551,31 @@ describe('a gate with options', () => {
   it.each([['open as it ended', false], ['opened after', true]])('in an abandoned intent, %s: the option picked and the note are read, not changed or sent', async (_, remount) => {
     const over = () => show(<GateOutput key="g1" unit={{ ...unit, abandoned: true }} gate={question()} />)
     await open(question())
-    await pick('long')
+    await option('long')
     typeText('Because')
     if (remount) await away()
     await over()
-    await pick('short')
-    expect([option(), note(), el.querySelector('textarea')!.readOnly]).toEqual(['long', 'Because', true])
+    await option('short')
+    expect([picked(), note(), el.querySelector('textarea')!.readOnly]).toEqual(['Long', 'Because', true])
     expect(el.querySelector('[data-late="intent"]')).not.toBeNull()
-    await answer()
+    await send()
     await pass(HOLD_MS)
     expect(posts()).toEqual([])
     await click('Discard')
     expect(form()).toBeNull()
+  })
+
+  it('the field offers a note until a pick needs one; without options it has its own words', async () => {
+    const says = () => { const f = el.querySelector('textarea')!; return [f.placeholder, f.getAttribute('aria-label')] }
+    const twice = (w: string) => [w, w]
+    await open(question())
+    expect(says()).toEqual(twice('Add a note'))
+    await option('long')
+    expect(says()).toEqual(twice(app.choice.noteNeeded))
+    await option('short')
+    expect(says()).toEqual(twice('Add a note'))
+    await open()
+    expect(says()).toEqual(twice(W.gate.note))
   })
 
   // What each pick asks of the note, and what then goes out.
@@ -516,26 +591,33 @@ describe('a gate with options', () => {
     ['Other', 'other', 'Ask the reviewer first', undefined, { result: 'answered', option: 'other', text: 'Ask the reviewer first' }],
   ] as const)('%s', async (_, value, words, missing, sent) => {
     await open(question())
-    if (value) await pick(value)
+    if (value) await option(value)
     if (words) typeText(words)
-    expect([...form()!.querySelectorAll('button')].at(-1)!.disabled).toBe(value === undefined)
-    await answer()
+    expect(sender().disabled).toBe(value === undefined)
+    await send()
     expect(alert()).toBe(missing)
     await pass(HOLD_MS)
     expect(posts().map(p => p[1])).toEqual(sent ? [sent] : [])
   })
 
-  it('a problem is told as at any gate, the option picked before not with it, and there again when taken back', async () => {
-    await open(question())
-    await pick('short')
-    await click(W.gate.problem)
+  it('ends with the page’s own two rows, apart by a line; "Problem" is a result: no option is picked with it, and an option of that id is another', async () => {
+    const own = { surface: { version: '1.0', createSurface: { components: [{}, { component: 'ChoicePicker', options: [{ value: 'problem', label: 'Problem' }, { value: 'b', label: 'B' }] }] } } }
+    await open(question({ input: { ...question().input, choice: own } }))
+    expect(rows()).toEqual(['Problem', 'B', app.choice.other, W.gate.problem])
+    expect(radios().map(r => r.closest('label')!.hasAttribute('data-apart'))).toEqual([false, false, true, false])
+    expect(radios().slice(2).map(r => r.closest('label')!.textContent)).toEqual([app.choice.other + app.choice.otherHint, W.gate.problem + app.choice.problemHint])
+    await option('problem')
+    expect(radios().map(r => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+    await act(async () => radios()[3]!.click())
+    expect(radios().map(r => r.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'true'])
+    expect(el.querySelector('textarea')!.placeholder).toBe(app.choice.problemNote)
+    await send()
+    expect(alert()).toBe(app.choice.problemNeedNote)
     typeText('Neither can be done')
-    await click(W.gate.submit)
+    await send()
     await click(W.deliver.undo)
-    await click(W.gate.answered)
-    expect([option(), note()]).toEqual(['short', 'Neither can be done'])
-    await click(W.gate.problem)
-    await click(W.gate.submit)
+    expect([radios()[3]!.getAttribute('aria-checked'), note()]).toEqual(['true', 'Neither can be done'])
+    await send()
     await pass(HOLD_MS)
     expect(posts().map(p => p[1])).toEqual([{ result: 'problem', text: 'Neither can be done' }])
   })
@@ -543,12 +625,12 @@ describe('a gate with options', () => {
   it('refused: the form is back with the option, the note and the files', async () => {
     svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'inputs.not_an_option', params: {}, message: 'no' }))
     await open(question())
-    await pick('long')
+    await option('long')
     typeText('Keep this reason')
     await choose(file('retry.png'))
-    await answer()
+    await send()
     await pass(HOLD_MS)
-    expect([option(), note(), files()]).toEqual(['long', 'Keep this reason', ['retry.png']])
+    expect([picked(), note(), files()]).toEqual(['Long', 'Keep this reason', ['retry.png']])
     expect(form()!.textContent).toContain(W.deliver.failed)
   })
 
@@ -561,8 +643,8 @@ describe('a gate with options', () => {
     svc.answer = () => Promise.reject(new Refused(500, { kind: 'broken', code: 'http.500', params: {}, message: 'fault' }))
     svc.read = async () => whole({ id: 'a1', result: 'answered', text: null, progress: 'not_accepted', ...o })
     await open(question())
-    await pick('short')
-    await answer()
+    await option('short')
+    await send()
     await pass(HOLD_MS)
     expect(form() === null).toBe(mine)
   })
@@ -603,14 +685,103 @@ describe('a gate with options', () => {
 
   it('needs a note that shows something: a joiner alone does not, one within an emoji stays', async () => {
     await open(question())
-    await pick('other')
+    await option('other')
     typeText('\u200d')
-    await answer()
+    await send()
     expect(alert()).toBeDefined()
     typeText('\u{1f469}\u200d\u{1f680}')
-    await answer()
+    await send()
     await pass(HOLD_MS)
     expect(posts().map(p => p[1])).toEqual([{ result: 'answered', option: 'other', text: '\u{1f469}\u200d\u{1f680}' }])
+  })
+})
+
+describe('the one list', () => {
+  const kinds: [string, Partial<Task>][] = [
+    ['test', {}], ['decide', { its: { kind: 'gate', subkind: 'decide' } }], ['deploy', { its: { kind: 'gate', subkind: 'deploy' } }],
+    ['merge', { its: { kind: 'gate', subkind: 'merge' } }], ['options', question()],
+  ]
+  it.each(kinds)('%s: nothing is picked in a fresh form, and neither the button nor the keys send it; words alone mark the choices', async (_, o) => {
+    await open(gateOf(o))
+    expect([picked(), marked(), sender().disabled]).toEqual([undefined, 0, true])
+    const field = el.querySelector('textarea')!
+    typeText('No, not this way')
+    expect([marked(), alert()]).toEqual([radios().length, undefined])
+    await key(field, 'Enter', { metaKey: true })
+    await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await pass(HOLD_MS)
+    expect([posts(), el.querySelector('[data-answer]')]).toEqual([[], null])
+    typeText('')
+    expect(marked()).toBe(0)
+    typeText('No')
+    await act(async () => radios()[0]!.click())
+    expect([marked(), sender().disabled]).toEqual([0, false])
+  })
+
+  it('a needed note: picking alone moves no keyboard; pressed without it nothing is held, and the field has the ring, the line and the keyboard', async () => {
+    await open(question())
+    const field = el.querySelector('textarea')!
+    const problem = radios().at(-1)!
+    problem.focus()
+    await act(async () => problem.click())
+    expect([document.activeElement === problem, field.getAttribute('aria-invalid'), alert()]).toEqual([true, null, undefined])
+    await send()
+    expect([document.activeElement === field, field.getAttribute('aria-invalid'), field.parentElement === el.querySelector('[role=alert]')!.parentElement, alert()]).toEqual([true, 'true', true, app.choice.problemNeedNote])
+    expect(el.querySelector('[data-answer]')).toBeNull()
+    // A pick that needs one too asks in its own words; one that needs none asks nothing.
+    await pick(app.choice.other)
+    expect(alert()).toBe(app.choice.otherNeedNote)
+    await pick('Short')
+    expect([alert(), field.getAttribute('aria-invalid')]).toEqual([undefined, null])
+    await pick('Long')
+    expect(alert(), 'not before it is pressed').toBeUndefined()
+    await send()
+    typeText(' ')
+    expect(alert(), 'a space is no text').toBe(app.choice.needNote)
+    typeText('Because')
+    expect([alert(), field.getAttribute('aria-invalid')]).toEqual([undefined, null])
+    // Ended elsewhere, nothing is missing any more.
+    typeText('')
+    await send()
+    await open(question({ state: 'done' }, [{ id: 'a9', result: 'answered', picked: 'short', at: '2026-11-21T10:00:00Z', files: [] }]))
+    expect([picked(), alert(), field.getAttribute('aria-invalid')]).toEqual(['Long', undefined, null])
+  })
+
+  it('the keys answer from inside the form, once for one press; an input method’s do nothing', async () => {
+    await open()
+    await pick(W.gate.needsChanges)
+    const field = el.querySelector('textarea')!
+    for (const more of [{ isComposing: true, metaKey: true }, { metaKey: true, repeat: true }, {}]) await key(field, 'Enter', more)
+    expect(alert()).toBeUndefined()
+    await key(radios()[1]!, 'Enter', { ctrlKey: true })
+    expect([alert(), document.activeElement === field]).toEqual([W.gate.needChangesNote, true])
+    // Held down, the press that missed the note writes no empty lines into it.
+    expect([await key(field, 'Enter', { repeat: true }), await key(field, 'Enter')]).toEqual([false, true])
+    typeText('It is blank')
+    expect(await key(field, 'Enter', { repeat: true }), 'a text of several lines').toBe(true)
+    await key(field, 'Enter', { metaKey: true })
+    expect(el.querySelector('[data-answer="here"]')).not.toBeNull()
+    await pass(HOLD_MS)
+    expect(posts()).toHaveLength(1)
+  })
+
+  it('when the form goes away under the keyboard, the keyboard stands at the answer; elsewhere it stays where it is', async () => {
+    await open()
+    await pick(W.gate.ok)
+    sender().focus()
+    await send()
+    const answer = el.querySelector('[data-answer="here"]')!
+    expect([form(), document.activeElement!.contains(answer), document.activeElement === document.body]).toEqual([null, true, false])
+    button(W.deliver.undo)!.focus()
+    await click(W.deliver.undo)
+    expect(document.activeElement!.contains(form())).toBe(true)
+    expect(document.activeElement).not.toBe(document.body)
+    const outside = document.createElement('input')
+    document.body.append(outside)
+    outside.focus()
+    await send()
+    expect(document.activeElement).toBe(outside)
+    outside.remove()
   })
 })
 
@@ -624,7 +795,8 @@ describe('an answer recorded and not accepted', () => {
     await open()
     typeText('Mine')
     await choose(file('mine.png'))
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     expect(form(), 'until the read has it').toBeNull()
     const read = gateOf({}, [{ id: 'a1', result: 'done', note: 'Mine', at: '2026-11-21T10:00:00Z', files: [], refused: 'intent_abandoned' }])
@@ -637,11 +809,24 @@ describe('an answer recorded and not accepted', () => {
     expect(svc.reads, 'a receipt needs no other read').toBe(0)
   })
 
+  it('on a gate another answer ended: what was sent stays under it, files too', async () => {
+    svc.answer = async () => ({ answer: { id: 'a1', progress: 'not_accepted' }, task: {} })
+    await open()
+    typeText('Mine')
+    await choose(file('mine.png'))
+    await pick(W.gate.ok)
+    await send()
+    await pass(HOLD_MS)
+    await open(gateOf({ state: 'done' }, [{ id: 'a0', result: 'done', at: '2026-11-21T10:00:00Z', files: [] }, { id: 'a1', result: 'done', note: 'Mine', at: '2026-11-21T10:01:00Z', files: [], refused: 'already_answered' }]))
+    expect([note(), files(), button('Discard') !== undefined, el.querySelector('[data-sent]')]).toEqual(['Mine', ['mine.png'], true, null])
+  })
+
   it('an answer written without its record is one not known, and the gate is read', async () => {
     svc.answer = async () => ({ written: {}, not_read: { refused: {} } })
     svc.read = async () => whole({ id: 'a1', result: 'done', text: null, progress: 'not_accepted' })
     await open()
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     expect(svc.reads).toBe(1)
     expect(el.querySelector('[data-sent="recorded"]')).not.toBeNull()
@@ -667,7 +852,8 @@ describe('an answer recorded and not accepted', () => {
     svc.answer = async () => ({ answer: { id: 'a1', progress: 'not_accepted' }, task: {} })
     await open()
     typeText('Mine')
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await pass(HOLD_MS)
     await open(gateOf({}, [{ id: 'a1', result: 'done', note: 'Mine', at: '2026-11-21T10:00:00Z', files: [], refused: 'intent_abandoned' }]))
     expect(el.querySelector('[data-answer="not_accepted"]')!.textContent).toContain(W.gate.refused.intent_abandoned)
@@ -683,7 +869,8 @@ describe('the files of an answer', () => {
     svc.answer = async () => answer
     await open()
     await choose(file('shot.png'))
-    await click(W.gate.submit)
+    await pick(W.gate.ok)
+    await send()
     await away()
     expect(held.sent.g1!.files).toHaveLength(1)
     await pass(HOLD_MS)
@@ -726,25 +913,23 @@ describe('a merge gate', () => {
     const g = gateOf({ id: 'm1', its: { kind: 'gate', subkind: 'merge' }, ...o }, answers)
     return { ...g, input: { ...g.input, sha: 'b'.repeat(40), merge: { branch: 'feat/a', base: 'main', repository: 'app', dropped: false, shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } } } } } satisfies Task
   }
-  const radios = () => [...el.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')]
   const marks = () => radios().map(r => r.getAttribute('aria-checked') === 'true')
-  const send = () => button(W.gate.submit)!
   const none = [false, false], no = [false, true]
 
   it('opens with neither answer picked, and nothing sends it until one is: not what is written, not the form’s own submit', async () => {
     await open(merge())
-    expect([marks(), send().disabled]).toEqual([none, true])
+    expect([marks(), sender().disabled]).toEqual([none, true])
     typeText('Not before the holidays')
     await choose(file('why.png'))
     for (const again of [false, true]) {
       if (again) { await away(); await open(merge()) }
-      expect([marks(), note(), files(), send().disabled]).toEqual([none, 'Not before the holidays', ['why.png'], true])
+      expect([marks(), note(), files(), sender().disabled]).toEqual([none, 'Not before the holidays', ['why.png'], true])
       await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
       await pass(HOLD_MS)
       expect([posts(), el.querySelector('[data-answer], [role=alert]')]).toEqual([[], null])
     }
     await act(async () => radios()[0]!.click())
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
     expect(posts().map(([task, said]) => [task, said])).toEqual([['m1', { result: 'done', text: 'Not before the holidays' }]])
   })
@@ -754,17 +939,17 @@ describe('a merge gate', () => {
     await act(async () => radios()[1]!.click())
     await away()
     await open(merge())
-    expect([marks(), send().disabled]).toEqual([no, false])
-    await click(W.gate.submit)
+    expect([marks(), sender().disabled]).toEqual([no, false])
+    await send()
     expect([posts(), el.querySelector('[role=alert]')!.textContent]).toEqual([[], W.gate.needWhy])
     typeText('Not yet')
-    await click(W.gate.submit)
+    await send()
     await click(W.deliver.undo)
     expect([marks(), note()]).toEqual([no, 'Not yet'])
     svc.answer = () => Promise.reject(new Refused(422, { code: 'x', error: 'no' } as never))
-    await click(W.gate.submit)
+    await send()
     await pass(HOLD_MS)
-    expect([marks(), note(), send().disabled]).toEqual([no, 'Not yet', false])
+    expect([marks(), note(), sender().disabled]).toEqual([no, 'Not yet', false])
   })
 
   it('beside an answer that came when it no longer waited: that the team did not get it, and what stops the merge', async () => {

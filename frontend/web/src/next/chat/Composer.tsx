@@ -1,14 +1,16 @@
 // The input box (page.md 7.1, 3.4 (b)): Markdown; Cmd+Enter or Ctrl+Enter sends, Enter is a new
-// line; "attach" (W32). The recipient is chosen in one place, the chip before the box: a click,
+// line; "attach" (W32). What it is for stands over the field, and in a thread in it, with who gets
+// it; the button has the word. The recipient is chosen in one place, the chip beside it: a click,
 // or "@" typed as the box's first thing, opens the picker (the manager, the teamlead, the
 // intent's workers, each with its state; one at most; one that cannot take it greyed with why).
-// An agent named in the text is a reference only, and the line under the box says who gets the
-// message. "#" opens the completion (the open intent's tasks, then the project's intents). A name
+// An agent named in the text is a reference only, and a line under the box says that it does not get
+// the message. "#" opens the completion (the open intent's tasks, then the project's intents). A name
 // typed is looked up as the user types, for the line under the box; one that resolves to nothing
-// is sent as written, and the line says so. The draft is kept per place across a reload. Sending
+// is sent as written, and the line says so. The draft is kept per place across a reload, its files as
+// long as the page is there (outbox.ts). Sending
 // hands the text over and the box is empty at once: the message is drawn at once, and the names
 // in it are resolved when it is sent (outbox.ts, compose.ts `made`).
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { proseSpans } from '@/content/proseSpans'
 import { visible } from '@/content/visible'
@@ -16,6 +18,7 @@ import { ChipName } from '@/content/Chips'
 import { cn } from '@/lib/utils'
 import { ofInputMethod, sendKeys } from '@/lib/keys'
 import { recall, remember } from '@/lib/storage'
+import { Button } from '@/ui/primitives/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/ui/primitives/popover'
 import * as calls from '../api/calls'
 import { Stopped, type Reader } from '../api/live'
@@ -27,7 +30,7 @@ import type { Agents } from './agents'
 import type { ChannelOf } from './Channel'
 import { made, namedAgents, problem, typedNames } from './compose'
 import { RowContext } from './Message'
-import { drawn, type Outbox } from './outbox'
+import { drawn, useOutboxes, type Outbox } from './outbox'
 import { useChatText } from './text'
 import { TooMuch } from './TooMuch'
 import { appended, OpenBoxContext } from './openBox'
@@ -37,6 +40,9 @@ export interface Place extends ChannelOf {
   intentNo?: string
   task?: string
 }
+
+/** What a message is there: the first of a new thread; or, to who gets it, what it is in the one that is open. */
+export type Kind = 'topic' | 'ask' | 'reply' | 'write'
 
 type Role = 'manager' | 'teamlead'
 /** A recipient: a role, or an agent by id. */
@@ -75,15 +81,25 @@ function readDraft(key: string): { text: string; to: To | null } {
   }
 }
 
-export function Composer({ place, agents, outbox }: { place: Place; agents: Agents; outbox: Outbox }) {
+/**
+ * `about`: what its place is called, over the field. `talk`: it is the box of a page of one thing
+ * (answer/Talk.tsx), what that is `of`, and the agent that asked: it has a draft of its own beside
+ * the conversation's, goes to who asked until the user picks another, and is one line until the
+ * keyboard, words or files are in it.
+ */
+export function Composer({ place, agents, outbox, kind, about, talk }: { place: Place; agents: Agents; outbox: Outbox; kind: Kind; about?: ReactNode; talk?: { of: string; asker?: string } }) {
   const { t } = useChatText()
   const live = useLiveContext()
   const owner: Role = place.intent ? 'teamlead' : 'manager'
-  const key = draftKey(place)
+  const key = talk ? `wr.next.draft:talk:${talk.of}` : draftKey(place)
   const first = useMemo(() => readDraft(key), [key])
   const [text, setText] = useState(first.text)
-  const [to, setTo] = useState<To | null>(first.to)
-  const [files, setFiles] = useState<File[]>([])
+  const [chosen, setTo] = useState<To | null>(first.to)
+  const to = chosen ?? (talk?.asker === undefined ? null : `agent:${talk.asker}` as const)
+  const outboxes = useOutboxes()
+  const files = useSyncExternalStore(outboxes.subscribe, () => outboxes.files(key))
+  const setFiles = (to: readonly File[]) => outboxes.attach(key, to)
+  const [inside, setInside] = useState(false)
   const [picking, setPicking] = useState(false)
   const [resolved, setResolved] = useState<ReadonlyMap<string, Resolution>>(new Map())
   const [failed, setFailed] = useState<unknown>(undefined)
@@ -156,7 +172,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     box.current?.setSelectionRange(at, at)
   })
 
-  useEffect(() => remember(key, JSON.stringify(text === '' && to === null ? null : { text, to })), [key, text, to])
+  useEffect(() => remember(key, JSON.stringify(text === '' && chosen === null ? null : { text, to: chosen })), [key, text, chosen])
 
   // This box is the open one while it is drawn: what another part adds (the code view's
   // picked lines, 5.2) goes after its text, and the box takes the focus, its caret at the end.
@@ -215,7 +231,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     setFailed(undefined)
     const draft = crypto.randomUUID()
     const conversation: calls.Conversation = { channel: place.intent ? 'intent' : 'project', id: place.intent ?? place.project, root: place.root }
-    const handed = { to: conversation, recipient: to ?? undefined, text, draft, files, project: place.project, agents: named, known: resolved }
+    const handed = { to: conversation, recipient: to ?? undefined, text, draft, files: [...files], project: place.project, agents: named, known: resolved }
     const outgoing = { draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) }
     follow.current = place.root ? null : draft
     outbox.add(outgoing, id => setWritten({ draft, id }))
@@ -333,13 +349,18 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const pasted = [...e.clipboardData.files]
     if (pasted.length === 0) return
     e.preventDefault()
-    setFiles(f => [...f, ...pasted])
+    setFiles([...files, ...pasted])
   }
 
   const shown = text === '' ? NONE : seen
   const unresolved = shown.typed.filter(n => resolved.get(n)?.kind === 'not_here')
+  const line = kind === 'topic' ? t('compose.topic') : t(`compose.${kind}.to`, { name: who })
+  const folded = talk !== undefined && !inside && !picking && text === '' && files.length === 0
   return (
-    <div className="relative flex-none border-t border-line px-3 py-2" data-composer="">
+    <div
+      className={cn('relative flex-none', !talk && 'border-t border-line px-3 py-2')} data-composer=""
+      onFocus={() => setInside(true)} onBlur={e => !e.currentTarget.contains(e.relatedTarget) && setInside(false)}
+    >
       {hash !== null && options.length > 0 && (
         <ul role="listbox" className="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md border border-line bg-canvas py-1 text-xs shadow-md" data-completion="">
           {options.map((o, k) => (
@@ -358,48 +379,30 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
           ))}
         </ul>
       )}
-      <div className="flex items-start gap-2">
-        <Popover
-          open={picking}
-          onOpenChange={o => {
-            setPicking(o)
-            // Closed workers are read again when the picker opens.
-            if (o) agents.retry()
-          }}
-        >
-          <PopoverAnchor asChild>
-            <button type="button" className="ref-chip mt-1 flex-none rounded-sm px-1.5 py-0.5 text-xs" onClick={() => setPicking(p => !p)} data-recipient-chip={to ?? ''}>
-              {to === null ? t('compose.toOwner', { role: who }) : `→ ${who}`}
-            </button>
-          </PopoverAnchor>
-          <PopoverContent align="start" className="w-72 p-1" onCloseAutoFocus={e => (e.preventDefault(), box.current?.focus())}>
-            <Picker
-              place={place}
-              owner={owner}
-              agents={agents.byId === undefined ? [] : [...agents.byId.values()]}
-              to={to}
-              onPick={r => {
-                setTo(r)
-                setPicking(false)
-              }}
-            />
-          </PopoverContent>
-        </Popover>
-        {/* Keep the empty box one row high even with a long placeholder. Older
-            engines use rows for explicit breaks and scroll wrapped lines. */}
-        <textarea
-          ref={box}
-          rows={Math.min(8, text.split('\n').length)}
-          value={text}
-          onChange={e => onChange(e.target.value, e.target.selectionStart)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          aria-label={t('compose.box')}
-          placeholder={t('compose.placeholder', { keys: sendKeys() })}
-          className="field max-h-[calc(8lh+14px)] min-w-0 flex-1 field-sizing-content resize-none text-sm placeholder:truncate placeholder-shown:field-sizing-fixed"
-          data-box=""
-        />
-        <button type="button" className="mt-1 flex-none text-ink-2 hover:text-ink" aria-label={t('compose.attach')} title={t('compose.attach')} onClick={() => fileInput.current?.click()}>
+      {(about !== undefined || kind === 'topic') && (
+        <div className="mb-1.5 text-sm" data-about="">
+          {about !== undefined && <p className="truncate text-xs text-ink-2">{about}</p>}
+          {kind === 'topic' && <p className="font-[650]">{line}</p>}
+        </div>
+      )}
+      {/* Keep the empty box one row high even with a long placeholder. Older
+          engines use rows for explicit breaks and scroll wrapped lines. */}
+      <textarea
+        ref={box}
+        rows={Math.min(8, text.split('\n').length)}
+        value={text}
+        onChange={e => onChange(e.target.value, e.target.selectionStart)}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+        aria-label={line}
+        placeholder={kind === 'topic' ? undefined : line}
+        className="field block max-h-[calc(8lh+14px)] w-full field-sizing-content resize-none text-sm placeholder:truncate placeholder-shown:field-sizing-fixed"
+        data-box=""
+      />
+      {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(files.filter((_, j) => j !== k))} />}
+      {/* The keyboard stays in the field: WebKit would take it from there, and the line fold under the press. */}
+      <div className={cn('mt-2.5 flex items-center gap-2', folded && 'hidden')} data-foot-line="" onMouseDown={e => e.preventDefault()}>
+        <button type="button" className="flex-none text-ink-2 hover:text-ink" aria-label={t('compose.attach')} title={t('compose.attach')} onClick={() => fileInput.current?.click()}>
           <Paperclip className="size-4" aria-hidden />
         </button>
         <input
@@ -410,13 +413,48 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
           onChange={e => {
             const picked = [...(e.target.files ?? [])]
             e.target.value = ''
-            setFiles(f => [...f, ...picked])
+            setFiles([...files, ...picked])
           }}
           data-attach=""
         />
+        <Popover
+          open={picking}
+          onOpenChange={o => {
+            setPicking(o)
+            // Closed workers are read again when the picker opens.
+            if (o) agents.retry()
+          }}
+        >
+          <PopoverAnchor asChild>
+            <button type="button" className="ref-chip ml-auto min-w-0 truncate rounded-sm px-1.5 py-0.5 text-xs" onClick={() => setPicking(p => !p)} data-recipient-chip={to ?? ''}>
+              {to === null ? t('compose.toOwner', { role: who }) : `→ ${who}`}
+            </button>
+          </PopoverAnchor>
+          <PopoverContent align="end" className="w-72 p-1" onCloseAutoFocus={e => (e.preventDefault(), box.current?.focus())}>
+            <Picker
+              place={place}
+              owner={owner}
+              agents={agents.byId === undefined ? [] : [...agents.byId.values()]}
+              to={to}
+              onPick={r => {
+                // Of who asked, the owner is another.
+                setTo(r ?? (talk?.asker === undefined ? null : owner))
+                setPicking(false)
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+        <Button
+          type="button" variant="outline" size="sm" className="flex-none rounded-sm" data-send=""
+          onClick={() => {
+            send()
+            box.current!.focus()
+          }}
+        >
+          {t(kind === 'topic' ? 'compose.send' : `compose.${kind}.act`)}<kbd className="font-sans font-normal opacity-80" aria-hidden>{sendKeys()}</kbd>
+        </Button>
       </div>
-      {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(f => f.filter((_, j) => j !== k))} />}
-      <Under who={who} mentioned={shown.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
+      <Under mentioned={shown.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
       {tried && stop !== null && (stop.kind === 'noText' ? <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>{t('compose.noText')}</p> : <TooMuch over={stop} />)}
       {failed !== undefined && <RefusalLine error={failed} />}
     </div>
@@ -455,7 +493,7 @@ function Picker({ place, owner, agents, to, onPick }: { place: Place; owner: Rol
   )
 }
 
-function AttachedFiles({ files, remove }: { files: File[]; remove: (k: number) => void }) {
+function AttachedFiles({ files, remove }: { files: readonly File[]; remove: (k: number) => void }) {
   const { t, lang } = useChatText()
   return (
     <div className="mt-1 flex flex-wrap gap-1" data-attached="">
@@ -472,16 +510,13 @@ function AttachedFiles({ files, remove }: { files: File[]; remove: (k: number) =
   )
 }
 
-/** The line under the box: who gets the message, who named in it does not, and names sent as written. */
-function Under({ who, mentioned, unresolved }: { who: string; mentioned: string[]; unresolved: string[] }) {
+/** Under the box: who named in the text does not get it, and names sent as written. */
+function Under({ mentioned, unresolved }: { mentioned: string[]; unresolved: string[] }) {
   const { t } = useChatText()
   const names = [...new Set(mentioned)]
-  return (
+  return (names.length > 0 || unresolved.length > 0) && (
     <div className="mt-1 space-y-0.5 text-2xs text-ink-2" data-under="">
-      <p>
-        {t('compose.goesTo', { who })}
-        {names.length > 0 && t('compose.mentioned', { names: names.map(visible).join(', '), count: names.length })}
-      </p>
+      {names.length > 0 && <p>{t('compose.mentioned', { names: names.map(visible).join(', '), count: names.length })}</p>}
       {unresolved.map(n => (
         <p key={n} data-unresolved={n}>
           {t(n.includes('#') ? 'compose.noTask' : 'compose.noIntent', { name: n })}

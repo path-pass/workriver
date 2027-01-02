@@ -58,7 +58,7 @@ impl Command {
                 let mut out = o.output.map_or(format!("output {output}"),|o| o.line(quoted));
                 if let Some(a) = o.answer {
                     out += &format!("\nThe user answered: {}",a.result);
-                    if a.picked.as_deref() == Some(OTHER) { out += "\nOption: Other, none of those offered"; }
+                    if a.picked.as_deref() == Some(OTHER) { out += "\nOption: None of these"; }
                     if let Some(words) = a.option {
                         out += "\nOption (an agent's words):";
                         body(&mut out,&words);

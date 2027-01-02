@@ -15,19 +15,19 @@ import type { ProjectSchedules, Schedule, ScheduleState } from '../api/wire'
 import { FailedLine, FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { useOpening, useOpenMessage } from '../app/openMessage'
 import { ROOM, TONE } from '../app/roles'
-import { useLedTo } from '../app/route'
+import { fromOutside, useLedTo } from '../app/route'
 import { useAgents } from '../chat/agents'
 import { typing } from '../lib/keys'
 import { BECAME, mostRuns, useFirstRun } from './schedule'
 import { FirstRun } from './ScheduleForm'
 import { useProjectsText } from './text'
 
-/** The element of schedule `id`, brought into view each time a card leads to it, with the focus unless the user types; `at`: it is the one led to now. */
+/** The element of schedule `id`, brought into view each time a card leads to it, with the focus unless the user types, and no ring when a notification did; `at`: it is the one led to now. */
 export function useLedHere<E extends HTMLElement>(id: string, at: boolean) {
   const ref = useRef<E>(null)
   const show = () => {
     ref.current?.scrollIntoView({ block: 'nearest' })
-    if (!typing(document.activeElement)) ref.current?.focus({ preventScroll: true })
+    if (!typing(document.activeElement)) ref.current?.focus({ preventScroll: true, focusVisible: fromOutside() ? false : undefined })
   }
   useEffect(() => {
     if (at) show()

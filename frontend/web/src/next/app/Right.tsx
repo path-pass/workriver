@@ -158,6 +158,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             address={address}
             conversation={conversation}
             intentNo={d?.kind === 'intent' ? `i${d.intent.no}` : undefined}
+            title={d?.kind === 'intent' ? `i${d.intent.no} ${d.intent.title}` : projectTitle}
             open={d?.kind !== 'intent' || d.intent.state === 'delegated'}
             footer={known !== undefined && d?.kind === 'intent' && d.team?.state === 'finished' && (d.intent.state === 'delegated' || d.intent.state === 'done') && <ReopenHere intent={d.intent} />}
             message={message}
@@ -182,7 +183,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
  * The channel's list, or one of its threads in its place, each with its box (none in an ended
  * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
  */
-function Shown({ address, conversation, intentNo, open, message, footer }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string; footer?: ReactNode }) {
+function Shown({ address, conversation, intentNo, title, open, message, footer }: { address: Address; conversation: Conversation; intentNo?: string; title: string; open: boolean; message?: string; footer?: ReactNode }) {
   const agents = useAgents(conversation.project, conversation.intent)
   const outboxes = useOutboxes()
   // Late names and formatting can both change row heights under a reader at the end.
@@ -200,7 +201,7 @@ function Shown({ address, conversation, intentNo, open, message, footer }: { add
   if (address.thread !== undefined) return <Thread of={conversation} root={address.thread} at={message} back={back} talk={talk} />
   return (
     <RowContext.Provider value={{ openThread: root => go({ ...address, thread: root, message: undefined }) }}>
-      <Talking of={conversation} at={message} talk={talk} intentNo={intentNo} footer={footer} />
+      <Talking of={conversation} at={message} talk={talk} intentNo={intentNo} about={title} footer={footer} />
     </RowContext.Provider>
   )
 }

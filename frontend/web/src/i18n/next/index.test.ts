@@ -18,7 +18,7 @@ const holes = (texts: string[]) => [...new Set(texts.flatMap(s => [...s.matchAll
 
 describe("the page's dictionaries", () => {
   it('has the namespaces of src/next/', () => {
-    expect(Object.keys(NAMESPACES).sort()).toEqual(['agents', 'api', 'app', 'attachments', 'attention', 'chat', 'code', 'intents', 'machines', 'projects'])
+    expect(Object.keys(NAMESPACES).sort()).toEqual(['agents', 'answer', 'api', 'app', 'attachments', 'attention', 'chat', 'code', 'intents', 'machines', 'projects'])
   })
   it('call what only the user can do by one word, in its panel and its notification', () => {
     for (const lang of ['en', 'zh-CN', 'ja'] as const) {

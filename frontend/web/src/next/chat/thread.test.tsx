@@ -12,6 +12,7 @@ import { Live, READ_EVERY_MS } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
 import type { Agent, TaskDetail, TaskRow } from '../api/wire'
 import { LiveContext } from '../api/useLive'
+import { OrderContext, type Order } from '../app/order'
 import { Right } from '../app/Right'
 import { SharedProjects, type Projects } from '../projects/shared'
 import { Outboxes, OutboxesContext, pendingId } from './outbox'
@@ -83,7 +84,7 @@ const show = (n: React.ReactNode) =>
   act(async () =>
     root.render(
       <TooltipProvider>
-        <LiveContext.Provider value={live}>{n}</LiveContext.Provider>
+        <LiveContext.Provider value={live}><OutboxesContext.Provider value={new Outboxes()}>{n}</OutboxesContext.Provider></LiveContext.Provider>
       </TooltipProvider>,
     ),
   )
@@ -106,7 +107,7 @@ describe('messages between agents', () => {
       user, notice('record', { recipient: null }), notice('mine', { author: { kind: 'user' }, kind: 'text' }),
       notice('handoff', { author: { kind: 'agent', agent: 'w' }, recipient: 'manager', record: { kind: 'line', id: 'l' } }),
     )
-    await show(<Conversation of={of} talk={talk()} />)
+    await show(<Conversation about="i14 offline" of={of} talk={talk()} />)
     expect(drawn()).toEqual(['3 folded', 'user', 'record', 'mine', '1 folded'])
     expect(watch.mock.calls.map(c => c[2])).toEqual(['user'])
     expect(got.rows).toHaveLength(7)
@@ -114,7 +115,7 @@ describe('messages between agents', () => {
 
   it('a press on a run shows it where it is, that run alone, also after a jump; one that comes later is folded', async () => {
     got.rows.push(notice('a'), notice('b'), notice('mine', { author: { kind: 'user' } }), notice('c'))
-    const channel = <Conversation of={of} talk={talk()} />
+    const channel = <Conversation about="i14 offline" of={of} talk={talk()} />
     await show(channel)
     expect(drawn()).toEqual(['2 folded', 'mine', '1 folded'])
     const line = host.querySelector<HTMLButtonElement>('[data-folded]')!
@@ -128,19 +129,19 @@ describe('messages between agents', () => {
       await new Promise(r => setTimeout(r, READ_EVERY_MS + 20))
     })
     expect(drawn()).toEqual(['a', 'b', 'mine', '2 folded'])
-    await show(<Conversation of={of} at="mine" talk={talk()} />)
+    await show(<Conversation about="i14 offline" of={of} at="mine" talk={talk()} />)
     expect(drawn()).toEqual(['a', 'b', 'mine', '2 folded'])
   })
 
   it('the switch on shows every message, with no line', async () => {
     got.rows.push(notice('a'), notice('mine', { author: { kind: 'user' } }))
-    await show(<ShowBetweenAgents value><Conversation of={of} talk={talk()} /></ShowBetweenAgents>)
+    await show(<ShowBetweenAgents value><Conversation about="i14 offline" of={of} talk={talk()} /></ShowBetweenAgents>)
     expect(drawn()).toEqual(['a', 'mine'])
   })
 
   it('shows the link target and a root with a reply that is shown in a channel, and folds the rest', async () => {
     got.rows.push(notice('other'), notice('target'), notice('root', { replies: 1, replies_shown: 1 }), notice('talk', { replies: 2, replies_shown: 0 }))
-    await show(<Conversation of={of} at="target" talk={talk()} />)
+    await show(<Conversation about="i14 offline" of={of} at="target" talk={talk()} />)
     expect(drawn()).toEqual(['1 folded', 'target', 'root', '1 folded'])
     expect(host.querySelector('[data-at]')?.getAttribute('data-message')).toBe('target')
   })
@@ -167,7 +168,7 @@ describe('messages between agents', () => {
     got.page = way => way.before === 'older'
       ? { messages: [visible], upto: '1' }
       : way.after ? { messages: [], upto: '2' } : { messages: newest, older: 'older', upto: 'end' }
-    await show(<Conversation of={of} talk={talk()} />)
+    await show(<Conversation about="i14 offline" of={of} talk={talk()} />)
     expect(drawn()).toEqual(mixed ? ['shown', '1 folded', 'below'] : ['shown', '1 folded'])
     got.rows[1] = { ...hidden, replies: 1, replies_shown: 1 }
     await act(async () => {
@@ -190,7 +191,7 @@ describe('messages between agents', () => {
       if (way.after === 'next') return { messages: [notice('later', { recipient: null })], upto: 'z' }
       return { messages: [notice('hidden')], older: 'back', newer: 'next', upto: 'unused' }
     }
-    await show(<Conversation of={of} talk={talk()} />)
+    await show(<Conversation about="i14 offline" of={of} talk={talk()} />)
     await flush()
     expect(drawn()).toEqual(['older', '1 folded', 'later'])
     expect(asked).toEqual([{}, { before: 'back' }, { after: 'next' }])
@@ -280,6 +281,36 @@ describe("a task's thread", () => {
     expect([pick('w'), pick('w2')]).toEqual([false, true])
   })
 
+  const line = () => host.querySelector('textarea')!.placeholder
+  const over = () => host.querySelector('[data-about]')!.textContent
+
+  it("the box says what it is for: the task's number and title; asks while it waits for the user, replies once an agent said something to them, writes else", async () => {
+    got.root = async () => card
+    const order = { waits: (of: string) => of === 't5' } as unknown as Order
+    await show(<OrderContext.Provider value={order}><Thread of={{ project: 'p', intent: 'i1' }} root="root5" back={{ intent: 'i14', go: () => {} }} talk={{ ...talk(), open: true }} /></OrderContext.Provider>)
+    await vi.waitFor(() => expect([over(), line()]).toEqual(['i14#5 冲突提示', 'Ask teamlead']))
+    await opened({ open: true })
+    await vi.waitFor(() => expect([over(), line()]).toEqual(['i14#5 冲突提示', 'Write to teamlead']))
+    got.rows.push({ id: 'said', project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: 'root5' }, author: { kind: 'agent', agent: 'w' }, kind: 'text', text: 'said', long: false, record: null, recipient: 'human', created_at: '2026-12-10T08:00:00Z', pos: 1, replies: null, replies_shown: null, draft: null, attachments: [] })
+    await act(async () => root.render(<></>))
+    await opened({ open: true })
+    await vi.waitFor(() => expect(line()).toBe('Reply to teamlead'))
+    // A question's card is to nobody, and is one all the same.
+    const asked = (state: string) => ({ ...(got.rows.at(-1) as object), recipient: null, record: { kind: 'question', id: 'w', question: { state, opening: 1, at: '2026-12-10T08:00:00Z', questions: [{ title: 'Which colour?' }] } } }) as Message
+    for (const [state, says] of [['open', 'Ask teamlead'], ['settled', 'Reply to teamlead']] as const) {
+      got.rows = [asked(state)]
+      await act(async () => root.render(<></>))
+      await opened({ open: true })
+      await vi.waitFor(() => expect(line()).toBe(says))
+    }
+  })
+
+  it("the box of any other thread says its first sentence, in a project's channel too", async () => {
+    got.root = async () => ({ record: null, text: '## The **port** moves\n\nOn Monday.' })
+    await opened({ open: true }, { project: 'p' })
+    await vi.waitFor(() => expect([over(), line()]).toEqual(['The port moves', 'Write to manager']))
+  })
+
   it("the list waits for the root, so its head moves nothing; the box does not", async () => {
     let answer = (_: unknown) => {}
     got.root = () => new Promise(ok => (answer = ok))
@@ -308,11 +339,11 @@ describe("a task's thread", () => {
     await vi.waitFor(() => expect(host.querySelector('[data-task-head="t5"]')).not.toBeNull())
   })
 
-  it("a thread of a project's channel is no task's: its root is not read", async () => {
+  it("a thread of a project's channel is no task's: it has no head", async () => {
     await opened({}, { project: 'p' })
     await flush()
-    expect(got.roots).toEqual([])
-    expect(got.chat).toHaveLength(1)
+    expect(host.querySelector('[data-task-head]')).toBeNull()
+    expect([got.roots, got.chat.length]).toEqual([['root5'], 1])
   })
 
   it('says "not here" when the task cannot be read, or is of another intent, and reads no list', async () => {
@@ -340,7 +371,7 @@ describe("an answer on its way in a question's thread", () => {
   const answer = async (post: () => Promise<unknown>) => {
     const outboxes = new Outboxes(post)
     send(outboxes)
-    await show(<Conversation of={of} talk={{ ...talk(), outboxes }} />)
+    await show(<Conversation about="i14 offline" of={of} talk={{ ...talk(), outboxes }} />)
     await flush()
     return outboxes
   }

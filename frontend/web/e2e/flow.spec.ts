@@ -482,7 +482,8 @@ test('an answer and a drop in their seconds, their panels closed, are not sent o
   // the jump starts that count, and at its end the page would take its connection for lost.
   await page.clock.pauseAt(Date.now() + 10_000)
   await panel(page, g.id).getByRole('textbox').fill('Saw it')
-  await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
+  await panel(page, g.id).getByRole('radio', { name: 'OK' }).click()
+  await panel(page, g.id).getByRole('button', { name: 'Answer', exact: true }).click()
   await node(page, t.id).click()
   await panel(page, t.id).getByRole('button', { name: 'No longer needed' }).click()
   await panel(page, t.id).getByRole('textbox').fill('nobody asks for it')

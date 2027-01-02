@@ -7,7 +7,7 @@ import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import type { Address } from '../../app/address'
 import { TONE } from '../../app/roles'
-import { go, goToMessage, goToTask } from '../../app/route'
+import { answerable, go, goToAnswer, goToMessage, goToTask, goToView } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
 import type { Audience, RecordKind, Said, TaskCard } from '../../api/wire'
@@ -15,6 +15,7 @@ import { useNotice } from '../../agents/text'
 import { asksForApproval, asksForMerge, gateResult, kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
 import { RulesContext, useWaits } from '../../projects/rules'
+import { useProjectsText } from '../../projects/text'
 import { MessageText } from '../Message'
 import { NotHere, RefsContext, Unnamed } from '../refs'
 import { SaidLine } from '../StateLine'
@@ -59,20 +60,21 @@ export function Link({ to, work = true, children }: { to: Address | (() => void)
 
 /**
  * A suggested change of the project's rules: for which text, whether it still waits, and why. It is
- * answered in the window alone, where the whole change is shown.
+ * answered on its page or in the rules' window, where the whole change is shown.
  */
 function Suggested({ m, audience }: { m: Carded; audience: Audience }) {
   const { t } = useChatText()
+  const { t: of } = useProjectsText()
   const { open } = useContext(RulesContext)
   const waits = useWaits(m.project, m.record.id)
   return (
     <>
       <Head>
         <span className="text-ink">{t(`card.rules.${audience}`)}</span>
-        {waits && <span className={TONE.you}>· {t('card.rules.waits')}</span>}
+        {waits && <span className={TONE.you}>· {of('schedules.became.waits')}</span>}
       </Head>
       <MessageText m={m} />
-      <Link work={false} to={() => open(m.project, audience)}>{t('card.rules.open')}</Link>
+      <Link work={waits} to={() => (waits ? goToAnswer(answerable(m)) : open(m.project, audience))}>{t(waits ? 'card.gate.answer' : 'card.gate.see')}</Link>
     </>
   )
 }
@@ -151,7 +153,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return (
         <>
           <MessageText m={r.notice ? { ...m, text: notice(r.notice), long: false } : m} />
-          <Link to={agentAddress(m, r.id)}>{t('card.openAgent')}</Link>
+          <Link to={() => goToView(agentAddress(m, r.id))}>{t('card.openAgent')}</Link>
         </>
       )
     case 'delivery_failed':
@@ -232,7 +234,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
         </Head>
       )
     }
-    // What it asks, its answers and the form are in its panel (page.md 5.1a).
+    // What it asks, its answers and the form are on its page and in its panel (page.md 5.1a).
     case 'gate':
       return (
         <Head>
@@ -241,7 +243,7 @@ function TaskEvent({ m, kind, task }: { m: Carded; kind: 'task' | 'assigned' | '
             {kindName(intents.t, task)}: <span className="text-ink">{title}</span>
           </span>
           <span className={task.state === 'waiting' ? TONE.you : undefined} data-gate-state={task.state}>· {outcome}</span>
-          <Link to={open}>{t(task.state === 'waiting' ? 'card.gate.answer' : 'card.gate.see')}</Link>
+          <Link to={task.state === 'waiting' ? () => goToAnswer({ ...answerable(m), task: task.id }) : open}>{t(task.state === 'waiting' ? 'card.gate.answer' : 'card.gate.see')}</Link>
         </Head>
       )
     case 'gate_answered':

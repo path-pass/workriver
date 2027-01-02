@@ -19,7 +19,7 @@ const full = vi.fn()
 const shown = vi.fn()
 vi.mock('../api/calls', () => ({ message: (id: string) => full(id) }))
 const moved: unknown[] = []
-vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToTask: (project: string, t: { id: string; intent: string }) => void moved.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
+vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToView: (a: unknown) => void moved.push(a), goToTask: (project: string, t: { id: string; intent: string }) => void moved.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
 const I = 'bbbbbbbb-0000-7000-8000-000000000002'

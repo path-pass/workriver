@@ -57,8 +57,8 @@ function useGiven(a: Approval) {
   }
 }
 
-/** Settled: who asked what, cut to one line, and one line of how it ended (8.3: answered; withdrawn by the harness; gone with its start; 8.5: a denial not approved in time). */
-function Settled({ a }: { a: Approval }) {
+/** How a settled one ended, in one line (8.3: answered; withdrawn by the harness; gone with its start; 8.5: a denial not approved in time). */
+function Ended({ a }: { a: Approval }) {
   const { t } = useChatText()
   const given = useGiven(a)
   const took = a.answers.find(x => x.delivery.state === 'effect')
@@ -73,15 +73,22 @@ function Settled({ a }: { a: Approval }) {
           : t('ask.withdrawn')
         : t('ask.gone')
   return (
+    <p className="text-xs text-ink-2" data-settled={a.settled_how}>
+      {line}
+    </p>
+  )
+}
+
+/** Settled: who asked what, cut to one line, and how it ended. */
+function Settled({ a }: { a: Approval }) {
+  return (
     <>
       <div className="flex min-w-0 items-baseline gap-x-1.5 text-xs whitespace-nowrap text-ink-2" data-asked={a.kind}>
         <AgentName id={a.agent} />
         {approvalKind(a.kind) !== 'denied' && <AskHead kind={a.kind} />}
         <span className="min-w-0 truncate font-mono" title={visibleStrict(a.summary)}>{visibleStrict(a.summary)}</span>
       </div>
-      <p className="text-xs text-ink-2" data-settled={a.settled_how}>
-        {line}
-      </p>
+      <Ended a={a} />
     </>
   )
 }
@@ -164,27 +171,48 @@ function useRequest(id: string, needed: boolean): LiveRead<RequestWhole> {
   return done ? { ...read, data: done } : read
 }
 
-function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) {
-  const { t, when } = useChatText()
+/** The request `a` of the card `m`, with what is read of it: for what it asks (`Asks`) and for what is answered (`Reply`). */
+export function useAsked(m: Carded, a: Approval, w: Written<Approval>) {
   // The whole request shown, kept by the message's id outside the row (opened.ts).
   const [open, setOpen] = useOpened(m.id, 'request', false)
   const kind = approvalKind(a.kind)
   const terms = a.options?.some(withTerms) === true
   const request = useRequest(a.id, kind === 'file' || kind === 'tool' || kind === null || terms || open)
   const answering = a.answers.some(x => OPEN.includes(x.delivery.state))
-  const whole = shownWhole(a, request)
-  const details = !answering && terms && request.data ? optionTerms(a, request.data) : []
-  const summary = kind === 'command' || kind === 'denied' || kind === 'tool' || kind === 'permissions'
+  const details = a.state !== 'settled' && !answering && terms && request.data ? optionTerms(a, request.data) : []
+  return { m, a, w, kind, open, setOpen, request, answering, whole: shownWhole(a, request), details }
+}
+type Asked = ReturnType<typeof useAsked>
+
+function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) {
+  const { t, when } = useChatText()
+  const asked = useAsked(m, a, w)
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-ask={a.kind}>
-        {kind === 'denied' ? <span>{t('ask.head.denied')}</span> : null}
-        <AgentName id={a.agent} />
-        {kind !== 'denied' && <AskHead kind={a.kind} />}
+        <AskTitle a={a} />
         <span>· {when(Date.parse(m.created_at))}</span>
         {/* An answer on its way: nothing is left for the user to do. */}
-        {!answering && <span className={TONE.you}>· {t('head.states.waiting')}</span>}
+        {!asked.answering && <span className={TONE.you}>· {t('head.states.waiting')}</span>}
       </div>
+      <Asks {...asked} />
+      <Reply {...asked} />
+    </>
+  )
+}
+
+/** Who asks what, by its kind. */
+export function AskTitle({ a }: { a: Approval }) {
+  const { t } = useChatText()
+  return approvalKind(a.kind) === 'denied' ? <><span>{t('ask.head.denied')}</span> <AgentName id={a.agent} /></> : <><AgentName id={a.agent} /> <AskHead kind={a.kind} /></>
+}
+
+/** What it asks, and why. */
+export function Asks({ a, kind, open, setOpen, request, details }: Asked) {
+  const { t } = useChatText()
+  const summary = kind === 'command' || kind === 'denied' || kind === 'tool' || kind === 'permissions'
+  return (
+    <>
       <Body a={a} kind={kind} request={request} />
       <MarkNote texts={[a.cwd ?? '', summary ? a.summary : '', ...details.map(d => d.text)]} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
@@ -198,9 +226,20 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
       {request.error !== undefined && (notArrived(request.error)
         ? <p className="text-xs text-ink-2">{t('ask.notArrived')}</p>
         : <FailedRead error={request.error} retry={request.retry} />)}
+    </>
+  )
+}
+
+/** The answers written, and the buttons or the form while none of them is on its way; of a settled one, how it ended. */
+export function Reply({ m, a, w, request, answering, whole, details }: Asked) {
+  const { t } = useChatText()
+  const waits = a.state !== 'settled' && !answering
+  return (
+    <>
+      {a.state === 'settled' && <Ended a={a} />}
       {a.answers.length > 0 && <Answers m={m} a={a} />}
-      {!answering && <Controls id={m.id} a={a} w={w} whole={whole} />}
-      {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
+      {waits && <Controls id={m.id} a={a} w={w} whole={whole} />}
+      {waits && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
       {details.length > 0 && <Terms details={details} />}
     </>
   )

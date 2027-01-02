@@ -106,7 +106,7 @@ const ja: OneForm<typeof en> = {
     deploy: '手動デプロイ',
     test: '手動テスト',
     decide: '設計の確認',
-    choice: '質問',
+    choice: '決定',
     result: '結果',
     done: '完了',
     answered: '回答',
@@ -137,7 +137,6 @@ const ja: OneForm<typeof en> = {
     ofCommit: '（このコミット）',
     ofLine: '（ライン全体）',
     accepted: { all: '{{accepted}}（すべて対応済み）', some: '{{accepted}}（{{left}}）' },
-    submit: '送信',
     toLead: 'teamlead へのメッセージ：',
     toAgent: '{{name}} へのメッセージ：',
     refused: {

@@ -13,7 +13,7 @@ import { notProse } from '@/content/inProse'
 import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
 import type { Address } from '../app/address'
-import { go, goToTask } from '../app/route'
+import { go, goToTask, goToView } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import type { Agent, Name, Names } from '../api/wire'
 import { useChatText } from './text'
@@ -155,6 +155,7 @@ export function Chip({ id, n, whole = false }: { id: string; n: Name; whole?: bo
     <Tip text={whole || n.kind === 'agent' ? null : label(n, t)}>
       <button type="button" className={cn(cls, 'hover:underline')} data-chip={n.kind} data-id={id} onClick={() => {
         if (n.kind === 'task') goToTask(n.project, { id, intent: n.intent })
+        else if (n.kind === 'agent') goToView(to)
         else go(to)
         show()
       }}>

@@ -4,7 +4,7 @@
 // Nothing is answered that was not read: a tab keeps the suggestion it was opened with, drawn
 // against the text it was opened with, whatever the page reads meanwhile. Another one is drawn
 // only when the user asks for it, and an answer names the one that is drawn.
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { DraftTextarea } from '@/ui/DraftField'
@@ -69,6 +69,21 @@ export function RulesTabs({ rules, at = 'everyone', writing, ...around }: Around
   )
 }
 
+/** The answers to a suggestion. `off`: it is answered no more, but can still be edited; `busy`: nothing can. `children`: beside them, so that nothing below moves when it comes. */
+export function SuggestionButtons({ answer, off, busy, onEdit, children }: { answer: (accept: boolean) => void; off: boolean; busy: boolean; onEdit: () => void; children?: ReactNode }) {
+  const { t } = useProjectsText()
+  // The second click of a double click was aimed at what was here before.
+  const press = (accept: boolean) => (e: MouseEvent) => e.detail > 1 || answer(accept)
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={busy || off} onClick={press(true)}>{t('rules.accept')}</Button>
+      <Button size="sm" variant="outline" disabled={busy || off} onClick={press(false)}>{t('rules.decline')}</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onEdit}>{t('rules.edit')}</Button>
+      {children}
+    </div>
+  )
+}
+
 /** Whether the suggestion drawn is the one that waits, against the text it is drawn against. */
 const stands = (drawn: Rules, now: Rules) => drawn.suggestion !== null && drawn.suggestion.id === now.suggestion?.id && drawn.version === now.version
 
@@ -110,9 +125,7 @@ function Text({ project, now, most, writing, wrote, who, onMessage }: Around & {
     answering.clear()
     setDrawn(now)
   }
-  // The second click of a double click was aimed at what was here before.
-  const answer = (accept: boolean) => async (e: MouseEvent) => {
-    if (e.detail > 1) return
+  const answer = async (accept: boolean) => {
     const done = await answering.run(() => calls.answerRules(drawn.suggestion!.id, accept))
     if (done) settle(done.value)
   }
@@ -149,18 +162,14 @@ function Text({ project, now, most, writing, wrote, who, onMessage }: Around & {
             </button>
           </p>
           <Changes from={drawn.text} to={drawn.suggestion.text} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={busy || !stands(drawn, now)} onClick={answer(true)}>{t('rules.accept')}</Button>
-            <Button size="sm" variant="outline" disabled={busy || !stands(drawn, now)} onClick={answer(false)}>{t('rules.decline')}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={edit}>{t('rules.edit')}</Button>
-            {/* Beside them, so that nothing below moves when it comes. */}
+          <SuggestionButtons answer={answer} off={!stands(drawn, now)} busy={busy} onEdit={edit}>
             {!stands(drawn, now) && (
               <span role="status" className="ml-auto flex items-center gap-2 text-xs">
                 {t('rules.stale')}
                 <Button size="xs" variant="outline" disabled={busy} onClick={show}>{t(now.suggestion ? 'rules.present' : 'rules.putAway')}</Button>
               </span>
             )}
-          </div>
+          </SuggestionButtons>
           {keeps && written && <p role="status" className="text-xs text-ink-2">{t('rules.editHeld')}</p>}
           {answering.error !== null && stands(drawn, now) && <RefusalLine error={answering.error} />}
         </section>

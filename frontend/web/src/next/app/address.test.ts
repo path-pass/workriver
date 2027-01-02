@@ -39,7 +39,12 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'intent', project: P, intent: I, commit: '0123456789abcdef', thread: 'm1' },
       { kind: 'intent', project: P, intent: I, view: 'code', line: 'l1', commit: '0123456789abcdef' },
       { kind: 'intent', project: P, intent: I, view: 'code', line: 'l1' },
+      { kind: 'intent', project: P, intent: I, view: 'code', task: 't1', finding: 'f1', line: 'l1', commit: '0123456789abcdef', thread: 'm1', talk: 'channel' },
+      { kind: 'intent', project: P, intent: I, view: 'agents', task: 't1', agent: 'a1' },
       { kind: 'machines' },
+      { kind: 'intent', project: P, intent: I, view: 'answer', task: 't1', message: 'm1' },
+      { kind: 'intent', project: P, intent: I, view: 'answer', of: 'm1', thread: 'm2', message: 'm3', right: 'needs' },
+      { kind: 'project', project: P, view: 'answer', of: 'm1', message: 'm1' },
       { kind: 'intent', project: P, intent: I, task: 't1', finding: 'f1', talk: 'channel' },
       { kind: 'intent', project: P, intent: I, task: 't1', thread: 'm1', talk: 'channel', right: 'needs' },
       { kind: 'machines', machine: 'mc1', right: 'needs' },
@@ -58,6 +63,15 @@ describe('addresses (page.md 3.3)', () => {
     expect(format({ kind: 'intent', project: P, intent: I, task: 't1', commit: '0123' })).toBe(`/p/${P}/i/${I}?task=t1`)
     localStorage.setItem('workriver.next.intent-view', 'code')
     expect(intentView({ kind: 'intent', project: P, intent: I, commit: '0123' })).toBe('flow')
+  })
+
+  it('the page of one thing names a gate or a message, and is no view without one; what the page is of is not the message the conversation is at', () => {
+    expect(format({ kind: 'project', project: P, view: 'answer', of: 'm1', message: 'm2' })).toBe(`/p/${P}?view=answer&message=m1#m-m2`)
+    expect(parse(`/p/${P}/i/${I}`, '?view=answer&task=t1&message=m1')).toEqual({ kind: 'intent', project: P, intent: I, view: 'answer', task: 't1' })
+    expect(parse(`/p/${P}/i/${I}`, '?view=answer')).toEqual({ kind: 'intent', project: P, intent: I })
+    expect(parse(`/p/${P}`, '?view=answer&task=t1')).toEqual({ kind: 'project', project: P })
+    expect(parse(`/p/${P}/i/${I}`, '?view=code&message=m1')).toEqual({ kind: 'intent', project: P, intent: I, view: 'code' })
+    expect(format({ kind: 'intent', project: P, intent: I, view: 'code', of: 'm1' })).toBe(`/p/${P}/i/${I}?view=code`)
   })
 
   it('a line is named in the code view only', () => {

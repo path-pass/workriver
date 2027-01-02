@@ -16,7 +16,7 @@ interface Node {
   position?: { start: { offset?: number }; end: { offset?: number } }
 }
 
-const parser = unified().use(remarkParse).use(SYNTAX)
+export const parser = unified().use(remarkParse).use(SYNTAX)
 
 /** The [start, end) offsets of the prose in `source`, in order. */
 export function proseSpans(source: string): [number, number][] {

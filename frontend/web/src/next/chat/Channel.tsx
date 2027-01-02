@@ -51,8 +51,9 @@ export interface ChannelOf {
  * The list of `of`, opened around `at` when the address names a message; a thread's `head` above
  * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
  * at its bottom once the list reaches the newest. Read at once, drawn once `ready` (Talk).
+ * `onRead`: told the messages it holds, each time they change.
  */
-export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; ready: boolean; outbox: Outbox; opened: Opened }) {
+export function Channel({ of, at, head, agents, ready, outbox, opened, onRead }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; ready: boolean; outbox: Outbox; opened: Opened; onRead?: (items: readonly Message[]) => void }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number; heard?: boolean }>({})
   const reads = useRef<Reads | null>(null)
@@ -84,19 +85,7 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
   // named, the address names none, and the conversation is shown anew from the newest; with none,
   // the list is read anew from the newest.
   const newest = () => (at !== undefined ? unnamed() : reads.current?.newest())
-  // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
-  const [markFailed, setMarkFailed] = useState<unknown>(undefined)
-  const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
-  useEffect(() => {
-    seen.open()
-    return () => seen.close()
-  }, [seen])
-  // One page, the oldest unread: the place is read up to them first, and marking them read is a
-  // chat notice that reads the next.
-  const unread = useLive(`unread:${place.channel}:${place.id}:${place.root ?? ''}`, ['chat'], async () => (await calls.unread(place)).items)
-  useEffect(() => {
-    if (unread.data) seen.setUnread(unread.data)
-  }, [unread.data, seen])
+  const { seen, failed: readFailed } = useSeen(place)
   const pending = usePending(outbox)
   // A message sent from a list that does not reach the newest: the list is read from the newest,
   // where its row is drawn. Those pending before the list was shown do not move it.
@@ -112,6 +101,9 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
   useEffect(() => {
     if (read) outbox.written(read.items)
   }, [read, outbox, pending])
+  useEffect(() => {
+    if (read) onRead?.(read.items)
+  }, [read, onRead])
   // The rows drawn: the list read, and below it, once it reaches the newest, what the user sent
   // that it does not show written yet. Those are the drawing's alone: the pages, read on and
   // kept, are the list read.
@@ -140,6 +132,35 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
       <OpenedContext.Provider value={opened}>
       {head}
       {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
+      {readFailed}
+      <List key={made} held={read} {...drawn} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} unfold={f => unfold(new Set([...unfolded, ...f.folded]))} />
+      </OpenedContext.Provider>
+      </SeenContext.Provider>
+      </PendingContext.Provider>
+    </RefsContext.Provider>
+  )
+}
+
+/** What was seen on screen since the page was loaded, in whichever view of its place. */
+const SEEN = new Set<string>()
+
+/** What counts as read in `place` (seen.ts): the user's unread messages there, read on each chat notice. `failed`: that read or a mark that did not get through, with "try again". */
+export function useSeen(place: calls.Conversation): { seen: Seen; failed: ReactNode } {
+  const [markFailed, setMarkFailed] = useState<unknown>(undefined)
+  const seen = useMemo(() => new Seen(place, setMarkFailed, undefined, SEEN), [place])
+  useEffect(() => {
+    seen.open()
+    return () => seen.close()
+  }, [seen])
+  // One page, the oldest unread: the place is read up to them first, and marking them read is a
+  // chat notice that reads the next.
+  const unread = useLive(`unread:${place.channel}:${place.id}:${place.root ?? ''}`, ['chat'], async () => (await calls.unread(place)).items)
+  useEffect(() => {
+    if (unread.data) seen.setUnread(unread.data)
+  }, [unread.data, seen])
+  return {
+    seen,
+    failed: <>
       {unread.error !== undefined && <FailedRead error={unread.error} retry={unread.retry} />}
       {markFailed !== undefined && (
         <FailedRead
@@ -150,12 +171,8 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
           }}
         />
       )}
-      <List key={made} held={read} {...drawn} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} unfold={f => unfold(new Set([...unfolded, ...f.folded]))} />
-      </OpenedContext.Provider>
-      </SeenContext.Provider>
-      </PendingContext.Provider>
-    </RefsContext.Provider>
-  )
+    </>,
+  }
 }
 
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */

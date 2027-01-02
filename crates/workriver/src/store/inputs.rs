@@ -275,8 +275,9 @@ fn gate_answers_of() -> String {
 const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
 const ANSWERS_OF: &str = "SELECT id, approval_id, option, answer FROM approval_answer WHERE approval_id = ?1 ORDER BY id";
-/// Every request pending, from the partial index that holds them alone, oldest first.
-const WAITING: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd, created_at
+/// Every request pending, from the partial index that holds them alone, oldest first, and the ids of its answers.
+const WAITING: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd, created_at,
+                              (SELECT group_concat(a.id) FROM approval_answer a WHERE a.approval_id = approval.id)
                        FROM approval INDEXED BY approval_pending WHERE state = 'pending' ORDER BY created_at, id";
 
 impl Port for Sqlite {
@@ -465,8 +466,8 @@ impl Port for Sqlite {
 
     fn waiting(&self, _: Own, view: &View<'_>) -> Result<Vec<Waiting>, Fault> {
         let mut st = view.conn().prepare_cached(WAITING).map_err(fault)?;
-        let rows = st.query_map([], |r| Ok((approval_row(r)?, r.get::<_, String>(16)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
-        rows.into_iter().map(|(a, since)| Ok(Waiting { approval: approval(a)?, since })).collect()
+        let rows = st.query_map([], |r| Ok((approval_row(r)?, r.get::<_, String>(16)?, r.get::<_, Option<String>>(17)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(|(a, since, answers)| Ok(Waiting { approval: approval(a)?, since, answers: answers.iter().flat_map(|ids| ids.split(',')).map(|i| id("approval_answer", i, ThingId::parse)).collect::<Result<_, _>>()? })).collect()
     }
 
     fn insert_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId, agent: &AgentRef, intent: Option<&IntentId>) -> Result<(), Fault> {

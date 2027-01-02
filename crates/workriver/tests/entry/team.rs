@@ -684,7 +684,7 @@ fn a_gate_with_options_from_the_command_line() {
     let before = made(&add(&["--kind","implement"],0),"task ");
     let t = made(&gate(&["--after",&before,"--option","merge = Merge it, x=1","--option","hold=Not yet","--require-note","hold"],0),"task ");
     let shown = |t:&str| call(&["task","show",t],0);
-    let list = "\nChoices (the user picks one):\n  merge \"Merge it, x=1\"\n  hold \"Not yet\" (a note required)\n  other Other: what the note says instead (added by workriver; a note required)";
+    let list = "\nChoices (the user picks one):\n  merge \"Merge it, x=1\"\n  hold \"Not yet\" (a note required)\n  other None of these: what the note says instead (added by workriver; a note required)";
     assert!(shown(&t).contains(list) && !shown(&t).contains("Chose:"),"{}",shown(&t));
     call(&["task","edit",&t,"--title","which one?"],0);
     assert!(shown(&t).contains(list),"an edit of the title leaves them");

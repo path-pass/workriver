@@ -14,6 +14,7 @@ import * as calls from '../api/calls'
 import { isNotHere, together } from '../api/client'
 import { useLive } from '../api/useLive'
 import { AgentsView } from '../agents/View'
+import { Answer } from '../answer/Answer'
 import { CodeView } from '../code/View'
 import { Flow } from '../intents/Flow'
 import { useEnded } from '../intents/detail/ended'
@@ -29,16 +30,16 @@ import { Todos } from '../projects/Todos'
 import { useProjects } from '../projects/shared'
 import { presentAttempt } from '../projects/sources'
 import type { TaskState } from '../api/wire'
-import { PROJECT_VIEWS, type Address, type IntentView, type ProjectView } from './address'
+import { answerOf, PROJECT_VIEWS, type Address, type Answer as AnswerView, type IntentView, type ProjectView } from './address'
 import { FailedRead, NotHere, Placeholder } from './frames'
 import { CHOICE, TONE } from './roles'
-import { go } from './route'
+import { go, goToView } from './route'
 import { useAppText } from './text'
 
 const INTENT_VIEW = 'workriver.next.intent-view'
 
 /** The view of an intent: the address's; the flow for a task or a commit, which is shown there; else the one last chosen in this browser. */
-export function intentView(a: Extract<Address, { kind: 'intent' }>): IntentView {
+export function intentView(a: Extract<Address, { kind: 'intent' }>): IntentView | AnswerView {
   const kept = keptText(INTENT_VIEW)
   return a.view ?? ((a.task ?? a.commit) === undefined && (kept === 'code' || kept === 'agents') ? kept : 'flow')
 }
@@ -48,6 +49,9 @@ export function rememberIntentView(v: IntentView) {
 }
 
 export function Middle({ address }: { address: Address }) {
+  // One place for a project's and an intent's: an address that is put right from one to the other leaves the page as it is.
+  const of = answerOf(address)
+  if (of !== undefined && (address.kind === 'project' || address.kind === 'intent')) return <Answer key={of} address={address} />
   switch (address.kind) {
     case 'home':
       return <Home />
@@ -130,7 +134,7 @@ function Home() {
 function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project' }> }) {
   const { t } = useAppText()
   const live = useLive(`project:${address.project}`, ['projects'], () => calls.project(address.project))
-  const view: ProjectView = address.view ?? 'todos'
+  const view = (address.view ?? 'todos') as ProjectView
   const schedules = useSchedules(address.project, view === 'schedules')
   if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
   return (
@@ -178,7 +182,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
         picked={view}
         pick={v => {
           rememberIntentView(v as IntentView)
-          go({ ...address, view: v as IntentView, task: undefined, commit: undefined, line: undefined, agent: undefined })
+          goToView({ kind: 'intent', project: address.project, intent: address.intent, view: v as IntentView })
         }}
       >
         {i && (

@@ -55,7 +55,7 @@ vi.mock('../../api/calls', () => ({
   },
 }))
 vi.mock('../../api/conversation', () => ({ answerGate: () => Promise.reject(new Unreachable('lost')), dropTask: got.drop, addToTask: got.add }))
-vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
+vi.mock('../../app/route', () => ({ useLedTo: () => {}, go: (a: unknown) => got.went.push(a), goToView: (a: unknown) => got.went.push(a), goToTask: (project: string, t: { id: string; intent: string }) => got.went.push({ kind: 'intent', project, intent: t.intent, task: t.id }) }))
 
 const ID = (n: number) => `0193a000-0000-7000-8000-00000000000${n}`
 const at: Extract<Address, { kind: 'intent' }> = { kind: 'intent', project: 'p', intent: 'i1', task: ID(1), thread: 'm7', message: 'm8', talk: 'channel' }
@@ -478,30 +478,52 @@ describe('its output', () => {
     }
   })
 
+  const gate = (o: object) => whole({ kind: 'gate', agent: null, ...o } as never)
+  /** Answered here with no reply, and found `over` by the read after it. */
+  const lost = async (over: object) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await draw(gate({ state: 'waiting', answers: [] }))
+    vi.useFakeTimers()
+    try {
+      got.task = gate(over)
+      for (const press of ['[role=radio]', '[type=submit]']) await act(async () => host.querySelector<HTMLButtonElement>(`[data-gate-form] ${press}`)!.click())
+      await act(async () => await vi.advanceTimersByTimeAsync(HOLD_MS))
+    } finally {
+      vi.useRealTimers()
+    }
+  }
   const given = (o: object) => ({ id: 'a9', task: ID(1), result: 'problem', text: 'seen by another', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [{ id: 'f9', name: 'theirs.txt', mime: 'text/plain', size: 4 }], ...o })
   it.each([
     ['answered elsewhere', { state: 'answered', answers: [given({})] }, 'theirs.txt'],
     ['answered with the same words and other files', { state: 'answered', answers: [given({ result: 'done', text: null })] }, 'theirs.txt'],
     ['dropped', { state: 'dropped', answers: [] }, null],
   ])('a gate found %s after an answer no reply came for is drawn as it is, before the panel reads it again and after', async (_, over, file) => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const gate = (o: object) => whole({ kind: 'gate', agent: null, ...o } as never)
-    await draw(gate({ state: 'waiting', answers: [] }))
-    vi.useFakeTimers()
-    try {
-      got.task = gate(over)
-      await act(async () => host.querySelector<HTMLButtonElement>('[data-gate-form] [type=submit]')!.click())
-      await act(async () => await vi.advanceTimersByTimeAsync(HOLD_MS))
-    } finally {
-      vi.useRealTimers()
-    }
+    await lost(over)
     const drawn = () => {
-      expect([host.querySelector('[data-gate-form]'), host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([null, null, false])
+      // What was sent from here is kept under it, to read.
+      expect([host.querySelector<HTMLTextAreaElement>('[data-gate-form] textarea')!.readOnly, host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([true, null, false])
       expect([...output().querySelectorAll('[data-answer]')].map(a => [a.getAttribute('data-answer'), a.textContent!.includes('theirs.txt')])).toEqual(file ? [['confirmed', true]] : [])
     }
     drawn()
     // A read of the panel that was on its way since before still says waiting: it is the older one.
     await again(gate({ state: 'waiting', answers: [] }))
+    drawn()
+    await again(gate(over))
+    drawn()
+  })
+
+  it.each([
+    ['answered', { state: 'answered', answers: [given({})] }, 'delegated', 1],
+    ['dropped', { state: 'dropped', answers: [] }, 'delegated', 0],
+    ['dropped, and its intent ended', { state: 'dropped', answers: [] }, 'abandoned', 0],
+  ] as const)('"Discard" at a gate found %s, before the panel has read that: what was written goes, and no form comes back', async (_, over, intent, answers) => {
+    await lost(over)
+    const waiting = gate({ state: 'waiting', answers: [] })
+    await draw(waiting, { intent })
+    await press([...host.querySelectorAll('[data-gate-form] button')].find(b => b.textContent === 'Discard')!)
+    const drawn = () => expect([host.querySelector('[data-gate-form]'), host.querySelectorAll('[data-answer]').length, head().hasAttribute('data-you')]).toEqual([null, answers, false])
+    drawn()
+    await again(waiting)
     drawn()
     await again(gate(over))
     drawn()
@@ -765,7 +787,8 @@ describe('its output', () => {
     got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, given: [{ id: 'o1', used: 'input', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))
     // Not opened, or not read, it keeps nobody from answering.
-    const submit = () => [...output().querySelectorAll('button')].find(b => b.textContent === 'Submit')!
+    await press(output().querySelector('[role=radio]')!)
+    const submit = () => output().querySelector<HTMLButtonElement>('[type=submit]')!
     expect(submit().disabled).toBe(false)
     await press(link())
     await settle()
@@ -791,7 +814,7 @@ describe('its output', () => {
 
   it.each([
     ['an option picked, with words', { answer: { result: 'answered', picked: 'a', option: 'Use *the* keychain' }, text: 'Only on macOS' }, 'ResultAnswerOption picked (an agent’s words)Use *the* keychainYour wordsOnly on macOS'],
-    ['Other', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedOtherYour wordsNeither'],
+    ['None of these', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedNone of theseYour wordsNeither'],
     ['confirmed, no word', { answer: { result: 'done' } }, 'ResultOKYou wrote nothing with it.'],
     ['a problem', { answer: { result: 'problem' }, text: 'It broke' }, 'ResultNeeds changesYour wordsIt broke'],
   ])('an answer to a gate comes in its parts, each said whose it is: %s', async (_, o, words) => {
@@ -1065,6 +1088,12 @@ describe('a merge gate', () => {
     await draw(gate({ dropped: true }), { commits: copy([commit(asked)]) })
     const says = 'The line is dropped: no merge of it can be requested any more.'
     expect([...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)).toEqual([`Yes ${says}`, `No ${says}`])
+  })
+
+  it('dropped itself, it says nothing of its branch and base: its line may have another since; the commit it was for stays', async () => {
+    await draw(gate({}, { state: 'dropped' }), { commits: copy([commit(asked)]) })
+    expect(fact('merge')).toBeNull()
+    expect(fact('commit')!.textContent).toContain(asked)
   })
 
   it.each([['done', 'Yes'], ['problem', 'No']] as const)('answered %s, its head, its answer and its output say %s', async (result, word) => {

@@ -22,7 +22,9 @@ import type { Message } from './api/messages'
 import { LiveContext } from './api/useLive'
 import type { Agent, Line, QuestionCard, TaskRow } from './api/wire'
 import { details, FailedRead, RefusalLine } from './app/frames'
+import { Answer } from './answer/Answer'
 import { Files } from './attachments/Files'
+import { OrderContext, useOrder } from './app/order'
 import { Needs } from './attention/Needs'
 import { SharedNeeds, type AllNeeds } from './attention/shared'
 import { AgentName } from './chat/cards/Records'
@@ -32,16 +34,36 @@ import { Opened, OpenedContext } from './chat/opened'
 import { Outboxes, OutboxesContext } from './chat/outbox'
 import { Chip, RefsContext } from './chat/refs'
 import type { Commits } from './intents/commits'
+import { AnswersContext, useAnswers } from './intents/detail/answers'
+import { DecisionsContext, useDecisions } from './intents/detail/decisions'
+import { GateDraftsContext } from './intents/detail/drafts'
+import { HeldAnswers } from './intents/detail/Held'
 import { LoosePanel } from './intents/detail/Loose'
 import { TaskNode } from './intents/Flow'
 import type { NodeFacts } from './intents/graph'
 import { LineKey } from './intents/LineKey'
 import { ActDialog, Choice } from './projects/forms'
+import { SharedProjects, type Projects } from './projects/shared'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-// The one read a place here makes by itself: the repositories of the project, for the key of its lines.
-vi.mock('./api/calls', async actual => ({ ...(await actual<object>()), project: async () => ({ repositories: [] }) }))
+// The reads a place here makes by itself: the repositories of the project, for the key of its lines; what the page of one thing is of.
+const got = vi.hoisted(() => ({ message: undefined as unknown, said: undefined as unknown, task: undefined as unknown, title: '', agent: {} as unknown }))
+vi.mock('./api/calls', async actual => ({
+  ...(await actual<object>()),
+  project: async () => ({ project: { id: 'p', title: got.title }, repositories: [] }),
+  intent: async () => ({ intent: { id: 'i', project: 'p', no: 14, title: got.title, state: 'delegated', findings: 'teamlead' }, team: { state: 'working' }, lines: [], tasks: [] }),
+  message: async () => ({ message: got.message, names: {} }),
+  chat: async () => ({ messages: [got.said], upto: '9' }),
+  task: async () => got.task,
+  tasks: async () => [got.task],
+  taskWhole: async () => ({ task: got.task, names: {} }),
+  rules: async () => ({ items: [{ audience: 'leads', version: 1, text: got.title, since: null, suggestion: { id: 'v2', no: 2, text: `${got.title}.` } }] }),
+  liveAgents: async () => [got.agent],
+  closedAgents: async () => [],
+  unread: async () => ({ items: [] }),
+  approvalRequest: async () => new Promise(() => {}),
+}))
 
 const RLO = '‮'
 const SHOWN = '⟨U+202E⟩'
@@ -161,6 +183,13 @@ describe('each place by itself', () => {
       </RefsContext.Provider>
     </LiveContext.Provider>,
   )
+  /** What waits, and the order of it, as the page holds them; the page that is open waits no more. */
+  function Waiting({ n, children }: { n: object; children: React.ReactNode }) {
+    const none = { project_titles: { p: X }, gates: [], approvals: [], questions: [], rules: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], messages: [], names: {} }
+    const needs = { ...none, ...n } as unknown as AllNeeds
+    const order = useOrder(needs, { sent: {}, drafts: new Map() }, 'settled')
+    return <SharedNeeds.Provider value={{ data: needs, error: undefined, retry: () => {} }}><OrderContext.Provider value={order}>{children}</OrderContext.Provider></SharedNeeds.Provider>
+  }
   const { open, answered } = (asks as unknown as { asked: Record<'open' | 'answered', Message> }).asked
   const by = (open.author as { agent: string }).agent
 
@@ -177,7 +206,7 @@ describe('each place by itself', () => {
     await within(<LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i' }} hash={commit.hash} intentNo={1} lines={[line]} rows={[row]} commits={new Map([['l1', { items: [commit], more: false }]]) as unknown as Commits} narrow={false} />)
     const choice = host.querySelector<HTMLElement>('[role="combobox"]')
     await act(async () => choice?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    marked(3)
+    marked(2)
   })
 
   it("a line's branch in the key, and on hover; in the key folded", async () => {
@@ -228,16 +257,62 @@ describe('each place by itself', () => {
     marked(4)
   })
 
+  it('the page of one thing: its project, its intent, its title, who asks, and what, of each kind; and what is next, who asks it and what', async () => {
+    const next = { questions: [{ message: 'm9', project: 'p', agent_name: X, role: 'worker', intent: null, title: X, more: 0, since: open.created_at }] }
+    Object.assign(got, { title: X, agent: { id: by, name: X, role: 'worker', state: 'working' } })
+    const Held = ({ children }: { children: React.ReactNode }) => {
+      const answers = useAnswers()
+      return <SharedProjects.Provider value={{ data: { items: [{}, {}] } } as unknown as Projects}><Waiting n={next}><AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider></Waiting></SharedProjects.Provider>
+    }
+    // What the Talk says: who wrote it, and the words; its line names who gets it.
+    got.said = { ...open, id: 's', kind: 'text', text: X, record: null, recipient: 'human' }
+    const line = () => expect(host.querySelector<HTMLTextAreaElement>('[data-talk] textarea')!.placeholder).toContain(SHOWN)
+    const at = { kind: 'intent', project: 'p', intent: 'i', view: 'answer' } as const
+    const m: Message = { ...open, id: 'm', project: 'p', text: X, record: null, place: { channel: { kind: 'intent', id: 'i' }, root: null } }
+    const record = (r: object) => ({ ...m, record: { id: by, ...r } }) as Message
+    const asked = (kind: 'command' | 'question') => {
+      const { approval } = (asks.asks[kind].card as unknown as Message).record!
+      return record({ kind: 'approval', approval: { ...approval!, agent: by, summary: X, why: X } })
+    }
+    for (const [kind, of, times] of [
+      ['Question', { ...record({ kind: 'question', question: { ...open.record!.question!, questions: [{ title: X, options: [X, 'b'] }] } }), text: `${X}\n\n${X}` }, 11],
+      // The command itself is drawn in the stricter form (`visibleStrict`).
+      ['Approval', asked('command'), 10],
+      ['Approval', asked('question'), 10],
+      ['Rules', record({ id: 'v2', kind: 'rules', rules: { audience: 'leads' } }), 11],
+      ['Message', m, 10],
+    ] as [string, Message, number][]) {
+      got.message = of
+      await within(<Held><Answer key={kind + times} address={{ ...at, of: 'm' }} /></Held>)
+      await vi.waitFor(() => marked(times))
+      expect(host.querySelector('h1')!.textContent).toMatch(new RegExp(`^${kind}: `))
+      line()
+    }
+    got.task = { id: 't', intent: 'i', no: 1, line: 'l', kind: 'gate', subkind: 'decide', choice: true, title: X, state: 'waiting', agent: null, after: [], text: X, options: [{ id: 'a', label: X }], thread_root: 'r', made_by: by, made_at: open.created_at, causes: [], evidence: [], findings: [], notes: [], answers: [] }
+    await within(<Held><Answer key="gate" address={{ ...at, task: 't' }} /></Held>)
+    await vi.waitFor(() => marked(11))
+    expect(host.querySelector('h1')!.textContent).toMatch(/^Decision: /)
+    got.title = ''
+  })
+
+  it('what a box is for and who gets it, and an answer that is held: its title and its words', async () => {
+    got.said = { ...open, id: 's', kind: 'text', text: 'b', record: null, recipient: 'human' }
+    const agents = { byId: new Map(), error: undefined, retry: () => {} }
+    const { Conversation } = await import('./chat/Thread')
+    await within(<Waiting n={{}}><Conversation of={{ project: 'p', intent: 'i', root: 'r' }} about={X} talk={{ agents, outboxes: new Outboxes(), open: true, ready: true }} /></Waiting>)
+    expect(host.querySelector('[data-about]')!.textContent).toBe(M)
+    await within(<AnswersContext.Provider value={{ sent: { t: { title: X, words: X, note: X, delivery: { step: 'pending' } } } } as never}><HeldAnswers open={undefined} /></AnswersContext.Provider>)
+    marked(3)
+  })
+
   it('"needs you": who asks and what, the intent, the project, a command’s beginning', async () => {
     const at = { project: 'p', since: '2027-01-01T00:00:00Z', task: null, agent: by, agent_name: X }
-    const none = { gates: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], messages: [], names: {} }
     const waits = {
-      ...none, project_titles: { p: X },
       questions: [{ ...at, message: 'm1', role: 'worker', intent: { id: 'i', title: X }, title: X, more: 0 }],
       rules: [{ ...at, id: 'v1', audience: 'everyone', message: 'm2' }],
       approvals: [{ ...at, intent: 'i', approval: { id: 'a1', kind: 'command', summary: X, card: 'm3' } }],
-    } as unknown as AllNeeds
-    await within(<SharedNeeds.Provider value={{ data: waits, error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>)
+    }
+    await within(<Waiting n={waits}><Needs /></Waiting>)
     marked(8)
   })
 })
