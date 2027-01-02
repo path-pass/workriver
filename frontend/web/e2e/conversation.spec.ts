@@ -477,7 +477,7 @@ test('files attached and not sent stay with the draft of their conversation, wha
   await attach('one.txt')
   await attach('two.txt')
   await expect(files).toHaveCount(2)
-  expect(await warns()).toBe(true)
+  await expect.poll(warns).toBe(true)
   const stays = (way: string, away: () => Promise<unknown>, back: () => Promise<unknown>) => test.step(way, async () => {
     await away()
     await expect(files.filter({ hasText: 'one.txt' })).toHaveCount(0)
