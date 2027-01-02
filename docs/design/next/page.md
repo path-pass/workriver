@@ -2033,8 +2033,12 @@ is the message's heading (7.1) and is not said again in the card; asked in a thr
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
   is in (delivery.md section 5), so it takes effect while the agent works on. What is written
   here and is not that answer (another window answered first) stays under it, to copy or
-  discard, unless it is on its way; under a closed agent's card too. Whether it is that answer
-  is told by the message it would make, against the one that is stored.
+  discard, unless it is being sent; under a closed agent's card too. Whether it is that answer
+  is told by the message it would make, against the one that is stored; of a long one, of which
+  the card has the beginning, by the message the receipt of what was sent here named, and only
+  while nothing was changed since.
+- **An answer not sent yet or refused** says so on the card, with 7.1's two acts, whatever became
+  of the card: not answered, answered, its agent closed. "Discard" takes it out with the words.
 - **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
   started again or on a machine cut off, it is answered as ever; the delivery waits.
 - **Its output came late**: the card stands where it came. When that is a minute or more after

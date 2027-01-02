@@ -289,7 +289,7 @@ describe('the outbox', () => {
   })
 
   describe("an answer in a question's card, which another window may give too", () => {
-    const answer = { ...item('card'), byReceipt: true as const }
+    const answer = { ...item('card'), byReceipt: vi.fn() }
     const theirs = { id: 'theirs', draft: 'card' } as Message
     const mine = { id: 'mine', draft: 'card' } as Message
 
@@ -334,6 +334,7 @@ describe('the outbox', () => {
       o.release()
       await settle()
       expect(send).toHaveBeenCalledTimes(2)
+      expect(answer.byReceipt.mock.lastCall).toEqual(['mine'])
       o.written([mine])
       expect(o.snapshot()).toEqual([])
     })

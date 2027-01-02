@@ -23,8 +23,8 @@ interface Shown {
   draft: string
   /** The row drawn for it: the user's message, from the draft. */
   message: Message
-  /** An answer in a question's card: only the message its own receipt names is it, as another window may answer under the same draft. */
-  byReceipt?: true
+  /** An answer in a question's card: only the message its own receipt names is it, as another window may answer under the same draft. Told that message's id, whichever post it was. */
+  byReceipt?: (id: string) => void
 }
 
 /** What sending hands over: what its row shows, and how its post is made when sent. */
@@ -166,6 +166,7 @@ export class Outbox {
       let id: unknown
       try {
         id = await this.send(await post())
+        if (typeof id === 'string') shown.byReceipt?.(id)
         this.put({ ...shown, state: 'sent', ...(typeof id === 'string' && { id }) })
       } catch (error) {
         this.put(error instanceof Unreachable || error instanceof SignedOut ? { ...shown, post, state: 'held' } : { ...shown, post, state: 'refused', error })

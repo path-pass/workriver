@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import { Refused } from '../../api/client'
+import { Refused, Unreachable } from '../../api/client'
 import type { Post } from '../../api/conversation'
 import type { Message } from '../../api/messages'
 import type { Agent, Question } from '../../api/wire'
@@ -143,6 +143,10 @@ describe('its first question is the heading of the message', () => {
   })
 })
 
+/** The outbox of the card's own thread, which nobody has open here. */
+const inBox = () => outboxes.of({ project: open.project, intent: (open.place.channel as { id: string }).id, root: open.id }).snapshot().map(i => i.state)
+const refused = new Refused(422, { kind: 'invalid', code: 'x', message: 'no', params: {} })
+
 describe('not answered', () => {
   it('a choice sent is a message to the agent in the card’s own thread, once', async () => {
     await draw(open)
@@ -213,7 +217,7 @@ describe('not answered', () => {
   })
 
   it('refused, it says so on the card, and is sent again under the same id', async () => {
-    answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'x', message: 'no', params: {} }))
+    answer = () => Promise.reject(refused)
     await draw(open)
     await pick('red')
     await click('send')
@@ -241,7 +245,7 @@ describe('not answered', () => {
 describe('what is being written', () => {
   const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
   /** The card once `text` answered it, as the list gives it (the message every receipt here names): of a long one the beginning. */
-  const by = (card: Message, text: string, long = false): Message => ({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, id: 'm1', draft: card.id, text, long } } } })
+  const by = (card: Message, text: string, long = false, id = 'm1'): Message => ({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, id, draft: card.id, text, long } } } })
   const left = () => host.querySelector('[data-left]')
   const form = () => [host.querySelector<HTMLInputElement>('input:checked')?.closest('label')!.textContent, ...[...host.querySelectorAll<HTMLInputElement>('input[type="text"]')].map(i => i.value)]
 
@@ -289,9 +293,17 @@ describe('what is being written', () => {
     const theirs = by(two, '> Which colour?\n\nred\n\n> Why?\n\nno reason')
     await draw(theirs)
     expect(left()).toBeNull()
-    await act(async () => no(new Refused(422, { kind: 'invalid', code: 'x', message: 'answered', params: {} })))
+    await act(async () => no(refused))
     expect(left()!.querySelector('p')!.textContent).toBe('> Which colour?\n\nblue\n\n> Why?\n\nit is')
     expect(button('Discard')).toBeDefined()
+  })
+
+  it('sent, and not in the list yet: no words left over under the answer of another window', async () => {
+    await draw(open)
+    await pick('blue')
+    await click('send')
+    await draw(by(open, '> Which colour?\n\nred', false, 'm2'))
+    expect([left(), inBox()]).toEqual([null, ['sent']])
   })
 
   it('the answer itself is not said twice; taken back, the form opens with it, to send again or change, and what was made of it meanwhile stays', async () => {
@@ -324,6 +336,79 @@ describe('what is being written', () => {
     await type(0, `${long} more`)
     await draw(card)
     expect(left()!.querySelector('p')!.textContent).toBe(`${long} more`)
+  })
+
+  it('a long answer of another window that begins alike is not the one sent here: that stays, refused late, removed, or sent once and taken back', async () => {
+    const mine = `${'word '.repeat(1000)}mine`
+    const theirs = by(open, `> Which colour?\n\n${mine}`.slice(0, 1200), true, 'm2')
+    const stays = () => expect(left()!.querySelector('p')!.textContent).toBe(mine)
+    let no!: (e: unknown) => void
+    answer = () => new Promise((_, r) => (no = r))
+    await draw(open)
+    await type(0, mine)
+    await click('send')
+    await draw(theirs)
+    await act(async () => no(refused))
+    stays()
+    await click('remove')
+    stays()
+    await draw(open)
+    answer = async () => 'm1'
+    await click('send')
+    await draw(by(open, `> Which colour?\n\n${mine}`.slice(0, 1200), true))
+    expect(left()).toBeNull()
+    await draw(open)
+    await draw(theirs)
+    stays()
+  })
+
+  it('sent again after no answer came, a long one is known by its receipt still', async () => {
+    const long = 'word '.repeat(1000).trim()
+    answer = () => Promise.reject(new Unreachable())
+    await draw(open)
+    await type(0, long)
+    await click('send')
+    answer = async () => 'm1'
+    await click('send again')
+    await draw(by(open, `> Which colour?\n\n${long}`.slice(0, 1200), true))
+    expect([left(), inBox()]).toEqual([null, []])
+  })
+
+  it('a sign that nobody sees in it, which the service takes out, makes it no other answer', async () => {
+    await draw(open)
+    await type(0, 'gre\u200ben')
+    await click('send')
+    await draw(by(open, '> Which colour?\n\ngreen'))
+    expect(left()).toBeNull()
+  })
+
+  it('its receipt comes after the answer is on the card: nothing is left on its way', async () => {
+    let receipt!: (id: string) => void
+    answer = () => new Promise(r => (receipt = r))
+    await draw(open)
+    await pick('blue')
+    await click('send')
+    await draw(by(open, '> Which colour?\n\nblue'))
+    expect(inBox()).toEqual(['sending'])
+    await act(async () => receipt('m1'))
+    expect(inBox()).toEqual([])
+  })
+
+  it.each([
+    ['refused', 'answered', refused, () => draw(by(open, '> Which colour?\n\nred', false, 'm2'))],
+    ['refused', 'its agent closed', refused, () => draw(open, 'closed')],
+    ['held', 'answered', new Unreachable(), () => draw(by(open, '> Which colour?\n\nred', false, 'm2'))],
+    ['held', 'its agent closed', new Unreachable(), () => draw(open, 'closed')],
+  ])('%s, then %s: it says so on the card, with what can be done; discarded, it is not sent again either', async (state, _, error, then) => {
+    answer = () => Promise.reject(error)
+    await draw(open)
+    await pick('blue')
+    await click('send')
+    await then()
+    expect(host.querySelector(`[data-not-sent="${state}"]`)).not.toBeNull()
+    expect(left()!.querySelector('p')!.textContent).toBe('blue')
+    await click('Discard')
+    expect([left(), host.querySelector('[data-not-sent]'), inBox()]).toEqual([null, null, []])
   })
 
   it('its agent closed: it stays under what was asked, to copy or discard', async () => {

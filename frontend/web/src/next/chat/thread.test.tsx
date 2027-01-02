@@ -336,7 +336,7 @@ describe("an answer on its way in a question's thread", () => {
   const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.dataset.row)
   const no = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'x', message: 'answered', params: {} }))
   const send = (outboxes: Outboxes) =>
-    outboxes.of(of).add({ draft: 'card', message: { ...row(pendingId('card'), 'card') }, post: async () => ({ to: { channel: 'intent', id: 'i1', root: 'card' }, text: 'x', draft: 'card', files: [] }), byReceipt: true })
+    outboxes.of(of).add({ draft: 'card', message: { ...row(pendingId('card'), 'card') }, post: async () => ({ to: { channel: 'intent', id: 'i1', root: 'card' }, text: 'x', draft: 'card', files: [] }), byReceipt: () => {} })
   const answer = async (post: () => Promise<unknown>) => {
     const outboxes = new Outboxes(post)
     send(outboxes)
