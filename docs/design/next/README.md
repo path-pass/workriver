@@ -844,10 +844,10 @@ ordinary approval.
   attempt. Y's tasks start from 1. Its brief has what was recorded of X. X's team stops
   with the abandonment (5.2), and what waited for its agents stays waiting beside each
   agent's state (decision 171); a close owed to a machine that is cut off is given when it is back.
-- **Split**: the new intent gets a new display number and names its source in `split_from`. The manager
-  settles first with the source's teamlead which part goes (its guide says so). While the source's team is
-  at work its teamlead is told of the split and may read the new intent's row ([permissions.md](permissions.md)
-  W16, R4). That the old team lets go of the part before the new one starts is not checked.
+- **Split**: the new intent gets a new display number and names its source in `split_from`, whose teamlead
+  may read its row ([permissions.md](permissions.md) R4). While the source's team is at work the manager
+  settles first with that teamlead which part goes (its guide says so), and the split is told to it (W16).
+  That the old team lets go of the part before the new one starts is not checked.
 - **Stuck**: a worker stopped or idle → the idle reminders and the teamlead; a teamlead
   that died → recovered by workriver; one the user closed → stays closed until the user
   starts it again, its workers going on meanwhile; the harness cannot be used now (the quota used up, a sign-in expired) → shown (both in "needs you", a used-up quota while a message waits for the agent; the user signs in on the machine); the sidecar asks or tries once a minute while a message is to do and the agent goes on with it by itself, with no idle reminder meanwhile ([delivery.md](delivery.md) section 5; [runtime.md](runtime.md) section 6); a machine

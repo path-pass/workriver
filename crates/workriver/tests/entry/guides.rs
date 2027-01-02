@@ -235,11 +235,11 @@ fn shorter_sentences_keep_their_conditions() {
     assert!(task.contains("What changes the task, or what you learn later about your finding, is a note on that task or finding, never only a message."),"{task}");
 }
 
-/// Two teams must not do the same part.
+/// Two teams must not do the same part; the teamlead of a team that finished is closed and answers nobody.
 #[test]
-fn the_part_is_settled_with_the_teamlead_before_a_split() {
+fn the_part_is_settled_with_a_teamlead_at_work_before_a_split() {
     let manager = run(&mut cli(&["guide","manager-work"]),0);
-    assert!(manager.contains("To make another intent from part of it use split; first settle with its teamlead which part goes."),"{manager}");
+    assert!(manager.contains("Supersede replaces an intent. Split makes another from a part, settled first with its teamlead if at work."),"{manager}");
 }
 
 /// Nobody presses a finished teamlead to end, and more work in its intent is asked for by name.
