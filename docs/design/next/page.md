@@ -1901,8 +1901,8 @@ record kind has no part in it.
 
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, an addition to one, a line closed, a team
-finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
-request, a notice, a suggested change of the project's rules), one kind to one drawing,
+finished, an intent ended, a to-do started, a merge asked, a merge ended, a merge without the user's yes, an
+agent's event, a request, a notice, a suggested change of the project's rules), one kind to one drawing,
 whoever is its author. Where what happened is only in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
 sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
 words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
@@ -1920,6 +1920,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | An addition to a finding | "An addition to P2-1 · see the finding", in the same way |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
+| A merge without your yes (`found_merged`, to you) | One line, in the page's language by its values, as text and not Markdown: first, in fixed words, that it went in without your yes, and into which base; then the commit (its first 8 digits), the line by its branch and the machine. The same words on its row of "needs you", with "mark read" |
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
 | A suggested change of the project's rules (`rules`, by the manager, to you) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. "Needs you" has no kind of its own for it: it is a row there as any unread message to the user. The user's answer is said in its thread, not on the card; one that ended without an answer has no word there ([chat.md](chat.md) 7) |
 | A change of the rules, to the manager or a teamlead (`rules`, by workriver) | Its sentence (chat.md) |

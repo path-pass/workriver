@@ -144,6 +144,7 @@ const REACTIONS: &[(&str, Reaction)] = &[
     ("X22", R::RecordCheck),
     ("X23", R::CarryOutTeamleadOrder),
     ("X25", R::SpawnLaunch),
+    ("X26", R::TellOfMerge),
 ];
 
 fn who(word: &str) -> Who {

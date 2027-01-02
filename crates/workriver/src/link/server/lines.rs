@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use tokio::sync::{Notify, Semaphore};
-use workriver_scan::mirror::{Format, Reason};
+use workriver_scan::mirror::{Format, Held, Holds, Reason};
 use workriver_unit::Fault;
 
 use super::*;
@@ -82,6 +82,9 @@ pub(super) struct Given {
     stale: HashSet<LineId>,
     /// The mirrors it found missing, each with the number of the list it answered.
     missing: HashMap<RepositoryId, (u64, Format)>,
+    /// The open lines whose change it found in their base, each with that change's head, until a
+    /// pass has looked at it or another list is given.
+    merged: HashMap<RepositoryId, HashMap<LineId, String>>,
     /// When the mirrors of the lines that are done were last looked for.
     looked: Option<SystemTime>,
     said: HashMap<LineId, Result<(), NotCopied>>,
@@ -93,7 +96,7 @@ impl Default for Given {
     fn default() -> Self {
         Given {
             number: 0, rows: None, index: HashMap::new(), repositories: HashMap::new(), left_out: BTreeSet::new(), retry: None,
-            again: false, refreshes: 0, stale: HashSet::new(), missing: HashMap::new(), looked: None, said: HashMap::new(),
+            again: false, refreshes: 0, stale: HashSet::new(), missing: HashMap::new(), merged: HashMap::new(), looked: None, said: HashMap::new(),
             waiting: Arc::new(Semaphore::new(1)),
         }
     }
@@ -209,11 +212,14 @@ impl Server {
         self.lines.done.lock().unwrap().retain(|_, done| done.end.at + KEPT_FOR > now);
         let takers: Vec<_> = self.bound.lock().unwrap().iter()
             .filter(|(_, b)| b.end.is_some() && b.opening.lines).map(|(id, b)| (id.clone(), b.opening.clone())).collect();
-        for (id, opening) in &takers { self.make_missing(id, opening, mirrors, now) }
+        let untold: Vec<_> = takers.iter().filter_map(|(id, opening)| {
+            self.make_missing(id, opening, mirrors, now);
+            self.tell_merged(id, opening, mirrors)
+        }).collect();
         takers.iter().filter_map(|(id, opening)| self.list(id, opening, mirrors, now).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "cannot read the lines of a machine");
             Some(RETRY)
-        })).min()
+        })).chain(untold).min()
     }
 
     fn rows(&self, id: &MachineId, now: SystemTime) -> Result<Vec<Rows>, Fault> {
@@ -334,6 +340,8 @@ impl Server {
             let before = (g.rows.replace(rows), std::mem::replace(&mut g.index, index), std::mem::replace(&mut g.repositories, repositories));
             (g.number, g.left_out, g.retry, g.again) = (number, left_out, retry, false);
             g.stale.clear();
+            // Found by the list before, which can have given the line another base.
+            g.merged.clear();
             place_in_queue.send((Down::Lines(list), Some(place)));
             (false, news, Some(before))
         }).unwrap_or_default();
@@ -386,6 +394,48 @@ impl Server {
         }
     }
 
+    /// Hands on what the machine found merged, where the copy here holds a change with that head:
+    /// whether the user is told is `merges`' to say (X26). What could not be read or written stays
+    /// for a later pass, at the latest the one due after what this returns, as for a list. What was
+    /// looked at is done: a report that comes again, as one does after the next list, is looked at again.
+    fn tell_merged(&self, id: &MachineId, opening: &Arc<Opening>, mirrors: &dyn Mirrors) -> Option<Duration> {
+        let (parts, _) = self.data.get()?;
+        let mut found = self.given(id, opening, |b| {
+            let mut found = std::mem::take(&mut b.given.merged);
+            // What the machine said of a line before a stale answer is in doubt.
+            found.retain(|_, lines| {
+                lines.retain(|line, _| !b.given.stale.contains(line));
+                !lines.is_empty()
+            });
+            found
+        })?;
+        let mut wait = None;
+        found.retain(|repository, lines| {
+            let Ok(pairs) = mirrors.pairs(repository) else {
+                wait = wait.or(Some(AGAIN_AFTER));
+                return true;
+            };
+            let pairs: HashMap<_, _> = pairs.into_iter().collect();
+            lines.retain(|line, commit| {
+                let Some(Holds::Pair(Held { pair, .. })) = pairs.get(line.as_str()) else { return false };
+                if pair.head != *commit || pair.base.as_ref().is_none_or(|base| base == commit) { return false }
+                let Err(e) = parts.merges.found_merged(id, line, (&pair.of.branch, &pair.of.base), commit) else { return false };
+                tracing::warn!(error = ?e, machine = %id, %line, "a merge that was found could not be looked at");
+                // A refusal would be the same again.
+                let failed = matches!(e, crate::access::Error::Fault(_));
+                if failed { wait = Some(RETRY) }
+                failed
+            });
+            !lines.is_empty()
+        });
+        self.given(id, opening, |b| for (repository, lines) in found {
+            let queue = b.given.merged.entry(repository).or_default();
+            // What came meanwhile is newer.
+            for (line, commit) in lines { queue.entry(line).or_insert(commit); }
+        });
+        wait
+    }
+
     /// The lines of `repository` still to copy among those that list `number` gave the machine on
     /// this link; with none, it may not ask for the mirror. **The rows are read first**: a link
     /// that is bound after the read was bound at it, so all of this held at the read, and a
@@ -415,7 +465,7 @@ impl Binding<'_> {
             Said::Failed { line, reason } => Said::Failed { line, reason: reason.received() },
             result => result,
         };
-        // For after the lock. Each arrival is news, for it names no commit, and each new failure.
+        // For after the lock. Each arrival is news, for it does not say what was copied, and each new failure.
         let (mut arrived, mut failed) = (false, Vec::new());
         self.current(|b| {
             if b.end.is_none() || !b.opening.lines { return }
@@ -427,7 +477,7 @@ impl Binding<'_> {
             if list == 0 || !counts { return }
             // A pass is asked for only by what can change a list, and once until it is made.
             let news = match result {
-                Said::Arrived { line, ended } => {
+                Said::Arrived { line, ended, merged } => {
                     let Some(Sent { repository, row, mirrored: copied, .. }) = g.of(&line).cloned() else { return };
                     // A look for another end has not seen the last commits of this one.
                     if ended.as_deref() != row.end() { return }
@@ -435,12 +485,20 @@ impl Binding<'_> {
                     if g.stale.contains(&row.line) { return }
                     g.said.insert(row.line.clone(), Ok(()));
                     arrived = true;
-                    // The list said that it ended, so the look has seen its last commits.
-                    row.ended.is_some_and(|end| {
-                        let id = end.id.clone();
-                        let was = self.server.lines.done.lock().unwrap().insert(row.line, Done { repository, end, copied });
-                        was.is_none_or(|was| was.end.id != id)
-                    })
+                    match (row.ended, merged) {
+                        // The list said that it ended, so the look has seen its last commits.
+                        (Some(end), _) => {
+                            let id = end.id.clone();
+                            let was = self.server.lines.done.lock().unwrap().insert(row.line, Done { repository, end, copied });
+                            was.is_none_or(|was| was.end.id != id)
+                        }
+                        // For the next pass, which reads the copies: not the link's to wait for.
+                        (None, Some(commit)) => {
+                            g.merged.entry(repository).or_default().insert(row.line, commit);
+                            true
+                        }
+                        (None, None) => false,
+                    }
                 }
                 Said::Failed { line, reason } => {
                     let Some((line, repository)) = g.of(&line).map(|sent| (sent.row.line.clone(), sent.repository.clone())) else { return };

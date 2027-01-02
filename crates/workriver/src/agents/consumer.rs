@@ -833,8 +833,8 @@ impl Consumer {
                 }
                 // Not the pass's. In the unit that writes their record: X5, X9, X16, X19, X23.
                 // At a frame or an event of this consumer: X6, X7, X11, X18; X25 at an agent's
-                // step below. At a machine service's report: X13, X22.
-                AcceptInput | Dispatch | Reconcile | PostForRecord | CompleteLaunch | DetectHarnesses | MarkRequestsGone | RecordSidecarNotice | OpenSettleApproval | RecordCheck | CarryOutTeamleadOrder | SpawnLaunch => {}
+                // step below. At a machine service's report: X13, X22, X26.
+                AcceptInput | Dispatch | Reconcile | PostForRecord | CompleteLaunch | DetectHarnesses | MarkRequestsGone | RecordSidecarNotice | OpenSettleApproval | RecordCheck | CarryOutTeamleadOrder | SpawnLaunch | TellOfMerge => {}
             }
         }
         self.user_sweeps(ag, ag.me(), out);

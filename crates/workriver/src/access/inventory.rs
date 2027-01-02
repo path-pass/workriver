@@ -252,6 +252,7 @@ pub enum Reaction {
     RecordCheck,
     CarryOutTeamleadOrder,
     SpawnLaunch,
+    TellOfMerge,
 }
 
 /// One run of a reaction over its targets: each target's outcome, its fault or refusal leaving
@@ -288,6 +289,7 @@ impl Reaction {
             RecordCheck => "record a behaviour test",
             CarryOutTeamleadOrder => "carry out a teamlead's stop or close",
             SpawnLaunch => "spawn a claimed launch",
+            TellOfMerge => "tell of a merge without the user's yes",
         }
     }
 }
@@ -674,4 +676,5 @@ static INVENTORY: &[Row] = &[
     reaction("X22", R::RecordCheck),
     reaction("X23", R::CarryOutTeamleadOrder),
     reaction("X25", R::SpawnLaunch),
+    reaction("X26", R::TellOfMerge),
 ];
