@@ -186,22 +186,23 @@ card there was, and no recipient any more on such a card and on a suggestion of 
 
 The main and output files each have their own `schema_version` in `meta`. The store runs
 each step in one transaction with the version update and the check against that version's
-registered tables ([code.md](code.md) sections 4.1 and 4.5). The machine service writes
+registered tables ([code.md](code.md) sections 4.1 and 4.5). No older program opens the file
+after that, so the installer asks before an upgrade would take a step, and gives the command
+for a copy ([services.md](services.md) section 10). The machine service writes
 no version today. On its first upgrade, treat SQLite's default `PRAGMA user_version` of
 0 as version 1.
 
 A change takes four steps for each affected database in this group. N is the new version.
 
 1. Write the step from the version before to N, including any conversion of old values.
-   No backup is made before it: the user decided so for version 2
-   ([services.md](services.md) U19). A copy would serve only until the first work under the new
-   program. After that it is behind what the machines recorded, and the service pauses work or
-   refuses their commands ([machines.md](machines.md) 7.3). A step that fails leaves the file at
-   the version it had, and the next start runs it again.
-   There is no way back by the program: an older one refuses a newer file (`SchemaTooNew`).
-   The text of the release has to say so: who wants a way back stops workriver and its agents and
-   copies the data directory before upgrading, and that copy serves to go back at once, not
-   after work was done.
+   The program makes no backup before it ([services.md](services.md) U19). A step that fails leaves
+   the file at the version it had, and the next start runs it again.
+   There is no way back by the program: an older one refuses a newer file (`SchemaTooNew`). The one
+   way is a copy that the user makes before the upgrade, when the installer asks
+   ([services.md](services.md) section 10), and loses all that is recorded after it. It serves a
+   workriver on one computer, where the copy has the machine's record too. Where machines have
+   joined, it is behind what they recorded, and the service pauses work or refuses their commands
+   ([machines.md](machines.md) 7.3).
 2. Register version N's tables. In the main store an owner whose tables change has its
    released registration (`V1`) and the current one (`TABLES`), whose commits tell the page;
    `store/schema.rs` lists which of the two each version takes.
@@ -209,6 +210,9 @@ A change takes four steps for each affected database in this group. N is the new
    versions before and their steps intact.
 4. Test the upgrade by filling every table of a file made from the kept SQL, upgrading and
    reading every row back. A new store runs the same steps starting at version 1.
+   The tests of `check-data` and of the installer begin at version 1 and need nothing, but for a
+   step that renames, removes or converts what version 1 had: `packaging/test/first.cjs` then says
+   how its rows go back.
 
 ### Sidecar files
 

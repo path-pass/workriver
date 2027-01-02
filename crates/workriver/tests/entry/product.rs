@@ -41,6 +41,12 @@ fn the_agent_commands_and_the_two_services_are_public_and_host_needs_its_lock() 
             assert!(run(&[role, "--data", ".", arg, "1"], 2).contains(arg));
         }
     }
+    // The installer goes by the exit status (packaging/install.sh); a question makes nothing.
+    let (nowhere, data) = (tmp.path().join("nowhere"), tmp.path().join("nowhere/data"));
+    let data = data.to_str().unwrap();
+    assert!(run(&["check-data", "--data", data], 0).contains("is not there yet"));
+    assert!(run(&["check-data", "--data", data, "--stopped"], 1).contains("is not there"));
+    assert!(run(&["check-data"], 2).contains("--data") && !nowhere.exists());
     assert!(run(&["host", "."], 2).contains("--lock-fd"));
     assert!(run(&["host", "--lock-fd", "999999", "."], 75).contains("no descriptor"));
     std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();

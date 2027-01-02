@@ -54,6 +54,7 @@ mod registry;
 mod schema;
 mod shape;
 mod sqlite;
+mod versions;
 
 #[cfg(feature = "stand-in")]
 pub use rusqlite;
@@ -110,5 +111,7 @@ pub use registry::Version;
 use registry::Version;
 pub use schema::schema;
 pub use sqlite::{Raised, Sqlite, Unit, View};
+pub(crate) use versions::databases;
+pub use versions::{Databases, Found};
 
 use workriver_unit::{Fault, FaultKind};

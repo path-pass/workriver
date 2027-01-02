@@ -4,7 +4,7 @@
 //! call it has. Held for the life of the process, so a machine has at most one sidecar and
 //! one harness of an agent. Nothing here tries twice.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -50,7 +50,25 @@ fn open(dir: &Path) -> Result<File, Refused> {
 /// one way such a file is opened, by the daemon and by whatever takes a data directory before
 /// it (the development build's `claim`).
 pub fn open_file(path: &Path) -> io::Result<File> {
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path)?;
+    open_or_make(path, true)
+}
+
+/// Whether another holds the lock at `path`, tried once and let go at once. It makes nothing: a
+/// file that is not there is held by nobody. What cannot be tried is an error, never "free".
+pub fn held(path: &Path) -> io::Result<bool> {
+    let file = match open_or_make(path, false) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        file => file?,
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+fn open_or_make(path: &Path, make: bool) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).write(true).create(make).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other(format!("{} is not a regular file", path.display())));
     }
@@ -314,6 +332,26 @@ mod tests {
         let r = Holder::me(None).unwrap().write_checked(&f, &path, || std::fs::rename(&new, &path).unwrap());
         assert!(r.is_err(), "a replaced name taken as written");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "restored");
+    }
+
+    /// Asked of a lock that is held, free, not there, and no lock at all: nothing is made, and
+    /// what cannot be tried is never free.
+    #[test]
+    fn whether_a_lock_is_held_is_asked_without_making_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock");
+        assert!(!held(&path).unwrap() && !path.exists(), "made by the question");
+        let f = open_file(&path).unwrap();
+        assert!(!held(&path).unwrap());
+        f.try_lock().unwrap();
+        assert!(held(&path).unwrap());
+        drop(f);
+        assert!(!held(&path).unwrap() && !held(&path).unwrap(), "kept by the question");
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        for not in [link, tmp.path().to_path_buf(), path.join("lock")] {
+            assert!(held(&not).is_err(), "{}", not.display());
+        }
     }
 
     /// The lock is taken only in an instance directory that is there with mode 700: a

@@ -2,7 +2,7 @@
 //! It holds only what is fixed once the store is open.
 
 use std::ops::DerefMut;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -53,6 +53,12 @@ impl ReadHandle {
     }
 }
 
+pub(super) fn read_only(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.busy_timeout(BUSY)?;
+    Ok(conn)
+}
+
 /// How the pool opens a read connection of the database at this path, and which it keeps.
 struct Reads(PathBuf);
 
@@ -61,9 +67,7 @@ impl r2d2::ManageConnection for Reads {
     type Error = rusqlite::Error;
 
     fn connect(&self) -> rusqlite::Result<Connection> {
-        let conn = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        conn.busy_timeout(BUSY)?;
-        Ok(conn)
+        read_only(&self.0)
     }
 
     fn is_valid(&self, _: &mut Connection) -> rusqlite::Result<()> {

@@ -581,8 +581,9 @@ record that stays unfinished is no proof. Only `no-machine` and `no-machine-agai
 
 When neither got a machine the run is red, and the first line of `result`'s summary, and an error on
 the run's page, say so: `no macOS machine was given, no test failed` (or, when a Linux job did not
-pass, that no macOS test ran). When it is not proven, that line gives the reason. In the list of jobs `macos` stays cancelled also when `macos-again`
-passed: read `whole-suite`.
+pass, that no macOS test ran). When it is not proven, that line gives the reason. When `macos-again`
+passed, `macos` stays cancelled in the list of jobs and GitHub shows the run as failed: `whole-suite`
+is what counts.
 
 **Merge only when green, and only what the user said yes to** (README section 5.6). This
 repository's own steps:
@@ -600,22 +601,30 @@ A pull request that gets another target, by hand or from GitHub when its base is
 line with a new gate. Before the gate it needs a run for that target, also when GitHub still shows
 the old green: close it and open it again, or push.
 
+Who wants the same commit tested with a newer `main`, which no merge asks for, closes the pull
+request and opens it again, then looks that the parents of `refs/pull/N/merge` are the newest `main`
+and the head. That this makes a new test merge was seen, GitHub does not promise it. Draft and back
+runs the suite too, but on the old one:
+[GitHub makes another](https://github.blog/changelog/2026-02-19-changes-to-test-merge-commit-generation-for-pull-requests/)
+only after a push to the branch, when the merge base changes, or when the old one is over 12 hours old.
+
 A change under `.github/` or `packaging/` has a security review, and its gate says what it changes
 in what is checked and in the jobs' rights: whoever changes the workflow changes what the check
 means.
 
-Nothing on GitHub enforces the check yet. For GitHub to hold it, the repository's owner would set
-the following rule for both `main` and `release/**`:
+**GitHub holds the check** for `main` and `release/**`, by a ruleset nobody bypasses: only a pull
+request, by a merge commit, with a green `whole-suite` from GitHub Actions; no approval counted, no
+push forced. No other job is asked for: GitHub takes a skipped check for a passed one, and a draft's
+`result` is green. A new `release/x.y` is pushed without it (not tried yet). The merge deletes the
+head branch. An older protection of `main` also keeps it from being deleted and lists who may push to
+it, which holds for the merge of a pull request too: the owner alone.
 
-- a pull request is required, merged by a merge commit, and no direct or forced push;
-- the check `whole-suite` is required, with GitHub Actions as its source. Not `result` and no
-  other job: GitHub takes a skipped check for a passed one, and a draft's `result` is green;
-- nobody bypasses the rule, administrators included.
+A branch need not be up to date with its base: each merge before it would make a new commit to ask
+the user for. So two changes git joins by itself are first tested together by the run on the push.
+While that is red nothing else is merged: the team whose merge it was mends or reverts it.
 
-The rule does not ask for a branch up to date with its base: each merge before it would then make a
-new commit, and the user would be asked again. The price is that two changes git joins by itself are
-first tested together by the run on the push. While that run is red nothing else is merged: the team
-whose merge it was mends it or takes the merge back.
+Agents have the owner's sign-in, which can change these settings, push a tag and delete a
+`release/` branch. And GitHub does not know whether the user said yes.
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
@@ -678,10 +687,12 @@ product-path case on it, on Linux in the image below (product-path.md section 7)
 
 `packaging/test/run.sh PROGRAM` installs that file as a user does, on two containers with systemd:
 the always-on machine, and one that joins it over ssh. It holds what the installer refuses, the
-restart of a machine and of a service, the upgrade, and an agent that is back after it and was
-sent no TERM (its control: a unit without `KillSignal=SIGKILL`). It needs docker and nothing else, so
-it also runs on a Mac with a program built for Linux. Its image has the Ubuntu of the job's
-`runs-on`.
+restart of a machine and of a service, the upgrade, and an agent that is back after it and was sent
+no TERM (its control: a unit without `KillSignal=SIGKILL`). It also holds the question before the
+format of the data changes, with the copy that the printed commands make, which commits
+`release.yml` builds (`commit.sh`), and the text a run ends with (`pack.sh`). It needs docker and
+`jq` and nothing else, so it also runs on a Mac with a program built for Linux. Its image has the
+Ubuntu of the job's `runs-on`.
 
 On Linux the Playwright specs and the product-path case run in one image,
 `.github/e2e/Dockerfile`: Playwright's own image, pinned by version and
@@ -730,22 +741,26 @@ exchanged. `gh api repos/OWNER/REPO/immutable-releases` must say `"enabled":true
 
 A release is made only on the user's word. Its page, and the address in the command that installs
 it, are there only when the user presses Publish. The package itself can be had before: anyone
-signed in to GitHub can download a run's artifacts for the one day they are kept.
+signed in to GitHub can download a run's artifacts for the one day they are kept (a trial's: seven).
 
-1. Choose the commit: one of `main` whose own run has a green `whole-suite` (section 6) and whose
-   number has no tag. What is merged after it does not disturb the release. One that changes the
-   database is released only if its own installer asks before it does so.
+1. Choose the commit: one of `main` whose own run has a green `whole-suite` (section 6), whose
+   number has no tag, and which has `packaging/commit.sh`: GitHub takes the workflow of the tagged
+   commit, and an older one refuses nothing. The one exception is a mend of 0.2.1, looked at by hand
+   (below). What is merged after the commit does not disturb the release.
 2. Ask with a gate that names the commit, that run, the number, what is new, and whether the
-   database or the sidecar's protocol changes. If one does, the gate and the release's text say that
-   there is no way back once agents have worked on, and how to make a copy of the data before.
+   database or the sidecar's protocol changes. If the database does, the gate says what the
+   installer will: the older version cannot open the data then, and the only way back is a copy made
+   before, which loses all that is recorded after it.
 3. After the yes, tag the commit and push the tag: `git tag v0.3.0 <commit>`,
-   `git push origin v0.3.0`. A tag that is not `v` and that version is refused.
-4. `.github/workflows/release.yml` builds the page and the three programs, checks them, and leaves
-   a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that installs it,
-   and whether the sidecar's protocol differs from that of the release published last.
-5. Until `release.yml` checks it, the teamlead looks by hand that the commit, its green run, the tag
-   and the draft belong together.
-6. The user reads the draft and presses Publish. Until then the command in it does not work.
+   `git push origin v0.3.0`.
+4. `.github/workflows/release.yml` refuses a tag that is not `v` and that version, a commit without
+   a green `whole-suite` of its own, and one whose installer does not ask before the format of the
+   data changes (`packaging/commit.sh`). It builds the page and the three programs, checks them, and
+   leaves a draft with `workriver-0.3.0.tar.gz` and the text of the release: the command that
+   installs it, and whether the sidecar's protocol differs from that of the release published last.
+5. The user reads the draft and presses Publish. Until then the command in it does not work. A
+   release marked as a pre-release is not `releases/latest`, so `workriver-install` does not take it,
+   and stops when there is no other.
 
 **A `release/x.y`** is made in two cases only:
 
@@ -763,7 +778,9 @@ next number of the schema is taken on `main`, and the same number with another c
 data for good. The branch is deleted after Publish and once its lines are closed, both.
 
 The first mend of 0.2.1 also brings the `suite.yml` of `main`: GitHub reads the workflow of the
-commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing would run.
+commit itself, and the one of 0.2.1 knows only `next` and `main`, so nothing would run. Its
+`release.yml` refuses no commit either: for a mend of 0.2.1 the teamlead looks by hand that the
+commit, its green run, the tag and the draft belong together.
 
 A pull request that changes the workflow or `packaging/` builds the package too, once it is marked
 ready, and makes no release; the package is the artifact `package` of its run.
@@ -775,6 +792,26 @@ with a gate of its own: with `main`'s number if that has gone up by then, or on 
 run makes no draft when the tag is another commit by then, or has a draft or a release already. A
 published version is never used again.
 
-`packaging/build.sh` builds the program for the machine it runs on, `packaging/pack.sh` makes the
-package. The Linux programs are linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not
-linked statically with musl: there the allocator was 15 to 20 times slower under four threads.
+**A trial** is a package made from a commit of `main`, to install and work with before there is a
+release. It makes no tag and no release. Like a release it is made only on the user's word.
+
+1. Find the newest candidate, and say which commit it is and what `main` has beyond it:
+   `gh run list --workflow suite.yml --branch main --event push --status success --limit 1 --json headSha`.
+   It asks for a run that is green as a whole, so it can miss a commit whose `whole-suite` is green.
+   The run of step 3 decides.
+2. Ask with a gate that names the commit, what is new, and whether the database or the sidecar's
+   protocol changes.
+3. After the yes: `gh workflow run release.yml --ref main -f commit=SHA`, with the full id. It
+   refuses what it refuses for a release, a commit that had no run of its own on `main`, and a
+   number that is tagged.
+4. The run's page prints the command that installs it. It needs `gh`, signed in.
+
+Its version is `0.3.0-main.12.g4512a80b`: the number of `main`, the run's number and the commit. A
+package that a pull request builds has `pr` in the place of `main`. Nothing removes old versions,
+about 100 MB each. Any folder in `~/workriver` may be deleted by hand but the one that
+`readlink ~/workriver/bin` names and the one to go back to.
+
+`packaging/build.sh VERSION` writes that version into `Cargo.toml` and `Cargo.lock` and builds the
+program for the machine it runs on, `packaging/pack.sh` makes the package. The Linux programs are
+linked in AlmaLinux 8, so they run on glibc 2.28 and newer. Not linked statically with musl: there
+the allocator was 15 to 20 times slower under four threads.

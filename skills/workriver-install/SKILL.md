@@ -113,9 +113,23 @@ The machine's card says **connected**.
 
 **All agents on the machine restart and lose a running turn.** For each
 machine the user sees on the page that its agents are idle, or accepts the
-loss, and says yes. Only then answer the installer: the command's last part
-becomes `echo y | ~/workriver/VERSION/install.sh`, all its options kept,
-without `</dev/null`. Never add or change `--data`, except on the one Mac.
+loss, and says yes. Only then run the command, **first with `</dev/null` at its
+end**, so that you answer nothing you have not read:
+
+- It asked nothing, and says `Installed` or `running`: it is installed. Do not
+  run it again.
+- `Nothing is changed`, and it asked only whether the agents may start again:
+  that is the yes you have. Run it once more, its last part now
+  `echo y | ~/workriver/VERSION/install.sh`, all its options kept, without
+  `</dev/null`. `echo y` is for this question alone.
+- `Nothing is changed`, and it says **This version changes the format of the
+  data**: show the user the whole text. The older version cannot open the data
+  after that. They choose: a copy first, by the commands in the text, in their
+  own terminal and with a new run of this command after it, or none. This
+  question takes `yes` in full: run it with `echo yes |` only after the user's
+  yes to this very text. The yes to the restart is not one.
+
+Never add or change `--data`, except on the one Mac.
 
 A machine is done when its card shows **Machine service** with the new
 version. If offline, only say so.
@@ -149,8 +163,9 @@ tells you to end, move, remove or replace is the user's to decide: say what
 that would do, and wait.
 
 **Cut off, or `workriver-… does not run`:** it stopped halfway. Show the user
-the log. The same command goes on. If `workriver-machine` runs, get the yes
-and answer as in 4.
+the log. The same command goes on, run as in 4: first with `</dev/null`, then
+with the answer that what it asks now takes, after the user's yes to that. What
+it asked before the cut counts for nothing.
 
 ```sh
 journalctl --user -u workriver-data -u workriver-machine -n 50 --no-pager

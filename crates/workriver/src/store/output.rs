@@ -14,7 +14,7 @@ use crate::agents::output::{At, OutputPage, Where};
 use crate::agents::question;
 use workriver_sidecar::file::{self, Item, PAGE_BYTES, PAGE_ROWS};
 
-fn schema() -> Result<Schema> {
+pub(super) fn schema() -> Result<Schema> {
     Schema::new(vec![Version {
         tables: vec![
             Table {
