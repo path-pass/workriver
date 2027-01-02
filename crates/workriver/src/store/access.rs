@@ -49,6 +49,16 @@ fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     }
 }
 
+/// Takes what lets someone in out of a backup's copy of the main file: the sessions, the tokens
+/// and the account. These three are the only statements that delete a row (`tests/boundaries.rs`),
+/// and [`Copied`](super::jobs::Copied) is no connection to the main file, where every row stays.
+pub(super) fn take_out(copy: &super::jobs::Copied) -> SqlResult<()> {
+    for statement in ["DELETE FROM session", "DELETE FROM token", "DELETE FROM account"] {
+        copy.conn().execute(statement, [])?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Pause {
     proofs: Vec<(MachineId, Why)>,

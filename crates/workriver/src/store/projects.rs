@@ -310,7 +310,7 @@ fn schedule_rule(r: &ScheduleRule) -> (Option<&str>, Option<&str>, Option<i64>) 
 }
 
 /// A time as the table keeps it: of one width, so that the earlier is the lesser as text.
-fn micros(t: Option<std::time::SystemTime>) -> Option<String> {
+pub(super) fn micros(t: Option<std::time::SystemTime>) -> Option<String> {
     t.map(|t| humantime::format_rfc3339_micros(t).to_string())
 }
 
@@ -749,10 +749,11 @@ mod tests {
                 let wanted = Project { id, title: "one".into(), state, manager: model("claude", None), lead: model("codex", Some("m")), start_try: 3, merge_yes: MergeYes::User };
                 assert_eq!(found, wanted, "from version {version}");
             }
+            let newest = db.schema_version();
             drop(db);
             // The table holds the two words, and the program before does not open the file.
             assert!(Connection::open(&path).unwrap().execute("UPDATE project SET merge_yes = 'x'", []).is_err());
-            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 5, .. })));
+            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored, .. }) if stored == newest));
         }
     }
 

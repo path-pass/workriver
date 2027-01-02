@@ -5,6 +5,7 @@
 //! started again; the unread messages to the user come as the first page of the `unread` list over
 //! every place, by conversation and then `pos` (21.2 rule 4), with `next` to go on by
 //! `GET /api/unread?after=`. The machines cut off with work waiting come whole, the longest first.
+//! A backup that fails is one row, until one is done or the user pauses or deletes it.
 //! What the service itself keeps failing at is one line, of this process's memory
 //! ([`crate::agents::failing`]).
 
@@ -24,7 +25,8 @@ use super::Entry;
 use super::answer::{Answer, Called, blocking};
 use super::projects::{Params, limit};
 use super::wire::{self, agents::Role, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineUnusable}, work::Line};
-use crate::ids::{FindingId, RulesId, TaskId};
+use crate::ids::{FindingId, JobId, RulesId, TaskId};
+use crate::jobs;
 use crate::projects::Audience;
 use crate::views;
 
@@ -188,8 +190,25 @@ pub(super) struct Failing {
     since_ms: u64,
 }
 
+/// The backup's last finished run failed: why, and since when it has.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct JobNeed {
+    job: JobId,
+    failed: jobs::Failed,
+    #[ts(type = "number")]
+    since_ms: u64,
+}
+
+impl From<&jobs::Failing> for JobNeed {
+    fn from(f: &jobs::Failing) -> JobNeed {
+        JobNeed { job: f.job.clone(), failed: f.why.clone(), since_ms: wire::ms(&f.since) }
+    }
+}
+
 /// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
-/// expired sign-ins, the quotas used up, the machines cut off with work waiting, and whether
+/// expired sign-ins, the quotas used up, the machines cut off with work waiting, the backup that
+/// fails, and whether
 /// the service itself keeps failing.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -211,6 +230,9 @@ pub(super) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     failing: Option<Failing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    job: Option<JobNeed>,
 }
 
 async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<Needs> {
@@ -304,7 +326,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .collect();
         let failing = e.parts.agents.failing.since(crate::ids::machine_now()).map(|since| Failing { machine: e.parts.me.to_string(), since_ms: wire::ms(&since) });
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, questions, rules, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect(), failing }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, questions, rules, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect(), failing, job: got.job.as_ref().map(JobNeed::from) }))
     })
     .await
 }

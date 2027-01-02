@@ -132,8 +132,18 @@ fn deletes(text: &str) -> Vec<String> {
     out
 }
 
+/// What a backup's copy of the main file is without (data.md section 1): each once, in the one
+/// function that takes them out of it, `store::access::take_out`. It takes a
+/// `store::jobs::Copied`, which is made from the copy's path and is no connection of the store's.
+const OUT_OF_A_COPY: &[&str] = &[
+    "crates/workriver/src/store/access.rs: DELETE FROM session",
+    "crates/workriver/src/store/access.rs: DELETE FROM token",
+    "crates/workriver/src/store/access.rs: DELETE FROM account",
+];
+
 /// data.md section 1: "A row ends by a state; none is deleted". The next code's SQL (its
-/// sources, not its tests, which make what they test with any statement) deletes no row.
+/// sources, not its tests, which make what they test with any statement) deletes no row, but for
+/// [`OUT_OF_A_COPY`]: a fourth statement, or one of these anywhere else or twice, is refused.
 #[test]
 fn the_next_code_deletes_no_row() {
     let mut found = Vec::new();
@@ -143,7 +153,10 @@ fn the_next_code_deletes_no_row() {
         }
         found.extend(deletes(&text).into_iter().map(|d| format!("{rel}: {d}")));
     }
-    assert!(found.is_empty(), "rows deleted:\n{}", found.join("\n"));
+    assert_eq!(found, OUT_OF_A_COPY, "the rows deleted");
+    let text = |rel: &str| std::fs::read_to_string(root().join("crates/workriver/src/store").join(rel)).unwrap();
+    assert!(text("access.rs").contains("fn take_out(copy: &super::jobs::Copied)"));
+    assert_eq!(text("jobs.rs").matches("-> super::Result<Copied>").count(), 1, "one place makes a copy's connection");
 }
 
 #[test]

@@ -76,8 +76,19 @@ fn version_5() -> Version {
     }
 }
 
+/// The newest version adds the jobs. Its number is its place in [`versions`] and nowhere else.
+fn version_jobs() -> Version {
+    Version {
+        tables: [
+            super::access::V1, super::projects::TABLES, super::work::V1, super::merges::V1, super::agents::V1,
+            super::inputs::TABLES, super::files::V1, super::chat::V1, super::delivery::V1, super::jobs::TABLES,
+        ].concat(),
+        step: super::jobs::first,
+    }
+}
+
 fn versions() -> Vec<Version> {
-    vec![version_1(), version_2(), version_3(), version_4(), version_5()]
+    vec![version_1(), version_2(), version_3(), version_4(), version_5(), version_jobs()]
 }
 
 /// The owners' schema.
@@ -199,20 +210,33 @@ fn fourth_schema_is_kept() {
     assert_kept("main-schema-4.sql", &sql_of(&file), "It is in the branch `main`. Add a new version (data.md section 5).");
 }
 
-/// The main file's fifth version, as a new directory gets it. Until it is in the branch
-/// `main` a change may still edit it; then it is kept as the first.
+/// The main file's fifth version, in the branch `main` too, and so kept as the first.
 #[test]
 fn fifth_schema_is_kept() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 5);
+    let file = dir.path().join("workriver.sqlite");
+    drop(super::Sqlite::open(&file, &schema_at(5)).unwrap());
+    assert_kept("main-schema-5.sql", &sql_of(&file), "It is in the branch `main`. Add a new version (data.md section 5).");
+}
+
+/// What the newest version is kept as, until it is in the branch `main`: then it gets its number.
+#[cfg(test)]
+const NEWEST: &str = "main-schema-newest.sql";
+
+/// The main file's newest version, as a new directory gets it. Until it is in the branch `main` a
+/// change may still edit it; then it is kept as the first.
+#[test]
+fn newest_schema_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), schema().latest());
     let actual = sql_of(&dir.path().join("workriver.sqlite"));
-    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_5").as_deref() == Ok("1");
+    let save = std::env::var("WORKRIVER_SAVE_SCHEMA").as_deref() == Ok("1");
     if save {
-        std::fs::write(fixture("main-schema-5.sql"), &actual).unwrap();
+        std::fs::write(fixture(NEWEST), &actual).unwrap();
     }
-    assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_5 and rerun the test.");
-    assert_kept("main-schema-5.sql", &actual, "Only before it is in the branch `main`, save it again with \
-        WORKRIVER_SAVE_SCHEMA_5=1 cargo test -p workriver --lib fifth_schema_is_kept");
+    assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA and rerun the test.");
+    assert_kept(NEWEST, &actual, "Only before it is in the branch `main`, save it again with \
+        WORKRIVER_SAVE_SCHEMA=1 cargo test -p workriver --lib newest_schema_is_kept");
 }
 
 /// Version 5 gives every question asked before it its state, by what its old answer came to, and
@@ -261,7 +285,7 @@ fn a_question_asked_before_version_5_has_its_state() {
     let before = rows(&conn, schedules);
     drop(conn);
 
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 5);
+    drop(super::Sqlite::open(&file, &schema_at(5)).unwrap());
     let conn = rusqlite::Connection::open(&file).unwrap();
     assert_eq!(rows(&conn, schedules), before);
     let rows = |sql: &str| rows(&conn, sql);
@@ -307,15 +331,15 @@ fn rows_of(file: &std::path::Path, version: usize) -> Vec<String> {
 
 #[test]
 fn a_released_file_is_upgraded_with_its_rows_as_they_were() {
-    for version in [1, 2, 3, 4] {
+    for version in 1..versions().len() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("workriver.sqlite");
         released_file(&file, version);
         let before = rows_of(&file, version);
         assert_eq!(before.len(), versions()[version - 1].tables.len());
-        assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 5);
+        assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), schema().latest());
         assert_eq!(rows_of(&file, version), before);
-        assert_kept("main-schema-5.sql", &sql_of(&file), "An upgraded file is as a new one.");
+        assert_kept(NEWEST, &sql_of(&file), "An upgraded file is as a new one.");
     }
 }
 
@@ -337,6 +361,6 @@ fn a_step_that_fails_leaves_the_released_file() {
     assert_eq!(rows_of(&file, 1), before);
     // The program before opens it, and the next start of this one runs the step.
     assert_eq!(super::Sqlite::open(&file, &Schema::new(vec![version_1()]).unwrap()).unwrap().schema_version(), 1);
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 5);
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), schema().latest());
     assert_eq!(rows_of(&file, 1), before);
 }

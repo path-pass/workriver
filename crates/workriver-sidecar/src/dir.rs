@@ -76,20 +76,63 @@ pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, Refused> {
     let m = std::fs::symlink_metadata(path).map_err(Refused::Unread)?;
     let mine = m.is_dir() && m.uid() == me;
     match policy {
-        Policy::Check { .. } if !mine || m.mode() & 0o077 != 0 => Err(Refused::Other(format!(
-            "{} must be a directory of this account that only it may enter (owner {}, mode {:o}): fix it with `chmod 700` if it is yours",
-            path.display(),
-            m.uid(),
-            m.mode() & 0o7777
-        ))),
+        Policy::Check { .. } => alone(path, &m).map(|()| None),
         Policy::Exact if !mine || m.mode() & 0o777 != 0o700 => Err(Refused::Other(format!("{} must be a directory of this account with mode 700", path.display()))),
         _ => Ok(None),
     }
 }
 
+/// The rule of [`Policy::Check`] on what `m` says of `path`.
+fn alone(path: &Path, m: &std::fs::Metadata) -> Result<(), Refused> {
+    // SAFETY: geteuid has no arguments or failure mode.
+    if m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    Err(Refused::Other(format!(
+        "{} must be a directory of this account that only it may enter (owner {}, mode {:o}): fix it with `chmod 700` if it is yours",
+        path.display(),
+        m.uid(),
+        m.mode() & 0o7777
+    )))
+}
+
+/// The directory at `path` under the rule of [`Policy::Check`], opened without following a link:
+/// what is in it is then reached from the handle, whatever the path names later. Nothing is made
+/// or changed.
+pub fn open(path: &Path) -> Result<File, Refused> {
+    let path = path.components().as_path();
+    let d = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path).map_err(|e| match e.raw_os_error() {
+        Some(libc::ELOOP | libc::ENOTDIR) => Refused::Other(format!("{} is not a directory (a link is not followed)", path.display())),
+        _ => Refused::Unread(e),
+    })?;
+    alone(path, &d.metadata().map_err(Refused::Unread)?)?;
+    Ok(d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_directory_is_opened_only_when_it_is_this_accounts_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("dir");
+        assert!(matches!(open(&dir), Err(Refused::Unread(e)) if e.kind() == std::io::ErrorKind::NotFound));
+        private(&dir, Policy::Repair).unwrap();
+        assert!(open(&dir).unwrap().metadata().unwrap().is_dir());
+        for mode in [0o750, 0o701, 0o722] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(matches!(open(&dir), Err(Refused::Other(_))), "{mode:o}");
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        for other in [link.join(""), link, file] {
+            assert!(matches!(open(&other), Err(Refused::Other(_))), "{}", other.display());
+        }
+    }
 
     #[test]
     fn every_policy_refuses_a_link_even_with_a_trailing_slash_or_dot() {

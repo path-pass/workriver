@@ -21,7 +21,11 @@ Each decision is marked **[one-way]** (hard to reverse once built on) or **[two-
 - **Every row has one writer** ([services.md](services.md) S1). **[one-way]** Only the data
   service opens the two files, and all their SQL is in its store package (U6). A
   sidecar's own SQL is in the sidecar's package (U6).
-- **A row ends by a state; none is deleted** in this version. **[one-way]**
+- **A row ends by a state; none is deleted** in this version. **[one-way]** The copy of the main
+  file that a backup keeps is without `session`, `token` and `account`: their rows are deleted from
+  the copy, over a connection of its own, and never from the file ([runtime.md](runtime.md) 6.2).
+- While a backup copies the main file the copy is beside the files, as `backup.part`. It loses that
+  name once it is whole, and is read from its handle; what a kill left the next start removes.
 - An attachment's bytes are in a directory beside the two files (services.md U22).
 
 ## 2. What a row says of its machine
@@ -129,6 +133,9 @@ a unit of work ([code.md](code.md) section 4.5), never through the connection.
    - **The files are not replaced or removed while a service runs**: a kept connection would
      go on reading the old one. Nothing does so today, and this version has no restore
      ([services.md](services.md) U19); one would stop the service first.
+
+   A backup reads the main file over a read-only connection of its own, for it holds it longer
+   than a read does ([runtime.md](runtime.md) 6.2).
 2. **No write transaction is held across an external wait.** Accept in one transaction, act
    outside, record in another ([inputs.md](inputs.md) section 1).
 3. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4): the caller passes
@@ -165,21 +172,22 @@ at open (section 4 item 4) would miss. It cannot detect a change to a reader alo
 `second_schema_is_kept` does the same for the main file at version 2, with
 `main-schema-2.sql`, `third_schema_is_kept` at version 3, with `main-schema-3.sql`,
 `fourth_schema_is_kept` at version 4, with `main-schema-4.sql`, and `fifth_schema_is_kept` at
-version 5, with `main-schema-5.sql`.
+version 5, with `main-schema-5.sql`. `newest_schema_is_kept` does it for the version that is not in
+`main` yet, with `main-schema-newest.sql`.
 
-**Until a version is in `main`**, a change may still edit its step. Recreate any affected
-development databases, and write its SQL file again:
+**Until a version is in `main`**, a change may still edit its step, and its number is its place in
+`versions()` of `store/schema.rs` and written nowhere else: another branch may take it first.
+Recreate any affected development databases, and write its SQL file again:
 
 ```sh
-WORKRIVER_SAVE_SCHEMA_5=1 cargo test -p workriver --lib fifth_schema_is_kept
+WORKRIVER_SAVE_SCHEMA=1 cargo test -p workriver --lib newest_schema_is_kept
 ```
 
 The test deliberately fails after saving the file. Review the SQL changes, unset
-`WORKRIVER_SAVE_SCHEMA_5` and run the test again. The switch is for before the merge alone: nobody
-uses it once version 5 is in `main`. Versions 2 to 4 are, so their own switches are used no more;
-version 1's files have none.
+`WORKRIVER_SAVE_SCHEMA` and run the test again. Once the version is in `main` its file and its test
+get its number, as those of the versions before it have.
 
-**The main file is at version 5.** Version 2 added `project_rules`, version 3 the column
+**The main file's newest version adds `job` and `job_run`.** Version 2 added `project_rules`, version 3 the column
 `project.merge_yes`, `user` in every project there was, version 4 `schedule`, version 5 the table `question`, a row for every
 card there was, and no recipient any more on such a card and on a suggestion of the rules (section 6.1).
 
@@ -352,6 +360,32 @@ the manager suggests: (new) --> proposed --> active              (the user accep
   So one that a machine kept in a cut, and hands in late, takes nothing newer away.
 - An accepted one keeps `agent_id` and `message_id`: where it came from. Its words are the user's
   from then on, and the page no longer gives them as the manager's.
+
+**`job`** `+u` — a standing order of the user's to workriver itself, without an agent and in no
+project: what it does, and when ([runtime.md](runtime.md) 6.2).
+
+| Column | |
+|---|---|
+| `kind` | `backup`. At most one that is not deleted (a partial unique index) |
+| `state` | `active` / `paused` / `deleted` |
+| `daily_at?`, `zone?` | As in `schedule`. A backup has both: the table holds it |
+| `next_at?` | UTC: when the next run is due. There exactly while it is `active` |
+| `what` | JSON: what it does, and nothing secret. Of a backup: `folder`, the user's, resolved; `set`, the id that the folder's `about.json` has too; `copies`, how many copies of the database stay, 1 or more |
+
+**`job_run`** `+u` — one carrying out of a job.
+
+| Column | |
+|---|---|
+| `job_id`, `no` INTEGER | `no` is its place among the job's runs, from 1, given in the unit that writes the row. The pair is unique |
+| `due_at` | The time it stands for; of a run by hand, the time of the press |
+| `by` | `time` / `user` |
+| `what` | The job's `what` when the run was made: what the user ordered, whatever is changed later |
+| `state` | `waiting` / `running` / `done` / `failed`. At most one run of a job has not ended (a partial unique index) |
+| `begun_at?`, `ended_at?` | |
+| `said?` | JSON, there exactly when it has ended: the counts a run tells, or why it failed, a fixed name with its values. No text of a program |
+
+Every run's row stays. Only the data service ends one, and only from `waiting` or `running`: a
+result that comes later changes nothing.
 
 **`repository`** `+u` — one of a project's repositories. **A project has a list of them**; a
 project with one repository is a list of one, with no special case. **[one-way]**

@@ -37,6 +37,7 @@ pub mod clock;
 pub mod delivery;
 pub mod files;
 pub mod inputs;
+pub mod jobs;
 pub mod machine;
 pub mod merges;
 pub mod output;

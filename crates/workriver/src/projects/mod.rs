@@ -18,7 +18,7 @@ pub(crate) mod store;
 pub use rules::{BRIEF_TEXT_MOST, BriefRules, Proposed, RulesPosts, TextRules, answer_rules, project_rules, propose_rules, save_rules};
 pub(crate) use rules::{brief_rules, rules_audience, suggestions};
 pub use schedules::{INSTRUCTION_MOST, SUGGESTION_MOST, SUGGESTIONS_MOST, ScheduleOrder, SchedulePosts, ScheduleProposed, answer_schedule, first_run, make_schedule, propose_schedule};
-pub(crate) use schedules::{active_schedule, active_schedules, brief_schedules, change_schedule, project_schedules, project_suggestion, schedule_begun, schedule_next, schedule_sent, schedule_to_write, suggestion_state};
+pub(crate) use schedules::{active_schedule, active_schedules, brief_schedules, change_schedule, first as first_due, project_schedules, project_suggestion, schedule_begun, schedule_next, schedule_sent, schedule_to_write, suggestion_state};
 pub use store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Schedule, ScheduleRule, ScheduleState, Size, Source, Suggested, Todo, TodoState};
 
 use store::{Own, Port};

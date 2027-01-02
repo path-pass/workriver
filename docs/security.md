@@ -24,6 +24,7 @@ These are done on the page. The service refuses any agent that asks for them.
 - Create, change or archive a project and its repositories; move or restart its manager
 - Put a project's rules in force, which its agents are given to work by. Its manager can only
   suggest a change, and nothing changes until you accept it
+- Set up, change, run or delete the backup, and choose its folder
 - Put a scheduled instruction to a manager in force, change, pause or delete it. The manager can
   only suggest one, and nothing runs until you accept it
 - Choose whether a project's merges need your yes, and give it, for one exact commit at a time.
@@ -79,6 +80,22 @@ reviewer.
   port. That directory must belong to your account and be closed to others.
 - Code is pushed over ssh to bare copies on the always-on machine, where no git hook runs.
 
+## The backup
+
+If you set one up, workriver writes copies of its database and every attachment to a folder you
+choose, in a directory `workriver-backup` of its own that only your account can open.
+
+- **It is not encrypted. Whoever can read the folder can read all of it**: every chat,
+  task and attachment, and the addresses of your repositories. That is also whoever has the disk,
+  and, in a folder that iCloud or the like synchronises, whoever can get at it there.
+- The copies hold no session, no token and not the password's hash: none lets anyone into
+  workriver. No more is claimed. A chat or an attachment can hold a secret, and so can a repository's
+  address that was given with a password in it.
+- workriver writes only if that directory is the one it made there and still closed to others. It
+  follows no link in it, and changes and removes nothing but its own files.
+- Which folder it is, is known by a file in it. That is no proof of what is in the copies: whoever
+  can write there can change them.
+
 ## Shown as text
 
 What agents, repositories and harnesses write is shown to you as content, never run.
@@ -133,4 +150,5 @@ What agents, repositories and harnesses write is shown to you as content, never 
 - **What Codex keeps.** Codex itself marks the folder it starts in as trusted in your
   `~/.codex/config.toml`, and that stays.
 - **A flood of sign-ins.** Whoever can reach the page's port can keep sign-in busy.
-- **Loss or theft of the disk.** Data is not encrypted there, and there is no backup.
+- **Loss or theft of the disk.** Data is not encrypted there. There is a backup only if you set one
+  up, and on the same disk it is lost with it.

@@ -33,6 +33,10 @@ pub enum Action {
     SchedulePropose,
     /// That suggestion accepted or declined.
     ScheduleAnswer,
+    /// The backup set up, changed, paused, resumed, run now or deleted.
+    JobWrite,
+    /// A folder looked at, for a backup.
+    JobTryFolder,
     ProjectRepository,
     ProjectArchive,
     ProjectStartManager,
@@ -97,6 +101,7 @@ pub enum Action {
     ReadRepositories,
     ReadRules,
     ReadSchedules,
+    ReadJobs,
     ReadMachines,
     ReadIntent,
     ReadTeam,
@@ -144,6 +149,8 @@ impl Action {
             ScheduleWrite => "schedule.write",
             SchedulePropose => "schedule.propose",
             ScheduleAnswer => "schedule.answer",
+            JobWrite => "job.write",
+            JobTryFolder => "job.try_folder",
             ProjectRepository => "project.repository",
             ProjectArchive => "project.archive",
             ProjectStartManager => "project.start_manager",
@@ -203,6 +210,7 @@ impl Action {
             ReadRepositories => "read a project's repositories",
             ReadRules => "read a project's rules",
             ReadSchedules => "read a project's schedules",
+            ReadJobs => "read the jobs",
             ReadMachines => "read machines, harnesses and quota",
             ReadIntent => "read an intent",
             ReadTeam => "read a team",
@@ -611,6 +619,8 @@ static INVENTORY: &[Row] = &[
     row("W42", UserAndManagers, &[A::ScheduleWrite], USER),
     row("W43", UserAndManagers, &[A::SchedulePropose], &[(Manager, PROJECT)]),
     row("W44", UserAndManagers, &[A::ScheduleAnswer], USER),
+    row("W45", UserAndManagers, &[A::JobWrite], USER),
+    row("W46", UserAndManagers, &[A::JobTryFolder], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
@@ -675,6 +685,7 @@ static INVENTORY: &[Row] = &[
     row("R26", Read, &[A::ListOutputs], OUTPUTS_READ),
     row("R27", Read, &[A::ShowOutput], OUTPUT_READ),
     row("R28", Read, &[A::ReadSchedules], USER),
+    row("R29", Read, &[A::ReadJobs], USER),
     // Section 7.1: sidecar notices.
     row("S1", Section::Sidecar, &[A::SidecarHello], SIDECAR),
     row("S2", Section::Sidecar, &[A::SidecarState], SIDECAR),
