@@ -140,6 +140,9 @@ ended shows its state without a message.
 - **The unit that sets it decides nothing** (decision 173). The agent's sidecar states
   which it was: `taken_back` when the entry was still to do; the message's own state when
   it had begun ([delivery.md](delivery.md) section 7).
+- **A schedule's run is asked back too, by the schedule alone**: a change, a pause or a deletion
+  (W42) sets its `void_at`, by chat's `ask_back`, in the same unit. W25 refuses a run. Its card
+  has no take-back button, and says the same words as any other.
 - The page shows "take-back asked" until the row ends, and that the take-back came too
   late when the row ends otherwise. While the agent's machine is cut off or the agent is
   not running, that is until it is back.

@@ -491,7 +491,12 @@ the head and the body.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,
 2026-12-13; unit R4): its record is named by the head's `about`, never quoted. An
-approval's message says only that one waits.
+approval's message says only that one waits. Two exceptions, each after a fixed attribution: the
+user's note to a gate, and the text of a schedule's run as stored, which the user wrote, or was
+shown whole and accepted ([runtime.md](runtime.md) 6.1).
+
+**A run that the user asked back** has one more line of workriver's under its head, wherever an
+agent reads it, whole or cut: `[workriver] The user asked this run back: start nothing from it.`
 
 **These notices are added, so that no step waits on a rule for the model** (rule 6):
 

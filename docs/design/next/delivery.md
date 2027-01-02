@@ -274,6 +274,10 @@ ordinary rule. `taken_back` tells nobody because the sender did that.
 | The system wrote the failed message | Nobody is told; the message shows its state. But the user's answer to a gate put before a task, sent to the agent that waits for it: its teamlead is told, with the command that reads it ([task-panel.md](task-panel.md) 2.15) |
 | A row that never ends because its agent is dead or closed | Nobody is told: nothing ended (of such an answer, the notice that the agent stopped or was closed says so). The row and the agent's state are on the page |
 
+**A begin is told on too, by the same seam** (`Notices`), in the unit that records it: that of a
+schedule's run covers the times that passed ([runtime.md](runtime.md) 6.1). So is a `begun` that a
+`hello` states again. It writes no message.
+
 **What the page shows** for a delivery is its row, in the words of section 4, and beside a
 row that is not ended:
 

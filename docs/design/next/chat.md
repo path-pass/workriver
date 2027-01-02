@@ -494,6 +494,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A text of the rules in force by the user's save (`rules`, W2b); a suggestion accepted or declined (W2d) | The project channel; an answer: the suggestion's thread | The manager |
 | The rules for everyone, or for running the work, in force by the user's save or by an accepted suggestion (`rules`). Not a declined one | The channel of each intent that takes work (delegated, its team not finished or stopped for good) on a machine that is not removed, whatever became of its teamlead's process or its machine's connection | The teamlead |
 | Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, except for a stop with `turn_ended`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
+| A schedule's run (`schedule`, its record the schedule): the paragraph of [runtime.md](runtime.md) 6.1, then the instruction. Written by X27 alone, so no agent's post has that author and record, and an agent's copy of one stands under `from agent` | The project channel; the manager answers in its thread | The manager |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
 In the manager's reading (2026-12-14), the fixed sentence rule covers what workriver
@@ -501,9 +502,12 @@ signs (`author = system`), while `kind = system` also marks cards an agent signs
 its own words (a delivery, handoff, finding, merge or question).
 
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
-2026-12-13, «a»). By the manager's decision of 2026-12-14, the notice of a gate's answer adds
-the user's own note after the result, but no message workriver signs carries an agent's
-words. Workriver chooses the fixed sentence by a code in the record (a delivery's reason
+2026-12-13, «a»). The rule keeps an agent's words from workriver's name. It has two
+exceptions, each after a fixed attribution: **the user's note to a gate** (the manager's
+decision of 2026-12-14: the notice of a gate's answer adds it after the result), **and the text
+of a schedule's run as stored, which the user wrote, or was shown whole and accepted**
+([runtime.md](runtime.md) 6.1). Whatever shows a run's instruction shortened, its card too,
+keeps "put in force by the user" with it. Workriver chooses the fixed sentence by a code in the record (a delivery's reason
 code, a kind of failure). What a harness, a sidecar or a model wrote stays in the record's
 row, where the page reads it. **The message of an approval says only
 that one waits**: the command or the question asked is drawn by the page, on the card, from

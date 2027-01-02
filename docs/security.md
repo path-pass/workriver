@@ -79,7 +79,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
   code view's file paths and a change of a project's rules, so is a space that could pass
   for the ordinary one. A command you are asked to approve reads as it will run.
 - Diagrams are shown as images. An attached file opened on its own runs no script.
-- A message signed by workriver is a fixed sentence and quotes no agent.
+- A message signed by workriver is a fixed sentence and quotes no agent. Two carry more, each
+  after words that say whose it is: your own note to a question you answered, and a scheduled
+  instruction, which you wrote, or were shown whole and accepted.
 
 ## What it does not protect against
 
@@ -98,6 +100,15 @@ What agents, repositories and harnesses write is shown to you as content, never 
 - **Whether an agent keeps the rules.** Agents are given a project's rules to work by, and
   nothing stops one that does not keep them: what workriver does enforce is in the table
   under [What agents can do](#what-agents-can-do).
+- **What a scheduled instruction leads to.** Only you put one in force. The manager is told that
+  it is no approval and that text from an issue, a mail or a web page is a stranger's; nothing
+  stops one that follows such text all the same. To Claude Code an instruction comes as a message
+  of yours, so its own check may let through what it would have stopped for an issue's text alone.
+- **Timers that are not workriver's.** The schedules on the page are the only ones you can see
+  and stop there. An agent can set others. Claude's cloud tasks run without this computer, at a
+  time or when something happens in a repository, and act as you: end them in your Claude account.
+  Claude Code can also wake itself: workriver then shows the agent as idle and cannot stop that
+  turn. So can a timer in a shell.
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
 - **A merge nobody requested.** workriver refuses the request, not the merge: an agent whose login
