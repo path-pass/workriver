@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use workriver_sidecar::adapter::claude::Claude;
 use workriver_sidecar::adapter::{Adapter, Command};
 use workriver_sidecar::core::{Effect, Input, Timer};
-use workriver_sidecar::file::{FRAME, Row};
+use workriver_sidecar::file::{FRAME, Item, PAGE_BYTES, Page, Read, Reader, Row};
 use workriver_sidecar::launch::{Guide, Launch};
 use workriver_sidecar::protocol::{FromDaemon, Live, ToDaemon};
-use workriver_sidecar::testing::Rig;
+use workriver_sidecar::testing::{Rig, picture};
 
 /// The version the handshake gives: recorded and read by no rule.
 const VERSION: &str = "2.1.340";
@@ -777,6 +777,144 @@ fn a_delta_with_no_piece_is_kept_whole() {
     assert_eq!(others.iter().map(|r| r.raw.clone().unwrap()).collect::<Vec<_>>(), strange.iter().map(|f| f.to_string().into_bytes()).collect::<Vec<_>>());
     assert_eq!(x.rows("delta").into_iter().map(|r| r.body).collect::<Vec<_>>(), [json!({"item": "msg_1:0", "of": "message", "text": "kept"})]);
     assert!(!x.frames().iter().any(|f| f["event"]["type"] == "content_block_delta"));
+}
+
+/// A turn with one tool use `toolu_<n>` for each of `inputs`, each reported started.
+fn using_tools(inputs: &[Value]) -> Lines {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    x.prompt("p1", "go");
+    x.begins();
+    x.message_start("msg_1");
+    for (i, input) in inputs.iter().enumerate() {
+        let id = format!("toolu_{i}");
+        x.line(ev(json!({"type": "content_block_start", "index": i, "content_block": {"type": "tool_use", "id": id, "name": "Read", "input": {}}})));
+        x.line(assistant("msg_1", json!({"type": "tool_use", "id": id, "name": "Read", "input": input})));
+        x.line(ev(json!({"type": "content_block_stop", "index": i})));
+    }
+    x
+}
+
+/// The frame of the results of tool uses `toolu_0`, `toolu_1`, ..., `session` its one free text.
+fn results(contents: &[Value], session: &str) -> Value {
+    let blocks: Vec<Value> = contents.iter().enumerate().map(|(i, c)| json!({"type": "tool_result", "tool_use_id": format!("toolu_{i}"), "content": c, "is_error": false})).collect();
+    json!({"type": "user", "message": {"role": "user", "content": blocks}, "parent_tool_use_id": null, "session_id": session})
+}
+
+fn image(source: Value) -> Value {
+    json!({"type": "image", "source": source})
+}
+
+/// A picture a tool returned is in the frame its row keeps, and not in its `body` a second time
+/// (4.1): `bytes` and `sha256` are there in place of `data`, and are of what the frame holds.
+/// Red: the picture's base64 in the body.
+#[test]
+fn a_picture_a_tool_returned_is_in_its_rows_frame_alone() {
+    let (data, sha256) = picture(5000);
+    let mut x = using_tools(&[json!({})]);
+    let text = json!({"type": "text", "text": "two pictures"});
+    let source = json!({"type": "base64", "media_type": "image/png", "data": data});
+    let frame = results(&[json!([image(source.clone()), text, image(source)])], "s");
+    x.line(frame.clone());
+    let row = x.rows("tool").pop().unwrap();
+    let short = image(json!({"type": "base64", "media_type": "image/png", "bytes": 5000, "sha256": sha256}));
+    assert_eq!(row.body, json!({"item": "msg_1:0", "call": "toolu_0", "tool": "other", "phase": "completed", "output": [short, text, short], "error": false}));
+    assert_eq!(row.raw.as_deref(), Some(frame.to_string().as_bytes()));
+    let kept: Value = serde_json::from_slice(&row.raw.unwrap()).unwrap();
+    assert_eq!(kept["message"]["content"][0]["content"][0]["source"]["data"], data);
+}
+
+/// What is not exactly such a picture stays as it came (4.1): a `data` that is no base64 or not
+/// above 4 KiB, a field more, another type. Red: a block changed that the frame alone explains.
+#[test]
+fn a_block_that_is_not_exactly_a_picture_stays() {
+    let (data, _) = picture(5000);
+    let of = |data: &str| json!({"type": "base64", "media_type": "image/png", "data": data});
+    let with = |mut v: Value, k: &str, to: Value| {
+        v[k] = to;
+        v
+    };
+    let (short, _) = picture(3072);
+    assert_eq!(short.len(), 4096);
+    for content in [
+        json!([image(of(&format!("{}*{}", &data[..9], &data[10..])))]),
+        json!([image(of(&format!("{}\n{}", &data[..76], &data[76..])))]),
+        json!([image(of(data.trim_end_matches('=')))]),
+        json!([image(of(&short))]),
+        json!([image(with(of(&data), "more", json!(1)))]),
+        json!([with(image(of(&data)), "more", json!(1))]),
+        json!([image(with(of(&data), "media_type", json!("application/pdf")))]),
+        json!([image(with(of(&data), "media_type", json!("image/")))]),
+        json!([image(with(of(&data), "type", json!("url")))]),
+        json!([with(image(of(&data)), "type", json!("document"))]),
+        json!([[image(of(&data))]]),
+        image(of(&data)),
+        json!(data),
+    ] {
+        let mut x = using_tools(&[json!({})]);
+        x.line(results(std::slice::from_ref(&content), "s"));
+        let row = x.rows("tool").pop().unwrap();
+        assert!(row.body["output"] == content && row.raw.is_some(), "{}", row.body.to_string().chars().take(300).collect::<String>());
+    }
+    // One above the bound goes.
+    let (above, sha256) = picture(3073);
+    let mut x = using_tools(&[json!({})]);
+    x.line(results(&[json!([image(of(&above))])], "s"));
+    assert_eq!(x.rows("tool").pop().unwrap().body["output"][0]["source"]["sha256"], sha256);
+}
+
+/// Of several results in one frame the first row alone keeps it (4.1), so it alone may lose its
+/// picture: the others have it nowhere else. Red: a picture gone from a row that keeps no frame.
+#[test]
+fn only_the_row_that_keeps_the_frame_loses_its_picture() {
+    let (data, sha256) = picture(5000);
+    let content = json!([image(json!({"type": "base64", "media_type": "image/png", "data": data}))]);
+    let mut x = using_tools(&[json!({}), json!({})]);
+    x.line(results(&[content.clone(), content.clone()], "s"));
+    let rows = x.rows("tool").split_off(2);
+    assert_eq!(rows[0].body["output"][0]["source"]["sha256"], sha256);
+    assert!(rows[0].raw.is_some() && rows[1].raw.is_none());
+    assert_eq!(rows[1].body["output"], content);
+}
+
+/// A row that with its frame is above a page's 4 MiB gives a page its sizes alone, so there a
+/// picture stays in the body (4.1). At the bound the reader gives the row whole, its frame with
+/// it. Red: a picture gone whose frame no page shows; a bound that is not the reader's.
+#[test]
+fn a_picture_whose_row_fits_no_page_stays() {
+    let (data, sha256) = picture(3_140_000);
+    let content = json!([image(json!({"type": "base64", "media_type": "image/png", "data": data}))]);
+    // `pad`: more bytes of the frame, which are in no body.
+    let read = |pad: usize| {
+        let mut x = using_tools(&[json!({})]);
+        x.line(results(std::slice::from_ref(&content), &"s".repeat(pad)));
+        x.flush();
+        // The reader takes no path through a link, which macOS's temporary directory is.
+        let file = x.r.path.canonicalize().unwrap();
+        let rows = Reader::open(&file).unwrap().read(&Read { kind: Some("tool".into()), raw: true, ..Read::page(Page::End, 1) }).unwrap();
+        rows.items.into_iter().next().unwrap()
+    };
+    let Item::Row(least) = read(0) else { panic!("the smallest frame does not fit") };
+    let room = PAGE_BYTES - least.body.to_string().len() - least.raw.unwrap().len();
+    let Item::Row(last) = read(room) else { panic!("the last that fits is not given whole") };
+    assert_eq!(last.body["output"][0]["source"]["sha256"], sha256);
+    let Item::Large { body, .. } = read(room + 1) else { panic!("one byte more fits") };
+    assert!(body > data.len(), "the picture is in the body still");
+}
+
+/// What a tool is given is the harness's, whole: a tool's `input`, and a request with its
+/// options, keep an object that looks like a picture (4.1). Red: an input shown changed to the
+/// user who has to allow it.
+#[test]
+fn a_picture_in_an_input_or_a_request_stays() {
+    let (data, _) = picture(5000);
+    let input = json!([image(json!({"type": "base64", "media_type": "image/png", "data": data}))]);
+    let mut x = using_tools(&[json!({"output": input})]);
+    assert_eq!(x.rows("tool")[0].body["input"]["output"], input);
+    let ask = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Read", "input": {"output": input}, "tool_use_id": "toolu_0"}});
+    x.line(ask.clone());
+    let request = x.rows("request").pop().unwrap();
+    assert_eq!(request.body["native"], ask);
 }
 
 /// A tool's kind by its name (5B.3): `Bash` a command, the file tools a file, `mcp__*` mcp, the

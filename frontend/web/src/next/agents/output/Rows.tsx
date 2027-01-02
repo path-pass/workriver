@@ -200,16 +200,49 @@ function Thinking({ text }: { text: string }) {
 /** What a harness gave a tool: a text as it is, anything else as its JSON text. */
 const shown = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 2))
 
+/** An object's fields; none of anything else. */
+const fields = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+
+/**
+ * The picture a block stands for, when the sidecar left its bytes to the row's frame: a block of
+ * exactly the two shapes it writes (sidecar.md 4.1). Any other block is the harness's own.
+ */
+function pictureOf(block: unknown): { type: string; bytes: number } | null {
+  const b = fields(block)
+  const held = Object.keys(b).length === 2
+  const p = held ? fields(b.source) : b
+  const media = held ? p.media_type : p.mimeType
+  if (b.type !== 'image' || Object.keys(p).length !== 4 || (held && p.type !== 'base64')) return null
+  if (typeof media !== 'string' || !media.startsWith('image/') || !/^[0-9a-f]{64}$/.test(str(p.sha256))) return null
+  return Number.isSafeInteger(p.bytes) && (p.bytes as number) >= 0 ? { type: media.slice('image/'.length).toUpperCase(), bytes: p.bytes as number } : null
+}
+
+/** A tool's output with a sentence in the place of each picture left to the frame: among its blocks, or those of its `content`. */
+function useOutput() {
+  const { t } = useAgentsText()
+  const bytes = useBytes()
+  const said = (block: unknown) => {
+    const p = pictureOf(block)
+    return p === null ? block : t('out.picture', { type: p.type, size: bytes(p.bytes) })
+  }
+  return (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(said)
+    const { content } = fields(v)
+    return Array.isArray(content) ? { ...fields(v), content: content.map(said) } : v
+  }
+}
+
 /** A tool's start and result, each with its own record and frame. */
 function Tool({ b: { row, start, text: streamed, state, diff } }: { b: Extract<Block, { kind: 'tool' }> }) {
   const { t } = useAgentsText()
   const code = useCode()
+  const pictured = useOutput()
   const b = row?.fields ?? {}
   const result = state === 'completed' || state === 'output'
   const exit = num(b.exit)
   // A page starting at a result can still give its input.
   const input = result ? (start ? null : shown(b.input)) : shown(b.input) ?? streamed
-  const output = result && (shown(b.output) ?? streamed)
+  const output = result && (shown(pictured(b.output)) ?? streamed)
   const kind = str(b.tool ?? start?.fields.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>

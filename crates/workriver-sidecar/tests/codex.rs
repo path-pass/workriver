@@ -15,7 +15,7 @@ use workriver_sidecar::core::{Effect, Input, Timer};
 use workriver_sidecar::file::{FRAME, Row};
 use workriver_sidecar::launch::{Guide, Launch};
 use workriver_sidecar::protocol::{CloseOutcome, FromDaemon, ToDaemon, Why};
-use workriver_sidecar::testing::Rig;
+use workriver_sidecar::testing::{Rig, picture};
 
 /// The version the handshake gives: recorded and read by no rule (14.1.3, "The version").
 const VERSION: &str = "0.174.0";
@@ -1384,6 +1384,38 @@ fn t9_an_mcp_call_that_failed_has_its_error_as_its_output() {
     l.flush();
     let tool = &l.rows("tool")[0].body;
     assert_eq!((tool["tool"].as_str(), tool["output"].clone()), (Some("mcp"), json!({"message": "tool unavailable"})), "{tool}");
+}
+
+/// T9 (Lines; an MCP result as Codex's schema has it: `content`, `structuredContent`, `_meta`).
+/// A picture an MCP call returned is in the frame its row keeps, and not in its `body` a second
+/// time (4.1). Only one in the `content` of a result: the rest of it, an error, an input and a
+/// dynamic tool's output stay as they came. Evidence of the adapter's rule, never of Codex. Red:
+/// the picture's base64 in the body; an object that looks like one changed elsewhere.
+#[test]
+fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let (data, sha256) = picture(5000);
+    let image = json!({"type": "image", "data": data, "mimeType": "image/jpeg"});
+    let text = json!({"type": "text", "text": "a screen"});
+    let noted = json!({"type": "image", "data": data, "mimeType": "image/jpeg", "annotations": null});
+    let whole = json!({"content": [image], "image": image});
+    let result = json!({"content": [text, image, noted], "structuredContent": whole, "_meta": whole});
+    let mcp = |id: &str, result: Value, error: Value| json!({"type": "mcpToolCall", "id": id, "server": "s", "tool": "t", "status": "completed", "arguments": whole, "result": result, "error": error});
+    let frame = item("completed", "t1", mcp("mcp_1", result, Value::Null));
+    l.line(frame.clone());
+    l.line(item("completed", "t1", mcp("mcp_2", Value::Null, whole.clone())));
+    l.line(item("started", "t1", mcp("mcp_3", whole.clone(), Value::Null)));
+    l.line(item("completed", "t1", json!({"type": "dynamicToolCall", "id": "dyn_1", "tool": "t", "arguments": whole, "contentItems": [image]})));
+    l.flush();
+    let rows = l.rows("tool");
+    let short = json!({"type": "image", "mimeType": "image/jpeg", "bytes": 5000, "sha256": sha256});
+    assert!(rows[0].body["output"] == json!({"content": [text, short, noted], "structuredContent": whole, "_meta": whole}), "the result: {}", rows[0].body["output"]["content"].to_string().len());
+    assert!(rows[0].raw.as_deref() == Some(frame.to_string().as_bytes()));
+    assert!(rows[1].body["output"] == whole, "an error");
+    assert!(rows[2].body["output"] == whole, "a call that has not ended");
+    assert!(rows[3].body["output"] == json!([image]), "a dynamic tool's output");
+    assert!(rows.iter().all(|r| r.body["input"] == whole), "an input");
 }
 
 /// T9 (Lines; M3's delta methods): a `delta` row says of which row kind its item is (4.3: `of`),

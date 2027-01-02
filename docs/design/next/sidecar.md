@@ -944,6 +944,24 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   which is there only to hold it. No row's `raw` holds two frames. The rule in one
   place: the line is kept with the first row it gives, unless that row is a `delta`. A
   row no frame gave (`prompt`, `closed`, a `state` the core derived) has NULL.
+- **A picture a tool returned is in `raw` alone.** In the `output` of a `tool` row with
+  `phase` `completed`, a block of exactly one of these shapes, in the list named, loses `data`
+  and gets `bytes` (the length decoded) and `sha256` (of the decoded bytes, in hex) in its
+  place:
+
+  | From | The list | The block |
+  |---|---|---|
+  | Claude | `output` | `{"type": "image", "source": {"type": "base64", "media_type", "data"}}` |
+  | Codex, an MCP call's result | `output.content` | `{"type": "image", "data", "mimeType"}` |
+
+  Only when its type is `image/…`, its `data` is longer than 4 KiB and base64 throughout, and
+  **this very row keeps the frame** and fits a page with it (4 MiB, section 7): the picture can
+  then always be read back. Of several results in one frame the first row alone keeps it, so
+  the others keep their pictures. Everything else stays as it came: a request and its options,
+  a tool's `input`, `structuredContent`, `_meta`, an error. The adapter says where the blocks
+  are, since it knows the shapes; the core, which knows the row that took the frame, takes the
+  bytes out. (Counted after 35 hours of one installation: 414 MB of base64 in 922 rows at the
+  data service, and each picture three times in the agents' files.)
 - **"As received" at the edges.** `raw` holds the line's bytes whether or not they are
   valid UTF-8: the column is declared TEXT, SQLite stores the bytes as given, and the
   reader hands them back as bytes (the page shows a byte that is no text as a
@@ -1082,7 +1100,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`, which Codex gives as `null` for a question with no choices) | — |
 | `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
-| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
+| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not, but for a picture's bytes in `output` (4.1). For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
 | `request` | `request`, `kind`, `item?`, `summary`, `cwd?` (where what it asks for runs, when the harness's frame says it, read by the adapter alone and never guessed: Codex's command approval's `cwd`, M1 and M13; its permissions request's, M15; a denied command's `action.cwd`, M20; none for Codex's file approval, M14, whose frame names none, or a question; none for Claude, whose `can_use_tool` names no directory, s4 and the SDK's `SDKControlPermissionRequest`; null when none), `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as parsed: an integer beyond 64 bits comes back as a float, `serde_json` without `arbitrary_precision`, for both harnesses; no request measured has one) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
 | `settled` | `request`, `how`. Which option was answered is not here: it is the answer's delivery, in the database | `pending_settled` |
 | `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |

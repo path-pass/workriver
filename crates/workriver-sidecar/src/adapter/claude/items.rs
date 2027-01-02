@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::Claude;
 use super::turns::Turn;
-use crate::adapter::{Fact, other, row};
+use crate::adapter::{Event, Fact, other, picture, row};
 
 #[derive(Debug, Default)]
 pub(super) struct Items {
@@ -49,6 +49,13 @@ pub(super) fn tool_kind(name: &str) -> &'static str {
         n if n.starts_with("mcp__") => "mcp",
         _ => "other",
     }
+}
+
+/// The pictures among the blocks of a tool's result: `{type: "image", source: {type: "base64",
+/// media_type, data}}`, each `source` by its place in the row's `output`.
+fn pictures(content: &Value) -> Vec<String> {
+    let is = |b: &Value| b["type"] == "image" && b.as_object().is_some_and(|o| o.len() == 2) && b["source"]["type"] == "base64" && picture(&b["source"], &["type", "media_type", "data"], "media_type");
+    content.as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| format!("/output/{n}/source")).collect()
 }
 
 impl Claude {
@@ -132,7 +139,10 @@ impl Claude {
         let rows: Option<Vec<Fact>> = content
             .iter()
             .map(|b| match (b.get("type").and_then(Value::as_str), b.get("tool_use_id").and_then(Value::as_str)) {
-                (Some("tool_result"), Some(call)) => items.calls.get(call).map(|(item, kind)| row("tool", json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")}))),
+                (Some("tool_result"), Some(call)) => items.calls.get(call).map(|(item, kind)| {
+                    let body = json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")});
+                    Fact::Output(Event { kind: "tool".into(), body, pictures: pictures(&b["content"]) })
+                }),
                 _ => None,
             })
             .collect();

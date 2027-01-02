@@ -197,6 +197,7 @@ const en = {
     exit: 'exit {{code}}',
     started: 'started',
     completed: 'completed',
+    picture: 'a picture, {{type}}, {{size}}',
     running: 'running for {{time}}',
     noEnd: 'its end was not reported',
     large: 'too large to show here: {{kind}}, {{body}}, its frame {{raw}}',

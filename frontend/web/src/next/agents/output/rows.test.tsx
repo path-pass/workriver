@@ -545,6 +545,55 @@ describe('the harness text drawn as text', () => {
     expect([...dyn!.querySelectorAll('[data-plain]')].map(p => JSON.parse(p.textContent!))).toEqual([{ id: 3 }, [{ type: 'inputText', text: 'found' }]])
   })
 
+  // The two blocks as the sidecar writes them (its adapter's tests: a_picture_a_tool_returned…, t9_a_picture…).
+  const sha256 = '0f'.repeat(32)
+  const claude = { type: 'image', source: { type: 'base64', media_type: 'image/png', bytes: 353_280, sha256 } }
+  const mcp = { type: 'image', mimeType: 'image/jpeg', bytes: 5000, sha256 }
+  const output = () => [...host.querySelectorAll('[data-output] [data-plain]')].map(p => p.textContent!)
+
+  it('a picture left to its row’s frame is a sentence in its place, in the page’s language', async () => {
+    const rows = [
+      row('tool', { item: 'msg_1:0', tool: 'other', phase: 'completed', output: [{ type: 'text', text: 'one' }, claude] }),
+      row('tool', { item: 'mcp_1', tool: 'mcp', phase: 'completed', output: { content: [mcp], structuredContent: { content: [mcp] }, _meta: null } }),
+    ]
+    draw(rows)
+    for (const b of host.querySelectorAll<HTMLButtonElement>('[data-output] button')) act(() => b.click())
+    expect(output().map(t => JSON.parse(t))).toEqual([
+      [{ type: 'text', text: 'one' }, 'a picture, PNG, 345 kB'],
+      // Only where the sidecar leaves one out: what else the result says stays.
+      { content: ['a picture, JPEG, 4.9 kB'], structuredContent: { content: [mcp] }, _meta: null },
+    ])
+    try {
+      // The unit's case is the browser's own, by the language.
+      for (const [lang, said] of [['zh-CN', /^一张图片，PNG，345 kB$/i], ['ja', /^画像、PNG、345 kB$/i]] as const) {
+        await act(() => i18n.changeLanguage(lang))
+        expect(JSON.parse(output()[0]!)[1]).toMatch(said)
+      }
+    } finally {
+      await act(() => i18n.changeLanguage('en'))
+    }
+  })
+
+  it('a block that only looks like such a picture is drawn as it came, and its type with its controls visible', () => {
+    const { source } = claude
+    const strange = [
+      null, 7, 'image', [], {}, { type: 'image' }, { type: 'image', source: null }, { type: 'image', source: 'x' },
+      { ...claude, more: 1 }, { ...mcp, more: 1 }, { ...claude, type: 'document' },
+      { type: 'image', source: { ...source, data: 'AAAA' } }, { type: 'image', source: { ...source, media_type: 'text/html' } },
+      { ...mcp, mimeType: { toString: 1 } }, { ...mcp, bytes: '5000' }, { ...mcp, bytes: -1 }, { ...mcp, bytes: 1e300 }, { ...mcp, sha256: 'x' },
+    ]
+    draw([
+      row('tool', { item: 'a', tool: 'other', phase: 'completed', output: strange }),
+      row('tool', { item: 'b', tool: 'mcp', phase: 'completed', output: { content: 'text' } }),
+      row('tool', { item: 'c', tool: 'mcp', phase: 'completed', output: { content: [{ ...mcp, mimeType: 'image/<b>x</b>\u202e' }] } }),
+    ])
+    for (const b of host.querySelectorAll<HTMLButtonElement>('[data-output] button')) act(() => b.click())
+    expect(JSON.parse(output()[0]!)).toEqual(strange)
+    expect(JSON.parse(output()[1]!)).toEqual({ content: 'text' })
+    expect(JSON.parse(output()[2]!)).toEqual({ content: ['a picture, <B>X</B>⟨U+202E⟩, 4.9 kB'] })
+    expect(host.querySelector('[data-output] b')).toBeNull()
+  })
+
   it('settles streamed parts where recorded, with input only at start and output only at completion', () => {
     n = 0
     const items = [

@@ -139,6 +139,10 @@ pub struct Asked {
 pub struct Event {
     pub kind: String,
     pub body: Value,
+    /// The pictures a tool returned (4.1): the JSON pointer of each object in `body` whose `data`
+    /// is the picture's base64, in a block of exactly the harness's shape. The core takes `data`
+    /// out of the row that keeps the frame.
+    pub pictures: Vec<String>,
 }
 
 /// What a line of the harness says, in workriver's terms (section 10).
@@ -291,7 +295,13 @@ pub(crate) fn line(v: &Value) -> Vec<u8> {
 
 /// An event row of `kind`.
 pub(crate) fn row(kind: &str, body: Value) -> Fact {
-    Fact::Output(Event { kind: kind.into(), body })
+    Fact::Output(Event { kind: kind.into(), body, pictures: Vec::new() })
+}
+
+/// Whether `v` is an object of these fields and no others, `media` the type of a picture.
+pub(crate) fn picture(v: &Value, fields: &[&str], media: &str) -> bool {
+    v.as_object().is_some_and(|o| o.len() == fields.len() && fields.iter().all(|f| o.contains_key(*f)))
+        && v[media].as_str().and_then(|m| m.strip_prefix("image/")).is_some_and(|kind| !kind.is_empty())
 }
 
 /// An `other` row: a frame the adapter has no kind for, whole (4.3).

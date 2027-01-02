@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use super::{Codex, other, turns::Compaction};
-use crate::adapter::{Fact, row};
+use crate::adapter::{Fact, picture, row};
 use crate::protocol::Background;
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
@@ -107,6 +107,13 @@ fn joined(v: Option<&Value>) -> String {
     v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
+/// The pictures in the `content` of an MCP call's result: `{type: "image", data, mimeType}`, each
+/// by its place in the row's `output`.
+fn pictures(result: &Value) -> Vec<String> {
+    let is = |b: &Value| b["type"] == "image" && picture(b, &["type", "data", "mimeType"], "mimeType");
+    result["content"].as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| format!("/output/content/{n}")).collect()
+}
+
 impl Codex {
     /// `item/started` (`started`) or `item/completed` of `params.item`; `native`: the frame.
     pub(super) fn item(&mut self, started: bool, params: &Value, native: &Value) -> Vec<Fact> {
@@ -148,7 +155,11 @@ impl Codex {
             }
             ("mcpToolCall", _) => {
                 let title = format!("{}/{}", item["server"].as_str().unwrap_or_default(), item["tool"].as_str().unwrap_or_default());
-                Some(tool("mcp", json!(title), json!({"input": item.get("arguments"), "output": item.get("result").filter(|r| !r.is_null()).or(item.get("error"))})))
+                let mut call = tool("mcp", json!(title), json!({"input": item.get("arguments"), "output": item.get("result").filter(|r| !r.is_null()).or(item.get("error"))}));
+                if let Fact::Output(e) = &mut call && !started {
+                    e.pictures = pictures(&item["result"]);
+                }
+                Some(call)
             }
             ("dynamicToolCall", _) => Some(tool("other", item["tool"].clone(), json!({"input": item.get("arguments"), "output": item.get("contentItems")}))),
             ("webSearch", _) => Some(tool("web", item["query"].clone(), json!({}))),
