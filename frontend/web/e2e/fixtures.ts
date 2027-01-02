@@ -242,17 +242,16 @@ async function startsStill(d: Daemon) {
   return left.flat()
 }
 
-/** Waits until the daemon's start is over and the page has read nothing for a while after it. Until
- *  an agent brought back is up it makes no notice, however long that takes; then it makes many. */
+/** Waits until the daemon's start is over, and then until the page has read nothing for a while.
+ *  Until an agent brought back is up it makes no notice, however long that takes; then it makes
+ *  many. The first call waits for what the test itself has sent an agent as well: a script that
+ *  keeps its turn open until the test acts is sent after that call. */
 export async function settled(page: Page) {
+  await expect.poll(async () => (await Promise.all([...live].map(startsStill))).flat()).toEqual([])
   let last = Date.now()
   const on = () => (last = Date.now())
   page.on('request', on)
-  await expect.poll(async () => {
-    const left = (await Promise.all([...live].map(startsStill))).flat()
-    if (left.length > 0) on()
-    return left.length > 0 || Date.now() - last > 1500 ? left : ['the page has read something in the last 1.5 s']
-  }).toEqual([])
+  await expect.poll(() => Date.now() - last).toBeGreaterThan(1500)
   page.off('request', on)
 }
 
