@@ -49,7 +49,8 @@ fn unmade(e: io::Error) -> Failed {
 }
 
 /// Whether the data directory's disk has room for the copy, for SQLite's second one while it
-/// rewrites that, and for as much again: the full disk is not to be met by the live database.
+/// rewrites that (in the system's temporary directory, mostly on the same disk, and without a
+/// name), and for as much again: the full disk is not to be met by the live database.
 fn room(data: &Path) -> Result<(), Failed> {
     let size: u64 = ["workriver.sqlite", "workriver.sqlite-wal"].iter().filter_map(|f| data.join(f).metadata().ok()).map(|m| m.len()).sum();
     let disk = rustix::fs::statvfs(data).map_err(|e| unmade(e.into()))?;

@@ -120,8 +120,8 @@ impl<B: JobsStore + Send + Sync> Runner<B> {
         Ok(())
     }
 
-    /// No run begins any more. The one at work is left, as by a kill: it ends at its next step, for
-    /// the store is closed then, and the next start settles its record.
+    /// No run begins any more. The one at work is left, as by a kill: it ends with the process, and
+    /// the next start settles its record.
     pub(crate) fn stop(&self) {
         self.ring(true);
         if let Some(thread) = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take() {

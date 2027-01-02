@@ -485,7 +485,8 @@ size; and its directory flushed. What a stopped run left under `.part` the next 
 
 1. **The database**, in the data directory first, if its disk has three times the database's size
    free: `VACUUM INTO`, which is one moment, whole, while others write. From the copy go `session`,
-   `token` and `account` (the rows with `secure_delete`, then `VACUUM`), then `integrity_check`.
+   `token` and `account` (the rows with `secure_delete`, then `VACUUM`, whose own file SQLite has in
+   the system's temporary directory, without a name), then `integrity_check`.
 2. **The attachments** the copy names. One that is there in its size is not read again, which a
    restore does; one of another size is damaged and is replaced. One whose bytes cannot be read from
    the store, or are not those of its hash, fails the run, and its name is told.
