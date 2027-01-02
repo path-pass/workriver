@@ -319,9 +319,9 @@ fn exits(child: &mut Started, within: Duration) -> Option<ExitStatus> {
     None
 }
 
+/// Whether `pid` runs, by the table: signal 0 also finds one that ended and is not reaped yet.
 fn alive(pid: u32) -> bool {
-    // SAFETY: signal 0 only asks whether the process exists.
-    unsafe { libc::kill(pid as i32, 0) == 0 }
+    System.row(pid).unwrap_or_else(|e| panic!("{pid} cannot be checked: {e}")).is_some_and(|r| !r.exited)
 }
 
 fn gone_soon(pid: u32) -> bool {
@@ -1119,6 +1119,16 @@ fn a_failing_test_leaves_no_process_behind() {
     assert!(harness != 0 && !alive(harness), "the harness {harness} outlived its test");
 }
 
+/// A process that ended and is not reaped yet is no survivor, though a signal still finds it.
+fn a_dead_process_not_reaped_yet_is_not_alive() {
+    let mut child = Started::of(Command::new("/bin/cat").stdin(Stdio::piped()).spawn().unwrap());
+    let pid = child.id();
+    assert!(alive(pid), "{pid} runs");
+    child.kill().unwrap();
+    workriver_sidecar::process::wait_exit(pid, || ()).unwrap();
+    assert!(!alive(pid), "{pid} ended and is only not reaped");
+}
+
 // ---- 14.1.2: what a close ends --------------------------------------------------------
 
 use workriver_sidecar::launch::MARKER;
@@ -1767,6 +1777,7 @@ fn main() {
         ("a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound", a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
+        ("a_dead_process_not_reaped_yet_is_not_alive", a_dead_process_not_reaped_yet_is_not_alive),
         ("a_guard_never_ends_a_process_it_only_remembers", a_guard_never_ends_a_process_it_only_remembers),
         ("a_guard_accounts_for_every_manifest_its_ledger_names", a_guard_accounts_for_every_manifest_its_ledger_names),
         ("a_shape_started_after_its_stop_still_ends", a_shape_started_after_its_stop_still_ends),
