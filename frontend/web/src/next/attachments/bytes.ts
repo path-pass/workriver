@@ -23,7 +23,7 @@ const read = (a: Attachment | Local): Promise<ArrayBuffer> => ('file' in a ? a.f
 export type Kind = 'image' | 'markdown' | 'text'
 
 /** The most of a text file shown: Markdown takes about 1 s per 256 kB to render (measured with
- *  react-markdown for the old page's viewer), plain text is cheap. */
+ *  react-markdown), plain text is cheap. */
 export const CAP = { markdown: 256 * 1024, text: 1024 * 1024 }
 
 const MD = /\.(md|markdown|mdown|mkd)$/i
