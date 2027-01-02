@@ -141,7 +141,7 @@ impl Claude {
             .map(|b| match (b.get("type").and_then(Value::as_str), b.get("tool_use_id").and_then(Value::as_str)) {
                 (Some("tool_result"), Some(call)) => items.calls.get(call).map(|(item, kind)| {
                     let body = json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")});
-                    Fact::Output(Event { kind: "tool".into(), body, pictures: pictures(&b["content"]) })
+                    Fact::Output(Event { kind: "tool".into(), body, pictures: pictures(&b["content"]), ..Event::default() })
                 }),
                 _ => None,
             })

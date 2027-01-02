@@ -1473,6 +1473,37 @@ fn t9_a_delta_with_no_piece_is_kept_whole() {
     assert!(l.rows("delta").is_empty());
 }
 
+/// T9 (Lines; no point made Codex give one item's name twice). Pieces are joined within one
+/// thread and one turn of Codex (4.1): the same name in another thread or another turn is another
+/// item, though all came in one batch and no row of workriver's stands between them. What tells
+/// them apart is not in the rows. Evidence of the adapter's rule, never of Codex. Red: the text of
+/// two items in one row.
+#[test]
+fn t9_pieces_join_only_within_one_thread_and_turn_of_codex() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let piece = |thread: &str, turn: &str, text: &str| nf("item/agentMessage/delta", json!({"threadId": thread, "turnId": turn, "itemId": "a", "delta": text}));
+    let turn = |what: &str, id: &str, status: &str| nf(&format!("turn/{what}"), json!({"threadId": "th2", "turn": {"id": id, "items": [], "status": status}}));
+    for line in [
+        piece("th1", "t1", "A"),
+        piece("th1", "t1", "B"),
+        turn("started", "t2", "inProgress"),
+        piece("th2", "t2", "C"),
+        turn("completed", "t2", "interrupted"),
+        turn("started", "t3", "inProgress"),
+        piece("th2", "t3", "D"),
+        piece("th2", "t3", "E"),
+        piece("th3", "t3", "F"),
+        piece("th1", "t1", "G"),
+    ] {
+        l.line(line);
+    }
+    assert!(l.rows("delta").is_empty(), "one batch");
+    l.flush();
+    let of = |text: &str| json!({"item": "a", "of": "message", "text": text});
+    assert_eq!(l.rows("delta").into_iter().map(|r| r.body).collect::<Vec<_>>(), ["AB", "C", "DE", "F", "G"].map(of));
+}
+
 /// T9 (Lines; a file change's item as Codex's schema has it: each change its `path`, `kind` and
 /// `diff`, the update's diff its hunks, an added or deleted file's its content). The tool row's
 /// `diff` is one unified text (4.3), each file under its own header, so a reader parses every

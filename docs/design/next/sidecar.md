@@ -935,7 +935,10 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   holds the pieces of several delta frames**: the core adds a piece's text to the newest row
   not yet committed, `frame` rows passed over, when that is a `delta` of the same item (one
   with a name), `of` and turn, and its body stays below 64 KiB as it is stored, far from the
-  4 MiB above which a row is sent up in parts. A piece after any other row begins a row of its
+  4 MiB above which a row is sent up in parts. **An item's name holds within one thread and one
+  turn of the harness**: Codex's deltas name both, the adapter gives them with the piece, and the
+  core joins only pieces of the same; they are in no row. (Claude's item has its message's id in
+  its name, which is enough.) A piece after any other row begins a row of its
   own, so none stands before a row it followed. The row has the `seq` and the time of its
   first piece; a piece that joins takes no `seq`. Both harnesses get it, and an adapter may
   join pieces before that. What is not

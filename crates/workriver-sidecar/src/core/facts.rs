@@ -102,6 +102,13 @@ impl Core {
             Fact::Resolved { instance } => self.resolved(instance),
             Fact::AnswerRefused { instance } => self.answer_refused(instance),
             Fact::Output(e) => {
+                if e.kind == "delta" {
+                    if self.join(&e) {
+                        return;
+                    }
+                    self.delta_bytes = e.body.to_string().len();
+                    self.delta_within = e.within;
+                }
                 self.batch(&e.kind, e.body);
                 // Its own row, and only where that row took the line's frame (4.1, "one frame").
                 if let Some(row) = self.batched.last_mut() && let Some(raw) = &row.raw {

@@ -135,7 +135,7 @@ pub struct Asked {
 
 /// An event row the adapter makes of a frame that has no fact of its own (4.3: `message`,
 /// `delta`, `reasoning`, `tool`, `other`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Event {
     pub kind: String,
     pub body: Value,
@@ -143,6 +143,9 @@ pub struct Event {
     /// in its list, and the JSON pointer of the object in `body` whose `data` is the base64. The
     /// core takes `data` out of the row that keeps the frame, and names the place there.
     pub pictures: Vec<(usize, String)>,
+    /// Of a `delta`, where its item's name holds: the harness's own thread and turn. Only pieces
+    /// of one are joined (4.1); in no row. Null where the name alone is enough.
+    pub within: Value,
 }
 
 /// What a line of the harness says, in workriver's terms (section 10).
@@ -295,7 +298,7 @@ pub(crate) fn line(v: &Value) -> Vec<u8> {
 
 /// An event row of `kind`.
 pub(crate) fn row(kind: &str, body: Value) -> Fact {
-    Fact::Output(Event { kind: kind.into(), body, pictures: Vec::new() })
+    Fact::Output(Event { kind: kind.into(), body, ..Event::default() })
 }
 
 /// Whether `v` is an object of these fields and no others, `media` the type of a picture.

@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use super::{Codex, other, turns::Compaction};
-use crate::adapter::{Fact, picture, row};
+use crate::adapter::{Event, Fact, picture, row};
 use crate::protocol::Background;
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
@@ -70,7 +70,9 @@ impl Commands {
 pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
     let (_, of) = DELTAS.iter().find(|(m, _)| *m == method)?;
     let (item, text) = (params.get("itemId")?.as_str()?, params.get("delta")?.as_str()?);
-    Some(vec![Fact::Streamed, row("delta", json!({"item": item, "of": of, "text": text}))])
+    let body = json!({"item": item, "of": of, "text": text});
+    let within = json!([params.get("threadId"), params.get("turnId")]);
+    Some(vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body, within, ..Event::default() })])
 }
 
 /// A file change's changes as one unified diff (4.3): each file under its header, an update's

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::adapter::{Adapter, Command, Offer, Out};
+use crate::adapter::{Adapter, Command, Event, Offer, Out};
 use crate::file::{Entry as Kept, FRAME, Loaded, Row, Tx};
 use crate::launch::Launch;
 use crate::protocol::{self, Background, CloseOutcome, FromDaemon, Hello, Live, PROTOCOL, Pending, ToDaemon, TurnHow};
@@ -328,6 +328,8 @@ pub struct Core {
     batched: Vec<Row>,
     /// The bytes of the newest `delta` row's body, as it is stored.
     delta_bytes: usize,
+    /// Where that row's item has its name ([`Event::within`]).
+    delta_within: Value,
     tx: Tx,
     flush_set: bool,
     head_set: bool,
@@ -425,6 +427,7 @@ impl Core {
             file: loaded.file.clone(),
             batched: Vec::new(),
             delta_bytes: 0,
+            delta_within: Value::Null,
             tx: Tx::default(),
             flush_set: false,
             head_set: false,
@@ -595,15 +598,8 @@ impl Core {
         seq
     }
 
-    /// An output row with no notice, committed within [`FLUSH`]. A piece that goes into the row
-    /// before it makes none, and takes no `seq`.
+    /// An output row with no notice, committed within [`FLUSH`].
     fn batch(&mut self, kind: &str, body: Value) {
-        if kind == "delta" {
-            if self.join(&body) {
-                return;
-            }
-            self.delta_bytes = body.to_string().len();
-        }
         let row = self.make_row(kind, body);
         debug_assert!(notice_of(&row).is_none(), "a batched row has no notice");
         self.batched.push(row);
@@ -611,15 +607,16 @@ impl Core {
     }
 
     /// Adds a piece's text to the newest row not yet committed, `frame` rows passed over, where
-    /// that is a `delta` of the same item, `of` and turn with room for it (4.1). No piece goes
-    /// to an older row: it would stand before a row it followed.
-    fn join(&mut self, piece: &Value) -> bool {
+    /// that is a `delta` of the same item, `of` and turn with room for it (4.1), the item's name
+    /// of one thread and turn of the harness. Such a piece makes no row and takes no `seq`. None
+    /// goes to an older row: it would stand before a row it followed.
+    fn join(&mut self, Event { body: piece, within, .. }: &Event) -> bool {
         // What the line under way gave with a notice is newer than every batched row.
         if !self.tx.rows.is_empty() || piece["item"].as_str().is_none_or(str::is_empty) {
             return false;
         }
         let Some(row) = self.batched.iter_mut().rev().find(|r| r.kind != FRAME) else { return false };
-        if row.kind != "delta" || row.turn != self.turn || row.body["item"] != piece["item"] || row.body["of"] != piece["of"] {
+        if row.kind != "delta" || row.turn != self.turn || self.delta_within != *within || row.body["item"] != piece["item"] || row.body["of"] != piece["of"] {
             return false;
         }
         let (Value::String(text), Value::String(more)) = (&mut row.body["text"], &piece["text"]) else { return false };
