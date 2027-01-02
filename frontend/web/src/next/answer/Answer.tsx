@@ -82,7 +82,7 @@ function Gate({ task, parts, rows, project }: { task: string; parts: IntentOne; 
   return (
     <RefsContext.Provider value={lookup}>
       <Page
-        of={task} project={project} intent={intent} name={n.name} back={() => goToTask(project.id, { id: task, intent: intent.id })} thread={{ ...at, root: gate.thread_root }}
+        of={task} project={project} intent={intent} name={n.name} back={() => goToTask(project.id, { id: task, intent: intent.id })}
         icon={kindIcon(n.its, 'you')} kind={kindName(t, n.its)} title={<span lang={contentLang(n.title)}>{visible(n.title)}</span>}
         input={{
           beside: times && [times.you ? t('task.you') : visible(times.by ?? ''), when(Date.parse(times.made))].join(' · '),
@@ -123,7 +123,7 @@ function MessageRead({ address, id }: { address: At; id: string }) {
   const { m, project } = d
   const { record: r } = m
   const frame: Frame = {
-    of: id, project, intent, thread: { project: project.id, intent: intent?.id, root: m.place.root ?? id },
+    of: id, project, intent,
     back: () => go({ ...address, view: undefined, of: undefined }),
   }
   const card = m as Carded

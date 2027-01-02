@@ -235,21 +235,15 @@ describe('the watch', () => {
     two.forEach(s => s.close())
   })
 
-  it('in the page of one thing a row is on screen inside both its list and the page; taller than its list, its top edge is enough', async () => {
-    const marks: number[] = []
-    const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async (_, upto) => void marks.push(upto))
-    const page = document.createElement('div'), inner = page.appendChild(document.createElement('div'))
-    page.dataset.answerPage = inner.dataset.conversationList = ''
-    Object.defineProperty(inner, 'clientHeight', { value: 200 })
+  it('in the page of one thing, which has no list, the box a row has to be inside is the page', () => {
+    const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async () => {})
+    const page = document.createElement('div')
+    page.dataset.answerPage = ''
     const { row, top } = made()
-    inner.append(row)
+    page.append(row)
+    s.open()
     s.watch(row, top, 'a')
-    s.setUnread([m('a', 1)])
     expect(observers.at(-1)!.root).toBe(page)
-    tell({ target: row, isIntersecting: true, intersectionRatio: 0.6, boundingClientRect: box(250, 300) })
-    tell({ target: top, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box(250, 0) })
-    await settle()
-    expect(marks).toEqual([1])
     s.close()
   })
 })

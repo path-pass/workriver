@@ -39,8 +39,7 @@ test('written, suggested, read whole and accepted; a draft in another tab and an
   // A suggestion for another text, longer than the window, its last line with a joiner that makes no emoji.
   const text = [...Array.from({ length: 60 }, (_, k) => `Rule ${k + 1}`), 'Run ©\u200d® only.'].join('\n')
   await suggest(d, id, 'leads', 0, text)
-  // The conversation's: its page has it too, over its thread.
-  const card = page.getByRole('complementary').locator('[data-card="rules"]')
+  const card = page.locator('[data-card="rules"]')
   await expect(card).toContainText('Suggests a change to the project’s rules for running the work')
   await expect(card).toContainText('Waits for your answer')
   await expect(card).toContainText('because of 1')

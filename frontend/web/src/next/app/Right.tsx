@@ -18,14 +18,18 @@ import { useLive } from '../api/useLive'
 import type { Intent } from '../api/wire'
 import type { Address, Right as RightChoice } from './address'
 import { FailedRead, Placeholder } from './frames'
+import { useMarkdown } from './MarkdownView'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
+import { useAgents } from '../chat/agents'
 import { RowContext } from '../chat/Message'
+import { useOutboxes } from '../chat/outbox'
+import { useWaited } from '../lib/waited'
 import { SharedProjects } from '../projects/shared'
 import { ReopenDialog } from '../projects/acts'
 import { useProjectsText } from '../projects/text'
-import { Conversation as Talking, TaskThread, Thread, useTalk, type Back } from '../chat/Thread'
+import { Conversation as Talking, TaskThread, Thread, type Back, type Talk } from '../chat/Thread'
 import { Needs } from '../attention/Needs'
 
 // The name it was first kept under: the choice made then stands.
@@ -179,8 +183,15 @@ function Picked({ address, conversation, message }: { address: Address; conversa
  * intent's channel: it is read only). What is not written yet is the page's (outbox.ts).
  */
 function Shown({ address, conversation, intentNo, open, message, footer }: { address: Address; conversation: Conversation; intentNo?: string; open: boolean; message?: string; footer?: ReactNode }) {
-  const talk = useTalk(conversation, open)
+  const agents = useAgents(conversation.project, conversation.intent)
+  const outboxes = useOutboxes()
+  // Late names and formatting can both change row heights under a reader at the end.
+  const [markdown] = useMarkdown()
+  const waited = useWaited()
+  const named = agents.byId !== undefined || agents.error !== undefined
+  const ready = waited || (named && markdown !== undefined)
   if (address.kind !== 'project' && address.kind !== 'intent') return null
+  const talk: Talk = { agents, outboxes, open, ready }
   const task = address.kind === 'intent' ? address.task : undefined
   // Back from a thread the middle keeps its task: only the right column changes.
   const channel: Address = { ...address, thread: undefined, message: undefined, ...(task !== undefined && { talk: 'channel' }) }

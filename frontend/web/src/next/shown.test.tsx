@@ -61,8 +61,6 @@ vi.mock('./api/calls', async actual => ({
   unread: async () => ({ items: [] }),
   approvalRequest: async () => new Promise(() => {}),
 }))
-// The thread under it is drawn by its own places.
-vi.mock('./chat/Thread', () => ({ useTalk: () => ({}), Conversation: () => null }))
 
 const RLO = '‮'
 const SHOWN = '⟨U+202E⟩'

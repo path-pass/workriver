@@ -1,5 +1,5 @@
 // The page of one thing (page.md 5.4): what it is called, where it says it is, which buttons it has,
-// and where the keyboard is. The sizes and the thread under it are in e2e/answer.spec.ts.
+// and where the keyboard is. The sizes are in e2e/answer.spec.ts.
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -42,7 +42,6 @@ vi.mock('../api/calls', async actual => ({
   rules: async () => got.rules,
   answerRules: got.answerRules,
 }))
-vi.mock('../chat/Thread', () => ({ useTalk: () => ({}), Conversation: ({ of }: { of: { root: string } }) => <div data-thread={of.root} /> }))
 
 const AGENT = 'a1'
 const MESSAGE: Message = { ...(fixtures.asked.open as unknown as Message), id: 'm1', project: 'p1', text: 'The port is done.', record: null, author: { kind: 'agent', agent: AGENT }, place: { channel: { kind: 'intent', id: 'i1' }, root: null } }
@@ -116,7 +115,6 @@ it.each([
   await open(M1)
   expect(head().textContent).toBe(says)
   expect(document.activeElement).toBe(head())
-  expect(host.querySelector('[data-thread]')!.getAttribute('data-thread')).toBe('m1')
 })
 
 it('a question has its background in the one and its form in the other; answered, no form', async () => {
@@ -187,7 +185,6 @@ it('a gate: its kind, its title, its text whole, how many wait for it, and "Add 
   expect(host.querySelector('[data-back-to]')!.textContent).toBe('harbor i14#24 Harden the fixtures')
   expect(block('Input')!.textContent).toContain('Open it on a phone.')
   expect(block('Output')!.textContent).toContain('2 tasks wait for this')
-  expect(host.querySelector('[data-thread]')!.getAttribute('data-thread')).toBe('r1')
   const foot = () => host.querySelector('[data-foot]')
   expect(block('Input')!.lastElementChild).toBe(foot())
   expect(foot()!.textContent).toContain('Add to what it asks')

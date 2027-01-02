@@ -5,7 +5,6 @@ const ja: OneForm<typeof en> = {
   kind: { question: '質問', approval: '承認', rules: 'ルール', message: 'メッセージ' },
   input: '入力',
   output: '出力',
-  talk: '会話',
   form_other: '{{agent}} から {{count}} 件の質問',
   waiting_other: '{{count}} 件のタスクが待っています',
 }

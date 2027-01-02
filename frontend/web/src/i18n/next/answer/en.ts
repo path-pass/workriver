@@ -4,7 +4,6 @@ const en = {
   kind: { question: 'Question', approval: 'Approval', rules: 'Rules', message: 'Message' },
   input: 'Input',
   output: 'Output',
-  talk: 'Talk',
   // The title of an approval that is a form.
   form_one: '{{agent}} asks {{count}} question',
   form_other: '{{agent}} asks {{count}} questions',

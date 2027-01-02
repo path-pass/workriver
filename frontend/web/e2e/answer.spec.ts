@@ -339,7 +339,7 @@ for (const width of [1440, 1280, 1024, 375])
     // once: the page is drawn whole.
     const [a, o, v] = [await box(input), await box(output), await box(view)]
     await expect.poll(() => view.evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0)
-    if (v.width >= 640) {
+    if (v.width >= 560) {
       expect(Math.round(o.y)).toBe(Math.round(a.y))
       expect(Math.round(o.height)).toBe(Math.round(a.height))
       expect(Math.abs(o.width - a.width)).toBeLessThan(1)

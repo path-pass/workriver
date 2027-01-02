@@ -27,14 +27,14 @@ export function readUpTo(unread: readonly Message[], seen: ReadonlySet<string>):
 /** What the row's last entry says of it. */
 type RowEntry = Pick<IntersectionObserverEntry, 'isIntersecting' | 'intersectionRatio' | 'boundingClientRect' | 'rootBounds'>
 
-/** Whether a row is on screen: by its entry, whole inside the visible box; taller than the box (`list`: the height of the one inside it), with its top edge inside (`top`). */
-export function onScreen(row: RowEntry, top: boolean, list = Infinity): boolean {
+/** Whether a row is on screen: by its entry, whole inside the visible box; taller than the box, with its top edge inside (`top`). */
+export function onScreen(row: RowEntry, top: boolean): boolean {
   if (!row.isIntersecting || row.rootBounds === null) return false
-  return row.intersectionRatio === 1 || (row.boundingClientRect.height > Math.min(row.rootBounds.height, list) && top)
+  return row.intersectionRatio === 1 || (row.boundingClientRect.height > row.rootBounds.height && top)
 }
 
-/** What a row has to be inside to be seen: its list; on the page of one thing (answer/Page.tsx), which scrolls around that list, the page. */
-const boxOf = (row: Element) => row.closest('[data-answer-page]') ?? row.closest('[data-conversation-list]')
+/** What a row has to be inside to be seen: its list; on the page of one thing (answer/Page.tsx) that page. */
+const boxOf = (row: Element) => row.closest('[data-answer-page], [data-conversation-list]')
 
 /** One conversation's rows to the user, watched; its read position moved as they are seen. */
 export class Seen {
@@ -126,7 +126,7 @@ export class Seen {
       else if (e.isIntersecting) this.tops.add(w.id)
       else this.tops.delete(w.id)
       const row = this.rows.get(w.id)
-      if (row !== undefined && onScreen(row, this.tops.has(w.id), w.row.closest('[data-conversation-list]')?.clientHeight || undefined)) this.now.add(w.id)
+      if (row !== undefined && onScreen(row, this.tops.has(w.id))) this.now.add(w.id)
       else this.now.delete(w.id)
     }
     if (!inFront()) return

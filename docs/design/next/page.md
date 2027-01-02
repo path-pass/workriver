@@ -1320,9 +1320,10 @@ So the pick, the note, the files and "Undo" are the same in both, and one window
   leads to its node and its panel, which has "Copy link" and "No longer needed"; a message's to its intent, or to its project. Before the
   title stands **what it is, in a word of the page's own**, since a title is an agent's words: a question with the title and the
   options of a merge must not look like one. The project is always in the title for a screen reader.
-- **Input and Output stand side by side from a middle of 640 px**, halves of one height. Narrower they stand one under the
-  other, and the Output keeps to the foot of the window, half of it at the most, while the Input scrolls. Under them
-  the thread of the thing, as the right column lists it.
+- **Input and Output stand side by side from a middle of 560 px**, as in the panel (5.1a), halves of one height. Narrower they stand one under the
+  other, and the Output keeps to the foot of the window, half of it at the most, while the Input scrolls.
+- **The right column is as it was**: a row leaves "needs you" in front, a card and a notification show the conversation,
+  a gate's by its own thread, at the card.
 - **What a page is of and where the conversation stands are two things** (3.3): `task` or `message` says the one, `thread` and
   `#m-…` the other. So "to the newest", a thread's way back and a link to a message of the same conversation leave the page
   and what is being written.
@@ -1341,8 +1342,7 @@ So the pick, the note, the files and "Undo" are the same in both, and one window
   window of the rules.
 - **On a dropped gate nothing is said of its branch and base as they are now**, here and in the panel: the line may have
   another since. The commit it was for stays.
-- **A report is read by the rule of every message** (7.1), and so is what stands in the thread under a page; the box a row has to be
-  inside is the page's there. What was on the screen is one set for every view of a place, so the conversation beside it knows it too. The newest
+- **A report is read by the rule of every message** (7.1); the box it has to be inside is the page's. What was on the screen is one set for every view of a place, so the conversation beside it knows it too. The newest
   report opened here leaves older ones unread, and is itself unread until they are read too.
 
 ## 6. The middle: a project, and the machines
