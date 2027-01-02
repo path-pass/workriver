@@ -274,7 +274,7 @@ pub mod fake {
                     None => return Vec::new(),
                 },
                 "answer_refused" => Fact::AnswerRefused { instance: instance() },
-                "say" => row("message", json!({"item": "m", "of": "message", "text": s("text")})),
+                "say" => row("message", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": "message", "text": s("text")})),
                 // A streamed piece of a message's text.
                 "delta" => return vec![Fact::Streamed, row("delta", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": v.get("of").unwrap_or(&json!("message")), "text": s("text")}))],
                 // A command's item, with the process the harness gives for it (4.3, 97).

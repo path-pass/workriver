@@ -1697,6 +1697,26 @@ fn a1_a_command_approval_offers_what_it_lists_and_is_settled_at_its_write() {
     assert_eq!(l.r.states("a1").iter().filter(|s| *s == "effect").count(), 1);
 }
 
+/// A1 (Lines; no point made Codex offer one). A decision that holds a picture is an option whose
+/// payload is that decision as it came, and is written back so (4.1: a request stays whole).
+/// Evidence of the adapter's rule, never of Codex. Red: a picture taken out of what the answer
+/// sends, while `native` still has it.
+#[test]
+fn a1_a_picture_in_an_option_stays() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    let image = json!({"type": "image", "data": picture(5000).0, "mimeType": "image/png"});
+    let decision = json!({"acceptThis": {"content": [image], "output": {"content": [image]}}});
+    let ask = command_rq(7, "t1", Some(json!([decision, "cancel"])));
+    l.line(ask.clone());
+    let request = l.requests().pop().unwrap();
+    assert!(request["options"][0]["payload"] == decision, "the option's payload");
+    assert!(request["native"] == ask, "the request as it came");
+    let seq = l.seq(0);
+    l.answer("a1", seq, "other:1");
+    assert!(l.replies() == [json!({"id": 7, "result": {"decision": decision}})], "the answer");
+}
+
 /// A1 (Lines; for what 0.174.0 does not give): with no `availableDecisions` a command offers a
 /// file's four; a decision workriver has no id for is `other:1`, labelled with Codex's name of
 /// it, its payload as it came.

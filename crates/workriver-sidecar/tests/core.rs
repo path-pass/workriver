@@ -2417,14 +2417,36 @@ fn the_pieces_of_one_item_in_a_batch_are_one_row() {
     }
     let timers = |r: &Rig| r.effects.iter().filter(|e| matches!(e, Effect::SetTimer(Timer::Flush, d) if *d == Duration::from_millis(100))).count();
     assert_eq!((timers(&r), r.rows().len()), (1, 0));
-    r.harness(json!({"t": "say", "text": "whole"}));
+    r.harness(json!({"t": "say", "item": "a", "text": "whole"}));
     r.step(Input::Timer(Timer::Flush));
     r.harness(piece(json!("a"), "message", "late"));
     assert_eq!(timers(&r), 2);
     r.step(Input::Timer(Timer::Flush));
     assert_eq!(texts(&r), ["one \"two\"\n三", "late"]);
     assert_eq!(r.rows().iter().map(|x| x.seq).collect::<Vec<_>>(), [head + 1, head + 2, head + 3]);
-    assert!(r.rows()[0].at < r.rows()[1].at, "the time of its first piece");
+    // The time of its first piece, as where that came alone.
+    let mut alone = Rig::new(1);
+    alone.up();
+    alone.clear();
+    alone.harness(piece(json!("a"), "message", "one "));
+    alone.step(Input::Timer(Timer::Flush));
+    assert_eq!(r.rows()[0].at, alone.rows()[0].at);
+}
+
+/// A piece that comes after its item's whole, in the same batch, is a row after it. Red: the piece
+/// in the row before the whole, which then holds text the whole was given without.
+#[test]
+fn a_piece_after_the_whole_of_its_item_stands_after_it() {
+    let mut r = Rig::new(1);
+    r.up();
+    r.clear();
+    r.harness(piece(json!("a"), "message", "1"));
+    r.harness(json!({"t": "say", "item": "a", "text": "1"}));
+    r.harness(piece(json!("a"), "message", "2"));
+    assert_eq!(r.rows().len(), 0, "one batch");
+    r.step(Input::Timer(Timer::Flush));
+    let rows: Vec<(String, Value, Value)> = r.rows().into_iter().map(|x| (x.kind, x.body["item"].clone(), x.body["text"].clone())).collect();
+    assert_eq!(rows, [("delta", "1"), ("message", "1"), ("delta", "2")].map(|(kind, text)| (kind.to_owned(), json!("a"), json!(text))));
 }
 
 /// A piece joins the newest row alone, `frame` rows passed over, and only one of its own item,
@@ -2440,7 +2462,6 @@ fn a_piece_joins_only_the_newest_row_and_only_its_own() {
         ("two parts of one item", vec![a("1"), piece(json!("a"), "reasoning", "x"), a("2")], vec!["1", "x", "2"]),
         ("a frame row between", vec![a("1"), frame.clone(), frame, a("2")], vec!["12"]),
         ("another row between", vec![a("1"), json!({"t": "unheard-of"}), a("2")], vec!["1", "2"]),
-        ("after its whole", vec![a("1"), json!({"t": "say", "text": "12"}), a("2")], vec!["1", "2"]),
         ("a row with a notice between, of one line", vec![a("1"), json!({"t": "mixed", "item": "a"})], vec!["1", "x"]),
         ("no item", vec![piece(Value::Null, "message", "1"), piece(Value::Null, "message", "2"), piece(json!(""), "message", "3"), piece(json!(""), "message", "4")], vec!["1", "2", "3", "4"]),
     ] {

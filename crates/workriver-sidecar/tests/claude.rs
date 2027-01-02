@@ -931,8 +931,8 @@ fn a_picture_whose_row_fits_no_page_stays() {
     assert!(body > data.len(), "the picture is in the body still");
 }
 
-/// What a tool is given is the harness's, whole: a tool's `input`, and a request with its
-/// options, keep an object that looks like a picture (4.1). Red: an input shown changed to the
+/// What a tool is given is the harness's, whole: a tool's `input`, and a request, keep an object
+/// that looks like a picture (4.1). Red: an input shown changed to the
 /// user who has to allow it.
 #[test]
 fn a_picture_in_an_input_or_a_request_stays() {
