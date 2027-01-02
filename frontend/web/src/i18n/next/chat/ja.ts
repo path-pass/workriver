@@ -190,7 +190,7 @@ const ja: OneForm<typeof en> = {
       waits: 'あなたの回答待ち',
       open: 'ルールを開く',
     },
-    gate: { answered: 'その他', done: '完了', problem: '問題あり', answer: '回答する', see: '見る' },
+    gate: { answered: 'どれでもない', done: '完了', problem: '問題あり', answer: '回答する', see: '見る' },
     line: 'ラインが終了しました。引き継ぎ：',
     team: 'チームが完了しました。引き継ぎ：',
     merge_request: 'マージが依頼されました。',

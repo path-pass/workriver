@@ -1,7 +1,7 @@
 // A gate answered in its panel (page.md 5.1a), in real browsers against the daemon of made-up
 // data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
 // again; what the service holds then, and what is left of it on the right.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { Agent, GateAnswer, LineCode, LineDiff, TaskRow } from '../src/next/api/wire'
 import { codeLine, copied, makeRepository } from './code'
 import { signIn, type Daemon } from './daemon'
@@ -51,14 +51,15 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
 
   const form = panel.locator('[data-gate-form]')
   await form.getByRole('radio', { name: 'Needs changes' }).click()
-  await form.getByRole('button', { name: 'Submit' }).click()
+  await form.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(form.getByRole('alert')).toBeVisible()
+  await expect(form.locator('textarea')).toBeFocused()
   await form.locator('textarea').fill('the page is blank')
   await paste(page)
   const picture = form.getByRole('button', { name: 'Open blank.png' }).locator('img')
   await expect(picture).toBeVisible()
   await expect.poll(() => picture.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(1)
-  await form.getByRole('button', { name: 'Submit' }).click()
+  await form.getByRole('button', { name: 'Answer', exact: true }).click()
   await panel.getByRole('button', { name: 'Undo' }).click()
   await expect(form.locator('textarea')).toHaveValue('the page is blank')
   await expect(picture).toBeVisible()
@@ -70,7 +71,7 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   // once: nothing was sent before the last press.
   expect(posts).toEqual([])
 
-  await form.getByRole('button', { name: 'Submit' }).click()
+  await form.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(form).toHaveCount(0)
   const whole = async () => (await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task
   await expect.poll(async () => (await whole()).state, { timeout: 15_000 }).toBe('answered')
@@ -135,7 +136,7 @@ test('a choice before a design under way sends the answer to its designer', asyn
   })
   await expect(edge).toHaveCSS('stroke', violet)
   const panel = page.locator(`[data-task-panel="${gate}"]`), form = panel.locator('[data-gate-form]')
-  await expect(form.getByRole('radiogroup', { name: 'Options' }).getByRole('radio')).toHaveCount(3)
+  await expect(form.getByRole('radiogroup', { name: 'Options' }).getByRole('radio')).toHaveCount(4)
   await form.getByText('JSON document').click()
   // The stand-in replies to a prompt ending in “reply”, confirming it read the note.
   await form.locator('textarea').fill('Keep nested data in the reply')
@@ -154,23 +155,45 @@ test('a choice before a design under way sends the answer to its designer', asyn
 })
 
 for (const width of [1440, 420])
-test(`at ${width} px a question: an option picked with its note, taken back, sent; its words are text, and the teamlead is told its id`, async ({ page, d }) => {
+test(`at ${width} px a decision: an option picked with its note, taken back, sent; its words are text, and the teamlead is told its id`, async ({ page, d }) => {
   const g = await waits(d, { subkind: 'decide', options: [{ id: 'now', label: 'Now, **with** <b>this</b> build' }, { id: 'later', label: 'With the next release', needs_note: true }] })
   await page.setViewportSize({ width, height: 900 })
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?view=flow&task=${g.gate}`)
   const panel = page.locator(`[data-task-panel="${g.gate}"]`), form = panel.locator('[data-gate-form]')
   if (width < 1000) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
-  await expect(panel).toContainText('Question')
+  await expect(panel).toContainText('Decision')
   const options = form.getByRole('radiogroup', { name: 'Options' })
-  await expect(options.locator('label')).toHaveText(['Now, **with** <b>this</b> build', /^With the next release/, /^Other/])
+  await expect(options.locator('label')).toHaveText(['Now, **with** <b>this</b> build', /^With the next release/, /^None of these/, /^Problem/])
   await expect(options.locator('b, strong')).toHaveCount(0)
   const answer = form.getByRole('button', { name: 'Answer', exact: true })
   await expect(answer).toBeDisabled()
+  await expect(answer, 'in sight while the form scrolls').toBeInViewport({ ratio: 1 })
+  // By the keyboard over the whole list: a pick alone moves neither it nor the page but to the row, clear of the line with "Answer".
+  const note = form.locator('textarea')
+  const clear = (e: Locator) => expect.poll(async () => {
+    const [it, bar] = [await e.boundingBox(), await answer.boundingBox()]
+    return it!.y + it!.height <= bar!.y
+  }).toBe(true)
+  await options.getByRole('radio').first().focus()
+  for (const row of ['With the next release', 'None of these', 'Problem']) {
+    await page.keyboard.down('ArrowDown')
+    await expect(options.getByRole('radio', { name: row })).toBeFocused()
+    await expect(options.getByRole('radio', { name: row })).toBeChecked()
+    await page.keyboard.up('ArrowDown')
+    await clear(options.getByRole('radio', { name: row }))
+  }
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(note).toBeFocused()
+  await expect(form.getByRole('alert')).toHaveText('This answer needs a note saying what is wrong, or why it cannot be decided.')
+  for (const e of [note, form.getByRole('alert')]) {
+    await expect(e).toBeInViewport({ ratio: 1 })
+    await clear(e)
+  }
   await options.getByText('With the next release').click()
-  await answer.click()
-  await expect(form.getByRole('alert')).toBeVisible()
-  await form.locator('textarea').fill('support is away')
+  await expect(form.getByRole('alert')).toHaveText('This answer needs a note saying why.')
+  await note.fill('support is away')
+  await expect(form.getByRole('alert')).toHaveCount(0)
   await answer.click()
   await panel.getByRole('button', { name: 'Undo' }).click()
   await expect(options.getByRole('radio', { name: /With the next release/ })).toBeChecked()
@@ -230,14 +253,19 @@ test('a reply lost after the answer was written: it is recorded once, and never 
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
   const panel = page.locator(`[data-task-panel="${g.gate}"]`)
+  await panel.getByRole('radio', { name: 'OK' }).click()
   await panel.locator('[data-gate-form] textarea').fill('works')
   read = false
-  await panel.getByRole('button', { name: 'Submit' }).click()
+  await panel.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(panel.locator('[data-sent="unknown"]')).toContainText('No answer came back', { timeout: 15_000 })
   await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
   read = true
   await expect(panel.locator('[data-answer="confirmed"]')).toContainText('works', { timeout: 15_000 })
   await expect(panel.locator('[data-answer]')).toHaveCount(1)
+  // What was written stays under it, as its receipt never came: to read, copy or discard.
+  await expect(panel.locator('[data-gate-form] textarea')).toHaveValue('works')
+  await expect(panel.locator('[data-gate-form] textarea')).not.toBeEditable()
+  await panel.getByRole('button', { name: 'Discard' }).click()
   await expect(panel.locator('[data-gate-form]')).toHaveCount(0)
   // once: the gate is answered, and nothing on the page can send another.
   expect(posts).toBe(1)
@@ -254,8 +282,9 @@ test('an answer given while the list still says the gate does not wait is sent o
   await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
   const panel = page.locator(`[data-task-panel="${g.gate}"]`)
   await expect(page.locator(`.react-flow__node[data-id="${g.gate}"]`)).toBeVisible()
+  await panel.getByRole('radio', { name: 'OK' }).click()
   await panel.locator('[data-gate-form] textarea').fill('works')
-  await panel.getByRole('button', { name: 'Submit' }).click()
+  await panel.getByRole('button', { name: 'Answer', exact: true }).click()
   await panel.locator('[data-close]').click()
   await expect.poll(async () => (await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task.answers.map(a => a.text), { timeout: 15_000 }).toEqual(['works'])
   // once: the gate is answered, and nothing on the page can send another.
@@ -317,7 +346,8 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   await expect(asks).not.toContainText('Tokens go to the keychain.')
   await read(() => page.keyboard.press('Escape'))
   await read(() => page.mouse.click(4, 4))
-  await panel.getByRole('button', { name: 'Submit' }).click()
+  await panel.getByRole('radio', { name: 'OK' }).click()
+  await panel.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })
   await read(() => page.locator('[data-viewer]').getByRole('button', { name: 'Close' }).click())
   await expect(panel).not.toContainText('Where they live now')
@@ -340,7 +370,7 @@ test(`at ${width} px an addition with a picture to the finding that caused a gat
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${g.project}/i/${g.intent}?task=${g.gate}`)
   if (width < 960) await page.locator('[data-width="narrow"] > nav button').nth(1).click()
-  const panel = page.locator(`[data-task-panel="${g.gate}"]`), submit = panel.getByRole('button', { name: 'Submit' })
+  const panel = page.locator(`[data-task-panel="${g.gate}"]`), submit = panel.getByRole('button', { name: 'Answer', exact: true })
   await panel.locator('[data-gate-form] textarea').fill('works')
   await submit.scrollIntoViewIfNeeded()
   await settled(page)
@@ -402,8 +432,8 @@ test.describe('a merge gate', () => {
       for (const e of [panel, page.locator('html')]) await expect.poll(() => e.evaluate(x => x.scrollWidth - x.clientWidth)).toBe(0)
 
       const [yes, no] = [form.getByRole('radio', { name: /^Yes/ }), form.getByRole('radio', { name: /^No/ })]
-      // Neither is picked, and "Submit" waits for one: the group reached by the keyboard picks nothing, nor does Enter in it.
-      const submit = form.getByRole('button', { name: 'Submit' })
+      // Neither is picked, and "Answer" waits for one: the group reached by the keyboard picks nothing, nor does Enter in it.
+      const submit = form.getByRole('button', { name: 'Answer', exact: true })
       await form.locator('textarea').focus()
       await page.keyboard.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab')
       await expect(yes).toBeFocused()

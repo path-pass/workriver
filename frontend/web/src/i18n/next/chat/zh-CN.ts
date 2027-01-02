@@ -190,7 +190,7 @@ const zhCN: OneForm<typeof en> = {
       waits: '等你答复',
       open: '打开规矩',
     },
-    gate: { answered: '其他', done: '做完了', problem: '有问题', answer: '去回答', see: '去看' },
+    gate: { answered: '都不是', done: '做完了', problem: '有问题', answer: '去回答', see: '去看' },
     line: '一条线已关闭，交接：',
     team: '团队已完成，交接：',
     merge_request: '请求合并。',

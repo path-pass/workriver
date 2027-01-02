@@ -339,7 +339,8 @@ test('the product path', async ({ page, beside, c }) => {
     await view('Flow')
     await task('i1#2').click() // its panel holds the form
     const panel = middle.locator('[data-task-panel]')
-    await panel.getByRole('button', { name: 'Submit' }).click() // "OK" is picked at first
+    await panel.getByRole('radio', { name: 'OK' }).click() // nothing is picked at first
+    await panel.getByRole('button', { name: 'Answer', exact: true }).click()
     await expect(panel.locator('[data-answer="confirmed"]')).toContainText('OK')
     await right.getByRole('tab', { name: 'Conversation' }).click()
     await expect(right.locator('[data-card="gate"]')).toContainText('answered: OK')
@@ -388,7 +389,7 @@ test('the product path', async ({ page, beside, c }) => {
   await step(17, 'the user agrees to the merge', PAGE, async () => {
     const panel = middle.locator('[data-task-panel]')
     await panel.getByRole('radio', { name: /^Yes/ }).click() // neither is picked at first
-    await panel.getByRole('button', { name: 'Submit' }).click()
+    await panel.getByRole('button', { name: 'Answer', exact: true }).click()
     await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Yes')
     await expect(number(i1)).toHaveCount(0)
   })

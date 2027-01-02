@@ -226,7 +226,7 @@ describe("a task's events", () => {
     ['decide', false, 'OK', 'Needs changes'],
     ['deploy', false, 'done', 'problem'],
     ['merge', false, 'Yes', 'No'],
-    ['decide', true, 'Other', 'problem'],
+    ['decide', true, 'None of these', 'problem'],
   ] as const)('%s with options %s: the card and receipt agree on each result', async (subkind, choice, yes, no) => {
     for (const kind of ['gate', 'gate_answered'] as const) {
       const m = of(f.threads.gate, kind)
@@ -245,14 +245,14 @@ describe("a task's events", () => {
     expect(card().querySelector('[data-head-line]')!.textContent).toBe('i1#3· answered: problemsee it')
     expect(text()).not.toContain('the page is blank')
     expect(host.querySelector('[data-files]')).toBeNull()
-    // A question's: the words of the option picked, drawn as text; Other as such. Its kind is a question's, not a design's.
+    // With options: the words of the one picked, drawn as text; "None of these" as such. Its kind is a decision's, not a design's.
     const asked = of(f.threads.gate, 'gate')
     const which = (picked?: string) => ({ ...asked, record: { ...asked.record!, task: { ...asked.record!.task!, subkind: 'decide', choice: true, result: 'answered' as const, picked } } })
     await draw(which('Now, **with** <b>this</b> build'))
-    expect(text()).toContain('Question: ')
+    expect(text()).toContain('Decision: ')
     expect(text()).toContain('· answered: Now, **with** <b>this</b> buildsee it')
     await draw(which())
-    expect(text()).toContain('· answered: Othersee it')
+    expect(text()).toContain('· answered: None of thesesee it')
     await draw(m)
     await click('see it')
     expect(moved.pop()).toEqual({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id, root: m.place.root } })

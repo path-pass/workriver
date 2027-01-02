@@ -327,7 +327,8 @@ export function Detail({ unit, n, made = {}, merging, finding, onPick, link = ''
       </div>
       {open && <div className="flex h-6 flex-none items-start border-b border-line px-3 text-xs whitespace-nowrap" data-waits="">{waits}</div>}
       {n.dropped && !(had && foot) && <div className="max-h-24 min-h-9 shrink-[1000] overflow-y-auto border-b border-line px-3 py-2" tabIndex={0} role="group" aria-label={t('task.dropping')}><Dropped {...n.dropped} /></div>}
-      <div className="min-h-8 flex-[1_1000_96px] overflow-y-auto" tabIndex={0} role="group" aria-label={visible(n.name)}>
+      {/* What the keyboard goes to stops above the line with a gate's "Answer". */}
+      <div className={cn('min-h-8 flex-[1_1000_96px] overflow-y-auto', yours && 'scroll-pb-12')} tabIndex={0} role="group" aria-label={visible(n.name)}>
       <Sides input={input} output={output} review={n.kind === 'review'} />
       </div>
       {foot && (

@@ -5,9 +5,9 @@ import type { Local } from '../../attachments/bytes'
 import { written } from '../../chat/compose'
 
 export type GateDraft = {
-  /** None until the user picks one, in a merge gate; every other gate opens with one picked. */
+  /** None until the user picks one. */
   result?: GateResult
-  /** The option picked, whether or not it is what is answered with. */
+  /** The option picked, with "answered". */
   picked?: string
   note?: string
   files: Local[]

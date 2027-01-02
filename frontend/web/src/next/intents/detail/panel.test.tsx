@@ -490,13 +490,14 @@ describe('its output', () => {
     vi.useFakeTimers()
     try {
       got.task = gate(over)
-      await act(async () => host.querySelector<HTMLButtonElement>('[data-gate-form] [type=submit]')!.click())
+      for (const press of ['[role=radio]', '[type=submit]']) await act(async () => host.querySelector<HTMLButtonElement>(`[data-gate-form] ${press}`)!.click())
       await act(async () => await vi.advanceTimersByTimeAsync(HOLD_MS))
     } finally {
       vi.useRealTimers()
     }
     const drawn = () => {
-      expect([host.querySelector('[data-gate-form]'), host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([null, null, false])
+      // What was sent from here is kept under it, to read.
+      expect([host.querySelector<HTMLTextAreaElement>('[data-gate-form] textarea')!.readOnly, host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([true, null, false])
       expect([...output().querySelectorAll('[data-answer]')].map(a => [a.getAttribute('data-answer'), a.textContent!.includes('theirs.txt')])).toEqual(file ? [['confirmed', true]] : [])
     }
     drawn()
@@ -765,7 +766,8 @@ describe('its output', () => {
     got.output = new Refused(500, { code: 'x', message: 'broken' } as never)
     await draw(whole({ kind: 'gate', state: 'waiting', agent: null, given: [{ id: 'o1', used: 'input', output: version(1, 2) }] } as unknown as Partial<TaskDetail>))
     // Not opened, or not read, it keeps nobody from answering.
-    const submit = () => [...output().querySelectorAll('button')].find(b => b.textContent === 'Submit')!
+    await press(output().querySelector('[role=radio]')!)
+    const submit = () => output().querySelector<HTMLButtonElement>('[type=submit]')!
     expect(submit().disabled).toBe(false)
     await press(link())
     await settle()
@@ -791,7 +793,7 @@ describe('its output', () => {
 
   it.each([
     ['an option picked, with words', { answer: { result: 'answered', picked: 'a', option: 'Use *the* keychain' }, text: 'Only on macOS' }, 'ResultAnswerOption picked (an agent’s words)Use *the* keychainYour wordsOnly on macOS'],
-    ['Other', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedOtherYour wordsNeither'],
+    ['None of these', { answer: { result: 'answered', picked: 'other' }, text: 'Neither' }, 'ResultAnswerOption pickedNone of theseYour wordsNeither'],
     ['confirmed, no word', { answer: { result: 'done' } }, 'ResultOKYou wrote nothing with it.'],
     ['a problem', { answer: { result: 'problem' }, text: 'It broke' }, 'ResultNeeds changesYour wordsIt broke'],
   ])('an answer to a gate comes in its parts, each said whose it is: %s', async (_, o, words) => {

@@ -202,7 +202,7 @@ const en = {
       waits: 'waits for you',
       open: 'open the rules',
     },
-    gate: { answered: 'Other', done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
+    gate: { answered: 'None of these', done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
     line: 'A line closed; its handoff:',
     team: 'The team finished; its handoff:',
     merge_request: 'A merge is asked.',

@@ -342,3 +342,4 @@
 /* Menu options: inside, or the menu's edge cuts the outline off. */
 [role=option]:focus-visible { outline-offset: -2px; }
 .field:focus-visible { outline: none; border-color: var(--you); box-shadow: 0 0 0 1px var(--you); }
+.field[aria-invalid=true] { border-color: var(--del); box-shadow: 0 0 0 1px var(--del); }

@@ -1,25 +1,24 @@
 // What the user puts in at a waiting gate (its result, a note, files), and every answer given to
 // it. Of the present page's work/GateForm.tsx. Nothing is sent from here: it all goes through
 // answers.ts, which the page holds.
-import { useContext, useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { DraftTextarea } from '@/ui/DraftField'
-import { RadioGroup, RadioGroupItem } from '@/ui/primitives/radio-group'
-import { ToggleGroup, ToggleGroupItem } from '@/ui/primitives/toggle-group'
-import { Chose, ChoiceSurface } from '@/content/choice/Choice'
-import { needsNote, noteWords, OTHER, showsNothing } from '@/content/choice/surface'
+import { Chose, ChoiceSurface, PickList } from '@/content/choice/Choice'
+import { noteWords, OTHER, PROBLEM } from '@/content/choice/surface'
 import { visible } from '@/content/visible'
 import { useT } from '@/i18n'
+import { ofInputMethod, sendKeys } from '@/lib/keys'
 import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { RefusalLine } from '../../app/frames'
 import { local, type Local } from '../../attachments/bytes'
 import { Files } from '../../attachments/Files'
-import type { GateResult } from '../../api/wire'
-import { clean, tooMuch } from '../../chat/compose'
+import { tooMuch, written } from '../../chat/compose'
 import { RefsContext } from '../../chat/refs'
 import { SaidLine } from '../../chat/StateLine'
 import { TooMuch } from '../../chat/TooMuch'
+import { Stays } from '../../lib/Stays'
 import { asksForApproval, asksForMerge, gateResult } from '../kinds'
 import { useIntentText } from '../text'
 import { AnswersContext, gateMessage } from './answers'
@@ -59,80 +58,83 @@ export function AttachButton({ onAdd, disabled }: { onAdd: (a: Local[]) => void;
   )
 }
 
+const BLANK: GateDraft = { files: [] }
+
 /**
- * A waiting gate's output: what came of it and a note, which a problem needs; files welcome. A
- * gate with options (a choice) is answered by picking one, or found a problem with; a merge gate
- * with a yes or a no, each with what follows from it and neither picked at first: a merge is not
- * agreed to by a press of "Submit" alone. `late`: why none can be sent.
+ * A waiting gate's output (page.md 5.1a): one list, nothing picked at first, a note, which some
+ * picks need, and files. A gate with options (a choice) is answered by one of them, by "None of
+ * these" or found a problem with; any other by one of its two results, a merge's each with what
+ * follows from it. `late`: why none can be sent.
  */
 export function GateForm({ intent, gate, answers, late }: { intent: string; gate: Task; answers: Answer[]; late?: Late }) {
   const { t } = useIntentText()
   const shared = useT().t
-  const id = useId()
   const choice = gate.input.choice
   const merge = asksForMerge(gate.its)
-  const blank: GateDraft = { result: merge ? undefined : choice ? 'answered' : 'done', files: [] }
   const { sent, submit: send, discard } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
-  const current = () => saved() ?? blank
-  const { result, picked, files } = draft ?? blank
+  const current = () => saved() ?? BLANK
   const readNote = () => current().note ?? ''
-  const [noteMissing, setNoteMissing] = useState(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+  // Pressed without the note it needs.
+  const [missing, setMissing] = useState(false)
   const [over, setOver] = useState<ReturnType<typeof tooMuch>>(null)
   const update = (change: Partial<GateDraft>, render = true) => save({ ...current(), ...change }, render)
   const failed = sent[gate.id]?.delivery
+  /** The row a draft has picked. */
+  const rowOf = (d: GateDraft) => (d.result === 'problem' ? PROBLEM : d.picked ?? d.result)
+  /** The words of the note that a row needs, if it needs one. */
+  const needed = (row: string | undefined) => {
+    if (row === PROBLEM && !choice) return { prompt: t('gate.note'), missing: t(merge ? 'gate.needWhy' : asksForApproval(gate.its) ? 'gate.needChangesNote' : 'gate.needNote') }
+    const words = choice && noteWords(choice, row)
+    return words && { prompt: shared(words.prompt), missing: shared(words.missing) }
+  }
 
   const setFiles = (next: Local[]) => { if (late) return; update({ files: next }); setOver(null) }
   const add = (a: Local[]) => { if (a.length) setFiles([...current().files, ...a]) }
   const { onPaste, onDrop } = takes(add)
   const submit = () => {
-    if (late) return
     const { result, ...now } = current()
-    if (!result) return
-    const note = readNote()
+    if (late || !result) return
     // Pictures alone do not say what failed.
-    if (result === 'problem' && showsNothing(clean(note))) return setNoteMissing(true)
-    if (choice && result === 'answered') {
-      if (!now.picked) return
-      if (needsNote(choice, now.picked) && showsNothing(clean(note))) return setNoteMissing(true)
+    if (needed(rowOf(current())) && !written(now.note)) {
+      setMissing(true)
+      field.current!.focus()
+      return field.current!.scrollIntoView?.({ block: 'nearest' })
     }
-    const much = tooMuch(note, now.files.map(f => f.file))
+    const much = tooMuch(readNote(), now.files.map(f => f.file))
     if (much) return setOver(much)
     send(gate.id, intent, { ...now, result }, answers.flatMap(a => a.id ?? []))
   }
-
-  const pick = (v: string) => {
-    if (!v) return
-    update({ result: v as GateResult })
-    setNoteMissing(false)
+  const pick = (row: string) => {
+    update(row === PROBLEM ? { result: 'problem', picked: undefined } : choice ? { result: 'answered', picked: row } : { result: 'done' })
+    if (!needed(row)) setMissing(false)
   }
-  const asked = result === 'answered' ? choice : undefined
-  // What the note is for: why, for an option that asks it; what to do instead, for Other.
-  const words = asked && noteWords(asked, picked)
-  const prompt = words ? shared(words.prompt) : t('gate.note')
-  const noteBlock = (
-    <>
-      <DraftText read={readNote} save={note => { if (late) return; update({ note }, false); if (noteMissing) setNoteMissing(false) }}>
-        {(text, onText) => <DraftTextarea
-          className="field" rows={2} readOnly={late !== undefined} value={text} placeholder={prompt} aria-label={prompt}
-          aria-required={result === 'problem' || words !== undefined || undefined} aria-invalid={noteMissing || undefined}
-          onChange={e => onText(e.target.value)} onPaste={onPaste}
-        />}
-      </DraftText>
-      {noteMissing && <p className="text-xs text-del" role="alert">{words ? shared(words.missing) : t(merge ? 'gate.needWhy' : asksForApproval(gate.its) ? 'gate.needChangesNote' : 'gate.needNote')}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        <AttachButton onAdd={add} disabled={late !== undefined} />
-        <span className="text-xs text-ink-2">{t('attach.hint')}</span>
-      </div>
-      <Files list={files} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} fixed={late !== undefined} />
-      {over && <TooMuch over={over} />}
-    </>
-  )
+  const write = (note: string) => {
+    if (late) return
+    // The form is drawn for a keystroke only where that changes what it marks.
+    update({ note }, !written(note) !== !written(readNote()))
+    if (missing && written(note)) setMissing(false)
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    // What a file opens into is not in the form, and its keys are not the form's.
+    if (e.key !== 'Enter' || ofInputMethod(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return
+    const keys = e.metaKey || e.ctrlKey
+    // Held down it is one press, and writes no empty lines into the note that press missed.
+    if (keys || (e.repeat && (missing || e.target !== field.current))) e.preventDefault()
+    if (keys && !e.repeat) submit()
+  }
 
+  const row = draft && rowOf(draft)
+  const words = needed(row)
+  const prompt = words?.prompt ?? t('gate.note')
+  const picks = { picked: row, onPick: pick, disabled: late !== undefined, missing: !late && row === undefined && written(draft?.note) !== '' }
+  const said = (r: 'done' | 'problem') => gateResult(t, gate.its, r)
   return (
     <form
       className="flex flex-col gap-2"
       onSubmit={e => { e.preventDefault(); submit() }}
+      onKeyDown={onKeyDown}
       data-gate-form=""
       data-takes-files
       onDragOver={e => e.preventDefault()}
@@ -140,26 +142,31 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
     >
       {/* An answer sent from here that is not recorded: said, and the form is back. */}
       {failed?.step === 'failed' && <div><DeliveryLine id={gate.id} />{failed.error !== undefined && <RefusalLine error={failed.error} />}</div>}
-      {merge ? (
-        <RadioGroup value={result ?? ''} onValueChange={pick} disabled={late !== undefined} aria-label={t('gate.result')}>
-          {(['done', 'problem'] as const).map(r => (
-            <label key={r} htmlFor={`${id}-${r}`} className="flex cursor-pointer items-start gap-2 text-sm has-disabled:cursor-default">
-              <RadioGroupItem id={`${id}-${r}`} value={r} className="mt-0.5" />
-              <span className="min-w-0 wrap-anywhere"><b className="font-semibold">{gateResult(t, gate.its, r)}</b> <span className="text-ink-2">{t(`gate.follows.${gate.input.merge?.dropped ? 'dropped' : r}`, { base: visible(gate.input.merge?.base ?? '') })}</span></span>
-            </label>
-          ))}
-        </RadioGroup>
-      ) : (
-      <ToggleGroup type="single" variant="outline" size="sm" value={result} disabled={late !== undefined} aria-label={t('gate.result')} onValueChange={pick}>
-        {/* The picked one must read as picked in both themes: its own colour, not a grey tint. */}
-        <ToggleGroupItem value={choice ? 'answered' : 'done'} className="h-7 px-3 text-xs data-[state=on]:border-add data-[state=on]:bg-add-row data-[state=on]:font-semibold data-[state=on]:text-add">{gateResult(t, gate.its, choice ? 'answered' : 'done')}</ToggleGroupItem>
-        <ToggleGroupItem value="problem" className="h-7 px-3 text-xs data-[state=on]:border-del data-[state=on]:bg-del-row data-[state=on]:font-semibold data-[state=on]:text-del">{gateResult(t, gate.its, 'problem')}</ToggleGroupItem>
-      </ToggleGroup>
+      {choice ? <ChoiceSurface choice={choice} own={[{ value: PROBLEM, words: said('problem'), hint: shared('choice.problemHint') }]} {...picks} /> : (
+        <PickList label={t('gate.result')} {...picks} rows={(['done', 'problem'] as const).map(r => ({
+          value: r === 'problem' ? PROBLEM : r,
+          words: merge ? <><b className="font-semibold">{said(r)}</b> <span className="text-ink-2">{t(`gate.follows.${gate.input.merge?.dropped ? 'dropped' : r}`, { base: visible(gate.input.merge?.base ?? '') })}</span></> : said(r),
+        }))} />
       )}
-      {asked ? <ChoiceSurface choice={asked} picked={picked} disabled={late !== undefined} onPick={v => { update({ picked: v }); setNoteMissing(false) }}>{noteBlock}</ChoiceSurface> : noteBlock}
-      <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => discard(gate.id)} /></>}>
-        <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || !result || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
-      </Room>
+      <DraftText read={readNote} save={write}>
+        {(text, onText) => <DraftTextarea
+          ref={field} className="field scroll-mb-8" rows={2} readOnly={late !== undefined} value={text} placeholder={prompt} aria-label={prompt}
+          aria-required={words !== undefined || undefined} aria-invalid={missing || undefined}
+          onChange={e => onText(e.target.value)} onPaste={onPaste}
+        />}
+      </DraftText>
+      {missing && words && <p className="text-xs text-del" role="alert">{words.missing}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <AttachButton onAdd={add} disabled={late !== undefined} />
+        <span className="text-xs text-ink-2">{t('attach.hint')}</span>
+      </div>
+      <Files list={draft?.files ?? []} onRemove={a => setFiles(current().files.filter(x => x.id !== a.id))} fixed={late !== undefined} />
+      {over && <TooMuch over={over} />}
+      <div className="sticky bottom-0 z-10 -mx-3 border-t border-line bg-surface px-3 py-2">
+        <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => discard(gate.id)} /></>}>
+          <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || row === undefined}>{shared('choice.answer')}<kbd className="font-sans font-normal opacity-80" aria-hidden>{sendKeys()}</kbd></Button>
+        </Room>
+      </div>
     </form>
   )
 }
@@ -172,7 +179,7 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
   const to = a.said && (agents?.get(a.said.agent)?.role === 'teamlead' ? t('gate.toLead') : t('gate.toAgent', { name: agentName(a.said.agent, { agents, names }) }))
   const message = gateMessage(a, asksForMerge(gate.its) ? gate.input.sha : undefined)
   // Before a gate waits its options can still change: such a pick is said by its id, never by the words that id has now.
-  // Other is no option's: its word is the page's own, also of a gate that has no list any more.
+  // "None of these" is no option's: its words are the page's own, also of a gate that has no list any more.
   const choice = a.picked === OTHER ? gate.input.choice ?? { surface: {} } : a.refused === 'not_waiting' ? undefined : gate.input.choice
   return (
     <li className="flex flex-col gap-1" data-answer={a.refused ? 'not_accepted' : a.id === undefined ? 'here' : 'confirmed'}>
@@ -212,18 +219,18 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   // Known to be over (answers.ts) before this read is: the panel draws it as it is known.
   const past = step === 'over'
   const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
-  const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
-  useEffect(() => { if (over) stop(gate.id) }, [over, stop, gate.id])
+  const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending'
+  useEffect(() => { if (over && !past) stop(gate.id) }, [over, past, stop, gate.id])
   const late: Late | undefined = unit.abandoned ? 'intent' : over || past ? (gate.state === 'dropped' ? 'dropped' : 'done') : undefined
   const given = (all: Answer[]) => all.length > 0 && <ol className="my-2 flex flex-col gap-3 first:mt-0" data-answers="">{all.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>
   return (
-    <>
+    <Stays>
       {held && given([{ result: mine.result, picked: mine.picked, note: mine.note, files: mine.files, at: mine.at }])}
       {over && given(list)}
       {((waits && !held) || over) && (late && !wrote(drafts.get(gate.id)) ? unit.abandoned && !over && <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} late={late} />)}
       {gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
       {/* Under the form: one that arrives moves nothing the user is about to press. */}
       {!over && given(list)}
-    </>
+    </Stays>
   )
 }

@@ -106,7 +106,7 @@ const zh: OneForm<typeof en> = {
     deploy: '手动部署',
     test: '手动试用',
     decide: '确认方案',
-    choice: '选择题',
+    choice: '决定',
     result: '结果',
     done: '做完了',
     answered: '回答',
@@ -137,7 +137,6 @@ const zh: OneForm<typeof en> = {
     ofCommit: '（针对这个提交）',
     ofLine: '（整条线）',
     accepted: { all: '{{accepted}}，都已处理', some: '{{accepted}}，{{left}}' },
-    submit: '提交',
     toLead: '给 teamlead 的消息：',
     toAgent: '给 {{name}} 的消息：',
     refused: {
