@@ -191,16 +191,16 @@ addition" in a place kept for it.
 
 **USER**: the input field is back, and pictures in it. **PROPOSED**: how.
 
-**On the page**, the two results for the gate's kind (page.md 5.1a), the first picked initially,
+**On the page**, the two results for the gate's kind (page.md 5.1a), neither picked at first,
 then the note ("Note (paste screenshots here)"), "Add files" with its hint, the files each with
-✕, "Submit". For a gate without options the first result allows a note and the second requires one.
+✕, "Answer". For a gate without options the first result allows a note and the second requires one.
 Pictures alone do not say what needs changing or what failed. Files are
 pasted, dropped or picked, with the limits and rows of the conversation's input box. **It is in the gate's panel and nowhere else**; "needs you" links to it (3.3).
 
 **What is written is kept by task**, as now, while the page is open: closing the panel, or picking another task, loses neither the
-note nor the files; a refused answer leaves it as written. A press turns the form off until the answer is read again, so that one is sent.
+note nor the files; a refused answer leaves it as written, and so does a gate answered elsewhere or dropped: it stays under the answer that stands, until "Discard". A press turns the form off until the answer is read again, so that one is sent.
 
-**Undo, for three seconds. PRESENT.** After "Submit" the form gives way to "Not sent yet → …" with "Undo" and "Copy message";
+**Undo, for three seconds. PRESENT.** After "Answer" the form gives way to "Not sent yet → …" with "Undo" and "Copy message";
 the page holds the answer three seconds and then sends it. Undone, nothing was sent and nothing is
 recorded, and the form is there with all that was in it. The user's decision on a finding does the
 same. It is held by task, outside the panel, so closing the panel in those seconds does not stop it. A page closed within the three
@@ -238,7 +238,7 @@ decides what follows. A worker already waiting for that answer continues its tas
 | Part | Change |
 |---|---|
 | Who sets them | The teamlead, or the worker adding a gate before its own task (2.15): `task add --kind gate --gate decide … --option ID=LABEL… [--require-note ID]…`, or the same with `--blocks TASK`. The teamlead may use `task edit` with the same options, replacing the whole list, `--no-options` empties it. T5 as it is. Refused on any other gate or task, as now, and **once the gate waits**: the user must not press words that changed under the pointer. Then the teamlead drops the gate and makes another |
-| An option | `ID`: 1 to 32 of `a-z`, `0-9`, `-`, once in the list, never `other`; `LABEL`: one line, 1 to 200 characters. 2 to 8 options. **"Other" is always there**, last, added by workriver, and needs a note |
+| An option | `ID`: 1 to 32 of `a-z`, `0-9`, `-`, once in the list, never `other`; `LABEL`: one line, 1 to 200 characters. 2 to 8 options. **"None of these" is always there**, after them, added by workriver (`other`), and needs a note |
 | What follows | As now, a task that follows a gate with options (`--after`, or a review of it by `--reviews`; the present version has the one list of inputs for both) is refused until it is answered: what comes next depends on the pick. The same where the options are edited in after it. The task named by `--blocks` is exempt, as it already exists |
 | Stored | `task.options?`: a JSON list of `{id, label, needs_note}`, in the order given. Not the present A2UI form: nothing in the new model draws it, and this is all it says |
 | The answer | `Verdict::Answered { option, note? }`; result `answered`, the present word; `gate_answer` has a column `option?` |
@@ -246,10 +246,9 @@ decides what follows. A worker already waiting for that answer continues its tas
 | What the recipient (2.15) is told | The same message: "The user answered the gate: option `shared`.", then the note, then the files. The id and not the label: a system message holds no text an agent wrote (permissions.md 1.1), and an id cannot say anything. `task show` prints the options with their labels, and marks the one picked |
 | Reading | `options` with the task (R7); `GateAnswer.option`; with an answer that was accepted, `told`: the message as its recipient was given it, its head and the next command too, which "Copy message" copies (R24). Of a merge gate's answer, what is next goes by the line's state when `told` is read, not when the answer was given: who copies it gives it to the agent now |
 
-**On the page**, the present form: "Answer" and "Problem"; under "Answer" the options as radio
-buttons, none picked, with "say why" or "say what to do instead" beside those that need a note;
-the note; pictures; "Answer", off until one is picked. The head reads "Question" with the scales,
-as now. Answered: "Chose: LABEL", when, the note, the files. A pick not accepted because the gate did not wait yet is
+**On the page**, one list of radio buttons, none picked (page.md 5.1a): the options, with "say why" beside those
+that need a note; apart by a line "None of these" and "Problem", each with what its note is to say;
+the note; pictures; "Answer", off until one is picked. The head reads "Decision" with the scales. Answered: "Chose: LABEL", when, the note, the files. A pick not accepted because the gate did not wait yet is
 shown by its id: its options could still change, and the words that id has now may not be those the user picked.
 
 **As built (step 11).** The limits and the rules are the present version's; the record is the
@@ -360,8 +359,9 @@ for its texts and files together, with files or without, in the command line as 
 | The head has no title | Number, title, branch, predecessors on the second line; ✕ | Added: the graph above can be scrolled away |
 | The gate's commands after the additions | Before them | They are part of its text, not steps of their own (decision 150) |
 | An answered gate shows its note only | The result and the time first | Added: stored here |
+| "Answer" and "Problem" as two buttons, the options under the first; "OK" or "Done" picked at first | One list, "Problem" its last row, nothing picked | A refusal written into the note had been sent as the yes that was picked; every kind of gate reads the same |
 | A gate's "Undo" stays while the answer is being sent; pressed then, it takes the page's own row away after the write went out | "Undo" goes when the answer is sent | The page would say undone of an answer that is recorded, and the teamlead told |
-| Submitting a gate's answer drops its note and files; "Undo" gives an empty form | They are kept until the service has accepted the answer; "Undo" gives all of it back | What was written is not lost by taking it back (2.4) |
+| Submitting a gate's answer drops its note and files; "Undo" gives an empty form | They are kept until the service has accepted the answer, whatever became of the gate; "Undo" gives all of it back | What was written is not lost by taking it back (2.4) |
 | The form's button takes pictures only | "Add files": any kind, as the conversation's input box takes; the teamlead opens them with `output show` | A log or a trace says what a picture cannot (2.4) |
 | Nothing but the form's going away keeps a second answer of a gate out | One unsent answer of a gate at a time, held by task | The same in effect; here the page's own record of it holds it, whatever panel is open |
 | Adding to what a task asks is a typed command | "Add to what it asks" at the panel's foot | The user has no command line in the new version (services.md U7), so the act needs a place on the page |
@@ -1106,7 +1106,7 @@ something else.
 
 **Shown** in the present words and icons, from the page's dictionaries in three languages: a review
 by its reviewer ("Architecture review", the eye), a gate by its kind ("Manual deploy", "Manual
-test", "Confirm design", each its icon; "Question" with options), the rest by their kind; in the
+test", "Confirm design", each its icon; "Decision" with options), the rest by their kind; in the
 panel's head, on the node after its number, and in the row of "needs you".
 
 ### 8.1 The rules they carry in the present version

@@ -112,18 +112,18 @@ of 1 to 200 characters), and whether picking it needs a note (`--require-note`).
 without options is answered `done` or `problem`. The page says "OK" and "Needs changes" for a
 test or decide gate, "Done" and "Problem" for a deploy gate.
 
-- **Other, on every list.** workriver ends every list with Other, so the user can always
-  answer outside the options. It is not in the record: its id is the reserved `other`,
+- **"None of these", on every list.** workriver adds it after the options, so the user can always
+  answer outside them. It is not in the record: its id is the reserved `other`,
   refused as an asker's option and accepted as an answer with a note, which says what to do
-  instead. Its words are the page's.
+  instead. Its words are the page's, and so is the last row, "Problem": a result of the gate, not an option.
 - **The answer** is the id picked, with a note where the option needs one. A note that shows
   nothing (only spaces, control characters, marks that hide or reorder text) is no note; the
   service (`shows_nothing`) and the form (`showsNothing` in `surface.ts`) both say so.
 - **One component draws them**, `content/choice/Choice.tsx` (`ChoiceSurface`, and `Chose` for a
   pick shown), over shadcn's `radio-group`: the options as radio buttons, their labels plain
-  text (no Markdown, no links), Other last, none picked at first; then what its form puts
-  under them (a note, files). The button is the form's (`next/intents/detail/GateForm.tsx`),
-  off until one is picked.
+  text (no Markdown, no links), then, apart by a line, the page's own rows; none picked at first. Its `PickList`
+  is the list of a gate without options too. The note, the files and the button under it are the
+  form's (`next/intents/detail/GateForm.tsx`).
 - **It reads a fixed subset of A2UI v1.0** (`surface.ts`: a ChoicePicker with its options and
   the values that need a note); the page puts
   its gate's options in that form (`next/intents/detail/shapes.ts`). Anything that is not the

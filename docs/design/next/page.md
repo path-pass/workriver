@@ -706,23 +706,37 @@ the present page's panel: the same order, words and marks, on what the new recor
   and once it is answered; the answer never waits for one to be opened or read. With none it is a plain question, and nothing is said of it.
 - **A gate is answered here and nowhere else** (W26). A manual test and a design confirmation
   without options ask for "OK" or "Needs changes" (「可以」/「要修改」, 「OK」/「要修正」).
-  A manual deploy asks for "Done" or "Problem". The first is picked initially. The same words
+  A manual deploy asks for "Done" or "Problem". The same words
   appear on each answer in the panel and when its numbered output is opened. The record and
   the message to the agent still use `done` and `problem`.
   "Needs changes" requires a note saying what to change, "Problem" one saying what went wrong.
   The hint names the result and says what to write. Files alone and a note left empty after
   chat removes what hides text (chat.md 3.2) do not suffice. "Add files", and files pasted
   into the note or dropped on the form, of any kind,
-  each with a ✕, with the limits of a post (14.2); "Submit". The teamlead opens the files with
+  each with a ✕, with the limits of a post (14.2); "Answer". The teamlead opens the files with
   `workriver output show`, as its own copies (machines.md section 6).
-  - **A gate with options is a question** (the user, 2026-12-26: «关卡给几个选项让你点 需要»), the present page's form: "Answer", picked
-    at first, and "Problem"; under "Answer" the options as radio buttons, none picked, an agent's words as text, then
-    workriver's "Other"; "say why" or "say what to do instead" beside those that need a note; "Answer" off until one is
-    picked. Its kind reads "Question". Answered: "Chose:" and the option's words. A pick answers; it is not a go.
+  - **One list of radio buttons for every gate, and nothing picked in a fresh form** (the user's decision of
+    2027-01-01 for a merge, the same here for each kind: a refusal written into the note had been sent as the yes that
+    was picked already). A choice that was kept is shown as it was. Until one is picked "Answer" is off and nothing
+    else sends the form; what was put in is kept. Words in the note and nothing picked: the choices are
+    marked as what is missing, by a field's ring, not by a sentence.
+  - **A note that a pick needs is asked for at the press**, before the three seconds: nothing is sent and nothing
+    held. The line that misses it stands under the field, in the words of the pick, and the field has the ring and the keyboard, so it
+    comes into sight. The line goes as soon as the field has a text, or something is picked that needs none. Picking
+    alone moves neither the keyboard nor the page: with the arrow keys one passes over "Problem".
+  - **"Answer" also takes ⌘↵ or Ctrl+Enter** (7.1's key, on the button), from inside the form only. One press is one:
+    what comes while a key is held down does nothing. In the panel its line stays in sight at the foot while the form
+    scrolls, and what the keyboard goes to stops above it. When the form goes away under the keyboard, and when
+    "Undo" does, the keyboard stands at what came in its place.
+  - **A gate with options is a decision** (the user, 2026-12-26: «关卡给几个选项让你点 需要»): its options, an agent's
+    words as text, with "say why" beside those that need a note; then, apart by a line as an option may have the same
+    words, the page's own two: "None of these", "say what instead", and the last, "Problem", "say what is wrong". Each
+    needs its note: what to do instead; what is wrong, or why it cannot be decided. **"Problem" is a result, not an
+    option**: no option is picked with it, and its value in the list is one no option's id can be. Its kind reads
+    "Decision", as "Question" is what an agent asks by message (8.4). Answered: "Chose:" and the option's words, or "None of these". A pick
+    answers; it is not a go.
   - **A merge gate is a yes or a no** to the merge of one commit, never "done" or "problem", neither here nor in its
-    node, its output or a card: two radio buttons, each with what follows from it, **neither picked at first**: until
-    one is, "Submit" cannot be pressed and nothing else sends the form, and a note or a file put in before is kept
-    (the user's decision of 2027-01-01). A no needs its note. Above, **from the records alone**, which no agent's text
+    node, its output or a card: two rows, each with what follows from it. A no needs its note. Above, **from the records alone**, which no agent's text
     can change: the branch and its base, the repository, the whole commit, the yes the user gave last before this
     answer, to another commit of the line, and the commits since it, the reviews and tests of this commit, the line's
     findings. A task is named there by its number, with its kind where the sentence does not say it (an earlier yes is
@@ -744,9 +758,11 @@ the present page's panel: the same order, words and marks, on what the new recor
     the team did not get it, and that to stop the merge the user tells the team in the conversation. While it waits,
     "No longer needed" is not offered: a gate dropped is as none (README 5.6), and a no is there for it.
   - **What is written is kept by task** while the page is open: closing the panel or picking
-    another task loses neither the option, the note nor the files, until the service has accepted the answer
-    or the gate no longer waits.
-  - **It can be undone for three seconds.** After "Submit" the answer stands in the form's place
+    another task loses neither the pick, the note nor the files. **Only the confirmed receipt of its own post, or
+    "Discard", ends it.** Once the gate no longer waits (answered in another window, dropped, its intent ended) a
+    timer still running ends and nothing more is sent, and what was being written stays under the answer that
+    stands, to read, copy or discard, its files too; also after a lost reply and after a receipt that says not accepted.
+  - **It can be undone for three seconds.** After "Answer" the answer stands in the form's place
     under "Not sent yet → Recorded" with "Undo" and "Copy message", and the page sends it when they
     are over; the panel may be closed. Undone, nothing was sent and the form is there with all that
     was in it. A page closed in those seconds has sent nothing. **Once sent it is not taken back**:
@@ -2109,23 +2125,27 @@ left: it is the asker's words, not the page's. A card's `question` says how it s
 which `opening` ([chat.md](chat.md) section 7); only the service decides that. While it waits it is a
 row of "needs you" (7.2), read or not.
 
-- **Open**: the form below, its choices always one of several, with "another answer".
-  "Answer", once all are answered, sends one message to that agent through the outbox (7.1): for
-  each question its title as a quote, an empty line, the answer. It goes to the thread the
+- **Open**: the form below, its choices always one of several, with "another answer". **A choice and words go
+  together**, words alone are enough, and "None of these", apart from the choices by a line,
+  only takes a pick back: alone it is no answer, and nothing is marked or asked for. Without choices it is not there.
+  "Answer" or its keys (5.1a), once all are answered, send one message to that agent through the outbox (7.1): for
+  each question its title as a quote, an empty line, the answer: the choice, the choice, an empty line and the
+  words, or the words. Each question's group has its title as its name for a screen reader, also where that is the heading, and each
+  "another answer" has it too. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft, from the second
   opening on with the opening behind it (`CARD:2`): an opening has one answer. Another word on an
   answer that stands is written in the box. **What is written never leaves the
   card** (7.1), not when it is sent either, so nothing has to come back into the form: an answer not
   sent is there to send again or, taken out, to change. While its answer is on its
   way the form is off, and "on its way" stands beside the button. Words that nobody sees (nothing is left of them once the service has taken
-  out what hides) are no answer and stand for no choice, in a question the harness waits on too.
+  out what hides) are no answer and leave a choice as it is, in a question the harness waits on too.
   An agent stopped, started again or on a machine cut off is answered as ever; the delivery waits.
 - **Open again** (its answer was taken back or did not take effect): the same form, with the choice
   and the words that were given, or those written since.
 - **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. What is sent to a card's one question and is one of its choices, letter for
-  letter, is drawn as the form drew it, but for a choice long enough to be cut, which is drawn as any long message;
-  other words are Markdown, and so is an answer to several questions. When the answer runs,
+  letter, or begins with one and an empty line, has that choice drawn as the form drew it, but for a choice alone long enough to be cut, which is drawn as any long message;
+  other words are Markdown, also those that go with a choice, and so is an answer to several questions. When the answer runs,
   [delivery.md](delivery.md) section 5 says: to what Codex asked in its present start, in the turn it is in; to
   `--ask`, as any message, once the agent is free.
 - **Settled by its asker**: what was asked, to read, and "Settled by teamlead" (a worker by its name
@@ -2213,7 +2233,7 @@ does not change this. The quiet form (7.1) stays in the second ink.
 | Approval answer | "answered: <option>"; a `question`: "answered" and its answers. While it waits with its agent in reach, "on its way…". Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stop sent"; before any result, while its agent runs and can be reached, "stopping…" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
-| Gate answer | Manual test or design confirmation without options, "answered: OK" / "answered: Needs changes". Deploy, "answered: done" / "answered: problem". Merge, "answered: Yes" / "answered: No". With options, "answered: <option>", "answered: Other" or "answered: problem" |
+| Gate answer | Manual test or design confirmation without options, "answered: OK" / "answered: Needs changes". Deploy, "answered: done" / "answered: problem". Merge, "answered: Yes" / "answered: No". With options, "answered: <option>", "answered: None of these" or "answered: problem" |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
 
 **The reasons**, in the dictionaries, by code. A delivery's ([delivery.md](delivery.md)
@@ -2330,7 +2350,7 @@ all the same and refused in place.
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Section 9's words**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
-| W26 | Answer a gate, or pick one of its options | Its panel (5.1a) | "Needs changes", "Problem", "No", "Other" and options that ask for it require a note. "Undo" for three seconds | **Section 9's words** (a receipt) |
+| W26 | Answer a gate, or pick one of its options | Its panel (5.1a) | "Needs changes", "Problem", "No", "None of these" and options that ask for it require a note. "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
 | W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done and no merge gate that waits | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
@@ -2456,6 +2476,7 @@ on the page. The user asks the teamlead in its channel.
 | Esc on the left column | Back to the projects (level one) |
 | Esc | Close a popover or a dialog; else, one thing a press: back from a thread, then the task's panel (the channel is back on the right, whatever was there), then the picked line (5.1). Held down it is one press. Not in a field |
 | ⌘↵ / Ctrl+Enter in the input box | Send (7.1) |
+| ⌘↵ / Ctrl+Enter inside a form with "Answer" | Answer (5.1a, 8.4) |
 | Enter / Shift+Enter in the input box | New line; with the "#" list open, Enter picks |
 | J / K in a list | Next / previous message or node; R opens its thread: **after the cutover** (the user, 2026-12-13, «a»). The next / previous file of the code shown alone (5.2) |
 
