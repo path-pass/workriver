@@ -237,7 +237,7 @@ the design only in Chinese, or not at all, is marked [O8].
 15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
 15a. **Teamlead** · rule L3 · `i1`: "Needs you" and the number 1; in its channel the question's card with
-    its two options. **User** · "Delete it", "Answer" (page.md 8.4) · the card is the answer; the
+    its two options. **User** · "Delete it", "send" (page.md 8.4) · the card is the answer; the
     number gone. That the answer reached the teamlead is step 16: rule L3a starts from it · 60 s.
 16. **Teamlead** · rule L3a · `i1`: "Needs you" and the number 1; "needs you": `i1#3`, "Merge",
     its commit; its panel: `feat/second-line` into `main`, the whole commit, "the head of its

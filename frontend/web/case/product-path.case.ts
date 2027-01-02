@@ -169,7 +169,7 @@ test('the product path', async ({ page, beside, c }) => {
     )
   }
 
-  const step = (n: number, what: string, limit: number, body: () => Promise<void>) =>
+  const step = (n: number | '15a', what: string, limit: number, body: () => Promise<void>) =>
     test.step(
       `step ${n}: ${what}`,
       () => {
@@ -351,10 +351,22 @@ test('the product path', async ({ page, beside, c }) => {
     await i1.click()
   })
 
+  await step('15a', 'the teamlead asks the user, who answers', TURN, async () => {
+    c.release('L3')
+    await says('i1 Second line S 1', 'Needs you', 'case-host')
+    await expect(message('Keep the branch after the merge?')).toBeVisible()
+    const card = right.locator('[data-card="question"]')
+    await card.getByRole('radio', { name: 'Delete it' }).click()
+    await card.getByRole('button', { name: 'send', exact: true }).click()
+    await expect(card.locator('[data-answered]')).toBeVisible()
+    await expect(number(i1)).toHaveCount(0)
+  })
+
   let commit = ''
 
+  // The teamlead asks for it once the answer has reached it.
   await step(16, 'the teamlead asks for the merge', TURN, async () => {
-    c.release('L3')
+    c.release('L3a')
     await says('i1 Second line S 1', 'Needs you', 'case-host')
     await openNeeds()
     const row = right.locator('[data-row="gate"]').filter({ has: page.locator('[data-commit]') })
