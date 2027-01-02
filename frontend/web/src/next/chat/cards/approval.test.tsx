@@ -136,7 +136,7 @@ describe("a request of a kind the page has no drawing of is drawn as it came and
     svc.request = () => whole(a, { form })
     await draw(withApproval(cardOf('command'), a))
     await act(async () => card().querySelector<HTMLInputElement>('[data-question="q"] input')!.click())
-    await press('send')
+    await press('Answer')
     expect(svc.answers).toEqual([[a.id, { answer: { q: ['Red'] } }]])
   })
 })
@@ -574,7 +574,7 @@ describe('an approval (8.3)', () => {
     await act(async () => root.render(<></>))
     await draw(q)
     expect(card().querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true)
-    expect(button('send')!.disabled).toBe(false)
+    expect(button('Answer')!.disabled).toBe(false)
   })
 
   it('while an answer waits its controls are hidden and the answer is listed with its state line', async () => {
@@ -641,11 +641,11 @@ describe("a model's question (8.4)", () => {
     expect(text()).toContain('asks you')
     expect(text()).toContain('Which shade?')
     expect(text()).toContain('Your answer is stored in workriver.')
-    const send = () => button('send')!
+    const send = () => button('Answer')!
     expect(send().disabled).toBe(true)
     await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
     expect(send().disabled).toBe(false)
-    await press('send')
+    await press('Answer')
     expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { shade: ['Blue'] } }]])
   })
 
@@ -654,10 +654,10 @@ describe("a model's question (8.4)", () => {
     const form = { ...formOf(a.form)!, questions: formOf(a.form)!.questions.map(q => ({ ...q, id: 'constructor' })) }
     await draw(withApproval(cardOf('question'), { ...a, form }))
     expect(text()).toContain('Which shade?')
-    expect(button('send')!.disabled).toBe(true)
+    expect(button('Answer')!.disabled).toBe(true)
     await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
-    expect(button('send')!.disabled).toBe(false)
-    await press('send')
+    expect(button('Answer')!.disabled).toBe(false)
+    await press('Answer')
     expect(svc.answers).toEqual([[a.id, { answer: { constructor: ['Blue'] } }]])
   })
 
@@ -672,9 +672,9 @@ describe("a model's question (8.4)", () => {
     await type(q1!)
     for (const box of q2!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
     await type(q2!)
-    expect(button('send')!.disabled).toBe(true)
+    expect(button('Answer')!.disabled).toBe(true)
     await act(async () => q1!.querySelector<HTMLInputElement>('input[type="radio"]')!.click())
-    await press('send')
+    await press('Answer')
     const given = Object.values((svc.answers[0]![1] as { answer: Record<string, string[]> }).answer)
     expect(given.map(a => a.length)).toEqual([1, 2])
     expect(given.flat()).not.toContain('\u200b')
@@ -694,7 +694,7 @@ describe("a model's question (8.4)", () => {
       typed.dispatchEvent(new Event('input', { bubbles: true }))
     })
     for (const box of q2!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
-    await press('send')
+    await press('Answer')
     // The answer the service took and the adapter wrote back in its own test.
     expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { 1: ['my own words'], 2: ['A', 'B'] } }]])
     await draw(f.asks.choose.settled)

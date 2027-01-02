@@ -1,9 +1,10 @@
 // A model's question as a flat form (page.md 8.4; sidecar.md 5.5): each question its header,
 // its text and its choices, one of them (radio buttons) or several (`multi`, check boxes), and
-// "another answer" where the form allows one. "Send" once every question is answered; each
+// "another answer" where the form allows one. "Answer" once every question is answered; each
 // question's answer goes under its id (the harness's, or its position for Claude) as the texts
 // chosen, the typed one last. What is written in it is the page's, by its card (opened.ts).
 import { useContext, useId } from 'react'
+import { useT } from '@/i18n'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import type { Form, Question } from '../../api/harness'
@@ -33,9 +34,9 @@ export function answerOf(w: Written, q: Question): string[] {
   return typed !== '' ? [...g.picked, typed] : g.picked
 }
 
-/** `busy`: its answer is on its way, and the form is off as a whole. Without `send` it can be written and not sent. `beside`: a word beside "send". */
-export function QuestionForm({ id, form, busy, send, beside }: { id: string; form: Form; busy: boolean; send?: (answer: Record<string, string[]>) => void; beside?: string }) {
-  const { t } = useChatText()
+/** `busy`: its answer is on its way, and the form is off as a whole. `beside`: a word beside "Answer". */
+export function QuestionForm({ id, form, busy, send, beside }: { id: string; form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void; beside?: string }) {
+  const { t } = useT()
   const [given, setGiven] = useCardDraft(id)
   const ready = form.questions.every(q => answerOf(given, q).length > 0)
   return (
@@ -44,8 +45,8 @@ export function QuestionForm({ id, form, busy, send, beside }: { id: string; for
         <One key={q.id} q={q} off={busy} g={of(given, q)} set={g => setGiven(new Map(given).set(q.id, g))} />
       ))}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button size="sm" disabled={busy || !ready || !send} onClick={() => send?.(Object.fromEntries(form.questions.map(q => [q.id, answerOf(given, q)])))}>
-          {t('ask.send')}
+        <Button size="sm" disabled={busy || !ready} onClick={() => send(Object.fromEntries(form.questions.map(q => [q.id, answerOf(given, q)])))}>
+          {t('choice.answer')}
         </Button>
         {beside !== undefined && <span className="text-xs text-ink-2">{beside}</span>}
       </div>

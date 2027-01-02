@@ -1,10 +1,11 @@
 // What an agent asks and does not wait for (page.md 8.4, sidecar.md 5.5): its questions, answered
 // here by a message of the user's to that agent, in the card's own thread (a card in a thread: in
 // that thread). The answer goes the way of every message the user sends (outbox.ts), under the
-// card's id as its draft, so a card has one; another word on it is written in the box. Answered,
-// the card is the answer with its state line, the choices on asking. What was being written here
-// and is not that answer stays under it, to copy or discard; an answer not sent yet or refused
-// says so on the card whatever became of it.
+// card's id and its opening as its draft, so an opening has one; another word on it is written in
+// the box. Answered, the card is the answer with its state line, the choices on asking; settled or
+// over, it says so and has no form. What was being written here and is not that answer stays under
+// it, to copy or discard, and is in the form of the next opening; an answer not sent yet or
+// refused says so on the card whatever became of it.
 import { useContext, useEffect } from 'react'
 import { visible } from '@/content/visible'
 import type { Message } from '../../api/messages'
@@ -17,7 +18,7 @@ import { CardDraftsContext, useOpened, useOpenedIn } from '../opened'
 import { drawn, useOutboxes, usePending } from '../outbox'
 import { RefsContext } from '../refs'
 import { StateLine } from '../StateLine'
-import { useChatText } from '../text'
+import { useCalled, useChatText } from '../text'
 import type { Carded } from './Card'
 import { answerOf, NOTHING, QuestionForm, useCardDraft } from './Question'
 
@@ -26,57 +27,67 @@ const MINUTE = 60_000
 export function QuestionCard({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   const { t, when } = useChatText()
   const asked = Date.parse(q.at)
-  const mine = useMine(m)
+  const mine = useMine(m, q)
   const { outbox, sent } = mine
+  // `--ask` has one question, and its text is that and the background. Codex's own lists what the form has.
+  const title = `${q.questions[0]!.title}\n\n`
   return (
     <>
       {/* Its output came late: the card stands where it came, and says when it was asked. */}
       {Date.parse(m.created_at) - asked >= MINUTE && <p className="text-xs text-ink-2" data-asked-at="">{t('ask.askedAt', { time: when(asked) })}</p>}
-      {q.answer === undefined ? <Open m={m} q={q} mine={mine} /> : <Answered m={m} q={q} mine={mine} answer={q.answer} />}
+      {q.questions.length === 1 && m.text.startsWith(title) && <div className="border-l-2 border-line pl-2.5" data-background=""><MessageText m={m} said={title} /></div>}
+      {q.answer !== undefined ? <Answered m={m} q={q} mine={mine} answer={q.answer} /> : q.state === 'open' ? <Open m={m} q={q} mine={mine} /> : <Ended m={m} q={q} mine={mine} />}
       {(sent?.state === 'held' || sent?.state === 'refused') && <NotSent p={sent} outbox={outbox} />}
     </>
   )
 }
 
-/** Of the card `m`: the outbox its answer goes through, that answer while it is there, and the last that was written from here: what was given, by its message. */
-function useMine(m: Message) {
+/** Of the card `m`: the outbox its answer goes through, the draft of this opening's (the service's `DraftId::opening`) and that answer while it is there, and the last that was written from here: what was given, by its message. */
+function useMine(m: Message, q: wire.QuestionCard) {
   const { channel, root } = m.place
   const at = { project: m.project, intent: channel.kind === 'intent' ? channel.id : undefined, root: root ?? m.id }
   const outbox = useOutboxes().of(at)
+  const draft = q.opening === 1 ? m.id : `${m.id}:${q.opening}`
   const [receipt, setReceipt] = useOpenedIn<{ id: string; given: unknown } | null>(useContext(CardDraftsContext), m.id, 'receipt', null)
-  return { at, outbox, sent: usePending(outbox).find(p => p.draft === m.id), receipt, setReceipt }
+  return { at, outbox, draft, sent: usePending(outbox).find(p => p.draft === draft), receipt, setReceipt }
 }
 type Mine = ReturnType<typeof useMine>
 
 function Open({ m, q, mine }: { m: Carded; q: wire.QuestionCard; mine: Mine }) {
   const { t } = useChatText()
-  const { agents } = useContext(RefsContext)!
   const [drafted] = useCardDraft(m.id)
-  const agent = m.record.id
-  const { at, outbox, sent, setReceipt } = mine
-  // Of those read, one that is not there is closed: a closed manager is in no list (agents.ts).
-  if (agents !== undefined && (agents.get(agent)?.state ?? 'closed') === 'closed') {
-    return (
-      <>
-        <Choices m={m} q={q} />
-        <p className="text-xs text-ink-2">{t('agent.closed')}</p>
-        <Unsent m={m} q={q} mine={mine} />
-      </>
-    )
-  }
+  const { at, outbox, draft, sent, setReceipt } = mine
   const send = (given: Record<string, string[]>) => {
     const text = messageOf(q, k => given[k]!)
-    const recipient = `agent:${agent}` as const
+    const recipient = `agent:${m.record.id}` as const
     const { channel } = m.place
     outbox.add({
-      draft: m.id,
+      draft,
       byReceipt: id => setReceipt({ id, given: drafted }),
-      message: drawn(at, text, recipient, m.id),
-      post: async () => ({ to: { channel: channel.kind, id: channel.id, root: at.root }, recipient, text, draft: m.id, files: [] }),
+      message: drawn(at, text, recipient, draft),
+      post: async () => ({ to: { channel: channel.kind, id: channel.id, root: at.root }, recipient, text, draft, files: [] }),
     })
   }
-  // Not before its agent is read: a closed one would never get the card's one answer.
-  return <QuestionForm id={m.id} form={{ questions: questionsOf(m, q) }} busy={sent !== undefined} send={agents && send} beside={t('ask.goesOn')} />
+  const underWay = sent?.state === 'sending' || sent?.state === 'sent'
+  return <QuestionForm id={m.id} form={{ questions: questionsOf(m, q) }} busy={sent !== undefined} send={send} beside={underWay ? t('answerWaits') : undefined} />
+}
+
+/** Settled by its asker, or over: what was asked and how it ended, without a form. */
+function Ended({ m, q, mine }: { m: Carded; q: wire.QuestionCard; mine: Mine }) {
+  const { t } = useChatText()
+  const called = useCalled()
+  const { agents } = useContext(RefsContext)!
+  const agent = agents?.get(m.record.id)
+  // Of those read, one that is not there is closed: a closed manager is in no list (agents.ts).
+  const closed = agents !== undefined && (agent?.state ?? 'closed') === 'closed'
+  const how = q.state === 'settled' ? [t('ask.settled', { agent: agent ? called(agent.name, agent.role) : m.record.id.slice(0, 8) })] : [t('ask.over'), ...(closed ? [t('agent.closed')] : [])]
+  return (
+    <>
+      <Choices m={m} q={q} />
+      <p className="text-xs text-ink-2" data-ended={q.state}>{how.join(' · ')}</p>
+      <Unsent m={m} q={q} mine={mine} />
+    </>
+  )
 }
 
 function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; mine: Mine; answer: Message }) {
@@ -105,7 +116,7 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
 /** What is written in the card's form, now that the form is gone: nothing while it is on its way, nor where the answer that stands is just that. */
 function Unsent({ m, q, mine, answer }: { m: Message; q: wire.QuestionCard; mine: Mine; answer?: Message }) {
   const [drafted, setDrafted] = useCardDraft(m.id)
-  const { outbox, sent, receipt } = mine
+  const { outbox, draft, sent, receipt } = mine
   const given = questionsOf(m, q).map(x => answerOf(drafted, x))
   const some = q.questions.flatMap((x, k) => (given[k]!.length > 0 ? [{ x, words: given[k]!.join(', ') }] : []))
   if (some.length === 0 || sent?.state === 'sending' || sent?.state === 'sent') return null
@@ -119,7 +130,7 @@ function Unsent({ m, q, mine, answer }: { m: Message; q: wire.QuestionCard; mine
         text={text}
         discard={() => {
           setDrafted(NOTHING)
-          outbox.remove(m.id)
+          outbox.remove(draft)
         }}
       />
     </div>

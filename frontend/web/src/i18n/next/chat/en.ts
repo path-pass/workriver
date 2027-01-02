@@ -138,10 +138,11 @@ const en = {
     notRecorded: 'The change is not recorded yet.',
     noDiff: 'The change has no diff to show.',
     other: 'another answer',
-    send: 'send',
     answered: 'answered: {{given}}',
     answeredBare: 'answered',
-    goesOn: 'it goes on without waiting',
+    // Settled by its asker; or over, as its agent or its intent is.
+    settled: 'Settled by {{agent}}',
+    over: 'No longer asked',
     askedAt: 'asked {{time}}',
     choices: 'see the choices',
     withdrawn: 'the harness withdrew the request',

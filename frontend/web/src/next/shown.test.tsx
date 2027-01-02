@@ -20,9 +20,11 @@ import { Refused } from './api/client'
 import { Live } from './api/live'
 import type { Message } from './api/messages'
 import { LiveContext } from './api/useLive'
-import type { Agent, Line, TaskRow } from './api/wire'
+import type { Agent, Line, QuestionCard, TaskRow } from './api/wire'
 import { details, FailedRead, RefusalLine } from './app/frames'
 import { Files } from './attachments/Files'
+import { Needs } from './attention/Needs'
+import { SharedNeeds, type AllNeeds } from './attention/shared'
 import { AgentName } from './chat/cards/Records'
 import asks from './chat/cards/__fixtures__/cards.json'
 import { MessageRow } from './chat/Message'
@@ -152,7 +154,7 @@ describe('each place by itself', () => {
   }
   const within = (node: React.ReactNode) => draw(
     <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-      <RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map([[by, { id: by, name: X, state: 'working' } as Agent]]) }}>
+      <RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map([[by, { id: by, name: X, role: 'worker', state: 'working' } as Agent]]) }}>
         <OpenedContext.Provider value={new Opened()}>
           <OutboxesContext.Provider value={new Outboxes()}>{node}</OutboxesContext.Provider>
         </OpenedContext.Provider>
@@ -211,16 +213,32 @@ describe('each place by itself', () => {
     vi.restoreAllMocks()
   })
 
-  it('a question: its title and its options, asked, answered and with its agent closed', async () => {
-    const q = (m: Message): Message => ({ ...m, record: { ...m.record!, question: { ...m.record!.question!, questions: [{ title: X, options: [X, 'b'] }, { title: X, options: [X, 'b'] }] } } })
+  it('a question: its title, its background and its options, asked, answered, over, and settled by whom', async () => {
+    const q = (m: Message, o: Partial<QuestionCard> = {}): Message => ({ ...m, text: `${X}\n\n${X}`, record: { ...m.record!, question: { ...m.record!.question!, questions: [{ title: X, options: [X, 'b'] }, { title: X, options: [X, 'b'] }], ...o } } })
     await within(<MessageRow m={q(open)} at={false} />)
     marked(4)
     await within(<MessageRow key="answered" m={q(answered)} at={false} />)
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'see the choices')!.click())
     marked(4)
-    await within(<RefsContext.Provider value={{ project: 'p', names: {}, agents: new Map() }}><MessageRow key="closed" m={q(open)} at={false} /></RefsContext.Provider>)
-    expect(host.querySelector('input')).toBeNull()
+    await within(<MessageRow key="over" m={q(open, { state: 'over' })} at={false} />)
     marked(4)
+    await within(<MessageRow key="settled" m={q(open, { state: 'settled', questions: [{ title: X }] })} at={false} />)
+    await vi.waitFor(() => expect(host.querySelector('[data-background]')!.textContent).toContain(M))
+    expect(host.querySelector('[data-ended]')!.textContent).toBe(`Settled by ${M} worker`)
+    marked(4)
+  })
+
+  it('"needs you": who asks and what, the intent, the project, a command’s beginning', async () => {
+    const at = { project: 'p', since: '2027-01-01T00:00:00Z', task: null, agent: by, agent_name: X }
+    const none = { gates: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], messages: [], names: {} }
+    const waits = {
+      ...none, project_titles: { p: X },
+      questions: [{ ...at, message: 'm1', role: 'worker', intent: { id: 'i', title: X }, title: X, more: 0 }],
+      rules: [{ ...at, id: 'v1', audience: 'everyone', message: 'm2' }],
+      approvals: [{ ...at, intent: 'i', approval: { id: 'a1', kind: 'command', summary: X, card: 'm3' } }],
+    } as unknown as AllNeeds
+    await within(<SharedNeeds.Provider value={{ data: waits, error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>)
+    marked(8)
   })
 })
 

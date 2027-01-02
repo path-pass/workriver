@@ -9,12 +9,13 @@
 // One held or refused keeps its state and the ones after it go on. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
 // and sent again under the same draft id when the stream is back, so a lost answer never posts
 // twice; a refused one stays with its refusal. Either way its row offers "send again" and
-// "remove". The outboxes are the page's (made where `Live` is, main.tsx): leaving a place loses
+// "remove". An answer whose question no longer waits for it is let go: sent again it would never
+// arrive, its card says what stands, and its words are in the card's draft (opened.ts). The outboxes are the page's (made where `Live` is, main.tsx): leaving a place loses
 // nothing that is not written yet. A reload loses it, and nothing is stored for it (the user,
 // 2026-12-10): while a post is held or sending, the page asks for the browser's own leave
 // warning, registered only then.
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { notRead, SignedOut, Unreachable } from '../api/client'
+import { notRead, Refused, SignedOut, Unreachable } from '../api/client'
 import { post, type Post } from '../api/conversation'
 import type { Message } from '../api/messages'
 
@@ -169,7 +170,8 @@ export class Outbox {
         if (typeof id === 'string') shown.byReceipt?.(id)
         this.put({ ...shown, state: 'sent', ...(typeof id === 'string' && { id }) })
       } catch (error) {
-        this.put(error instanceof Unreachable || error instanceof SignedOut ? { ...shown, post, state: 'held' } : { ...shown, post, state: 'refused', error })
+        if (shown.byReceipt && error instanceof Refused && error.refusal.code.startsWith('inputs.question_')) this.remove(draft)
+        else this.put(error instanceof Unreachable || error instanceof SignedOut ? { ...shown, post, state: 'held' } : { ...shown, post, state: 'refused', error })
       }
       this.settle(draft, id)
     })()
