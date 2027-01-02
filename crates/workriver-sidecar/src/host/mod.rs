@@ -15,6 +15,8 @@ pub mod input;
 pub mod lock;
 pub mod tied;
 
+pub(crate) use harness::LINE;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

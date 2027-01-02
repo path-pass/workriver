@@ -7,12 +7,45 @@
 //! reply is to come, by its request's `Resolved` when one is, by `AnswerRefused`, and by the
 //! settling function. The end of a turn names neither, and the core infers nothing from it.
 
+use base64::prelude::*;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{Core, Harness, Open};
 use crate::adapter::{Asked, Fact, HarnessEnd, UnusableOf};
-use crate::file::{EntryResult, NotDone};
+use crate::file::{EntryResult, NotDone, PAGE_BYTES};
 use crate::protocol::{Live, Settled};
+
+/// A picture stays in its row's body while its base64 is no longer than this (4.1).
+const PICTURE: usize = 4 * 1024;
+
+/// Takes the `pictures` a tool returned out of the `body` of a row that keeps `raw` bytes of
+/// frame (4.1): of each, `data` goes and the length and the SHA-256 of what it decodes to come,
+/// and the body's `pictures` names its place, so none has to be told by its shape.
+/// A `data` that is short or no base64 stays, and all of them where the row would still not fit
+/// a page with its frame, as the reader counts it: no page would show the frame.
+fn without_pictures(body: &mut Value, pictures: &[(usize, String)], raw: usize) {
+    if pictures.is_empty() || raw > PAGE_BYTES {
+        return;
+    }
+    let mut short = body.clone();
+    let mut out = Vec::new();
+    for (n, at) in pictures {
+        let Some(picture) = short.pointer_mut(at).and_then(Value::as_object_mut) else { continue };
+        let Some(bytes) = picture.get("data").and_then(Value::as_str).filter(|d| d.len() > PICTURE).and_then(|d| BASE64_STANDARD.decode(d).ok()) else { continue };
+        picture.remove("data");
+        picture.insert("bytes".into(), json!(bytes.len()));
+        picture.insert("sha256".into(), json!(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        out.push(n);
+    }
+    if out.is_empty() {
+        return;
+    }
+    short["pictures"] = json!(out);
+    if short.to_string().len() + raw <= PAGE_BYTES {
+        *body = short;
+    }
+}
 
 impl Core {
     pub(super) fn fact(&mut self, f: Fact) {
@@ -68,7 +101,20 @@ impl Core {
             Fact::Request(asked) => self.request(*asked),
             Fact::Resolved { instance } => self.resolved(instance),
             Fact::AnswerRefused { instance } => self.answer_refused(instance),
-            Fact::Output(e) => self.batch(&e.kind, e.body),
+            Fact::Output(e) => {
+                if e.kind == "delta" {
+                    if self.join(&e) {
+                        return;
+                    }
+                    self.delta_bytes = e.body.to_string().len();
+                    self.delta_within = e.within;
+                }
+                self.batch(&e.kind, e.body);
+                // Its own row, and only where that row took the line's frame (4.1, "one frame").
+                if let Some(row) = self.batched.last_mut() && let Some(raw) = &row.raw {
+                    without_pictures(&mut row.body, &e.pictures, raw.len());
+                }
+            }
             Fact::Unusable { reason, text, of } => self.unusable(reason, text, of),
             Fact::Usable => self.usable(),
             Fact::Background(b) => self.background = b,

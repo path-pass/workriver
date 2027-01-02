@@ -70,14 +70,15 @@ pub mod fake {
     //! `answer_refused {instance}` (a word about the answer written to the request of that
     //! number; never read by `req`); `say {text}`; `unusable {reason, text?, id | turn}` (`id`:
     //! the entry whose write was answered so; `turn`: the harness turn that failed so); `usable`;
-    //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output);
+    //! `delta {text, item?, of?}`; `compacted`; `mixed {item?}` (two facts of one line:
+    //! `compacted`, then output);
     //! `tool {item, phase, title, pid?}` (a command's item); `background {text, count?}` (what
     //! runs in the background now: `count` 1 unless said; a blank `text` is nothing).
 
     use std::path::PathBuf;
 
     use serde_json::{Value, json};
-    use crate::adapter::{Adapter, Asked, Command, Environment, Event, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span, UnusableOf};
+    use crate::adapter::{Adapter, Asked, Command, Environment, Fact, HarnessEnd, HarnessRequest, Offer, Out, Requests, Span, UnusableOf, row};
     use crate::launch::{Guide, Launch};
     use crate::protocol::Background;
 
@@ -177,7 +178,7 @@ pub mod fake {
                 return self.read_line(bytes, out);
             }
             let delta = serde_json::from_slice::<Value>(bytes).ok().filter(|v| v["t"] == "delta").map(|v| v["text"].as_str().unwrap_or_default().to_owned());
-            let joined = |text: String| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": text}) });
+            let joined = |text: String| row("delta", json!({"item": "m", "of": "message", "text": text}));
             match (delta, self.held.take()) {
                 (Some(piece), None) => {
                     self.held = Some(piece);
@@ -195,14 +196,14 @@ pub mod fake {
         }
 
         fn flush(&mut self, _: &mut Out) -> Vec<Fact> {
-            self.held.take().map(|text| Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": text}) })).into_iter().collect()
+            self.held.take().map(|text| row("delta", json!({"item": "m", "of": "message", "text": text}))).into_iter().collect()
         }
     }
 
     impl Fake {
         fn read_line(&mut self, bytes: &[u8], out: &mut Out) -> Vec<Fact> {
             let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
-                return vec![Fact::Output(Event { kind: "other".into(), body: json!({"native": String::from_utf8_lossy(bytes)}) })];
+                return vec![row("other", json!({"native": String::from_utf8_lossy(bytes)}))];
             };
             let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
             let o = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -228,7 +229,7 @@ pub mod fake {
                 "echo" => Fact::Echo { entry: s("id"), turn: s("turn") },
                 "refused" => Fact::Refused { entry: s("id"), error: s("error") },
                 // The model's output in that turn: its row, then the fact that it began.
-                "output" => return vec![Fact::Output(Event { kind: "message".into(), body: json!({"item": "o", "text": s("text")}) }), Fact::ModelOutput { turn: s("turn") }],
+                "output" => return vec![row("message", json!({"item": "o", "text": s("text")})), Fact::ModelOutput { turn: s("turn") }],
                 // A request: its options by id (each its own payload) or whole (`{id, label,
                 // payload}`, as [`asks`] gives an adapter's), and the fields an adapter fills.
                 "request" => Fact::Request(Box::new(Asked {
@@ -263,7 +264,7 @@ pub mod fake {
                     // A request of a kind this adapter does not know: refused at once (5.5).
                     out.write(line(json!({"t": "error", "req": id()})));
                     return vec![
-                        Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
+                        row("other", json!({"native": v})),
                         Fact::Notice { text: format!("the agent asked for something workriver cannot show: {}", s("method")), level: "warning".into(), show: true },
                     ];
                 }
@@ -273,11 +274,11 @@ pub mod fake {
                     None => return Vec::new(),
                 },
                 "answer_refused" => Fact::AnswerRefused { instance: instance() },
-                "say" => Fact::Output(Event { kind: "message".into(), body: json!({"item": "m", "of": "message", "text": s("text")}) }),
+                "say" => row("message", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": "message", "text": s("text")})),
                 // A streamed piece of a message's text.
-                "delta" => return vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": s("text")}) })],
+                "delta" => return vec![Fact::Streamed, row("delta", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": v.get("of").unwrap_or(&json!("message")), "text": s("text")}))],
                 // A command's item, with the process the harness gives for it (4.3, 97).
-                "tool" => Fact::Output(Event { kind: "tool".into(), body: json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")}) }),
+                "tool" => row("tool", json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")})),
                 "unusable" => Fact::Unusable {
                     reason: s("reason"),
                     text: o("text"),
@@ -291,15 +292,15 @@ pub mod fake {
                 // names a turn is the model's output in it.
                 "row" => {
                     let began = o("turn").map(|turn| Fact::ModelOutput { turn });
-                    return [Fact::Output(Event { kind: s("kind"), body: v["body"].clone() })].into_iter().chain(began).collect();
+                    return [row(&s("kind"), v["body"].clone())].into_iter().chain(began).collect();
                 }
                 "usable" => Fact::Usable,
                 // What runs in the background now, in a row as each adapter writes one.
-                "background" => return vec![Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }), Fact::Background(Background::new(&s("text"), v["count"].as_u64().unwrap_or(1) as u32))],
+                "background" => return vec![row("other", json!({"native": v})), Fact::Background(Background::new(&s("text"), v["count"].as_u64().unwrap_or(1) as u32))],
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
-                "mixed" => return vec![Fact::Compacted, Fact::Output(Event { kind: "delta".into(), body: json!({"item": "m", "of": "message", "text": "x"}) })],
-                _ => Fact::Output(Event { kind: "other".into(), body: json!({"native": v}) }),
+                "mixed" => return vec![Fact::Compacted, row("delta", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": "message", "text": "x"}))],
+                _ => row("other", json!({"native": v})),
             }]
         }
     }
@@ -2309,6 +2310,14 @@ pub mod program {
         let i = args.iter().position(|a| a == "--lock-fd")?;
         args.get(i + 1)?.parse().ok()
     }
+}
+
+/// A picture of `n` bytes as a harness gives one: its base64, and its SHA-256 in hex.
+pub fn picture(n: usize) -> (String, String) {
+    use base64::prelude::*;
+    use sha2::{Digest, Sha256};
+    let bytes: Vec<u8> = (0..n).map(|i| (i * 31 % 251) as u8).collect();
+    (BASE64_STANDARD.encode(&bytes), Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
 pub fn epoch() -> u128 {

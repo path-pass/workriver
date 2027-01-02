@@ -1,6 +1,7 @@
 //! The data service owns neither machine's originals. Even the machine
 //! sharing the computer with it has an independent directory.
 use super::*;
+use workriver::store::rusqlite::Connection;
 use workriver_unit::new_id;
 use serde_json::Value;
 
@@ -40,6 +41,14 @@ pub fn read_the_right_machine() {
         assert_eq!(page["items"][0]["seq"], 2);
         let older = get(&format!("{url}?raw=1&file={file}&before={}",page["older"].as_str().unwrap())).1;
         assert_eq!(older["items"][0],row["item"]);
+        // A frame that is not what its row says is that row's error, on a page and alone.
+        let db = Connection::open(&path).unwrap();
+        db.execute("UPDATE event SET raw=x'28B52FFD' WHERE seq=2", []).unwrap();
+        let whole = get(&format!("{url}?raw=1")).1;
+        assert_eq!(whole["items"][0],row["item"]);
+        assert_eq!(whole["items"][1], json!({"file":file,"generation":1,"seq":2,"unreadable":true}));
+        assert_eq!(get(&format!("{url}?file={file}&row=2&generation=1")), (200, json!({"item":whole["items"][1]})));
+        drop(db);
         let card = get(&format!("/api/machines/{id}/processes")).1;
         assert_eq!(card["items"], json!([]), "{card}");
         assert_eq!(card["files"], json!([{"agent":agent,"size":fs::metadata(&path).unwrap().len()

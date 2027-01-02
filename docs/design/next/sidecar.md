@@ -860,11 +860,15 @@ latency the sidecar, in a testing build, marks the return of its successful
 commit. The row's `at` was set earlier.
 
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 3; file = its identity (3.5)
+meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 4; file = its identity (3.5)
 event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-      kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
-      raw TEXT)                      -- the harness's frame as received, or NULL (below)
+      kind TEXT NOT NULL, at TEXT NOT NULL,
+      raw_size INTEGER,              -- the frame's bytes as received, NULL with no frame.
+                                     -- Before body and raw, so it is read without them
+      body TEXT NOT NULL,            -- JSON
+      raw TEXT)                      -- the harness's frame as received: compressed, a BLOB,
+                                     -- or as it came, TEXT; or NULL (below)
   index (turn, seq); index (kind, seq)
   index (item, generation, seq) of the `tool` rows -- item: body's `item`, NULL for a body
                                      -- that is not JSON; a file request's change (5.5)
@@ -894,15 +898,20 @@ and generation together. If that generation is earlier than this start, there is
 first row of this generation and nothing to replay. This leaves the reads of the
 entries and of a resumed session's history unchanged.
 
-**What a row means is part of the format: the entries are format 3.** No earlier format
-was released and no installation has a file of one, so no file is migrated: a file of a
-format this version does not know is not opened for writing (below), and every reader
-meets it as unreadable. No writer changes a file's format in place, so a reader that
-opened a file reads it in that format to its end.
+**What a row means is part of the format.** Format 3 has no `raw_size`, and its `raw` is
+always the frame as it came. Format 4 keeps the frame compressed. **A new file is made in
+format 4; one of format 3 is read, and written on, in format 3 to its end**, uncompressed.
+No earlier format was released. No writer changes a file's format in place, so a reader that
+opened a file reads it in that format to its end. The format is read before anything that
+only one of the two has. A file of any other format is not opened for writing (below), and
+every reader meets it as unreadable. So a workriver that knows format 3 alone cannot start an
+agent whose file is of format 4 ([data.md](data.md) section 5).
 
-A file whose `format` this version does not know is not opened for writing, and nothing
-is written to it: the format is read before anything else is done to the file, the
-journal mode included. The sidecar logs the reason and exits with a status of its own
+**A file is made new only when there is nothing in it**, no table (a start cut short before its
+first commit leaves one). A file whose `format` this version does not know, or that has tables
+and no `format`, is not opened for writing, and nothing is written to it: the format is read
+before anything else is done to the file, the journal mode included. Every reader meets either
+as unreadable, and a file with nothing in it as one that is not ready. The sidecar logs the reason and exits with a status of its own
 (74, **[two-way]**). **It does not report `stopped`**: that notice is a row of this file
 first (3.3), and this is the file it may not write. (The text had both; the check of
 slice N2.1 found that they cannot both hold.) The machine service learns of it as of any sidecar
@@ -920,12 +929,26 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   an event, and they do not change.
 - **A streamed delta keeps its mapped text and no `raw`** (decision 99, the former
   OPEN 12). A delta is a frame that carries one piece of an item's text or output while
-  it streams, and gives `delta` rows only. What the user wants kept is the complete
+  it streams, and gives `delta` rows only. **Only a piece that is kept loses its frame**: a
+  delta of a kind the adapter does not know, or with no text or no item to name, is an
+  `other` row with its frame, whole. So is one of Codex's that does not name its thread and its
+  turn: what its item's name holds within is then not known. An empty name is none. **One kind leaves nothing at all**: Claude's
+  `signature_delta`, neither frame nor row: by the vendor's schema the thinking block's own frame
+  has the signature (5B.3). What the user wants kept is the complete
   output, and that is the frame of the **completed item**, which is kept whole and holds
-  the whole text and output. So a `delta` row's `raw` is always NULL, and **an adapter
-  may join the pieces of several delta frames into one `delta` row** (4.3). What is not
-  kept: how the text was cut into pieces and when each came (the envelope of a delta
-  names the thread, the turn and the item, which the completed frame names too). The
+  the whole text and output. So a `delta` row's `raw` is always NULL, and **one `delta` row
+  holds the pieces of several delta frames**: the core adds a piece's text to the newest row
+  not yet committed, `frame` rows passed over, when that is a `delta` of the same item (one
+  with a name), `of` and turn, and its body stays below 64 KiB as it is stored, far from the
+  4 MiB above which a row is sent up in parts. **An item's name holds within one thread and one
+  turn of the harness**: Codex's deltas name both, the adapter gives them with the piece, and the
+  core joins only pieces of the same; they are in no row. (Claude's item has its message's id in
+  its name, which is enough.) A piece after any other row begins a row of its
+  own, so none stands before a row it followed. The row has the `seq` and the time of its
+  first piece; a piece that joins takes no `seq`. Both harnesses get it, and an adapter may
+  join pieces before that. What is not
+  kept: how the text was cut into pieces and when each came within 100 ms (the envelope of a
+  delta names the thread, the turn and the item, which the completed frame names too). The
   pieces of an item that never completed (a turn cut by a crash) are in their `delta`
   rows as mapped text, with no frame. **What the use cases showed** (M3, 0.174.0): for an
   agent message, a reasoning summary, a reasoning text and a plan the completed item's
@@ -942,14 +965,44 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   which is there only to hold it. No row's `raw` holds two frames. The rule in one
   place: the line is kept with the first row it gives, unless that row is a `delta`. A
   row no frame gave (`prompt`, `closed`, a `state` the core derived) has NULL.
+- **A picture a tool returned is in `raw` alone.** In the `output` of a `tool` row with
+  `phase` `completed`, a block of exactly one of these shapes, in the list named, loses `data`
+  and gets `bytes` (the length decoded) and `sha256` (of the decoded bytes, in hex) in its
+  place:
+
+  | From | The list | The block |
+  |---|---|---|
+  | Claude | `output` | `{"type": "image", "source": {"type": "base64", "media_type", "data"}}` |
+  | Codex, the result of an MCP call of status `completed` | `output.content` | `{"type": "image", "data", "mimeType"}` |
+
+  Only when its type is `image/…`, its `data` is longer than 4 KiB and base64 throughout, and
+  **this very row keeps the frame** and fits a page with it (4 MiB, the frame counted as
+  received, section 7): the picture can then always be read back. **The row says which blocks
+  these are**: `pictures`, a field of the body beside `output`, is the list of their places in
+  the list named, from 0, and is there only when one lost its `data`. It counts in the size that
+  has to fit. A reader goes by it alone and never by a block's shape: a tool can itself return
+  the length and the SHA-256 of a picture it did not give. Of several results in one
+  frame the first row alone keeps it, so the others keep their pictures. Everything else stays as
+  it came: a request and its options, a tool's `input`, `structuredContent`, `_meta`, an error,
+  the result of a call that failed. The adapter says where the blocks are, since it knows the
+  shapes; the core, which knows the row that took the frame, takes the bytes out. The harness's
+  own frame may hold the picture twice, as Claude's does; compressed (below), both together take
+  less room than one as base64.
 - **"As received" at the edges.** `raw` holds the line's bytes whether or not they are
-  valid UTF-8: the column is declared TEXT, SQLite stores the bytes as given, and the
-  reader hands them back as bytes (the page shows a byte that is no text as a
-  replacement mark). A line longer than the line reader's bound is cut there by the
+  valid UTF-8: SQLite stores the bytes as given, compressed or not, and the reader hands
+  them back as bytes (the page shows a byte that is no text as a replacement mark). A line
+  longer than the line reader's bound is cut there by the
   reader before the core sees it: `raw` then holds that head and not the line, which is
   the stated limit of "whole". The bound is **[two-way]**: 64 MiB, against a largest frame
   of 35,885 bytes in a full run of the use cases (M11: a reply to
   `experimentalFeature/list`).
+- **Compressed when that is smaller** (format 4): a BLOB is one zstd frame of level 3 with
+  zstd's own checksum; a TEXT is the bytes as they came, which also a frame is that could
+  not be compressed. **What is kept is not trusted**: a size above the line reader's bound,
+  a TEXT that is not of `raw_size` bytes, a BLOB that is empty or not below `raw_size`, a
+  `raw` without its size or a size without `raw` is an error of that row, told from the two
+  lengths before any of `raw` is read. No more than `raw_size` bytes are unpacked; a BLOB that
+  gives more or fewer, or has anything behind the end of its one frame, is the same error.
 - **Opaque and harness-specific.** The core does not read it: it is handed the line
   together with the facts the adapter made of it, and stores it. Neither service parses
   it, and nothing of workriver's rules depends on it. Whoever reads it reads Codex's (or
@@ -976,16 +1029,41 @@ traces, so these are sizes of a frame and not of a day): a delta about 250 bytes
 item about 430 to 500, a turn's end about 540, a usage update about 510, a reply about
 290. The mapped text of a delta is a few characters. So:
 
-- The file grows by about as much again as it holds: one frame of some hundred bytes
-  beside each row that is not a `delta`, and a `frame` row for each notification that
-  gave none. A completed item repeats the text its deltas streamed, as its mapped row
-  already does. A request's frame and an `other` row's are in the file twice, as
-  `native` and as `raw`: small, and left so.
+- The file has one frame of some hundred bytes beside each row that is not a `delta`, and a
+  `frame` row for each notification that gave none. A completed item repeats the text its
+  deltas streamed, as its mapped row already does. A request's frame and an `other` row's are
+  in the file twice, as `native` and as `raw`, and left so.
+- Compressing a frame, measured on made-up ones with the release build on one Mac, both formats
+  in turn: a picture's of 1 MB is kept in 376 kB, a tool's text of 20 kB in 6.4 kB, a stream
+  frame of 235 bytes in 170. A commit of the picture took 2.7 ms in place of 6.8 (median), of
+  the text 0.22 in place of 0.16, of 1,000 stream frames 6.4 in place of 2.0. The longest of 580
+  took 30 ms; in format 3, 31.
 - **Deltas add nothing** (decision 99). Had they been kept, they would have been almost
   all of the cost: a delta's frame is about fifty times its text (a message of 2,000
   characters in pieces of about four is some 500 frames, about 125 KiB for 2 KiB of
   text). An estimate, since the size of a piece was not measured; it no longer decides
   anything.
+
+**What the pictures, the joined pieces, the two kinds of 4.3 and the compression save.** The
+sizes were counted after 35 hours of one installation: 1,763,004 `delta` rows (which would have
+been 692,796), 414 MB of pictures in 922 rows of the data service's copy, 214,577 `other` rows, of
+them 82,314 of the two kinds. Made-up lines in these proportions went through the adapters, the
+core and the writer of each version. In MB, for such 35 hours:
+
+| | Before | Less written | And compressed |
+|---|---|---|---|
+| Pieces | 290 | 140 | 140 |
+| Pictures | 1,250 | 840 | 320 |
+| `other` rows but for the two kinds | 300 | 300 | 200 |
+| The two kinds | 70 | 40 | 30 |
+| The rest: tools, messages, thinking, and the frames around them | 1,090 | 1,090 | 620 |
+| **The agents' files** | 3,000 | 2,400 | 1,300 |
+| **The data service's copy** | 1,470 | 730 | 730 |
+| Together in a day | 3.1 GB | 2.1 GB | 1.4 GB |
+
+How much the rest is was not counted: it is what the other lines leave of the 3,000 MB. Its texts
+were this repository's. Only an agent's new file is compressed, and no file that is there gets
+smaller.
 
 **Secrets.** A frame can carry what a tool printed, a file's content in a diff, an
 account's name in a reply. That is already so of the output's mapped rows, and `raw`
@@ -1078,9 +1156,9 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs. A model reported later goes in `runs_model` with the current state and turn | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`, which Codex gives as `null` for a question with no choices) | — |
-| `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
+| `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row, one piece or several joined (4.1) | — |
 | `reasoning` | `item`, `text` | — |
-| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
+| `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `pictures?`: the places of the pictures left to the frame (4.1), `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not, but for a picture's bytes in `output` (4.1). For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
 | `request` | `request`, `kind`, `item?`, `summary`, `cwd?` (where what it asks for runs, when the harness's frame says it, read by the adapter alone and never guessed: Codex's command approval's `cwd`, M1 and M13; its permissions request's, M15; a denied command's `action.cwd`, M20; none for Codex's file approval, M14, whose frame names none, or a question; none for Claude, whose `can_use_tool` names no directory, s4 and the SDK's `SDKControlPermissionRequest`; null when none), `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as parsed: an integer beyond 64 bits comes back as a float, `serde_json` without `arbitrary_precision`, for both harnesses; no request measured has one) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
 | `settled` | `request`, `how`. Which option was answered is not here: it is the answer's delivery, in the database | `pending_settled` |
 | `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |
@@ -1091,7 +1169,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `stopped` | `reason?`, `group`: what the end of the group's members left (2.8), `no_session?` (5B.2) | `stopped` |
 | `closed` | `outcome` | `closed` |
 | `other` | `native`: a frame the adapter has no kind for, whole: for Codex a reply to no call of its own with its result, an item of a kind it does not map with its method, a line that is not JSON as its text | — |
-| `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1) | — |
+| `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1). Two kinds are here by their exact names, since they tell a reader nothing and come often: Claude's `system` `thinking_tokens` and Codex's `turn/moderationMetadata`. Any kind the adapter does not know stays `other` | — |
 
 The table says what is in the file, after the check of slice N2.1; a reader ignores a
 field it does not know. Not yet written by N2.1's core, and N2.4's to add with the way
@@ -1099,8 +1177,9 @@ for the adapter to give them: `guide` in `launch` and in `prompt`, `usage` and `
 `turn`, `expires` in `request`.
 
 Any body may carry `source`: the harness's own sub-agent the frame came from. Rows of
-`delta` are batched: the sidecar commits pending output rows at most every 100 ms; a row
-that has a notice, and every step of an entry, is committed at once.
+`delta` are batched: the sidecar commits pending output rows at most every 100 ms, and the
+pieces of one item that come within that time are joined (4.1); a row that has a notice, and
+every step of an entry, is committed at once.
 
 ### 4.4 What the sidecar holds, and when it acts
 
@@ -2253,10 +2332,14 @@ An item is one content block of a turn of ours, named `<message id>:<index>`
 items hold (the message, the block open, the tool uses started) belongs to the turn and ends
 with it at its `result`.
 
-- **Deltas**: `content_block_delta`: `Streamed`, and a `delta` row `{item, text}` of
+- **Deltas**: `content_block_delta`: `Streamed`, and a `delta` row `{item, of, text}` of
   `text_delta`'s `text`, `thinking_delta`'s `thinking` or `input_json_delta`'s
-  `partial_json`, of the block open; a delta keeps no frame (4.1). A block's deltas join to
-  its `assistant` frame's text (s1, l1). `content_block_stop` closes the block.
+  `partial_json`, of the block open; a delta keeps no frame (4.1). `signature_delta` alone is
+  `Streamed` with no row: the thinking block in its `assistant` frame has the signature (the
+  vendor's schema; no case compares the two). Any other kind (the schema has `citations_delta`
+  and `compaction_delta` too; neither was seen) is an `other` row, whole, and so is one of
+  these without its text. A block's deltas join to its `assistant` frame's text (s1, l1).
+  `content_block_stop` closes the block.
 - **Blocks**: each `assistant` frame holds the block that is open (s1): `text` a `message`
   row, `thinking` a `reasoning` row, `tool_use` a `tool` row `{item, call: the block's id,
   tool, phase: "started", title: the tool's name, input}`. The kind of `tool` by the name:
@@ -2286,8 +2369,8 @@ with it at its `result`.
   when the model gave no description, the CLI puts the whole command there (s9, 2.1.354). The frame stays an `other` row. **A frame with no list that
   can be read is no empty list**: the log says so, with nothing of the frame, and nothing is
   shown until the next list.
-- **Read for nothing**, each kept as its frame's row: `system` `status`,
-  `api_retry`; `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
+- **Read for nothing**, each kept as its frame's row: `system` `status`, `api_retry`,
+  `thinking_tokens` (4.3); `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
 - **What the adapter does not know**: any other frame, type or subtype is an `other` row
   `{native: the frame}`; a line that is not JSON is one with its text. So is a frame that
   cannot be named from what was shown before it: a stream event, an `assistant` frame or a
@@ -3560,7 +3643,12 @@ Only `harness.json` names the harness left behind, with no independent check of 
   one start, the head and the end of the forward read come from that start alone
   in the same snapshot, including its frames (zero if empty). `raw` is
   asked for by a flag of the same read (one row by its `seq`, or a page), under the same
-  authorization; its bytes then count toward the 4 MiB. `raw` is never sent to the data
+  authorization; its bytes as received then count toward the 4 MiB, however few they are
+  kept in, and a row too large for a page is told by its sizes, its frame not unpacked. A
+  frame that cannot be had from what is kept (4.1) makes that row unreadable to this read
+  alone: the page's other rows are read. A frame read in parts is unpacked for each part. At
+  the line reader's bound of 64 MiB that is 16 parts and 0.4 to 1.5 s in all; nothing in the
+  product reads one so today. `raw` is never sent to the data
   service: it is a read the agent's machine answers, only while it can be reached
   ([services.md](services.md) 6.4, 8.2). The page offers it as "the harness's own frame"
   on a row, and shows it as text. `agent read` and the page use the same read.
@@ -3573,9 +3661,8 @@ Only `harness.json` names the harness left behind, with no independent check of 
 - An approval's whole request is its `request` event, read by `seq` at the data service,
   "not arrived yet" until it has come (services.md 8.1).
 - **Size**: the machine page shows each file's size (with its `-wal`) and the total, and
-  warns when the total is above 10 GiB. Nothing is deleted. With
-  `raw` the files are about twice what they were; streamed deltas add nothing (4.1,
-  decision 99).
+  warns when the total is above 10 GiB. Nothing is deleted. What `raw` adds to a file is in
+  4.1; streamed deltas add nothing (decision 99).
 
 ## 8. Idle reminders and quota, N2's part
 
@@ -4106,7 +4193,7 @@ above, and no rule of [delivery.md](delivery.md) rests on any of them.
 | D1 | One sidecar process per start; a dead sidecar is a dead start; no reattaching to a harness (section 1) | "Begun, and the harness process gone, is `unknown`" ([delivery.md](delivery.md) R5), `turn_ended` `unknown` and every recovery path are built on it. Reattaching later would need a harness that survives its pipes and a new meaning for an entry found begun at a start |
 | D2 | The spelling of `how`, of an entry's result and reason and of a delivery's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: a field not known ignored, any other difference a new protocol refused at `hello` (a frame that does not decode ends its connection), and a delivery whose `what` is of a kind the sidecar does not know ended `not_done`, `cannot_read` (3.2) |
 | D3 | The instance directory's lock and `harness.json` are what `dead` is (2.6) | A later version that observed otherwise would call a living old sidecar dead and start a second harness on the same session |
-| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session and any model and version reported (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
+| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, compressed from format 4 on, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session and any model and version reported (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
 | D5 | A delivery's id as text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
 | D6 | A turn is the sidecar's span of activity (4.5) | `agent.turn`, `delivery.turn` and a stop's target are stored |
 | D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network_allow`, `amend_network_deny`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored. The option ids are in stored requests, notices and answers. The page uses them for its labels |
@@ -5825,8 +5912,15 @@ Bedrock model, no Claude): section 6.2's Linux column and `getsid` on Linux; the
 | `tokio-tungstenite`, without TLS | The sidecar's WebSocket client | MIT; maintained, the usual one for tokio | It is what axum's `ws` feature builds on, so one copy serves both sides |
 | axum's `ws` feature | The machine service's `/api/sidecar` | axum is a dependency already | — |
 | `rusqlite` in `workriver-sidecar` | `output.sqlite` | Already in the workspace (bundled) | None added |
+| `base64` 0.22.1, `sha2` 0.11.1 | A picture that leaves a row's body (4.1) | MIT or Apache-2.0; maintained | None added: the product has both already, `base64` through axum's `ws` |
+| `zstd` 0.14.6, without its default features | The frames in `output.sqlite` (4.1) | BSD-3-Clause, and the C library in it too; maintained. `cc` builds it, as it does SQLite | 465 kB |
 
-Turned down: nothing. Process and signal calls stay on `libc`, `libproc` and `procfs`,
+Turned down for the frames, each tried on the made-up picture's frame of 4.1, which `zstd`
+makes 1/2.7 in 1.3 ms: `flate2` 1.2.0, whose window of 32 KiB does not reach the second copy
+of the picture (1/1.3 in 76 ms); `ruzstd` 0.9.1, all Rust, whose compressor has the fastest
+level only (1/1.3 in 34 ms). For the pictures: `base64` 0.23.1, in the lock through a test's
+client alone; `data-encoding` 2.11.1, which comes with `tungstenite` and would do as well.
+Process and signal calls stay on `libc`, `libproc` and `procfs`,
 which the carried code already uses.
 
 ### 14.4 OPEN, for the user

@@ -11,6 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 # The output file (sidecar.md 4.1). tool_item binds a usize byte limit via fallible_uint.
 rusqlite = { version = "0.43.0", features = ["bundled", "fallible_uint"] }
+# The harness's frames in it, compressed (sidecar.md 14.3). Without `legacy`, the formats from
+# before zstd 1.0, and `zdict_builder`: neither is used.
+zstd = { version = "0.14.6", default-features = false }
 # The loop around the core: the WebSocket, timers and signals on one thread.
 tokio = { version = "1.54.1", features = ["rt", "net", "sync", "signal", "time", "macros"] }
 # The sidecar's WebSocket client (sidecar.md 14.3): the version axum 0.8's `ws` builds on,
@@ -27,6 +30,14 @@ tempfile = { version = "3", optional = true }
 # The Claude adapter's session id and each prompt's UUID (sidecar.md 5B.1, 5B.2): the version
 # and feature workriver-unit builds, so nothing is added to the lock.
 uuid = { version = "1.29.3", features = ["v7"] }
+
+# A picture a tool returned stays in its frame alone (sidecar.md 4.1): its base64 is read and its
+# bytes hashed. The versions the product builds already (base64 through axum's `ws`), so
+# nothing is added to the lock. Turned down: base64 0.23.1, in the lock through a test's client
+# alone; `data-encoding` 2.11.1, which tungstenite brings and would do as well; a decoder of
+# our own.
+base64 = "0.22.1"
+sha2 = "0.11.1"
 
 # The harness's process group as the system lists it (sidecar.md 13: carried).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -53,8 +64,6 @@ fastrand = "2.5.0"
 axum = "0.8.9"
 # `test-util`: the host's last step on a paused clock, how long it waits read off that clock.
 tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros", "test-util"] }
-# A case's frames keep a model request by its size and digest.
-sha2 = "0.11.1"
 # The privacy scan of a case's dump and the one place it is scrubbed (tests/codex/mod.rs).
 regex = "1.13.1"
 # The acceptance rig's client of the page's API (tests/accept_real.rs): the daemon's own

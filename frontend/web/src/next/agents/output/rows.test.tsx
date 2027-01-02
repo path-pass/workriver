@@ -545,6 +545,79 @@ describe('the harness text drawn as text', () => {
     expect([...dyn!.querySelectorAll('[data-plain]')].map(p => JSON.parse(p.textContent!))).toEqual([{ id: 3 }, [{ type: 'inputText', text: 'found' }]])
   })
 
+  // The two blocks as the sidecar writes them, and `pictures`, its field that names their places (its
+  // adapter's tests: a_picture_a_tool_returned…, t9_a_picture…).
+  const sha256 = '0f'.repeat(32)
+  const claude = { type: 'image', source: { type: 'base64', media_type: 'image/png', bytes: 353_280, sha256 } }
+  const mcp = { type: 'image', mimeType: 'image/jpeg', bytes: 5000, sha256 }
+  const output = () => [...host.querySelectorAll('[data-output] [data-plain]')].map(p => p.textContent!)
+  const tool = (item: string, output: unknown, pictures?: unknown) => row('tool', { item, tool: 'other', phase: 'completed', output, ...(pictures === undefined ? {} : { pictures }) })
+  const whole = (rows: ReturnType<typeof row>[]) => {
+    draw(rows)
+    for (const b of host.querySelectorAll<HTMLButtonElement>('[data-output] button')) act(() => b.click())
+    return output().map(t => JSON.parse(t) as unknown)
+  }
+
+  it('a picture left to its row’s frame is a sentence in its place, in the page’s language', async () => {
+    const rows = [
+      tool('msg_1:0', [{ type: 'text', text: 'one' }, claude], [1]),
+      tool('mcp_1', { content: [mcp], structuredContent: { content: [mcp] }, _meta: null }, [0]),
+    ]
+    expect(whole(rows)).toEqual([
+      [{ type: 'text', text: 'one' }, 'a picture, PNG, 345 kB'],
+      // Only in the list the sidecar takes them from: what else the result says stays.
+      { content: ['a picture, JPEG, 4.9 kB'], structuredContent: { content: [mcp] }, _meta: null },
+    ])
+    try {
+      // The unit's case is the browser's own, by the language.
+      for (const [lang, said] of [['zh-CN', /^一张图片，PNG，345 kB$/i], ['ja', /^画像、PNG、345 kB$/i]] as const) {
+        await act(() => i18n.changeLanguage(lang))
+        expect(JSON.parse(output()[0]!)[1]).toMatch(said)
+      }
+    } finally {
+      await act(() => i18n.changeLanguage('en'))
+    }
+  })
+
+  it('a row whose pictures are drawn again unchanged works nothing out again', () => {
+    const made = vi.spyOn(Intl, 'NumberFormat')
+    try {
+      const body = { item: 'a', tool: 'other', phase: 'completed', output: [mcp, mcp], pictures: [0, 1] }
+      const items = [row('tool', body)]
+      draw(items)
+      expect(output()).toHaveLength(1)
+      const first = made.mock.calls.length
+      draw(items)
+      expect(made.mock.calls.slice(first)).toEqual([])
+      expect(JSON.parse(output()[0]!)).toEqual(['a picture, JPEG, 4.9 kB', 'a picture, JPEG, 4.9 kB'])
+      // What did change is drawn: here the places named.
+      draw([{ ...items[0]!, body: { ...body, pictures: [1] } }])
+      expect(JSON.parse(output()[0]!)).toEqual([mcp, 'a picture, JPEG, 4.9 kB'])
+    } finally {
+      made.mockRestore()
+    }
+  })
+
+  it('only the blocks the sidecar names are such pictures: what a tool said of one is drawn as it came', () => {
+    // The same output with the field and without it, in both lists; a tool that gives a picture's
+    // data about it and no picture; and one beside a picture that was taken out.
+    expect(whole([tool('a', [claude], [0]), tool('b', [claude]), tool('c', { content: [mcp] }, [0]), tool('d', { content: [mcp] }), tool('e', [mcp]), tool('f', [claude, claude, mcp], [1])])).toEqual([
+      ['a picture, PNG, 345 kB'], [claude], { content: ['a picture, JPEG, 4.9 kB'] }, { content: [mcp] }, [mcp], [claude, 'a picture, PNG, 345 kB', mcp],
+    ])
+  })
+
+  it('a place named that holds no picture’s type and size is drawn as it came, and a type with its controls visible', () => {
+    const strange = [null, 7, 'image', [], {}, { type: 'image', source: null }, { type: 'image', source: 'x' }, { ...mcp, mimeType: { toString: 1 } }, { ...mcp, bytes: '5000' }, { type: 'image', mimeType: 'image/png' }]
+    expect(whole([
+      tool('a', strange, strange.map((_, n) => n)),
+      tool('b', { content: 'text' }, [0]),
+      tool('c', [claude], 0),
+      tool('d', [claude], [1, -1, '0', null]),
+      tool('e', { content: [{ ...mcp, mimeType: 'image/<b>x</b>\u202e' }] }, [0]),
+    ])).toEqual([strange, { content: 'text' }, [claude], [claude], { content: ['a picture, <B>X</B>⟨U+202E⟩, 4.9 kB'] }])
+    expect(host.querySelector('[data-output] b')).toBeNull()
+  })
+
   it('settles streamed parts where recorded, with input only at start and output only at completion', () => {
     n = 0
     const items = [
@@ -577,19 +650,20 @@ describe('the harness text drawn as text', () => {
   })
 
   it.each([
-    ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'no frame of its own'],
-    ['zh-CN', '机器已断线。', '机器读取失败。', '没有自己的帧'],
-    ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', '固有のフレームなし'],
-  ])('a raw frame distinguishes a cut, failure and empty answer (%s)', async (lang, cut, failed, none) => {
+    ['en', 'The machine is cut off.', 'The machine could not complete the read.', 'no frame of its own', 'a row that cannot be read'],
+    ['zh-CN', '机器已断线。', '机器读取失败。', '没有自己的帧', '一行读不出来'],
+    ['ja', 'マシンが切断されています。', 'マシンでの読み取りに失敗しました。', '固有のフレームなし', '読めない行'],
+  ])('a raw frame distinguishes a cut, failure, an empty answer and a damaged one (%s)', async (lang, cut, failed, none, damaged) => {
     const previous = i18n.language
     try {
       await i18n.changeLanguage(lang)
       const refuse = (code: string) => new Refused(code === 'machine.read_failed' ? 503 : 422, { kind: code === 'machine.read_failed' ? 'unavailable' : 'invalid', code, params: { machine: 'far' }, message: 'unused' })
-      const rows = ['a', 'b', 'c'].map(id => row('tool', codex.command(id, 'started')))
+      const rows = ['a', 'b', 'c', 'd'].map(id => row('tool', codex.command(id, 'started')))
       vi.mocked(outputRow).mockRejectedValueOnce(refuse('machine.cut_off')).mockRejectedValueOnce(refuse('machine.read_failed')).mockResolvedValueOnce(rows[2])
+        .mockResolvedValueOnce({ file: 'a', generation: 1, seq: rows[3]!.seq, unreadable: true })
       draw(rows)
       for (const button of host.querySelectorAll<HTMLButtonElement>('[data-raw-ask]')) await act(async () => button.click())
-      expect([...host.querySelectorAll('[data-raw]')].map(r => r.textContent)).toEqual([cut, failed, none])
+      expect([...host.querySelectorAll('[data-raw]')].map(r => r.textContent)).toEqual([cut, failed, none, damaged])
     } finally {
       await act(async () => void (await i18n.changeLanguage(previous)))
     }

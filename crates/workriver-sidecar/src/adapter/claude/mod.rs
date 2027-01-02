@@ -95,7 +95,7 @@ impl Claude {
             },
             Some("background_tasks_changed") => [vec![other(frame.clone())], background(&frame["tasks"])].concat(),
             // Read for nothing: the frame row keeps them (4.1).
-            Some("status" | "api_retry") => Vec::new(),
+            Some("status" | "api_retry" | "thinking_tokens") => Vec::new(),
             _ => vec![other(frame.clone())],
         }
     }

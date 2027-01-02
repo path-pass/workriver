@@ -909,6 +909,9 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("task_dep", "main"),
     // Whether a merge needs the user's yes.
     ("project", "merge_yes"),
+    // A frame's bytes as received, in an agent's file (sidecar.md 4.1, format 4). `raw` stays in:
+    // the frames here are too short to get smaller, so each is kept as it came, as in format 3.
+    ("event", "raw_size"),
 ];
 /// The columns gone since, empty in every row pinned: (table, column, the one it followed).
 const GONE_COLUMNS: &[(&str, &str, &str)] = &[("task", "cause", "reviewed_sha"), ("finding", "fix_task_id", "decided_note")];

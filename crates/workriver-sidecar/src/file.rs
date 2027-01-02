@@ -5,8 +5,9 @@
 //! `meta`: the format and the file's identity.
 //! `event`: what the harness did and what the sidecar decided, in `seq` order,
 //! which is the order of what the sidecar reports (D9); beside each row's mapped `body`, the
-//! harness's frame as it came (`raw`, decision 98). `entry`: one row per delivery of the
-//! agent, across its starts, in the three states of 4.2 (written by [`Tx::entries`]).
+//! harness's frame as it came (`raw`, decision 98), compressed in format 4. `entry`: one row
+//! per delivery of the agent, across its starts, in the three states of 4.2 (written by
+//! [`Tx::entries`]).
 //!
 //! A row is decoded in one place, [`crate::notice`]: what the sidecar sends of the event rows
 //! comes through it.
@@ -22,11 +23,79 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::host::LINE;
 
-/// The `format` this version writes and reads (`meta`). What a row means is part of it: 3
-/// holds the entries (4.1). A file of any other format is not opened for writing, and a
-/// reader reads nothing of it: it is unreadable (4.1).
-pub const FORMAT: &str = "3";
+/// The `format` (`meta`) a new file is made in. What a row means is part of it (4.1).
+pub const FORMAT: &str = "4";
+
+/// The formats this version writes and reads. A file keeps its own to its end. One of any
+/// other is not opened for writing, and a reader reads nothing of it: it is unreadable (4.1).
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    /// `raw` is the frame as it came.
+    Three,
+    /// `raw` is the frame compressed, a BLOB, or as it came, TEXT, when that is no larger;
+    /// `raw_size` is its bytes as they came.
+    Four,
+}
+
+impl Format {
+    /// Of the file `conn` is on; none when there is nothing in it yet. Asked before anything of
+    /// the file that only one format has.
+    fn of(conn: &Connection) -> Result<Option<Format>, OpenError> {
+        // Asked first: a new file gets its tables and its format in one transaction, so one that
+        // has the first by now has the second too.
+        if conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)", [], |r| r.get(0))? {
+            return Ok(None);
+        }
+        match format_of(conn)? {
+            None => Err(OpenError::NoFormat),
+            Some(f) if f == "3" => Ok(Some(Format::Three)),
+            Some(f) if f == FORMAT => Ok(Some(Format::Four)),
+            Some(f) => Err(OpenError::Format(f)),
+        }
+    }
+
+    /// The bytes of a row's frame as it came, in SQL: 0 for none, -1 when what is kept cannot
+    /// be it. Neither a length nor a type reads any of the frame.
+    fn sent(self) -> String {
+        match self {
+            Format::Three => "COALESCE(octet_length(raw), 0)".into(),
+            Format::Four => format!("CASE WHEN typeof(raw) = 'null' AND typeof(raw_size) = 'null' THEN 0
+                WHEN typeof(raw_size) = 'integer' AND raw_size <= {LINE}
+                    AND (typeof(raw) = 'text' AND octet_length(raw) = raw_size
+                        OR typeof(raw) = 'blob' AND octet_length(raw) BETWEEN 1 AND raw_size - 1) THEN raw_size
+                ELSE -1 END"),
+        }
+    }
+
+    /// The frame of `size` bytes ([`Format::sent`]) that is kept as `raw`: `Ok(None)` for
+    /// none, `Err` for a compressed one that does not give these bytes and end there.
+    fn frame(self, raw: ValueRef<'_>, size: usize) -> Result<Option<Vec<u8>>, ()> {
+        match raw {
+            ValueRef::Blob(b) if self == Format::Four => unpack(b, size).map(Some).ok_or(()),
+            ValueRef::Text(b) | ValueRef::Blob(b) => Ok(Some(b.to_vec())),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// `raw` as one zstd frame with its checksum, when that is smaller. Anything that keeps it from
+/// being made leaves the frame as it came.
+fn pack(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut zstd = zstd::bulk::Compressor::new(3).ok()?;
+    zstd.include_checksum(true).ok()?;
+    zstd.compress(raw).ok().filter(|packed| packed.len() < raw.len())
+}
+
+/// The `size` bytes `packed` holds: never more are made. `decompress` takes several frames in a
+/// row, so that there is one, and nothing behind it, is asked first.
+fn unpack(packed: &[u8], size: usize) -> Option<Vec<u8>> {
+    if zstd::zstd_safe::find_frame_compressed_size(packed) != Ok(packed.len()) {
+        return None;
+    }
+    zstd::bulk::decompress(packed, size).ok().filter(|raw| raw.len() == size)
+}
 
 /// A page of rows is at most this many rows (section 7)...
 pub const PAGE_ROWS: usize = 500;
@@ -40,7 +109,7 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-    kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,
+    kind TEXT NOT NULL, at TEXT NOT NULL, raw_size INTEGER, body TEXT NOT NULL,
     raw TEXT);
 CREATE INDEX IF NOT EXISTS event_turn ON event(turn, seq);
 CREATE INDEX IF NOT EXISTS event_kind ON event(kind, seq);
@@ -299,6 +368,8 @@ pub enum OpenError {
     NotReady,
     /// A `format` this version does not know: not opened for writing, and not written to.
     Format(String),
+    /// Tables and no `format`: no new file, and nothing says how to read it. Not written to.
+    NoFormat,
     Sqlite(rusqlite::Error),
 }
 
@@ -307,6 +378,7 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::NotReady => f.write_str("the output file has no format yet"),
             OpenError::Format(v) => write!(f, "the output file has format {v}, which this version does not know"),
+            OpenError::NoFormat => f.write_str("the output file has tables and no format"),
             OpenError::Sqlite(e) => write!(f, "the output file cannot be opened: {e}"),
         }
     }
@@ -320,8 +392,6 @@ impl From<rusqlite::Error> for OpenError {
     }
 }
 
-/// The `format` of the file a connection is on; none if it has no `meta` table or no
-/// `format` in it. Read from the schema, not from an error's wording.
 /// Makes the file's identity unless it has one: 128 random bits, by SQLite's own source.
 const IDENTITY: &str = "INSERT OR IGNORE INTO meta(key, value) VALUES ('file', lower(hex(randomblob(16))))";
 
@@ -331,6 +401,8 @@ fn identity(conn: &Connection) -> rusqlite::Result<String> {
     Ok(conn.query_row("SELECT value FROM meta WHERE key = 'file'", [], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
 }
 
+/// The `format` of the file a connection is on; none if it has no `meta` table or no
+/// `format` in it. Read from the schema, not from an error's wording.
 fn format_of(conn: &Connection) -> rusqlite::Result<Option<String>> {
     let has_meta: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')", [], |r| r.get(0))?;
     if !has_meta {
@@ -351,6 +423,7 @@ impl rusqlite::ToSql for Text<'_> {
 /// The sidecar's one connection to its file.
 pub struct Writer {
     conn: Connection,
+    format: Format,
 }
 
 impl Writer {
@@ -362,16 +435,12 @@ impl Writer {
 
     /// Opens (or makes) the file and reads what the sidecar of `generation` needs of it,
     /// `resume` the session it resumes, if any. An existing file's `format` is read first, on
-    /// a read-only connection: one this version does not know is refused before anything is
-    /// done to the file, its journal mode included (4.1).
+    /// a read-only connection: one this version does not know, or none in a file with tables, is
+    /// refused before anything is done to the file, its journal mode included (4.1).
     pub fn resuming(path: &Path, generation: u32, resume: Option<&str>) -> Result<(Writer, Loaded), OpenError> {
         if path.exists() {
             let ro = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-            if let Some(f) = format_of(&ro)?
-                && f != FORMAT
-            {
-                return Err(OpenError::Format(f));
-            }
+            Format::of(&ro)?;
         }
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
@@ -379,29 +448,41 @@ impl Writer {
         conn.pragma_update(None, "synchronous", "FULL")?;
         #[cfg(target_os = "macos")]
         conn.pragma_update(None, "checkpoint_fullfsync", true)?;
-        match format_of(&conn)? {
-            Some(f) if f != FORMAT => return Err(OpenError::Format(f)),
-            Some(_) => {}
+        let format = match Format::of(&conn)? {
+            Some(f) => f,
             None => {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA)?;
                 tx.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('format', ?1)", [FORMAT])?;
                 tx.commit()?;
+                Format::Four
             }
-        }
+        };
         // Its identity, made once with the file (or for a file made before there was one).
         conn.execute(IDENTITY, [])?;
         let loaded = load(&conn, generation, resume)?;
-        Ok((Writer { conn }, loaded))
+        Ok((Writer { conn, format }, loaded))
     }
 
     /// Commits one transaction: durable when this returns `Ok`.
     pub fn commit(&mut self, tx: &Tx) -> rusqlite::Result<()> {
         let t = self.conn.transaction()?;
         {
-            let mut ins = t.prepare_cached("INSERT INTO event(seq, generation, turn, kind, at, body, raw) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+            let four = self.format == Format::Four;
+            let mut ins = t.prepare_cached(if four {
+                "INSERT INTO event(seq, generation, turn, kind, at, body, raw, raw_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+            } else {
+                "INSERT INTO event(seq, generation, turn, kind, at, body, raw) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+            })?;
             for r in &tx.rows {
-                ins.execute(params![r.seq as i64, r.generation, r.turn, r.kind, r.at, r.body.to_string(), r.raw.as_deref().map(Text)])?;
+                let raw = r.raw.as_deref();
+                let packed = raw.filter(|_| four).and_then(pack);
+                let kept: &dyn rusqlite::ToSql = match &packed {
+                    Some(p) => p,
+                    None => &raw.map(Text),
+                };
+                let values = params![r.seq as i64, r.generation, r.turn, r.kind, r.at, r.body.to_string(), kept, raw.map(<[u8]>::len)];
+                ins.execute(&values[..if four { 8 } else { 7 }])?;
             }
             for e in &tx.entries {
                 write_entry(&t, e)?;
@@ -658,8 +739,9 @@ pub enum Item {
     /// A row whose body (and frame, when asked) is larger than [`PAGE_BYTES`] alone: its
     /// place and its size; [`Reader::part`] reads it in pieces.
     Large { seq: u64, generation: u32, turn: u32, kind: String, at: String, body: usize, raw: usize },
-    /// A row whose header or body is not of its column's type or range: its place alone. It
-    /// gives nothing, and a position goes past it (B3).
+    /// A row whose header or body is not of its column's type or range, or whose frame, when
+    /// asked for, is not what the row says of it: its place alone. It gives nothing, and a
+    /// position goes past it (B3).
     Unreadable { seq: u64, generation: Option<u32> },
 }
 
@@ -695,6 +777,7 @@ const MAX_SEQ: u64 = i64::MAX as u64;
 /// never wait for it.
 pub struct Reader {
     conn: Connection,
+    format: Format,
 }
 
 impl Reader {
@@ -705,11 +788,8 @@ impl Reader {
     pub fn open(path: &Path) -> Result<Reader, OpenError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        match format_of(&conn)? {
-            Some(f) if f == FORMAT => Ok(Reader { conn }),
-            Some(f) => Err(OpenError::Format(f)),
-            None => Err(OpenError::NotReady),
-        }
+        let format = Format::of(&conn)?.ok_or(OpenError::NotReady)?;
+        Ok(Reader { conn, format })
     }
 
     /// The file's identity (`meta.file`); empty for a file that has none.
@@ -742,11 +822,11 @@ impl Reader {
             Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let (raw_len, raw_col) = if q.raw { ("COALESCE(octet_length(raw), 0)", "raw") } else { ("0", "NULL") };
+        let (raw_len, raw_col) = if q.raw { (self.format.sent(), "raw") } else { ("0".into(), "NULL") };
         let sql = format!(
             "SELECT seq, generation, turn, kind, at, octet_length(body), {raw_len},
                     CASE WHEN octet_length(body) + {raw_len} <= ?3 THEN body END,
-                    CASE WHEN ?4 AND octet_length(body) + {raw_len} <= ?3 THEN {raw_col} END
+                    CASE WHEN ?4 AND {raw_len} BETWEEN 0 AND ?3 - octet_length(body) THEN {raw_col} END
              FROM event
              WHERE seq {cmp} ?1 AND (?5 IS NULL OR turn = ?5) AND (?6 IS NULL OR kind = ?6) AND (?7 IS NULL OR generation = ?7) AND (?4 OR kind <> '{FRAME}')
              ORDER BY seq {order} LIMIT ?2"
@@ -771,8 +851,12 @@ impl Reader {
                 out.push(Item::Unreadable { seq, generation: start_number(r) });
                 continue;
             };
+            let unreadable = Item::Unreadable { seq, generation: Some(generation) };
             let body_len = r.get::<_, i64>(5)? as usize;
-            let raw_len = r.get::<_, i64>(6)? as usize;
+            let Ok(raw_len) = usize::try_from(r.get::<_, i64>(6)?) else {
+                out.push(unreadable);
+                continue;
+            };
             let size = body_len + raw_len;
             if size > PAGE_BYTES {
                 bytes += 64;
@@ -784,13 +868,9 @@ impl Reader {
                 break;
             }
             bytes += size;
-            let Ok(body) = r.get::<_, String>(7) else {
-                out.push(Item::Unreadable { seq, generation: Some(generation) });
+            let (Ok(body), Ok(raw)) = (r.get::<_, String>(7), self.format.frame(r.get_ref(8)?, raw_len)) else {
+                out.push(unreadable);
                 continue;
-            };
-            let raw = match r.get_ref(8)? {
-                ValueRef::Text(t) | ValueRef::Blob(t) => Some(t.to_vec()),
-                _ => None,
             };
             out.push(Item::Row(Row { seq, generation, turn, kind, at, body: serde_json::from_str(&body).unwrap_or(Value::String(body)), raw }));
         }
@@ -806,17 +886,18 @@ impl Reader {
         Ok(Got { items: out, through, head })
     }
 
-    /// A piece of a row's body or frame: at most `len` bytes from `offset`, as stored.
-    /// A position beyond any row's or an offset beyond SQLite's range gives nothing.
+    /// A piece of a row's body or frame: at most `len` bytes from `offset`, of the body as
+    /// stored, of the frame as it came. A position beyond any row's or an offset beyond
+    /// SQLite's range gives nothing.
     pub fn part(&self, seq: u64, part: Part, offset: usize, len: usize) -> rusqlite::Result<Vec<u8>> {
-        let col = match part {
-            Part::Body => "body",
-            Part::Raw => "raw",
-        };
         let (Ok(seq), Some(from)) = (i64::try_from(seq), i64::try_from(offset).ok().and_then(|o| o.checked_add(1))) else { return Ok(Vec::new()) };
-        let len = len.min(PAGE_BYTES) as i64;
+        let len = len.min(PAGE_BYTES);
+        if part == Part::Raw {
+            let whole = self.frame(seq)?.unwrap_or_default();
+            return Ok(whole.get(offset..).map(|rest| rest[..len.min(rest.len())].to_vec()).unwrap_or_default());
+        }
         self.conn
-            .query_row(&format!("SELECT substr(CAST({col} AS BLOB), ?2, ?3) FROM event WHERE seq = ?1"), params![seq, from, len], |r| {
+            .query_row("SELECT substr(CAST(body AS BLOB), ?2, ?3) FROM event WHERE seq = ?1", params![seq, from, len], |r| {
                 Ok(match r.get_ref(0)? {
                     ValueRef::Blob(b) | ValueRef::Text(b) => b.to_vec(),
                     _ => Vec::new(),
@@ -824,6 +905,20 @@ impl Reader {
             })
             .optional()
             .map(Option::unwrap_or_default)
+    }
+
+    /// A row's frame, whole; none for no frame and for no row.
+    fn frame(&self, seq: i64) -> rusqlite::Result<Option<Vec<u8>>> {
+        let sent = self.format.sent();
+        let mut q = self.conn.prepare_cached(&format!("SELECT {sent}, CASE WHEN {sent} >= 0 THEN raw END FROM event WHERE seq = ?1"))?;
+        q.query_row([seq], |r| {
+            let (size, raw) = (usize::try_from(r.get::<_, i64>(0)?), r.get_ref(1)?);
+            size.map_err(drop).and_then(|size| self.format.frame(raw, size)).map_err(|()| {
+                rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Blob, format!("the frame of row {seq} is damaged").into())
+            })
+        })
+        .optional()
+        .map(Option::flatten)
     }
 
     /// Last row of this start, including frames, or zero if it left none.
@@ -955,12 +1050,16 @@ mod tests {
         // Keep overflow pages in the WAL. A direct read from the main file can bypass the cache.
         writer.conn.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
         let text = "字".repeat(PAGE_BYTES / 3 + 1);
-        writer.conn.execute("INSERT INTO event(generation, turn, kind, at, body, raw)
-            VALUES (1, 1, 'message', 't', ?1, ?1)", [&text]).unwrap();
+        writer.conn.execute("INSERT INTO event(generation, turn, kind, at, raw_size, body, raw)
+            VALUES (1, 1, 'message', 't', ?1, ?2, ?2), (1, 1, 'message', 't', 7, '{}', ?2)", params![text.len(), &text]).unwrap();
         let reader = Reader::open(&path).unwrap();
         reader.conn.execute_batch("PRAGMA mmap_size=0; PRAGMA cache_size=32").unwrap();
-        let page = reader.read(&Read { raw: true, ..Read::page(Page::End, 1) }).unwrap();
-        assert!(matches!(page.items.as_slice(), [Item::Large { body, raw, .. }] if (*body, *raw) == (text.len(), text.len())));
+        // The second row's frame is not of its size: told without reading it. Not asked for, as
+        // by the sender, a frame is not read at all.
+        let page = reader.read(&Read { raw: true, ..Read::page(Page::End, 2) }).unwrap();
+        assert!(matches!(page.items.as_slice(), [Item::Large { body, raw, .. }, Item::Unreadable { seq: 2, .. }] if (*body, *raw) == (text.len(), text.len())));
+        assert!(reader.part(2, Part::Raw, 0, 5).is_err());
+        assert!(matches!(reader.page(Page::After(1), 1).unwrap().items.as_slice(), [Item::Row(Row { raw: None, .. })]));
         // Either value alone spans more than 32 pages even at 64 KiB per page.
         let misses = || {
             let mut n = 0;
@@ -970,9 +1069,27 @@ mod tests {
             n
         };
         let listing = misses();
-        reader.conn.query_row("SELECT raw FROM event", [], |r| r.get::<_, String>(0)).unwrap();
+        reader.conn.query_row("SELECT raw FROM event WHERE seq = 1", [], |r| r.get::<_, String>(0)).unwrap();
         let full = misses();
         assert!(listing < 32 && full > 32, "page misses: listing {listing}, frame {full}");
+    }
+
+    /// The largest frame is the line reader's largest line: one byte more is an error, however
+    /// few bytes it is kept in.
+    #[test]
+    fn a_frame_above_the_bound_of_a_line_is_not_unpacked() {
+        let dir = crate::testing::output_dir();
+        let path = dir.path().join("output.sqlite");
+        let (mut writer, _) = Writer::open(&path, 1).unwrap();
+        for (seq, n) in [(1, LINE), (2, LINE + 1)] {
+            let row = Row { seq, generation: 1, turn: 1, kind: "message".into(), at: "t".into(), body: Value::Null, raw: Some(vec![b'x'; n]) };
+            writer.commit(&Tx { rows: vec![row], entries: vec![] }).unwrap();
+        }
+        let reader = Reader::open(&path).unwrap();
+        let got = reader.read(&Read { raw: true, ..Read::page(Page::End, 2) }).unwrap().items;
+        assert!(matches!(got[..], [Item::Large { raw: LINE, .. }, Item::Unreadable { seq: 2, .. }]), "{got:?}");
+        assert_eq!(reader.part(1, Part::Raw, LINE - 2, 5).unwrap(), b"xx");
+        assert!(reader.part(2, Part::Raw, 0, 5).is_err());
     }
 
     #[cfg(target_os = "macos")]

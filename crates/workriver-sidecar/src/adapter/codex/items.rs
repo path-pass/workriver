@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use super::{Codex, other, turns::Compaction};
-use crate::adapter::{Fact, row};
+use crate::adapter::{Event, Fact, picture, row};
 use crate::protocol::Background;
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
@@ -65,12 +65,15 @@ impl Commands {
     }
 }
 
-/// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other.
+/// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other,
+/// and for one with no piece or that does not name its thread, its turn and its item: it keeps its
+/// frame. An empty name is none, so no two are of one item for what neither names.
 pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
-    DELTAS.iter().find(|(m, _)| *m == method).map(|(_, of)| {
-        let body = json!({"item": params.get("itemId"), "of": of, "text": params.get("delta")});
-        vec![Fact::Streamed, row("delta", body)]
-    })
+    let (_, of) = DELTAS.iter().find(|(m, _)| *m == method)?;
+    let name = |key: &str| params.get(key)?.as_str().filter(|name| !name.is_empty());
+    let within = json!([name("threadId")?, name("turnId")?]);
+    let body = json!({"item": name("itemId")?, "of": of, "text": params.get("delta")?.as_str()?});
+    Some(vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body, within, ..Event::default() })])
 }
 
 /// A file change's changes as one unified diff (4.3): each file under its header, an update's
@@ -105,6 +108,13 @@ fn unified(changes: Option<&Value>) -> String {
 /// The texts of a list, joined: a reasoning's summary or its content.
 fn joined(v: Option<&Value>) -> String {
     v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// The pictures in the `content` of an MCP call's result: `{type: "image", data, mimeType}`, each
+/// by its place in the row's `output`.
+fn pictures(result: &Value) -> Vec<(usize, String)> {
+    let is = |b: &Value| b["type"] == "image" && picture(b, &["type", "data", "mimeType"], "mimeType");
+    result["content"].as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| (n, format!("/output/content/{n}"))).collect()
 }
 
 impl Codex {
@@ -148,7 +158,11 @@ impl Codex {
             }
             ("mcpToolCall", _) => {
                 let title = format!("{}/{}", item["server"].as_str().unwrap_or_default(), item["tool"].as_str().unwrap_or_default());
-                Some(tool("mcp", json!(title), json!({"input": item.get("arguments"), "output": item.get("result").filter(|r| !r.is_null()).or(item.get("error"))})))
+                let mut call = tool("mcp", json!(title), json!({"input": item.get("arguments"), "output": item.get("result").filter(|r| !r.is_null()).or(item.get("error"))}));
+                if let Fact::Output(e) = &mut call && !started && item["status"] == "completed" {
+                    e.pictures = pictures(&item["result"]);
+                }
+                Some(call)
             }
             ("dynamicToolCall", _) => Some(tool("other", item["tool"].clone(), json!({"input": item.get("arguments"), "output": item.get("contentItems")}))),
             ("webSearch", _) => Some(tool("web", item["query"].clone(), json!({}))),

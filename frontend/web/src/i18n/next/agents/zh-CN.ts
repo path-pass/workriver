@@ -191,6 +191,7 @@ const zhCN: OneForm<typeof en> = {
     exit: '退出码 {{code}}',
     started: '已开始',
     completed: '已完成',
+    picture: '一张图片，{{type}}，{{size}}',
     running: '已运行 {{time}}',
     noEnd: '没有报告它的结束',
     large: '太大，这里不显示：{{kind}}，{{body}}，原始帧 {{raw}}',

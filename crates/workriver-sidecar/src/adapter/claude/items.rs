@@ -8,7 +8,7 @@
 //! `assistant` frame with an `error` field is the CLI's own word on a failed call, never the
 //! model's (5A.3 row 5): its words are the turn's `result`'s, and the frame gives nothing. A
 //! frame that cannot be named from what was shown before it (no turn of ours open, no block
-//! open, a tool use not reported started) is the frame, whole.
+//! open, a tool use not reported started) is the frame, whole; so is a delta that gives no piece.
 
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::Claude;
 use super::turns::Turn;
-use crate::adapter::{Fact, other, row};
+use crate::adapter::{Event, Fact, other, picture, row};
 
 #[derive(Debug, Default)]
 pub(super) struct Items {
@@ -51,6 +51,13 @@ pub(super) fn tool_kind(name: &str) -> &'static str {
     }
 }
 
+/// The pictures among the blocks of a tool's result: `{type: "image", source: {type: "base64",
+/// media_type, data}}`, each `source` by its place in the row's `output`.
+fn pictures(content: &Value) -> Vec<(usize, String)> {
+    let is = |b: &Value| b["type"] == "image" && b.as_object().is_some_and(|o| o.len() == 2) && b["source"]["type"] == "base64" && picture(&b["source"], &["type", "media_type", "data"], "media_type");
+    content.as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| (n, format!("/output/{n}/source"))).collect()
+}
+
 impl Claude {
     /// A `stream_event`, of the open turn.
     pub(super) fn stream(&mut self, frame: &Value) -> Vec<Fact> {
@@ -72,12 +79,19 @@ impl Claude {
             }
             (Some("content_block_delta"), Some(index)) if items.block == Some(index) => {
                 let d = event.get("delta").unwrap_or(&Value::Null);
-                let mut facts = vec![Fact::Streamed];
-                let piece = [("text", "message"), ("thinking", "reasoning"), ("partial_json", "input")].into_iter().find_map(|(field, of)| Some((d.get(field)?, of)));
-                if let (Some(item), Some((text, of))) = (items.open(), piece) {
-                    facts.push(row("delta", json!({"item": item, "of": of, "text": text})));
+                let text = |field: &str| d.get(field).and_then(Value::as_str);
+                let piece = match d.get("type").and_then(Value::as_str) {
+                    Some("text_delta") => text("text").map(|t| ("message", t)),
+                    Some("thinking_delta") => text("thinking").map(|t| ("reasoning", t)),
+                    Some("input_json_delta") => text("partial_json").map(|t| ("input", t)),
+                    // The thinking block in its `assistant` frame has it: the one kind that leaves nothing.
+                    Some("signature_delta") => return vec![Fact::Streamed],
+                    _ => None,
+                };
+                match (items.open(), piece) {
+                    (Some(item), Some((of, text))) => vec![Fact::Streamed, row("delta", json!({"item": item, "of": of, "text": text}))],
+                    _ => vec![other(frame.clone())],
                 }
-                facts
             }
             (Some("content_block_stop"), Some(index)) if items.block == Some(index) => {
                 items.block = None;
@@ -125,7 +139,10 @@ impl Claude {
         let rows: Option<Vec<Fact>> = content
             .iter()
             .map(|b| match (b.get("type").and_then(Value::as_str), b.get("tool_use_id").and_then(Value::as_str)) {
-                (Some("tool_result"), Some(call)) => items.calls.get(call).map(|(item, kind)| row("tool", json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")}))),
+                (Some("tool_result"), Some(call)) => items.calls.get(call).map(|(item, kind)| {
+                    let body = json!({"item": item, "call": call, "tool": kind, "phase": "completed", "output": b.get("content"), "error": b.get("is_error")});
+                    Fact::Output(Event { kind: "tool".into(), body, pictures: pictures(&b["content"]), ..Event::default() })
+                }),
                 _ => None,
             })
             .collect();

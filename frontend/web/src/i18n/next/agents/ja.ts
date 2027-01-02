@@ -191,6 +191,7 @@ const ja: OneForm<typeof en> = {
     exit: '終了コード {{code}}',
     started: '開始',
     completed: '完了',
+    picture: '画像、{{type}}、{{size}}',
     running: '実行中（{{time}}）',
     noEnd: '終了は報告されていません',
     large: '大きすぎて表示できません：{{kind}}、{{body}}、フレーム {{raw}}',

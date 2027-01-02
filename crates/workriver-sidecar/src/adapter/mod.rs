@@ -135,10 +135,17 @@ pub struct Asked {
 
 /// An event row the adapter makes of a frame that has no fact of its own (4.3: `message`,
 /// `delta`, `reasoning`, `tool`, `other`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Event {
     pub kind: String,
     pub body: Value,
+    /// The pictures a tool returned (4.1), each a block of exactly the harness's shape: its place
+    /// in its list, and the JSON pointer of the object in `body` whose `data` is the base64. The
+    /// core takes `data` out of the row that keeps the frame, and names the place there.
+    pub pictures: Vec<(usize, String)>,
+    /// Of a `delta`, where its item's name holds: the harness's own thread and turn. Only pieces
+    /// of one are joined (4.1); in no row. Null where the name alone is enough.
+    pub within: Value,
 }
 
 /// What a line of the harness says, in workriver's terms (section 10).
@@ -196,8 +203,9 @@ pub enum Fact {
     Notice { text: String, level: String, show: bool },
     Compacted,
     /// The line is a streamed delta (4.1, decision 99): it keeps no frame, whether its piece is
-    /// given now as a `delta` row or joined with a later one's. An adapter says it of every
-    /// delta line; a line it is not said of keeps its frame (a `delta` row never takes it).
+    /// given now as a `delta` row or joined with a later one's. An adapter says it only of a
+    /// line whose piece it has, or whose content comes again whole in the completed item's
+    /// frame; a line it is not said of keeps its frame (a `delta` row never takes it).
     Streamed,
 }
 
@@ -290,7 +298,13 @@ pub(crate) fn line(v: &Value) -> Vec<u8> {
 
 /// An event row of `kind`.
 pub(crate) fn row(kind: &str, body: Value) -> Fact {
-    Fact::Output(Event { kind: kind.into(), body })
+    Fact::Output(Event { kind: kind.into(), body, ..Event::default() })
+}
+
+/// Whether `v` is an object of these fields and no others, `media` the type of a picture.
+pub(crate) fn picture(v: &Value, fields: &[&str], media: &str) -> bool {
+    v.as_object().is_some_and(|o| o.len() == fields.len() && fields.iter().all(|f| o.contains_key(*f)))
+        && v[media].as_str().and_then(|m| m.strip_prefix("image/")).is_some_and(|kind| !kind.is_empty())
 }
 
 /// An `other` row: a frame the adapter has no kind for, whole (4.3).

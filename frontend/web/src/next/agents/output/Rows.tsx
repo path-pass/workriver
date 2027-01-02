@@ -200,16 +200,45 @@ function Thinking({ text }: { text: string }) {
 /** What a harness gave a tool: a text as it is, anything else as its JSON text. */
 const shown = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 2))
 
+/** An object's fields; none of anything else. */
+const fields = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+
+/**
+ * A tool's output as it is shown, with a sentence in the place of each picture the sidecar left to
+ * the row's frame. `pictures` names them among the output's blocks, or those of its `content`
+ * (sidecar.md 4.1); nothing is told by its shape, for a tool can say the same of a picture it did
+ * not give. Worked out again only for another output or another language (page.md 5.3).
+ */
+function useOutput({ output, pictures }: Record<string, unknown>): string | null {
+  const { t, lang } = useAgentsText()
+  const bytes = useBytes()
+  return useMemo(() => {
+    if (!Array.isArray(pictures)) return shown(output)
+    const named = new Set<unknown>(pictures)
+    const said = (block: unknown, n: number) => {
+      const b = fields(block)
+      const p = b.source === undefined ? b : fields(b.source)
+      const [media, size] = [str(p.media_type ?? p.mimeType), num(p.bytes)]
+      return named.has(n) && media && size !== null ? t('out.picture', { type: media.replace('image/', '').toUpperCase(), size: bytes(size) }) : block
+    }
+    if (Array.isArray(output)) return shown(output.map(said))
+    const { content } = fields(output)
+    return shown(Array.isArray(content) ? { ...fields(output), content: content.map(said) } : output)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- t and bytes change with lang alone
+  }, [output, pictures, lang])
+}
+
 /** A tool's start and result, each with its own record and frame. */
 function Tool({ b: { row, start, text: streamed, state, diff } }: { b: Extract<Block, { kind: 'tool' }> }) {
   const { t } = useAgentsText()
   const code = useCode()
   const b = row?.fields ?? {}
+  const given = useOutput(b)
   const result = state === 'completed' || state === 'output'
   const exit = num(b.exit)
   // A page starting at a result can still give its input.
   const input = result ? (start ? null : shown(b.input)) : shown(b.input) ?? streamed
-  const output = result && (shown(b.output) ?? streamed)
+  const output = result && (given ?? streamed)
   const kind = str(b.tool ?? start?.fields.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
@@ -285,7 +314,9 @@ function Raw({ agent, file, generation, seq }: { agent: string; file: string; ge
     <div className="mt-1 rounded-sm bg-sunken px-2 py-1" data-raw="">
       {error !== undefined ? (
         <p className="text-xs text-ink-2">{words(error)}</p>
-      ) : item === undefined ? null : 'large' in item ? (
+      ) : item === undefined ? null : 'unreadable' in item ? (
+        <Unreadable />
+      ) : 'large' in item ? (
         <p className="text-xs text-ink-2">{t('out.large', { kind: item.kind, body: bytes(item.large.body), raw: bytes(item.large.raw) })}</p>
       ) : 'raw' in item && item.raw !== undefined ? (
         <Plain text={item.raw} part={`raw-${seq}`} />

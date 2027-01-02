@@ -15,7 +15,7 @@ use workriver_sidecar::core::{Effect, Input, Timer};
 use workriver_sidecar::file::{FRAME, Row};
 use workriver_sidecar::launch::{Guide, Launch};
 use workriver_sidecar::protocol::{CloseOutcome, FromDaemon, ToDaemon, Why};
-use workriver_sidecar::testing::Rig;
+use workriver_sidecar::testing::{Rig, picture};
 
 /// The version the handshake gives: recorded and read by no rule (14.1.3, "The version").
 const VERSION: &str = "0.174.0";
@@ -1386,10 +1386,48 @@ fn t9_an_mcp_call_that_failed_has_its_error_as_its_output() {
     assert_eq!((tool["tool"].as_str(), tool["output"].clone()), (Some("mcp"), json!({"message": "tool unavailable"})), "{tool}");
 }
 
+/// T9 (Lines; an MCP result as Codex's schema has it: `content`, `structuredContent`, `_meta`).
+/// A picture an MCP call returned is in the frame its row keeps, and not in its `body` a second
+/// time (4.1). Only one in the `content` of a result, of a call that ended `completed`: the rest
+/// of it, an error, a failed call's result, an input and a dynamic tool's output stay as they
+/// came. Evidence of the adapter's rule, never of Codex. Red: the picture's base64 in the body;
+/// an object that looks like one changed elsewhere; a failed call that lost its picture.
+#[test]
+fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let (data, sha256) = picture(5000);
+    let image = json!({"type": "image", "data": data, "mimeType": "image/jpeg"});
+    let text = json!({"type": "text", "text": "a screen"});
+    let noted = json!({"type": "image", "data": data, "mimeType": "image/jpeg", "annotations": null});
+    let whole = json!({"content": [image], "image": image});
+    let result = json!({"content": [text, image, noted], "structuredContent": whole, "_meta": whole});
+    let mcp = |id: &str, status: &str, result: Value, error: Value| json!({"type": "mcpToolCall", "id": id, "server": "s", "tool": "t", "status": status, "arguments": whole, "result": result, "error": error});
+    let frame = item("completed", "t1", mcp("mcp_1", "completed", result, Value::Null));
+    l.line(frame.clone());
+    l.line(item("completed", "t1", mcp("mcp_2", "completed", Value::Null, whole.clone())));
+    l.line(item("started", "t1", mcp("mcp_3", "inProgress", whole.clone(), Value::Null)));
+    l.line(item("completed", "t1", json!({"type": "dynamicToolCall", "id": "dyn_1", "tool": "t", "arguments": whole, "contentItems": [image]})));
+    l.line(item("completed", "t1", mcp("mcp_4", "failed", whole.clone(), Value::Null)));
+    l.flush();
+    let rows = l.rows("tool");
+    let short = json!({"type": "image", "mimeType": "image/jpeg", "bytes": 5000, "sha256": sha256});
+    assert!(rows[0].body["output"] == json!({"content": [text, short, noted], "structuredContent": whole, "_meta": whole}), "the result: {}", rows[0].body["output"]["content"].to_string().len());
+    assert_eq!(rows[0].body["pictures"], json!([1]));
+    assert!(rows[0].raw.as_deref() == Some(frame.to_string().as_bytes()));
+    assert!(rows[1].body["output"] == whole, "an error");
+    assert!(rows[2].body["output"] == whole, "a call that has not ended");
+    assert!(rows[3].body["output"] == json!([image]), "a dynamic tool's output");
+    assert!(rows[4].body["output"] == whole, "a failed call's result");
+    assert!(rows.iter().all(|r| r.body["input"] == whole), "an input");
+    assert!(rows[1..].iter().all(|r| r.body.get("pictures").is_none()), "a row that lost none");
+}
+
 /// T9 (Lines; M3's delta methods): a `delta` row says of which row kind its item is (4.3: `of`),
 /// so a reader joins it to that item's block: a message's and a plan's text, a reasoning's, a
-/// command's or a file change's output. Evidence of the adapter's rule, never of Codex. Red: a
-/// reasoning's or a command's output taken for a message's text.
+/// command's or a file change's output. It has the piece's text, and no frame that would have it
+/// too. Evidence of the adapter's rule, never of Codex. Red: a reasoning's or a command's output
+/// taken for a message's text; the text of one method lost.
 #[test]
 fn t9_a_delta_names_the_kind_of_its_item() {
     let mut l = rig(launch(None, None));
@@ -1398,20 +1436,102 @@ fn t9_a_delta_names_the_kind_of_its_item() {
         ("item/agentMessage/delta", "msg_1", "message"),
         ("item/plan/delta", "plan_1", "message"),
         ("item/reasoning/summaryTextDelta", "rs_1", "reasoning"),
-        ("item/reasoning/textDelta", "rs_1", "reasoning"),
+        ("item/reasoning/textDelta", "rs_2", "reasoning"),
         ("item/commandExecution/outputDelta", "call_1", "output"),
         ("item/fileChange/outputDelta", "call_2", "output"),
     ];
     for (method, id, _) in deltas {
-        l.line(nf(method, json!({"threadId": "th1", "turnId": "t1", "itemId": id, "delta": "x"})));
+        l.line(nf(method, json!({"threadId": "th1", "turnId": "t1", "itemId": id, "delta": format!("text of {method}")})));
     }
     l.flush();
-    let got: Vec<(String, String)> = l.rows("delta").iter().map(|r| (r.body["item"].as_str().unwrap_or_default().to_owned(), r.body["of"].as_str().unwrap_or_default().to_owned())).collect();
-    let want: Vec<(String, String)> = deltas.iter().map(|(_, id, of)| ((*id).to_owned(), (*of).to_owned())).collect();
-    assert_eq!(got, want);
+    let got: Vec<(Value, Option<Vec<u8>>)> = l.rows("delta").into_iter().map(|r| (r.body, r.raw)).collect();
+    assert_eq!(got, deltas.map(|(method, id, of)| (json!({"item": id, "of": of, "text": format!("text of {method}")}), None)));
     // Each `of` is of the page's type, whose reader fails at once on any other.
     let page = workriver_sidecar::testing::page_delta_of();
-    assert!(got.iter().all(|(_, of)| page.contains(of)), "{got:?} against the page's DeltaOf {page:?}");
+    assert!(deltas.iter().all(|(_, _, of)| page.iter().any(|p| p == of)), "the page's DeltaOf: {page:?}");
+}
+
+/// T9 (Lines; frames the binary was not made to send). A delta loses its frame only for a piece
+/// that is kept (4.1): one that does not name its thread, its turn and its item, or whose text is
+/// missing or no string, is the frame, whole. An empty name is none. Evidence of the adapter's
+/// rule, never of Codex. Red: a `delta` row of no item or with a null text, and the frame gone.
+#[test]
+fn t9_a_delta_with_no_piece_is_kept_whole() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let strange = [
+        json!({"threadId": "th1", "turnId": "t1", "delta": "of no item"}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": 7, "delta": "of no name"}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": "msg_1"}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": "msg_1", "delta": {"text": "no string"}}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": "", "delta": "of an empty name"}),
+        json!({"threadId": "th1", "itemId": "msg_1", "delta": "of no turn"}),
+        json!({"threadId": "th1", "turnId": null, "itemId": "msg_1", "delta": "of no turn"}),
+        json!({"threadId": "th1", "turnId": "", "itemId": "msg_1", "delta": "of no turn"}),
+        json!({"turnId": "t1", "itemId": "msg_1", "delta": "of no thread"}),
+        json!({"threadId": "", "turnId": "t1", "itemId": "msg_1", "delta": "of no thread"}),
+    ]
+    .map(|params| nf("item/agentMessage/delta", params));
+    for frame in &strange {
+        l.line(frame.clone());
+    }
+    l.flush();
+    let others = l.rows("other");
+    assert_eq!(others.iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), strange);
+    assert_eq!(others.iter().map(|r| r.raw.clone().unwrap()).collect::<Vec<_>>(), strange.iter().map(|f| f.to_string().into_bytes()).collect::<Vec<_>>());
+    assert!(l.rows("delta").is_empty());
+}
+
+/// T9 (Lines; no point made Codex give one item's name twice). Pieces are joined within one
+/// thread and one turn of Codex (4.1): the same name in another thread or another turn is another
+/// item, though all came in one batch and no row of workriver's stands between them. What tells
+/// them apart is not in the rows. Evidence of the adapter's rule, never of Codex. Red: the text of
+/// two items in one row.
+#[test]
+fn t9_pieces_join_only_within_one_thread_and_turn_of_codex() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let piece = |thread: &str, turn: &str, text: &str| nf("item/agentMessage/delta", json!({"threadId": thread, "turnId": turn, "itemId": "a", "delta": text}));
+    let turn = |what: &str, id: &str, status: &str| nf(&format!("turn/{what}"), json!({"threadId": "th2", "turn": {"id": id, "items": [], "status": status}}));
+    for line in [
+        piece("th1", "t1", "A"),
+        piece("th1", "t1", "B"),
+        turn("started", "t2", "inProgress"),
+        piece("th2", "t2", "C"),
+        turn("completed", "t2", "interrupted"),
+        turn("started", "t3", "inProgress"),
+        piece("th2", "t3", "D"),
+        piece("th2", "t3", "E"),
+        piece("th3", "t3", "F"),
+        piece("th1", "t1", "G"),
+    ] {
+        l.line(line);
+    }
+    assert!(l.rows("delta").is_empty(), "one batch");
+    l.flush();
+    let of = |text: &str| json!({"item": "a", "of": "message", "text": text});
+    assert_eq!(l.rows("delta").into_iter().map(|r| r.body).collect::<Vec<_>>(), ["AB", "C", "DE", "F", "G"].map(of));
+}
+
+/// T9 (Lines; the same turns with pieces that do not say of which turn they are, as the binary was
+/// not made to send). Two that name none are not of one turn for that: each is its frame, whole,
+/// where it came (4.1). Evidence of the adapter's rule, never of Codex. Red: the pieces of two
+/// turns in one row, with no frame left that parts them.
+#[test]
+fn t9_pieces_that_name_no_turn_are_not_of_one_turn() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let turn = |what: &str, id: &str, status: &str| nf(&format!("turn/{what}"), json!({"threadId": "th2", "turn": {"id": id, "items": [], "status": status}}));
+    let piece = |text: &str| nf("item/agentMessage/delta", json!({"threadId": "th2", "itemId": "a", "delta": text}));
+    let lines = [turn("started", "t2", "inProgress"), piece("two"), turn("completed", "t2", "interrupted"), turn("started", "t3", "inProgress"), piece("three"), turn("completed", "t3", "interrupted")];
+    for line in &lines {
+        l.line(line.clone());
+    }
+    l.flush();
+    assert!(l.rows("delta").is_empty());
+    let kept: Vec<(String, Value)> = l.r.rows().into_iter().filter(|r| r.kind == FRAME || r.kind == "other").map(|r| (r.kind, serde_json::from_slice(&r.raw.unwrap()).unwrap())).collect();
+    let want = lines.map(|v| (if v["method"] == "item/agentMessage/delta" { "other" } else { FRAME }.to_owned(), v));
+    assert!(kept.ends_with(&want), "{kept:#?}");
 }
 
 /// T9 (Lines; a file change's item as Codex's schema has it: each change its `path`, `kind` and
@@ -1454,6 +1574,28 @@ fn t9_an_other_row_keeps_the_whole_frame() {
     l.flush();
     let natives: Vec<Value> = l.rows("other").into_iter().map(|r| r.body["native"].clone()).collect();
     assert_eq!(natives, vec![reply, unknown]);
+}
+
+/// T9 (Lines). `turn/moderationMetadata`, which says nothing to a reader, is a `frame` row that
+/// holds it whole and gives nothing up (4.1, 5.8), by its exact name alone: a method nobody
+/// knows is an `other` row, whole. Red: it as an `other` row; a name that only begins like it
+/// taken for it.
+#[test]
+fn t9_moderation_metadata_is_a_frame_row_and_what_is_unknown_is_not() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let of = |method: &str| nf(method, json!({"threadId": "th1", "turnId": "t1", "metadata": {"presentation": {}}}));
+    let (known, unknown) = (of("turn/moderationMetadata"), [of("turn/moderationMetadata/v2"), of("turn/unheardOf")]);
+    l.flush();
+    let before = l.rows(FRAME).len();
+    l.line(known.clone());
+    for frame in &unknown {
+        l.line(frame.clone());
+    }
+    l.flush();
+    let held: Vec<Value> = l.rows(FRAME)[before..].iter().map(|r| serde_json::from_slice(r.raw.as_ref().unwrap()).unwrap()).collect();
+    assert_eq!(held, [known]);
+    assert_eq!(l.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), unknown);
 }
 
 /// An error reply to `turn/start` (8.2: "or the reply to the write itself"): one of the list is
@@ -1580,6 +1722,26 @@ fn a1_a_command_approval_offers_what_it_lists_and_is_settled_at_its_write() {
     l.line(resolved_of(7));
     assert_eq!(l.settled().len(), 1);
     assert_eq!(l.r.states("a1").iter().filter(|s| *s == "effect").count(), 1);
+}
+
+/// A1 (Lines; no point made Codex offer one). A decision that holds a picture is an option whose
+/// payload is that decision as it came, and is written back so (4.1: a request stays whole).
+/// Evidence of the adapter's rule, never of Codex. Red: a picture taken out of what the answer
+/// sends, while `native` still has it.
+#[test]
+fn a1_a_picture_in_an_option_stays() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    let image = json!({"type": "image", "data": picture(5000).0, "mimeType": "image/png"});
+    let decision = json!({"acceptThis": {"content": [image], "output": {"content": [image]}}});
+    let ask = command_rq(7, "t1", Some(json!([decision, "cancel"])));
+    l.line(ask.clone());
+    let request = l.requests().pop().unwrap();
+    assert!(request["options"][0]["payload"] == decision, "the option's payload");
+    assert!(request["native"] == ask, "the request as it came");
+    let seq = l.seq(0);
+    l.answer("a1", seq, "other:1");
+    assert!(l.replies() == [json!({"id": 7, "result": {"decision": decision}})], "the answer");
 }
 
 /// A1 (Lines; for what 0.174.0 does not give): with no `availableDecisions` a command offers a
