@@ -471,6 +471,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | Record | Where | Recipient |
 |---|---|---|
 | A task made | The intent channel (it becomes the thread's root) | None |
+| A task given to another agent (T6), before "assigned to you": it is no longer the reader's; stop work on it, leave everything in place, work not committed too, and say in the thread which directory and branch it is in. Its record is the agent told (`agent`) | The task's thread | The agent that had it, unless it is closed or is the teamlead, who gave it away itself |
 | A task's delivery | The task's thread | The teamlead |
 | An addition to a finding (`finding_noted`) | The review's thread; and the thread of each task the finding caused that is `todo` or `doing` and not blind | The teamlead, unless it wrote it (the user's in a blind review: in the intent's channel, for its reviewer reads the thread), told whoever wrote it which open tasks of its own must meet it: before the user's words, and after a reviewer's in a message of workriver's own (in a blind review: in the intent's channel); that task's agent, unless it wrote it or is the teamlead |
 | An addition to what a task asks (`task_noted`), with its text: by the teamlead or the user | The task's thread | Its agent, while it is `doing`, unless it wrote it; the teamlead too when the user wrote it. The teamlead that does the task itself: once, as its agent |

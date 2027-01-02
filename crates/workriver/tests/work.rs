@@ -1001,6 +1001,52 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
     invalid(w.work().assign(&t.tl, &gate, &worker.id), "gate");
 }
 
+/// T6 on a task that another agent has: that one is told, before the new one and once, that it is
+/// no longer its own, and nothing of it is stopped or undone. Nobody is told it who is closed, has
+/// the task still, or gave it away itself.
+#[test]
+fn t6_a_task_given_to_another_agent_is_told_the_one_that_had_it() {
+    for (had_by, started) in [("nobody", false), ("a worker", false), ("a worker", true), ("a closed worker", true), ("the same worker", true), ("the teamlead", true)] {
+        let w = World::new();
+        let t = w.team("one");
+        let (first, fc) = w.worker(&t, &model("codex", None));
+        let (second, _) = w.worker(&t, &model("codex", None));
+        let task = w.task(&t, Kind::Implement, None);
+        match had_by {
+            "nobody" => {}
+            "the teamlead" => w.work().start_task(&t.tl, &task).unwrap(),
+            _ => {
+                w.work().assign(&t.tl, &task, &first.id).unwrap();
+                if started {
+                    w.work().start_task(&fc, &task).unwrap();
+                }
+            }
+        }
+        if had_by == "a closed worker" {
+            w.n.set_life(&first.id, "closed", false);
+        }
+        let new = if had_by == "the same worker" { &first } else { &second };
+        let before = w.n.messages().len();
+        w.work().assign(&t.tl, &task, &new.id).unwrap();
+        let told = w.n.messages().split_off(before);
+        let d = task_of(&w, &w.user, &task).unwrap().task;
+        assert!(told.iter().all(|m| m.root.as_ref() == Some(&d.thread_root)), "in the task's thread");
+        let to: Vec<_> = told.iter().map(|m| (m.kind.as_str(), m.recipient.as_deref().unwrap())).collect();
+        let is_told = had_by == "a worker";
+        let both = [("agent", first.id.as_str()), ("assigned", new.id.as_str())];
+        assert_eq!(to, both[usize::from(!is_told)..], "{had_by}, started: {started}");
+        assert_eq!((d.agent.as_ref(), d.state), (Some(&new.id), if started { TaskState::Doing } else { TaskState::Todo }));
+        if is_told {
+            let text = &told[0].text;
+            for part in [task.as_str(), "no longer yours", "given to another agent", "Stop", "neither commit nor discard", "in this thread", "directory", "branch"] {
+                assert!(text.contains(part), "{part}\n--\n{text}");
+            }
+            assert_eq!(told[0].record.as_deref(), Some(first.id.as_str()));
+            not_allowed(w.work().deliver(&fc, &task, &note("done all the same")));
+        }
+    }
+}
+
 #[test]
 fn a_review_names_a_full_lowercase_commit() {
     let w = World::new();

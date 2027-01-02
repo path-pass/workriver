@@ -198,6 +198,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// The record card announcing a task in its intent's channel; its thread is the task's.
     /// No recipient.
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error>;
+    /// That `task` was given to another agent, in its thread, to the one that had it. Its record is
+    /// that agent: a card of the task would say that what it asks has changed.
+    fn given_away(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, former: &AgentRef) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// What a delivery hands in, in the task's thread, to the teamlead.
@@ -1387,7 +1390,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T6 `task assign`: the teamlead; the task and the agent both of its intent; the team
     /// working; the agent not closed and on this machine; the task `todo` or `doing` and not
     /// a gate; neither is blind (a blind task's worker is made for it by T6a, and a blind
-    /// worker has its one task). Posts "assigned to you" in the task's thread to the agent.
+    /// worker has its one task). Posts "assigned to you" in the task's thread to the agent; before
+    /// it, when another agent had the task, to that one that it is no longer its own, unless it is
+    /// closed or gives it away itself. Nothing of that agent is stopped.
     pub fn assign(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
         let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
             let a = found("agent", agent, self.others.agent(view, agent)?)?;
@@ -1415,9 +1420,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if a.blind.is_some() {
                 return Err(Error::Invalid(format!("{row}: agent {agent} is a blind worker; it has its one task").into()));
             }
-            task.agent = Some(agent.clone());
+            let former = match task.agent.replace(agent.clone()).filter(|f| f != agent && Some(f) != by.agent.as_ref()) {
+                Some(f) => Some(found("agent", &f, self.others.agent(view, &f)?)?).filter(|f| !f.closed()),
+                None => None,
+            };
             self.b.update_task(O, unit, &task)?;
-            self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
+            let place = thread(&intent, &task);
+            if let Some(former) = former {
+                self.posts.given_away(unit, by.poster()?, &place, &task.id, &former.agent)?;
+            }
+            self.posts.assigned(unit, by.poster()?, &place, &task.id, &a.agent)?;
             Ok(())
         })
     }
