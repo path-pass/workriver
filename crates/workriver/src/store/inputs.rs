@@ -167,8 +167,6 @@ fn offer_columns(o: &Offer) -> (&'static str, String) {
 // --- question ---
 
 const QUESTION_COLUMNS: &str = "id, agent_id, project_id, intent_id, state, opening, answer";
-const OPEN: &str = "SELECT id, agent_id, project_id, intent_id, state, opening, answer FROM question WHERE state = 'open' ORDER BY created_at, rowid";
-const OPEN_OF: &str = "SELECT id, agent_id, project_id, intent_id, state, opening, answer FROM question WHERE state = 'open' AND agent_id = ?1 ORDER BY created_at, rowid";
 
 fn question_state(s: &State) -> (&'static str, Option<&str>) {
     match s {
@@ -490,8 +488,8 @@ impl Port for Sqlite {
 
     fn open_questions(&self, _: Own, view: &View<'_>, agent: Option<&AgentId>) -> Result<Vec<question::Row>, Fault> {
         match agent {
-            Some(a) => questions(view, OPEN_OF, [a.as_str()]),
-            None => questions(view, OPEN, []),
+            Some(a) => questions(view, &format!("SELECT {QUESTION_COLUMNS} FROM question WHERE state = 'open' AND agent_id = ?1 ORDER BY created_at, rowid"), [a.as_str()]),
+            None => questions(view, &format!("SELECT {QUESTION_COLUMNS} FROM question WHERE state = 'open' ORDER BY created_at, rowid"), []),
         }
     }
 
