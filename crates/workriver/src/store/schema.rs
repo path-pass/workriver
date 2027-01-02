@@ -223,6 +223,7 @@ fn fifth_schema_is_kept() {
 #[cfg(test)]
 #[test]
 fn a_question_asked_before_version_5_has_its_state() {
+    if crate::alone::in_parent() { return }
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("workriver.sqlite");
     drop(super::Sqlite::open(&file, &schema_at(4)).unwrap());
