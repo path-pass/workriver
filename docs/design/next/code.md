@@ -101,7 +101,9 @@ Every reaction, its target, the state it needs and what it may write is a row of
 compiler**: it goes over the reactions in inventory order with a `match` that
 has no wildcard, an arm that runs each of the pass's own (X1, X2, X3, X10, X12, X17, X14)
 and one arm that names the others and where each runs. A reaction added to the table does
-not compile until it is placed. Each reaction's function is crate-private under
+not compile until it is placed. The `match` runs for each connected machine. X27 is no
+machine's: its arm names it only, and the pass calls `send_runs` once, after the machines, also
+with none connected. Each reaction's function is crate-private under
 `#[deny(dead_code)]`, so the pass is its one caller: no test or seed keeps a reaction alive
 that the product does not run, and the seed, which writes with no daemon, calls the same
 functions over all their targets. The pass names the machine it runs for (`ag.me()`); the

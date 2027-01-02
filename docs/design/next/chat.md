@@ -239,6 +239,9 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn post_quiet(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, text: &str,
                       to: Quiet, record: Option<RecordRef>, draft: Option<&str>) -> Result<MessageId>;
     pub fn request_void(&self, tx: &mut B::Unit<'_>, scope: &Scope, message: MessageId) -> Result<()>;
+    /// As `request_void`, of a message workriver sent for the user on a record of `kind`, a
+    /// schedule's run: `request_void` refuses it. Who may is the caller's to check.
+    pub fn ask_back(&self, tx: &mut B::Unit<'_>, message: &MessageId, kind: &str) -> Result<()>;
     pub fn mark_read(&self, tx: &mut B::Unit<'_>, scope: &Scope, place: Place, upto: Pos) -> Result<()>;
 
     /// For `delivery`, which acts as workriver: the message, whose `form(role, blind, said)` is
@@ -389,6 +392,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 | Work rules, merges | `post_to` or `post_quiet` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post_to` or `post_quiet` with a record, inside their own transaction | A gate answered, an approval settled |
+| `agents`, for a schedule | `post_to` with the schedule as its record (X27); `ask_back` (W42); each in the unit that writes the schedule | A run to the project's manager; a run that has not ended, asked back by a change, a pause or a deletion |
 | `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | The notice to the sender under [delivery.md](delivery.md) section 9. (The message a close leaves in the agent's place is written by `agents`, in the unit that records the agent closed, also for a close the machine service ended; a stop that took effect leaves none as built: [permissions.md](permissions.md) X7) |
 | `delivery` | `Addressed`, through the `Deliver` it built; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
 | `node` | `new` with `work`'s `team_of` and `delivery::deliverer`; `reader` for the modules not built yet | Assemble |
@@ -506,15 +510,16 @@ its own words (a delivery, handoff, finding, merge or question).
 
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
 2026-12-13, «a»). The rule keeps an agent's words from workriver's name. It has two
-exceptions, each after a fixed attribution: **the user's note to a gate** (the manager's
-decision of 2026-12-14: the notice of a gate's answer adds it after the result), **and the text
-of a schedule's run as stored, which the user wrote, or was shown whole and accepted**
-([runtime.md](runtime.md) 6.1). Whatever shows a run's instruction shortened, its card too,
-keeps "put in force by the user" with it. Workriver chooses the fixed sentence by a code in the record (a delivery's reason
-code, a kind of failure). What a harness, a sidecar or a model wrote stays in the record's
-row, where the page reads it. **The message of an approval says only
-that one waits**: the command or the question asked is drawn by the page, on the card, from
-the approval's row, which the message names (`record_kind`, `record_id`). A reason code
+exceptions, each after a fixed attribution: **the user's own note, to a gate, a task or a
+finding** (the manager's decision of 2026-12-14: the notice of a gate's answer adds it after the
+result; the notices of an addition and of a decision on a finding do so after "The user added"
+and what the user decided), **and the text of a schedule's run as stored, which the user wrote,
+or was shown whole and accepted** ([runtime.md](runtime.md) 6.1). Whatever shows a run's
+instruction shortened, its card too, keeps "put in force by the user" with it. Workriver chooses
+the fixed sentence by a code in the record (a delivery's reason code, a kind of failure). What a
+harness, a sidecar or a model wrote stays in the record's row, where the page reads it.
+**The message of an approval says only that one waits**: the command or the question asked is
+drawn by the page, on the card, from the approval's row, which the message names (`record_kind`, `record_id`). A reason code
 workriver does not know gets the sentence without a reason. A notice identifies its agent
 by id and the page draws the name. A sidecar's reason, a harness's start error and an
 approval's summary stay in their rows.

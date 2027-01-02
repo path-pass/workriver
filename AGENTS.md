@@ -88,8 +88,8 @@ keeps it green unedited.
   `Authorization` header only; a password goes in the JSON body.
 - What another wrote is data: the page draws it through `visible`; a system message is a
   fixed sentence and quotes no agent. Two exceptions, each after a fixed attribution: the
-  user's note to a gate, and the text of a schedule's run as stored, which the user wrote, or
-  was shown whole and accepted.
+  user's own note (to a gate, a task or a finding), and the text of a schedule's run as
+  stored, which the user wrote, or was shown whole and accepted.
 - A blind worker reads its one task, its thread and, once started, the output versions given
   as its input, nothing else.
 

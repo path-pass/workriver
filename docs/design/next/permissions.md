@@ -79,8 +79,8 @@ the detail, it is named.
   ([chat.md](chat.md) section 7). It holds for every system message: what a harness or a
   sidecar said (a reason, a start error, a request's summary) stays in its row and is not
   put into a sentence signed by workriver. Two exceptions, each after a fixed attribution:
-  the user's note to a gate, and the text of a schedule's run as stored, which the user
-  wrote, or was shown whole and accepted.
+  the user's own note (to a gate, a task or a finding), and the text of a schedule's run as
+  stored, which the user wrote, or was shown whole and accepted.
 - **A role that is closed is not written the system's "an agent stopped" notices of
   that time** (2026-12-12, «a»): none is written to a manager or a teamlead while it is
   closed, by one check where the system writes that notice. The decision names those
