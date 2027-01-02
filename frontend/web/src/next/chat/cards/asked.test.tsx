@@ -75,7 +75,9 @@ async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'worki
 }
 const text = () => host.querySelector('[data-message]')!.textContent!
 const times = (words: string) => text().split(words).length - 1
-const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)
+/** What stands in it but for the keys beside "Answer". */
+const bare = (e: Element) => e.textContent!.replace(/⌘↵|Ctrl\+Enter/, '')
+const button = (label: string) => [...host.querySelectorAll('button')].find(b => bare(b) === label)
 const click = (label: string) => act(async () => button(label)!.click())
 const pick = (label: string) => act(async () => [...host.querySelectorAll('label')].find(l => l.textContent === label)!.click())
 const type = (k: number, value: string) =>
@@ -171,7 +173,7 @@ describe('not answered', () => {
   it('a choice sent is a message to the agent in the card’s own thread, once', async () => {
     await draw(open)
     expect(text()).toContain('Which colour?')
-    const beside = () => button('Answer')!.parentElement!.textContent
+    const beside = () => bare(button('Answer')!.parentElement!)
     expect([button('Answer')!.disabled, beside()]).toEqual([true, 'Answer'])
     await pick('blue')
     await click('Answer')
@@ -187,14 +189,14 @@ describe('not answered', () => {
     expect(posts[0]!.to).toEqual({ channel: 'project', id: open.project, root: 'r1' })
   })
 
-  it('several questions: sent once all are answered, as one message in their order; words of one’s own stand for a choice', async () => {
+  it('several questions: sent once all are answered, as one message in their order; words of one’s own go with a choice, after an empty line', async () => {
     await draw(asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Which name?\nA short one.' }]))
     await pick('red')
     expect(button('Answer')!.disabled).toBe(true)
     await type(1, 'river')
     await type(0, 'green')
     await click('Answer')
-    expect(posts[0]!.text).toBe('> Which colour?\n\ngreen\n\n> Which name?\n> A short one.\n\nriver')
+    expect(posts[0]!.text).toBe('> Which colour?\n\nred\n\ngreen\n\n> Which name?\n> A short one.\n\nriver')
   })
 
   it('stopped, it can be answered still', async () => {
@@ -214,7 +216,7 @@ describe('not answered', () => {
     expect(posts.map(p => p.draft)).toEqual([open.id, open.id])
   })
 
-  it('words that nobody sees are no answer, and stand for no choice', async () => {
+  it('words that nobody sees are no answer, and nothing goes with a choice for them', async () => {
     await draw(open)
     await type(0, '\u200b \u2060')
     expect(button('Answer')!.disabled).toBe(true)
@@ -225,7 +227,69 @@ describe('not answered', () => {
 
   it('a choice that shows nothing is not offered: its answer would say nothing', async () => {
     await draw(asking([{ title: 'Which colour?', options: ['red', '\u200b'] }]))
-    expect([...host.querySelectorAll('label')].map(l => l.textContent)).toEqual(['red'])
+    expect([...host.querySelectorAll('label')].map(l => l.textContent)).toEqual(['red', 'None of these'])
+  })
+
+  it('"None of these", apart from the choices, takes a pick back: alone it is no answer, with words the words are; without choices it is not there', async () => {
+    await draw(asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }]))
+    expect([...host.querySelectorAll('label')].map(l => [l.textContent, l.hasAttribute('data-apart')])).toEqual([['red', false], ['blue', false], ['None of these', true]])
+    await pick('red')
+    await type(1, 'it is')
+    expect(button('Answer')!.disabled).toBe(false)
+    await pick('None of these')
+    expect([host.querySelectorAll('input:checked').length, button('Answer')!.disabled, host.querySelector('[aria-invalid], [role=alert]')]).toEqual([1, true, null])
+    await type(0, 'green')
+    await click('Answer')
+    expect(posts[0]!.text).toBe('> Which colour?\n\ngreen\n\n> Why?\n\nit is')
+  })
+
+  it('each group has its question’s title as its name, also where that is the heading, and each "another answer" has it too', async () => {
+    await draw(asking([{ title: 'Which\u200b colour?', options: ['red', 'blue'] }, { title: 'Why?' }]))
+    expect([...host.querySelectorAll('fieldset')].map(f => f.getAttribute('aria-label'))).toEqual(['Which⟨U+200B⟩ colour?', 'Why?'])
+    expect([...host.querySelectorAll('input[type=text]')].map(f => f.getAttribute('aria-label'))).toEqual(['Which⟨U+200B⟩ colour? another answer', 'Why? another answer'])
+  })
+
+  it('the keys answer from inside the form, once for one press, and only what "Answer" would send', async () => {
+    await draw(open)
+    const key = (on: Element, o: KeyboardEventInit) => act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...o })))
+    const field = host.querySelector('input[type=text]')!
+    await key(field, { metaKey: true })
+    await pick('blue')
+    for (const o of [{}, { metaKey: true, repeat: true }, { metaKey: true, isComposing: true }]) await key(field, o)
+    expect(posts).toEqual([])
+    await key(field, { ctrlKey: true })
+    await key(field, { ctrlKey: true })
+    expect(posts).toHaveLength(1)
+  })
+
+  it('sent by the keyboard, it stands at the answer when the form goes, never at the page’s start', async () => {
+    await draw(open)
+    await pick('blue')
+    button('Answer')!.focus()
+    await click('Answer')
+    const at = () => [document.activeElement === document.body, document.activeElement!.contains(host.querySelector('[data-answered], [data-form]'))]
+    expect(at()).toEqual([false, true])
+    await draw(answered)
+    expect(at()).toEqual([false, true])
+  })
+})
+
+describe('an answer with a choice and words', () => {
+  const title = 'Which colour?'
+  const said = (m: Message, text: string, long = false): Message => ({ ...m, record: { ...m.record!, question: { ...m.record!.question!, answer: { ...answered.record!.question!.answer!, text, long } } } })
+  const star = asking([{ title, options: ['*red*', 'blue'] }])
+  const drawn = () => [...host.querySelectorAll('[data-text]')].map(e => e.textContent!.trim())
+
+  it('the choice is drawn letter for letter, the words as Markdown under it; in a thread under the question, and of a long one what is here', async () => {
+    await draw(said(star, `> ${title}\n\n*red*\n\nas *you* said`))
+    expect(drawn()).toEqual(['*red*', 'as you said'])
+    await draw(said({ ...star, place: { ...star.place, root: 'r1' } }, `> ${title}\n\n*red*\n\nas *you* said`))
+    expect(drawn()).toEqual([title, '*red*', 'as you said'])
+    await draw(said(star, `> ${title}\n\n*red*\n\nword word`, true))
+    expect(drawn()).toEqual(['*red*', 'word wordshow all'])
+    // Of one cut before the words nothing says that it is the choice alone.
+    await draw(said(star, `> ${title}\n\nblue`, true))
+    expect(drawn()).toEqual(['blueshow all'])
   })
 })
 
@@ -308,7 +372,7 @@ describe('what is being written', () => {
     await draw(open)
     await type(0, 'green')
     await draw(by(open, '> Which colour?\n\nblue'))
-    expect(left()!.querySelector('p')!.textContent).toBe('green')
+    expect(left()!.querySelector('p')!.textContent).toBe('blue\n\ngreen')
   })
 
   it('a long answer, of which the list has the beginning: not said twice as it was sent, and what was changed past it stays', async () => {
@@ -494,7 +558,7 @@ describe('opened again, its answer taken back or not arrived', () => {
     await draw(again(2))
     expect([chosen(), typed()]).toEqual(['red', 'green'])
     await click('Answer')
-    expect(posts.map(p => [p.draft, p.text])).toEqual([[`${open.id}:2`, '> Which colour?\n\ngreen']])
+    expect(posts.map(p => [p.draft, p.text])).toEqual([[`${open.id}:2`, '> Which colour?\n\nred\n\ngreen']])
   })
 
   it('discarded before that refusal came, the form stays empty', async () => {

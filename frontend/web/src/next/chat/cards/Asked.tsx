@@ -9,9 +9,9 @@
 import { useContext, useEffect } from 'react'
 import { visible } from '@/content/visible'
 import type { Message } from '../../api/messages'
-import type { Question } from '../../api/harness'
 import type * as wire from '../../api/wire'
 import { Left } from '../../intents/detail/late'
+import { Stays } from '../../lib/Stays'
 import { clean, headingOf, written } from '../compose'
 import { NotSent, MessageText } from '../Message'
 import { CardDraftsContext, useOpened, useOpenedIn } from '../opened'
@@ -20,7 +20,7 @@ import { RefsContext } from '../refs'
 import { StateLine } from '../StateLine'
 import { useCalled, useChatText } from '../text'
 import type { Carded } from './Card'
-import { answerOf, NOTHING, QuestionForm, useCardDraft } from './Question'
+import { answerOf, NOTHING, QuestionForm, useCardDraft, type Asked } from './Question'
 
 const MINUTE = 60_000
 
@@ -36,7 +36,7 @@ export function QuestionCard({ m, q }: { m: Carded; q: wire.QuestionCard }) {
       {/* Its output came late: the card stands where it came, and says when it was asked. */}
       {Date.parse(m.created_at) - asked >= MINUTE && <p className="text-xs text-ink-2" data-asked-at="">{t('ask.askedAt', { time: when(asked) })}</p>}
       {q.questions.length === 1 && m.text.startsWith(title) && <div className="my-1 border-l-2 border-line pl-2.5" data-background=""><MessageText m={m} said={title} /></div>}
-      {q.answer !== undefined ? <Answered m={m} q={q} mine={mine} answer={q.answer} /> : q.state === 'open' ? <Open m={m} q={q} mine={mine} /> : <Ended m={m} q={q} mine={mine} />}
+      <Stays className="flex flex-col gap-1">{q.answer !== undefined ? <Answered m={m} q={q} mine={mine} answer={q.answer} /> : q.state === 'open' ? <Open m={m} q={q} mine={mine} /> : <Ended m={m} q={q} mine={mine} />}</Stays>
       {(sent?.state === 'held' || sent?.state === 'refused') && <NotSent p={sent} outbox={outbox} />}
     </>
   )
@@ -99,8 +99,10 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
   // What was sent is stored without the signs that hide.
   const title = clean(quote(q.questions[0]!))
   const said = headed(m, q, 0) ? title : undefined
-  // A choice is drawn as the form drew it, not as Markdown. Of a long answer only the beginning is here, which says nothing of the rest.
-  const choice = q.questions.length === 1 && !answer.long ? q.questions[0]!.options?.find(o => title + clean(o) === answer.text) : undefined
+  // A choice is drawn as the form drew it, not as Markdown, and then the words that go with it. Of a long answer only the beginning is here: one cut before the words says nothing of the rest.
+  const alone = (o: string) => !answer.long && title + clean(o) === answer.text
+  const withWords = (o: string) => answer.text.startsWith(`${title}${clean(o)}\n\n`)
+  const choice = q.questions.length === 1 ? q.questions[0]!.options?.find(o => alone(o) || withWords(o)) : undefined
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-ink-2">
@@ -112,6 +114,7 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
       {open && <Choices m={m} q={q} />}
       {(choice === undefined || said === undefined) && <MessageText m={choice === undefined ? answer : { ...answer, text: title }} said={said} />}
       {choice !== undefined && <p className="text-sm wrap-anywhere whitespace-pre-wrap" data-text="" data-choice="">{visible(choice)}</p>}
+      {choice !== undefined && withWords(choice) && <MessageText m={answer} said={`${title}${clean(choice)}\n\n`} />}
       <StateLine m={answer} />
       <Unsent m={m} q={q} mine={mine} answer={answer} />
     </>
@@ -123,7 +126,7 @@ function Unsent({ m, q, mine, answer }: { m: Message; q: wire.QuestionCard; mine
   const [drafted, setDrafted] = useCardDraft(m.id)
   const { outbox, draft, sent, receipt } = mine
   const given = questionsOf(m, q).map(x => answerOf(drafted, x))
-  const some = q.questions.flatMap((x, k) => (given[k]!.length > 0 ? [{ x, words: given[k]!.join(', ') }] : []))
+  const some = q.questions.flatMap((x, k) => (given[k]!.length > 0 ? [{ x, words: given[k]!.join('\n\n') }] : []))
   if (some.length === 0 || sent?.state === 'sending' || sent?.state === 'sent') return null
   // Of a long answer only the beginning is here: it is this one by its receipt, if nothing was changed since.
   if (answer && (answer.long ? receipt?.id === answer.id && receipt.given === drafted : clean(messageOf(q, k => given[k]!)) === answer.text)) return null
@@ -143,11 +146,11 @@ function Unsent({ m, q, mine, answer }: { m: Message; q: wire.QuestionCard; mine
 }
 
 /** Its questions as a form's: a choice that shows nothing would answer nothing. */
-const questionsOf = (m: Message, q: wire.QuestionCard): Question[] =>
-  q.questions.map((x, k) => ({ id: String(k), text: headed(m, q, k) ? '' : x.title, options: x.options?.filter(written).map(label => ({ label })), multi: false, other: true }))
+const questionsOf = (m: Message, q: wire.QuestionCard): Asked[] =>
+  q.questions.map((x, k) => ({ id: String(k), asked: x.title, text: headed(m, q, k) ? '' : x.title, options: x.options?.filter(written).map(label => ({ label })), multi: false, other: true }))
 
-/** The message that answers it: each question over what is given to it. */
-const messageOf = (q: wire.QuestionCard, given: (k: number) => string[]) => q.questions.map((x, k) => quote(x) + given(k).join(', ')).join('\n\n')
+/** The message that answers it: each question over what is given to it, a choice and then the words. */
+const messageOf = (q: wire.QuestionCard, given: (k: number) => string[]) => q.questions.map((x, k) => quote(x) + given(k).join('\n\n')).join('\n\n')
 
 /** A question over its answer, in the message that is sent. */
 const quote = (x: wire.QuestionCard['questions'][number]) => `> ${x.title.replaceAll('\n', '\n> ')}\n\n`

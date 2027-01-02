@@ -1,14 +1,14 @@
 // What the user puts in at a waiting gate (its result, a note, files), and every answer given to
 // it. Of the present page's work/GateForm.tsx. Nothing is sent from here: it all goes through
 // answers.ts, which the page holds.
-import { useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { DraftTextarea } from '@/ui/DraftField'
 import { Chose, ChoiceSurface, PickList } from '@/content/choice/Choice'
 import { noteWords, OTHER, PROBLEM } from '@/content/choice/surface'
 import { visible } from '@/content/visible'
 import { useT } from '@/i18n'
-import { ofInputMethod, sendKeys } from '@/lib/keys'
+import { sendKeys } from '@/lib/keys'
 import { CopyButton } from '@/ui/CopyButton'
 import { Icon } from '@/ui/Icon'
 import { RefusalLine } from '../../app/frames'
@@ -18,6 +18,7 @@ import { tooMuch, written } from '../../chat/compose'
 import { RefsContext } from '../../chat/refs'
 import { SaidLine } from '../../chat/StateLine'
 import { TooMuch } from '../../chat/TooMuch'
+import { answerKeys } from '../../lib/keys'
 import { Stays } from '../../lib/Stays'
 import { asksForApproval, asksForMerge, gateResult } from '../kinds'
 import { useIntentText } from '../text'
@@ -116,14 +117,6 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
     update({ note }, !written(note) !== !written(readNote()))
     if (missing && written(note)) setMissing(false)
   }
-  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
-    // What a file opens into is not in the form, and its keys are not the form's.
-    if (e.key !== 'Enter' || ofInputMethod(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return
-    const keys = e.metaKey || e.ctrlKey
-    // Held down it is one press, and writes no empty lines into the note that press missed.
-    if (keys || (e.repeat && (missing || e.target !== field.current))) e.preventDefault()
-    if (keys && !e.repeat) submit()
-  }
 
   const row = draft && rowOf(draft)
   const words = needed(row)
@@ -134,7 +127,8 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
     <form
       className="flex flex-col gap-2"
       onSubmit={e => { e.preventDefault(); submit() }}
-      onKeyDown={onKeyDown}
+      // The press that missed the note, held down, writes no empty lines into it.
+      onKeyDown={e => answerKeys(e, submit, !missing && e.target === field.current)}
       data-gate-form=""
       data-takes-files
       onDragOver={e => e.preventDefault()}

@@ -89,7 +89,8 @@ const draw = (m: Message) =>
 const card = () => host.querySelector('[data-card="approval"]')!
 const text = () => card().textContent!.replace(/\s+/g, ' ')
 const buttons = () => [...card().querySelectorAll('[data-options] button')].map(b => b.textContent)
-const button = (label: string) => [...card().querySelectorAll('button')].find(b => b.textContent === label)
+/** By its words, without the keys beside "Answer". */
+const button = (label: string) => [...card().querySelectorAll('button')].find(b => b.textContent!.replace(/⌘↵|Ctrl\+Enter/, '') === label)
 const originals = () => [...card().querySelectorAll('button')].filter(b => b.textContent === 'Copy original')
 const copyNames = () => originals().map(b => b.getAttribute('aria-label') ?? b.textContent)
 const press = (label: string) => act(async () => button(label)!.click())

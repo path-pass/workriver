@@ -310,13 +310,16 @@ test('an answer taken back opens its question again with what was given, and the
   await card.locator('[data-take-back="offered"]').click()
   await expect(answer).toBeEnabled()
   await expect(card.getByRole('radio', { name: 'yes' })).toBeChecked()
-  await card.getByRole('radio', { name: 'no' }).check()
-  await answer.click()
+  // Words go with a choice, and the keys send both from the field; the keyboard then stands at the answer.
+  await card.getByRole('radio', { name: 'no', exact: true }).check()
+  await card.getByRole('textbox', { name: 'Drop the old format? another answer' }).fill('as I *said*')
+  await page.keyboard.press('ControlOrMeta+Enter')
   await expect(card.locator('[data-answered]')).toBeVisible()
-  await expect(card.locator('[data-text]')).toHaveText('no')
+  await expect(card.locator('[data-text]')).toHaveText(['no', 'as I said'])
+  await expect(card.locator('[tabindex="-1"]')).toBeFocused()
   const sent = (await newest(d, `intent:${b.intent}`, id)).filter(m => m.id !== id)
   // once: the card shows the second answer, so both are written.
-  expect(sent.map(m => [m.draft, m.text])).toEqual([[id, '> Drop the old format?\n\nyes'], [`${id}:2`, '> Drop the old format?\n\nno']])
+  expect(sent.map(m => [m.draft, m.text])).toEqual([[id, '> Drop the old format?\n\nyes'], [`${id}:2`, '> Drop the old format?\n\nno\n\nas I *said*']])
 })
 
 test('what is written in a question\'s card is there in its thread and after, and stays when another window answers first', async ({ page, d }) => {
