@@ -106,8 +106,26 @@ fn list(peer: &mut Peer) -> List {
             frame => break frame.into_text().unwrap(),
         }
     };
-    let mut frame: Value = serde_json::from_str(&text).unwrap();
+    list_in(&text)
+}
+
+fn list_in(text: &str) -> List {
+    let mut frame: Value = serde_json::from_str(text).unwrap();
     serde_json::from_value(frame["Lines"].take()).unwrap()
+}
+
+/// The next list on a link that is read apart: a machine answers pings while it works on a list,
+/// and the service ends a link on which it hears nothing for [`SILENCE`](crate::link::SILENCE).
+fn lists_apart(mut peer: Peer) -> impl Fn() -> List {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(frame) = uninterrupted(&mut peer) {
+            let gone = if frame.is_ping() { peer.flush().is_err() } else { tx.send(frame).is_err() };
+            if gone { break }
+        }
+    });
+    // Its end only guards against a hang.
+    move || list_in(rx.recv_timeout(10 * crate::link::SILENCE).unwrap().to_text().unwrap())
 }
 
 /// The next frame on `peer` that is an order, and nothing before it but pings.
@@ -1671,17 +1689,17 @@ fn a_list_has_at_most_its_bytes_with_all_that_is_around_the_lines() {
     let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.local_here));
     r.based(&line, 1);
     let mirrors = Fake::default();
-    let mut peer = r.takes(A);
+    let next = lists_apart(r.takes(A));
     r.lists(&mirrors, later());
     let bytes = |list: &List| serde_json::to_vec(list).unwrap().len();
-    let around = bytes(&list(&mut peer)) - 1;
+    let around = bytes(&next()) - 1;
     r.based(&line, crate::code::LIST_MOST - around);
     r.lists(&mirrors, later());
-    let full = list(&mut peer);
+    let full = next();
     assert_eq!((bytes(&full), lines(&full)), (crate::code::LIST_MOST, sorted(&[&line, &other])));
     r.based(&line, crate::code::LIST_MOST - around + 1);
     r.lists(&mirrors, later());
-    assert_eq!(list(&mut peer).repositories.len(), 1);
+    assert_eq!(next().repositories.len(), 1);
 }
 
 #[test]
