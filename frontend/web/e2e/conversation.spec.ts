@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, settled, test } from './fixtures'
+import { asks, atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -243,7 +243,6 @@ test('a question the agent does not wait for is answered on its card, once, whil
   // The question is the heading over its card, in a block of its own.
   const asked = page.locator('[data-conversation-list] [data-talk-block]', { has: page.locator('[data-card="question"]') })
   await expect(asked.locator('.md-first')).toHaveText('Which colour should the button be?')
-  await expect(card).toContainText('it goes on without waiting')
   // Asked in one long word each, in the narrowest column: they break, and nothing is wider than the column.
   const inLongWords = async (shown: () => Promise<void>) => {
     const word = 'unbroken'.repeat(20)
@@ -267,7 +266,7 @@ test('a question the agent does not wait for is answered on its card, once, whil
   await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question && (m.record.question.questions[0]!.title = 'Which\u200b colour should the button be?'))))
   await page.reload()
   await expect(asked.locator('.md-first')).toHaveText('Which⟨U+200B⟩ colour should the button be?')
-  const send = card.getByRole('button', { name: 'send', exact: true })
+  const send = card.getByRole('button', { name: 'Answer', exact: true })
   await expect(send).toBeDisabled()
   await card.getByRole('radio', { name: 'blue' }).check()
   await card.getByRole('textbox').last().fill('Save')
@@ -293,6 +292,31 @@ test('a question the agent does not wait for is answered on its card, once, whil
     await expect(card.locator('[data-answered]')).toBeVisible()
     await card.getByRole('button', { name: 'see the choices' }).click()
   })
+})
+
+test('an answer taken back opens its question again with what was given, and the next answer is a message of its own', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  const id = await asks(d, b.intent, 'Drop the old format?')
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  const card = page.locator(`[data-conversation-list] [data-message="${id}"] [data-card="question"]`)
+  const answer = card.getByRole('button', { name: 'Answer', exact: true })
+  await expect(answer).toBeVisible()
+  // The teamlead is in a turn that does not end: what is sent waits for it.
+  await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, to: 'teamlead', text: 'hold' })
+  await expect.poll(async () => (await d.api.get<{ agent: { state: string } }>(`/api/agents/${b.lead}`)).agent.state).toBe('working')
+  await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, to: 'teamlead', text: 'quick' })
+  await card.getByRole('radio', { name: 'yes' }).check()
+  await answer.click()
+  await card.locator('[data-take-back="offered"]').click()
+  await expect(answer).toBeEnabled()
+  await expect(card.getByRole('radio', { name: 'yes' })).toBeChecked()
+  await card.getByRole('radio', { name: 'no' }).check()
+  await answer.click()
+  await expect(card.locator('[data-answered]')).toBeVisible()
+  await expect(card.locator('[data-text]')).toHaveText('no')
+  const sent = (await newest(d, `intent:${b.intent}`, id)).filter(m => m.id !== id)
+  // once: the card shows the second answer, so both are written.
+  expect(sent.map(m => [m.draft, m.text])).toEqual([[id, '> Drop the old format?\n\nyes'], [`${id}:2`, '> Drop the old format?\n\nno']])
 })
 
 test('what is written in a question\'s card is there in its thread and after, and stays when another window answers first', async ({ page, d }) => {

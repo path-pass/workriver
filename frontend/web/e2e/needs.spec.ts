@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page } from '@playwright/test'
-import { expect, fixedTest, front, idleManager, idleTeamlead, managersRestarted, rewrite, settled, test } from './fixtures'
+import { asks, expect, fixedTest, front, idleManager, idleTeamlead, managersRestarted, rewrite, says, settled, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -452,6 +452,53 @@ test("a request that comes while the page is open sounds and notifies once; it w
   await expect(drawn.locator('[data-options]')).toHaveCount(0)
   const answered = await d.api.get<{ approval: { answers: { option: string }[] } }>(`/api/approvals/${id}`)
   expect(answered.approval.answers.map(a => a.option)).toEqual(['decline'])
+})
+
+test('a question waits in the list until it is answered or settled, in every window: read, or spoken of in its thread, it stays', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  // An answer that does not take effect opens its question again: these end in a word the fake harness does something with.
+  const first = await asks(d, b.intent, 'Drop the old format?', 'It takes 2 GB.', ['yes, and reply', 'no, and reply'])
+  const second = await asks(d, b.intent, 'Which name?')
+  const row = (p: Page, id: string) => p.locator(`[data-row="question"][data-id="${id}"]`)
+  await open(page, d)
+  await expect(row(page, first)).toContainText('teamlead asks')
+  await expect(row(page, first)).toContainText('Drop the old format?')
+  await expect(page.locator(`[data-row="message"][data-id="${first}"]`)).toHaveCount(0)
+  const other = await page.context().newPage()
+  await open(other, d)
+  await expect(row(other, first)).toBeVisible()
+
+  await row(page, first).getByRole('button').click()
+  await expect(page).toHaveURL(new RegExp(`#m-${first}$`))
+  const card = (id: string) => page.locator(`[data-message="${id}"]`)
+  await expect(card(first).locator('[data-background]')).toHaveText('It takes 2 GB.')
+  // Words in its thread are words: only its form answers it, and only its asker settles it.
+  expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, root: first, to: 'teamlead', text: 'fine, and reply' })).status).toBe(200)
+  const list = page.getByRole('tab', { name: 'Needs you' })
+  await list.click()
+  await expect(row(page, first)).toBeVisible()
+  await expect(row(page, second)).toBeVisible()
+
+  await row(page, first).getByRole('button').click()
+  await card(first).getByRole('radio', { name: 'yes, and reply' }).check()
+  await card(first).getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(card(first).locator('[data-answered]')).toBeVisible()
+  await expect(row(other, first)).toContainText('no longer waits')
+  await list.click()
+  await expect(row(page, second)).toBeVisible()
+  await expect(row(page, first)).toHaveCount(0)
+
+  await row(page, second).getByRole('button').click()
+  await card(second).getByRole('textbox').fill('river')
+  await says(d, b.intent, `/api/questions/${second}/settle`, {})
+  await expect(card(second).locator('[data-ended="settled"]')).toHaveText('Settled by teamlead')
+  await expect(card(second).getByRole('button', { name: 'Answer', exact: true })).toHaveCount(0)
+  await expect(card(second).getByRole('textbox')).toHaveCount(0)
+  // What was being written is there to copy.
+  await expect(card(second).locator('[data-left]')).toContainText('river')
+  await expect(row(other, second)).toContainText('no longer waits')
+  await list.click()
+  await expect(row(page, second)).toHaveCount(0)
 })
 
 interface Candidate {
