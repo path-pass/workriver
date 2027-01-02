@@ -95,6 +95,7 @@ fn parse(line: &str) -> Result<(),String> {
             Some("HARNESS_NAME"|"NAME") => "sample",
             Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"BRIEF"|"ANSWER"|"TITLE"|"PURPOSE"|"DIR"|
                 "JOB"|"FIX"|"HANDOFF"|"REASON"|"QUESTION"|"CHOICE") => "a value with spaces",
+            Some("OTHER_CHOICE") => "another value",
             Some(key) => ids.iter().find(|(name,_,_)| *name == key)
                 .ok_or_else(|| format!("unknown placeholder: {word}"))?.2.as_str(),
             None if !word.contains(['$', '"', '\'', '<', '>']) => word,
@@ -106,6 +107,10 @@ fn parse(line: &str) -> Result<(),String> {
     let mut cmd = &parsed;
     while let Some((_,sub)) = cmd.subcommand() { cmd = sub; }
     for key in cmd.ids().map(|k|k.as_str()) {
+        if key == "option" {
+            let given = cmd.get_raw(key).unwrap().collect::<Vec<_>>();
+            if given.iter().enumerate().any(|(n,v)|given[..n].contains(v)) { return Err(format!("the same option twice: {line}")) }
+        }
         if !ids.iter().any(|(_,fields,_)|fields.contains(&key)) { continue }
         for value in cmd.get_raw(key).unwrap() {
             if !ids.iter().any(|(_,fields,id)|fields.contains(&key) && value == id.as_str()) {
@@ -234,7 +239,7 @@ fn the_user_is_asked_with_a_question_or_a_gate() {
     for (name,says) in [
         ("chat","Ask the user with --ask: one matter, in one line; the text is its background. It waits until answered. Settle it once answered in words or no longer needed. \
             A go-ahead (merge, release, money) is a gate, never --ask."),
-        ("chat","\nworkriver chat post --intent \"$I\" --ask \"$QUESTION\" --option \"$CHOICE\" --option \"$CHOICE\" --file \"$FILE\"\nworkriver chat settle \"$M\"\n"),
+        ("chat","\nworkriver chat post --intent \"$I\" --ask \"$QUESTION\" --option \"$CHOICE\" --option \"$OTHER_CHOICE\" --file \"$FILE\"\nworkriver chat settle \"$M\"\n"),
         ("task","Say what to do and when done, and send no message beside it."),
         ("plan","A task's text begins with what matters."),
     ] { assert!(guide(name).contains(says),"{name}: {says}"); }

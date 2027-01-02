@@ -561,8 +561,9 @@ fn a_question_not_waited_for_has_one_card_however_often_its_row_comes() {
 }
 
 /// A row of a sidecar from before the questions, one that asks nothing and one whose form this
-/// build does not read are the output they are; a card that shows nothing is left out. None of
-/// them holds up what comes after. Red: a fault, which would stop the copy at that row for good.
+/// build does not read are the output they are; one in which nothing shows is left out, and one whose
+/// text alone shows nothing has the first title that does. None of them holds up what comes after.
+/// Red: a fault, which would stop the copy at that row for good.
 #[test]
 fn a_row_that_can_be_no_card_is_passed_over() {
     let w = World::new();
@@ -573,9 +574,10 @@ fn a_row_that_can_be_no_card_is_passed_over() {
         (2, r#"{"item":"m","text":"none","questions":[]}"#),
         (3, r#"{"item":"m","text":"later","questions":{"a":1}}"#),
         (4, "not json"),
-        (5, "{\"item\":\"m\",\"text\":\"\u{200b}\",\"questions\":[{\"title\":\"x\"}]}"),
-        (6, TWO),
+        (5, "{\"item\":\"m\",\"text\":\"\u{200b}\",\"questions\":[{\"title\":\"\u{2060}\"}]}"),
+        (6, "{\"item\":\"m\",\"text\":\" \u{200b}\",\"questions\":[{\"title\":\"\u{200b}\"},{\"title\":\"How many?\"}]}"),
+        (7, TWO),
     ]);
     let cards = questions(&w);
-    assert_eq!(cards.iter().map(|c| c.5.as_str()).collect::<Vec<_>>(), ["Which colour?\n- red\n- blue"]);
+    assert_eq!(cards.iter().map(|c| c.5.as_str()).collect::<Vec<_>>(), ["How many?", "Which colour?\n- red\n- blue"]);
 }
