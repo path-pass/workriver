@@ -860,11 +860,15 @@ latency the sidecar, in a testing build, marks the return of its successful
 commit. The row's `at` was set earlier.
 
 ```sql
-meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 3; file = its identity (3.5)
+meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 4; file = its identity (3.5)
 event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       generation INTEGER NOT NULL, turn INTEGER NOT NULL,
-      kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
-      raw TEXT)                      -- the harness's frame as received, or NULL (below)
+      kind TEXT NOT NULL, at TEXT NOT NULL,
+      raw_size INTEGER,              -- the frame's bytes as received, NULL with no frame.
+                                     -- Before body and raw, so it is read without them
+      body TEXT NOT NULL,            -- JSON
+      raw TEXT)                      -- the harness's frame as received: compressed, a BLOB,
+                                     -- or as it came, TEXT; or NULL (below)
   index (turn, seq); index (kind, seq)
   index (item, generation, seq) of the `tool` rows -- item: body's `item`, NULL for a body
                                      -- that is not JSON; a file request's change (5.5)
@@ -894,11 +898,14 @@ and generation together. If that generation is earlier than this start, there is
 first row of this generation and nothing to replay. This leaves the reads of the
 entries and of a resumed session's history unchanged.
 
-**What a row means is part of the format: the entries are format 3.** No earlier format
-was released and no installation has a file of one, so no file is migrated: a file of a
-format this version does not know is not opened for writing (below), and every reader
-meets it as unreadable. No writer changes a file's format in place, so a reader that
-opened a file reads it in that format to its end.
+**What a row means is part of the format.** Format 3 has no `raw_size`, and its `raw` is
+always the frame as it came. Format 4 keeps the frame compressed. **A new file is made in
+format 4; one of format 3 is read, and written on, in format 3 to its end**, uncompressed.
+No earlier format was released. No writer changes a file's format in place, so a reader that
+opened a file reads it in that format to its end. The format is read before anything that
+only one of the two has. A file of any other format is not opened for writing (below), and
+every reader meets it as unreadable. So a workriver that knows format 3 alone cannot start an
+agent whose file is of format 4 ([data.md](data.md) section 5).
 
 A file whose `format` this version does not know is not opened for writing, and nothing
 is written to it: the format is read before anything else is done to the file, the
@@ -943,13 +950,20 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   place: the line is kept with the first row it gives, unless that row is a `delta`. A
   row no frame gave (`prompt`, `closed`, a `state` the core derived) has NULL.
 - **"As received" at the edges.** `raw` holds the line's bytes whether or not they are
-  valid UTF-8: the column is declared TEXT, SQLite stores the bytes as given, and the
-  reader hands them back as bytes (the page shows a byte that is no text as a
-  replacement mark). A line longer than the line reader's bound is cut there by the
+  valid UTF-8: SQLite stores the bytes as given, compressed or not, and the reader hands
+  them back as bytes (the page shows a byte that is no text as a replacement mark). A line
+  longer than the line reader's bound is cut there by the
   reader before the core sees it: `raw` then holds that head and not the line, which is
   the stated limit of "whole". The bound is **[two-way]**: 64 MiB, against a largest frame
   of 35,885 bytes in a full run of the use cases (M11: a reply to
   `experimentalFeature/list`).
+- **Compressed when that is smaller** (format 4): a BLOB is one zstd frame of level 3 with
+  zstd's own checksum; a TEXT is the bytes as they came, which also a frame is that could
+  not be compressed. **What is kept is not trusted**: a size above the line reader's bound,
+  a TEXT that is not of `raw_size` bytes, a BLOB that is empty or not below `raw_size`, a
+  `raw` without its size or a size without `raw` is an error of that row, told from the two
+  lengths before any of `raw` is read. No more than `raw_size` bytes are unpacked; a BLOB that
+  gives more or fewer, or has anything behind the end of its one frame, is the same error.
 - **Opaque and harness-specific.** The core does not read it: it is handed the line
   together with the facts the adapter made of it, and stores it. Neither service parses
   it, and nothing of workriver's rules depends on it. Whoever reads it reads Codex's (or
@@ -976,11 +990,17 @@ traces, so these are sizes of a frame and not of a day): a delta about 250 bytes
 item about 430 to 500, a turn's end about 540, a usage update about 510, a reply about
 290. The mapped text of a delta is a few characters. So:
 
-- The file grows by about as much again as it holds: one frame of some hundred bytes
-  beside each row that is not a `delta`, and a `frame` row for each notification that
+- In format 3 the file grows by about as much again as it holds: one frame of some hundred
+  bytes beside each row that is not a `delta`, and a `frame` row for each notification that
   gave none. A completed item repeats the text its deltas streamed, as its mapped row
   already does. A request's frame and an `other` row's are in the file twice, as
   `native` and as `raw`: small, and left so.
+- Format 4, measured on made-up frames with the release build on one Mac, both formats in
+  turn: a picture's frame of 1 MB is kept in 376 kB, for it holds the picture twice; a tool's
+  text of 20 kB in 6.4 kB; a stream frame of 235 bytes in 170. With their bodies the files were
+  0.58, 0.65 and 0.80 of those of format 3. A commit of the picture took 2.7 ms in place of
+  6.8 (median), of the text 0.22 in place of 0.16, of 1,000 stream frames 6.4 in place of 2.0.
+  The longest of 580 took 30 ms; in format 3, 31.
 - **Deltas add nothing** (decision 99). Had they been kept, they would have been almost
   all of the cost: a delta's frame is about fifty times its text (a message of 2,000
   characters in pieces of about four is some 500 frames, about 125 KiB for 2 KiB of
@@ -3560,7 +3580,12 @@ Only `harness.json` names the harness left behind, with no independent check of 
   one start, the head and the end of the forward read come from that start alone
   in the same snapshot, including its frames (zero if empty). `raw` is
   asked for by a flag of the same read (one row by its `seq`, or a page), under the same
-  authorization; its bytes then count toward the 4 MiB. `raw` is never sent to the data
+  authorization; its bytes as received then count toward the 4 MiB, however few they are
+  kept in, and a row too large for a page is told by its sizes, its frame not unpacked. A
+  frame that cannot be had from what is kept (4.1) makes that row unreadable to this read
+  alone: the page's other rows are read. A frame read in parts is unpacked for each part. At
+  the line reader's bound of 64 MiB that is 16 parts and 0.4 to 1.5 s in all; nothing in the
+  product reads one so today. `raw` is never sent to the data
   service: it is a read the agent's machine answers, only while it can be reached
   ([services.md](services.md) 6.4, 8.2). The page offers it as "the harness's own frame"
   on a row, and shows it as text. `agent read` and the page use the same read.
@@ -3573,9 +3598,8 @@ Only `harness.json` names the harness left behind, with no independent check of 
 - An approval's whole request is its `request` event, read by `seq` at the data service,
   "not arrived yet" until it has come (services.md 8.1).
 - **Size**: the machine page shows each file's size (with its `-wal`) and the total, and
-  warns when the total is above 10 GiB. Nothing is deleted. With
-  `raw` the files are about twice what they were; streamed deltas add nothing (4.1,
-  decision 99).
+  warns when the total is above 10 GiB. Nothing is deleted. What `raw` adds to a file is in
+  4.1; streamed deltas add nothing (decision 99).
 
 ## 8. Idle reminders and quota, N2's part
 
@@ -4106,7 +4130,7 @@ above, and no rule of [delivery.md](delivery.md) rests on any of them.
 | D1 | One sidecar process per start; a dead sidecar is a dead start; no reattaching to a harness (section 1) | "Begun, and the harness process gone, is `unknown`" ([delivery.md](delivery.md) R5), `turn_ended` `unknown` and every recovery path are built on it. Reattaching later would need a harness that survives its pipes and a new meaning for an entry found begun at a start |
 | D2 | The spelling of `how`, of an entry's result and reason and of a delivery's `what` (3.3, 3.4) | They are kept in the file (4.1), which every later version reads (D4). Between a sidecar and its machine service the frames are no door: a sidecar is never served by another version of its machine service. What travels on to the data service is `/api/v1/`'s, and changes as that API does: a field not known ignored, any other difference a new protocol refused at `hello` (a frame that does not decode ends its connection), and a delivery whose `what` is of a kind the sidecar does not know ended `not_done`, `cannot_read` (3.2) |
 | D3 | The instance directory's lock and `harness.json` are what `dead` is (2.6) | A later version that observed otherwise would call a living old sidecar dead and start a second harness on the same session |
-| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session and any model and version reported (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
+| D4 | The file: `output.sqlite`'s events and entries, `format`, **`event.raw` holding each frame of the harness as received, compressed from format 4 on, a streamed delta's excepted**, and the event kinds with the bodies 4.3 lists, the first `state` after "up" with its session and any model and version reported (4.1, 4.3) | Nothing is deleted, so every later version reads every earlier file |
 | D5 | A delivery's id as text (3.4); and `launch:<agent id>/<generation>` in `machine.sqlite` (6.4) | It is in files and in the machine service's parsing of them |
 | D6 | A turn is the sidecar's span of activity (4.5) | `agent.turn`, `delivery.turn` and a stop's target are stored |
 | D7 | A request's id is its event's `seq`. Its known option ids are `accept`, `accept_session`, `decline`, `cancel`, `amend_exec_policy`, `amend_network_allow`, `amend_network_deny`, `grant_turn`, `grant_session`, `deny`, `approve_retry`; an option with no id of ours is `other:<n>` (5.5) | `approval.request` is stored. The option ids are in stored requests, notices and answers. The page uses them for its labels |
@@ -5825,8 +5849,12 @@ Bedrock model, no Claude): section 6.2's Linux column and `getsid` on Linux; the
 | `tokio-tungstenite`, without TLS | The sidecar's WebSocket client | MIT; maintained, the usual one for tokio | It is what axum's `ws` feature builds on, so one copy serves both sides |
 | axum's `ws` feature | The machine service's `/api/sidecar` | axum is a dependency already | — |
 | `rusqlite` in `workriver-sidecar` | `output.sqlite` | Already in the workspace (bundled) | None added |
+| `zstd` 0.14.6, without its default features | The frames in `output.sqlite` (4.1) | BSD-3-Clause, and the C library in it too; maintained. `cc` builds it, as it does SQLite | 465 kB |
 
-Turned down: nothing. Process and signal calls stay on `libc`, `libproc` and `procfs`,
+Turned down for the frames, each tried on the made-up picture's frame of 4.1, which `zstd`
+makes 1/2.7 in 1.3 ms: `flate2` 1.2.0, whose window of 32 KiB does not reach the second copy
+of the picture (1/1.3 in 76 ms); `ruzstd` 0.9.1, all Rust, whose compressor has the fastest
+level only (1/1.3 in 34 ms). Process and signal calls stay on `libc`, `libproc` and `procfs`,
 which the carried code already uses.
 
 ### 14.4 OPEN, for the user

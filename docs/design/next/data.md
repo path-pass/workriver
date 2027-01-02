@@ -156,8 +156,8 @@ Every schema change needs a new version or sidecar format. Removing an allowed v
 or narrowing its range counts too, even if only the reader changes. It could leave old
 rows unreadable.
 
-The test `first_schema_is_kept` creates all four files at version 1 with the production code
-in a temporary directory. It compares all non-null SQL from `sqlite_schema` (tables, indexes,
+The test `first_schema_is_kept` creates the main, output and machine files at version 1 with
+the production code in a temporary directory. It compares all non-null SQL from `sqlite_schema` (tables, indexes,
 triggers and views) in a fixed order, byte for byte, with
 `crates/workriver/src/store/__fixtures__/*-schema-1.sql`.
 This catches changes to types, constraints and indexes that the data service's checks
@@ -217,11 +217,22 @@ A change takes four steps for each affected database in this group. N is the new
 
 ### Sidecar files
 
-`sidecar-schema-1.sql` freezes **format 3**, recorded as `format` in `meta`.
-Today's readers and writers reject other formats ([sidecar.md](sidecar.md) section 4.1).
-The next format is 4. Never upgrade an existing sidecar file in place. Future readers
-must continue to read format 3 files for closed agents. Before the first format
-change, decide how to restart an agent whose file uses the old format.
+The format is `format` in `meta`: 3 or 4 ([sidecar.md](sidecar.md) section 4.1). The sidecar
+crate's `tests/__fixtures__/output/` keeps the SQL of each. Its test `tests/file.rs` compares a
+new file with format 4's, and makes its files of format 3 from format 3's, as no code does any more.
+The next format is 5. Any other is refused by its number, and the file is not changed.
+
+**A file keeps its format to its end.** Never upgrade one in place. An agent whose file is of an
+older format starts again on that file and writes on in that format. So every later version reads
+and writes each released format, and only an agent's new file is of the newest.
+
+**An older workriver refuses a file of a format it does not know**: an agent first started by a
+version with format 4 cannot be started by one that knows 3 alone. Its output at the data service
+stays readable; its original frames are not, until the newer version is back. The
+installer does not ask about this: `check-data` looks at the data service's two databases only.
+Where these change too, going back is by the copy made before, whose agents' files are all of the
+older format. Where they do not, nobody is asked, and [getting-started](../../getting-started.md)
+says what becomes of such an agent.
 
 ## 6. Tables
 

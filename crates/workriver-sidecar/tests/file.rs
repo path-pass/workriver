@@ -1,6 +1,6 @@
 //! The output file (sidecar.md 4.1, 4.2, section 7): the reader that holds no transaction
-//! open, a format this version does not know, bounded pages, the
-//! harness's frames beside the rows (decision 98), what a new generation loads, the entries
+//! open, the two formats it knows and any other, bounded pages, the harness's frames beside
+//! the rows (decision 98), compressed in format 4, what a new generation loads, the entries
 //! (the agent's, whatever start wrote them).
 
 mod common;
@@ -18,6 +18,40 @@ fn row(seq: u64, kind: &str, body: serde_json::Value) -> Row {
 
 fn rows(items: Vec<Item>) -> Vec<Row> {
     items.into_iter().map(|i| i.row().expect("a whole row").clone()).collect()
+}
+
+fn seqs(items: &[Item]) -> Vec<u64> {
+    items.iter().map(Item::seq).collect()
+}
+
+/// A page with the frames.
+fn framed(from: Page) -> Read {
+    Read { raw: true, ..Read::page(from, 100) }
+}
+
+fn write(w: &mut Writer, rows: Vec<Row>) {
+    w.commit(&Tx { rows, entries: vec![] }).unwrap();
+}
+
+/// The SQL of each format's files, as SQLite keeps it. Format 3's is of the released version
+/// that wrote them last, and no code makes such a file any more.
+const FORMAT_3: &str = include_str!("__fixtures__/output/format-3.sql");
+const FORMAT_4: &str = include_str!("__fixtures__/output/format-4.sql");
+
+/// An empty file of format 3, as that version left it.
+fn old_file(path: &std::path::Path) -> rusqlite::Connection {
+    let c = rusqlite::Connection::open(path).unwrap();
+    // SQLite makes its own table for AUTOINCREMENT.
+    let schema = FORMAT_3.replace("CREATE TABLE sqlite_sequence(name,seq);\n", "");
+    c.execute_batch(&format!("PRAGMA journal_mode = WAL; BEGIN; {schema}
+        INSERT INTO meta VALUES ('format', '3'), ('file', '0123456789abcdef0123456789abcdef'); COMMIT;")).unwrap();
+    c
+}
+
+fn sql_of(path: &std::path::Path) -> String {
+    let c = rusqlite::Connection::open(path).unwrap();
+    let mut q = c.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type <> 'table', type, name").unwrap();
+    q.query_map([], |r| r.get::<_, String>(0)).unwrap().map(|sql| sql.unwrap() + ";\n").collect()
 }
 
 #[test]
@@ -46,7 +80,9 @@ fn a_file_of_another_format_is_unreadable_to_every_reader() {
     Writer::open(&made, 1).unwrap();
     let f: String = rusqlite::Connection::open(&made).unwrap().query_row("SELECT value FROM meta WHERE key = 'format'", [], |r| r.get(0)).unwrap();
     assert_eq!(f, workriver_sidecar::file::FORMAT);
-    assert_eq!(f, "3");
+    assert_eq!(f, "4");
+    // Files of this format are out there: its schema stays (data.md section 5).
+    assert_eq!(sql_of(&made), FORMAT_4, "add a new format");
 }
 
 #[test]
@@ -73,11 +109,14 @@ fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
     {
         // A later version's file, in its own journal mode.
         let c = rusqlite::Connection::open(&path).unwrap();
-        c.execute_batch("PRAGMA journal_mode = DELETE; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '4'); CREATE TABLE later(x);").unwrap();
+        c.execute_batch("PRAGMA journal_mode = DELETE; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('format', '5'); CREATE TABLE later(x);").unwrap();
     }
     let before = std::fs::read(&path).unwrap();
-    assert!(matches!(Writer::open(&path, 1), Err(OpenError::Format(f)) if f == "4"));
-    assert!(matches!(Reader::open(&path), Err(OpenError::Format(f)) if f == "4"));
+    let refused = [Writer::open(&path, 1).err().unwrap(), Reader::open(&path).err().unwrap()];
+    for e in refused {
+        assert!(matches!(&e, OpenError::Format(f) if f == "5"), "{e:?}");
+        assert_eq!(e.to_string(), "the output file has format 5, which this version does not know");
+    }
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file was written to");
     let mode: String = rusqlite::Connection::open(&path).unwrap().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "delete");
@@ -166,6 +205,172 @@ fn frames_and_frame_rows_are_read_only_when_asked_and_count_toward_the_bound() {
     // By turn and by kind.
     assert_eq!(rows(r.read(&Read { turn: Some(4), ..Read::page(Page::After(0), 10) }).unwrap().items).iter().map(|r| r.seq).collect::<Vec<_>>(), vec![4]);
     assert_eq!(rows(r.read(&Read { kind: Some("delta".into()), ..Read::page(Page::After(0), 10) }).unwrap().items).iter().map(|r| r.seq).collect::<Vec<_>>(), vec![3]);
+}
+
+/// Format 4: a frame is kept compressed when that is smaller, else as it came, and what comes
+/// out is what went in, whether or not it is text.
+#[test]
+fn a_frame_comes_back_byte_for_byte_however_it_is_kept() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    let mut rng = fastrand::Rng::with_seed(4);
+    let noise: Vec<u8> = (0..50_000).map(|_| rng.u8(..)).collect();
+    // A picture's frame has the picture twice, further apart than 32 KiB.
+    let twice = [b"{\"a\":\"", &noise[..], b"\",\"b\":\"", &noise[..], b"\"}"].concat();
+    let frames: [(&[u8], &str); 5] = [
+        (br#"{"type":"stream_event","event":{"type":"content_block_delta","type":"stream_event"}}"#, "blob"),
+        (&[0xff, 0xfe, 0, b'x'].repeat(50), "blob"),
+        (&twice, "blob"),
+        (&noise, "text"),
+        (b"", "text"),
+    ];
+    write(&mut w, (1..).zip(&frames).map(|(seq, (raw, _))| Row { raw: Some(raw.to_vec()), ..row(seq, "message", json!({})) }).chain([row(6, "message", json!({}))]).collect());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let kept: Vec<(Option<usize>, String, usize)> = c.prepare("SELECT raw_size, typeof(raw), coalesce(octet_length(raw), 0) FROM event ORDER BY seq").unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    let r = Reader::open(&path).unwrap();
+    let got = rows(r.read(&framed(Page::After(0))).unwrap().items);
+    for (i, (raw, kind)) in frames.iter().enumerate() {
+        assert_eq!((kept[i].0, kept[i].1.as_str()), (Some(raw.len()), *kind), "frame {i}");
+        assert!(if *kind == "blob" { kept[i].2 < raw.len() } else { kept[i].2 == raw.len() }, "frame {i}: {}", kept[i].2);
+        assert!(got[i].raw.as_deref() == Some(*raw), "frame {i}");
+        assert!(r.part(i as u64 + 1, Part::Raw, 0, PAGE_BYTES).unwrap() == *raw, "frame {i}");
+    }
+    assert!(kept[2].2 < noise.len() + 1000, "the second copy is found: {}", kept[2].2);
+    assert_eq!((&kept[5], &got[5].raw), (&(None, "null".into(), 0), &None), "a row no frame gave");
+}
+
+/// A file keeps its format to its end: one of format 3 is written on in format 3, and what an
+/// earlier version and this one put in it is read alike.
+#[test]
+fn a_file_of_format_3_is_written_on_and_read_in_format_3() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    let frame = "the same words, the same words, ".repeat(100);
+    old_file(&path).execute("INSERT INTO event(seq, generation, turn, kind, at, body, raw) VALUES (1, 1, 0, 'message', 't', '{\"n\":1}', ?1)", [&frame]).unwrap();
+    let (mut w, loaded) = Writer::open(&path, 2).unwrap();
+    assert_eq!((loaded.head, loaded.file.as_str()), (1, "0123456789abcdef0123456789abcdef"));
+    write(&mut w, vec![Row { raw: Some(frame.clone().into()), generation: 2, ..row(2, "message", json!({"n": 2})) }, Row { generation: 2, ..row(3, "delta", json!({"n": 3})) }]);
+    drop(w);
+    assert_eq!(sql_of(&path), FORMAT_3, "the file was changed");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(c.query_row("SELECT value FROM meta WHERE key = 'format'", [], |r| r.get::<_, String>(0)).unwrap(), "3");
+    assert_eq!(c.query_row("SELECT count(*) FROM event WHERE typeof(raw) = 'text' AND raw = ?1", [&frame], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    let r = Reader::open(&path).unwrap();
+    let got = rows(r.read(&framed(Page::After(0))).unwrap().items);
+    assert_eq!(got.iter().map(|r| r.raw.as_deref()).collect::<Vec<_>>(), [Some(frame.as_bytes()), Some(frame.as_bytes()), None]);
+    assert_eq!(r.part(2, Part::Raw, 4, 4).unwrap(), b"same");
+    assert_eq!(Writer::open(&path, 3).unwrap().1.head, 3);
+}
+
+/// A page's bound counts the bytes the harness sent, not the few they are kept in, and a row
+/// too large for a page is told by its sizes: its frame is not even looked into.
+#[test]
+fn a_page_of_large_frames_is_bounded_by_what_they_unpack_to() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    let frame = |n: usize| Some(b"0123456789".repeat(n / 10));
+    write(&mut w, (1..=20).map(|s| Row { raw: frame(1_000_000), ..row(s, "message", json!({})) }).collect());
+    write(&mut w, (21..=40).map(|s| Row { raw: frame(5_000_000), ..row(s, "message", json!({})) }).collect());
+    let r = Reader::open(&path).unwrap();
+    let got = r.read(&framed(Page::After(0))).unwrap();
+    assert_eq!((seqs(&got.items), got.through), (vec![1, 2, 3, 4], 4));
+    rusqlite::Connection::open(&path).unwrap().execute("UPDATE event SET raw = zeroblob(octet_length(raw)) WHERE seq > 20", []).unwrap();
+    let large = r.read(&framed(Page::After(20))).unwrap().items;
+    assert_eq!(large.len(), 20);
+    assert!(large.iter().all(|i| matches!(i, Item::Large { raw: 5_000_000, body: 2, .. })), "{large:?}");
+}
+
+/// A frame larger than a page is read by its parts, cut from its own bytes.
+#[test]
+fn a_frame_larger_than_a_page_is_read_in_parts_of_its_own_bytes() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    let frame: Vec<u8> = (0..1_000_000u32).flat_map(|n| format!("{n:09}\n").into_bytes()).collect();
+    write(&mut w, vec![Row { raw: Some(frame.clone()), ..row(1, "message", json!({})) }]);
+    let r = Reader::open(&path).unwrap();
+    assert!(matches!(r.read(&framed(Page::After(0))).unwrap().items[..], [Item::Large { raw: 10_000_000, .. }]));
+    let mut whole = Vec::new();
+    while whole.len() < frame.len() {
+        let part = r.part(1, Part::Raw, whole.len(), usize::MAX).unwrap();
+        assert!(!part.is_empty() && part.len() <= PAGE_BYTES);
+        whole.extend(part);
+    }
+    assert!(whole == frame);
+    assert_eq!(r.part(1, Part::Raw, 15, 5).unwrap(), frame[15..20]);
+    for past in [frame.len(), usize::MAX] {
+        assert!(r.part(1, Part::Raw, past, 5).unwrap().is_empty());
+    }
+    assert!(r.part(2, Part::Raw, 0, 5).unwrap().is_empty(), "no such row");
+}
+
+/// A frame that is not what the row says is that row's error: the page's other rows are read,
+/// and so is the row itself by who does not ask for its frame, the sender above all.
+#[test]
+fn a_damaged_frame_is_its_row_s_error_alone() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    let (mut w, _) = Writer::open(&path, 1).unwrap();
+    let packed = b"the same words, ".repeat(100);
+    let plain = b"short".to_vec();
+    let frames = |raw: &Vec<u8>, seq| Row { raw: Some(raw.clone()), ..row(seq, "message", json!({"n": seq})) };
+    write(&mut w, vec![frames(&packed, 1), frames(&packed, 2), frames(&plain, 3), frames(&packed, 4)]);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let blob: Vec<u8> = c.query_row("SELECT raw FROM event WHERE seq = 2", [], |r| r.get(0)).unwrap();
+    let changed = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut b = blob.clone();
+        f(&mut b);
+        b
+    };
+    let end = blob.len() - 1;
+    let set = |seq: i64, size: &dyn rusqlite::ToSql, raw: &dyn rusqlite::ToSql| {
+        c.execute("UPDATE event SET raw_size = ?2, raw = ?3 WHERE seq = ?1", rusqlite::params![seq, size, raw]).unwrap();
+    };
+    let sent = packed.len();
+    let empty = zstd::bulk::compress(b"", 3).unwrap();
+    let text = String::from_utf8(plain.clone()).unwrap();
+    type Value<'a> = &'a dyn rusqlite::ToSql;
+    let cases: [(&str, i64, Value, Value); 17] = [
+        ("a byte of the checksum", 2, &sent, &changed(&|b| b[end] ^= 1)),
+        ("a byte of the content", 2, &sent, &changed(&|b| b[end / 2] ^= 1)),
+        ("cut", 2, &sent, &changed(&|b| b.truncate(end))),
+        ("a byte behind its end", 2, &sent, &changed(&|b| b.push(0))),
+        ("another frame behind it", 2, &sent, &changed(&|b| b.extend(&empty))),
+        ("the same frame twice", 2, &(2 * sent), &changed(&|b| b.extend_from_within(..))),
+        ("no frame", 2, &sent, &vec![7u8; 20]),
+        ("more bytes than said", 2, &(sent - 1), &blob),
+        ("fewer bytes than said", 2, &(sent + 1), &blob),
+        ("as large as it is kept", 2, &blob.len(), &blob),
+        ("an empty BLOB", 2, &sent, &Vec::<u8>::new()),
+        ("a BLOB of no size", 2, &rusqlite::types::Null, &blob),
+        ("a size that is no number", 2, &"many", &blob),
+        ("a size of less than nothing", 2, &-1, &blob),
+        ("a TEXT longer than said", 3, &(plain.len() - 1), &text),
+        ("a TEXT shorter than said", 3, &(plain.len() + 1), &text),
+        ("a size and no frame", 3, &plain.len(), &rusqlite::types::Null),
+    ];
+    for (case, seq, size, raw) in cases {
+        set(seq, size, raw);
+        let r = Reader::open(&path).unwrap();
+        let got = r.read(&framed(Page::After(0))).unwrap();
+        assert_eq!((seqs(&got.items), got.through), (vec![1, 2, 3, 4], 4), "{case}");
+        for i in &got.items {
+            if i.seq() == seq as u64 {
+                assert!(matches!(i, Item::Unreadable { generation: Some(1), .. }), "{case}: {i:?}");
+            } else {
+                assert!(i.row().is_some_and(|r| r.raw.as_ref() == Some(if r.seq == 3 { &plain } else { &packed })), "{case}: {i:?}");
+            }
+        }
+        let e = r.part(seq as u64, Part::Raw, 0, 5).expect_err(case).to_string();
+        assert!(e.contains(&format!("row {seq}")), "{case}: {e}");
+        assert_eq!(r.part(seq as u64, Part::Body, 0, 5).unwrap(), b"{\"n\":");
+        assert_eq!(rows(r.page(Page::After(0), 10).unwrap().items).iter().map(|r| r.body["n"].as_u64()).collect::<Vec<_>>(), [Some(1), Some(2), Some(3), Some(4)], "{case}");
+        set(2, &sent, &blob);
+        set(3, &plain.len(), &text);
+    }
 }
 
 /// Every read returns the `seq` it looked up to (section 7): going on from it reaches every

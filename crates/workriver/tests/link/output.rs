@@ -211,7 +211,7 @@ pub(super) fn source(path: &Path, bodies: &[(&str, &str)]) -> String {
     let mut db = Connection::open(path).unwrap();
     let tx = db.transaction().unwrap();
     for (kind, body) in bodies {
-        tx.execute("INSERT INTO event(generation,turn,kind,at,body,raw) VALUES(1,2,?1,'then',?2,'raw-only')", [kind, body]).unwrap();
+        tx.execute("INSERT INTO event(generation,turn,kind,at,body,raw,raw_size) VALUES(1,2,?1,'then',?2,'raw-only',8)", [kind, body]).unwrap();
     }
     tx.execute("INSERT INTO entry(id,kind,what,order_no,no,void,state,result,generation,turn,at) VALUES('entry-only','prompt','{}',1,1,0,'todo',NULL,1,2,'then')", []).unwrap();
     tx.commit().unwrap();
@@ -350,6 +350,8 @@ pub fn output_pages() {
     assert_eq!(read("row=1")["item"]["body"]["text"], "delta-1");
     let empty = read("");
     assert_eq!(empty["items"].as_array().unwrap().len(), 0, "source leaked before send");
+    // The sender reads no frame: one it read of these would be its row's error.
+    Connection::open(&path).unwrap().execute("UPDATE event SET raw_size=NULL", []).unwrap();
     let db = copy(&c.data);
     rt.block_on(async {
         let listener = tokio::net::UnixListener::bind(&proxy).unwrap();
@@ -1518,7 +1520,7 @@ pub fn raw_source() {
     // unfinished body. Only the real header proves its source.
     claim(4);
     let tx = Connection::open(&path).unwrap();
-    tx.execute("INSERT INTO event(seq,generation,turn,kind,at,body,raw) VALUES(101,4,1,'frame','then','{}','new frame')",[]).unwrap();
+    tx.execute("INSERT INTO event(seq,generation,turn,kind,at,body,raw,raw_size) VALUES(101,4,1,'frame','then','{}','new frame',9)",[]).unwrap();
     let partial = Row::Event { generation:2,seq:101,turn:2,at:"then".into(),kind:"request".into(),
         body:"lost prefix".into(),part:1,item:None };
     let copy = c.parts().output;
