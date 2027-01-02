@@ -3,8 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
-import type { Agent, ProjectLine } from '../src/next/api/wire'
-import { daemon, forward, project, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
+import type { Agent, Machines, MessageOne, ProjectLine } from '../src/next/api/wire'
+import { daemon, forward, live, project, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
 import { attachInputs, watchInputs } from './inputState'
 
 const setupBudget = { timeout: 60_000 }
@@ -126,6 +126,9 @@ export function running(a: Agent) {
   return restarted(a) && (a.situation.row === 'idle' || a.situation.row === 'working')
 }
 
+/** Idle, with nothing on its way to it. */
+const free = (a: Agent) => a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0
+
 /**
  * An intent of harbor's whose teamlead is idle with nothing waiting for it, once the daemon has
  * started it again (`small`: each live intent has one): a message sent to it is the first in
@@ -138,7 +141,7 @@ export async function idleTeamlead(d: Daemon, intent?: string) {
   await expect
     .poll(async () => {
       const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      lead = agents.items.find(a => a.role === 'teamlead' && (intent === undefined || a.intent === intent) && running(a) && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
+      lead = agents.items.find(a => a.role === 'teamlead' && (intent === undefined || a.intent === intent) && running(a) && free(a))
       return lead !== undefined
     })
     .toBe(true)
@@ -208,13 +211,48 @@ export async function pressOutside(page: Page, press = () => page.mouse.click(4,
   await press()
 }
 
-/** Waits until the page has read nothing for a while (the daemon's start settles: agents
- *  brought back make notices for a second or two). */
+/** Whether the daemon's start has nothing left to do for `a`, an agent of its own machine: a worker
+ *  is stopped, and a manager or teamlead is up again and has worked off what waited for it, or its
+ *  start failed. What it was before the start does not count. Two kinds are up and go no further:
+ *  one that has asked the user, until it is answered, and the one that is seeded a message at which
+ *  the stand-in keeps its turn open, with the rest of its queue behind that. */
+async function broughtBack(d: Daemon, a: Agent) {
+  if (a.state === 'stopped') return a.role === 'worker' || a.start_error !== null
+  if (a.state_since_ms < d.startedAt) return false
+  if (a.state === 'blocked') return true
+  if (a.state !== 'working' || a.waits?.held == null) return free(a)
+  return / hold$/.test((await d.api.get<MessageOne>(`/api/messages/${a.waits.held.message}`)).message.text)
+}
+
+/** The start of each daemon that is known to be over: what its agents do after it is the test's. */
+const over = new WeakMap<Daemon, number>()
+
+/** The agents `d`'s start is not done with, in words. One on another machine stays as it was seeded. */
+async function startsStill(d: Daemon) {
+  const at = d.startedAt
+  if (over.get(d) === at) return []
+  const [machines, projects] = await Promise.all([d.api.get<Machines>('/api/machines'), d.api.get<{ items: ProjectLine[] }>('/api/projects')])
+  const left = await Promise.all(projects.items.map(async p => {
+    const { items } = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${p.id}&state=live`)
+    const own = items.filter(a => a.machine === machines.this)
+    const back = await Promise.all(own.map(a => broughtBack(d, a)))
+    return own.filter((_, n) => !back[n]).map(a => `${p.title}: ${a.name} ${a.id} is ${a.state}, start ${a.generation}, ${a.waits?.waiting ?? 0} waiting`)
+  }))
+  if (left.flat().length === 0) over.set(d, at)
+  return left.flat()
+}
+
+/** Waits until the daemon's start is over and the page has read nothing for a while after it. Until
+ *  an agent brought back is up it makes no notice, however long that takes; then it makes many. */
 export async function settled(page: Page) {
   let last = Date.now()
   const on = () => (last = Date.now())
   page.on('request', on)
-  await expect.poll(() => Date.now() - last).toBeGreaterThan(1500)
+  await expect.poll(async () => {
+    const left = (await Promise.all([...live].map(startsStill))).flat()
+    if (left.length > 0) on()
+    return left.length > 0 || Date.now() - last > 1500 ? left : ['the page has read something in the last 1.5 s']
+  }).toEqual([])
   page.off('request', on)
 }
 
