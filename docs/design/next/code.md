@@ -622,7 +622,12 @@ it, which holds for the merge of a pull request too: the owner alone.
 
 A branch need not be up to date with its base: each merge before it would make a new commit to ask
 the user for. So two changes git joins by itself are first tested together by the run on the push.
-While that is red nothing else is merged: the team whose merge it was mends or reverts it.
+
+**When that run is red**, the team whose merge it was finds the cause at once and reads every
+failure in the log. Other merges go on only when it is shown that the fault is a test's own, with no
+part of the merged change and no fault of the product: the mend then follows in a small pull request
+of its own. While the cause is not known, or it is the product's, nothing else is merged until it is
+mended or the merge is taken back (the user, 2027-01-02).
 
 Agents have the owner's sign-in, which can change these settings, push a tag and delete a
 `release/` branch. And GitHub does not know whether the user said yes.

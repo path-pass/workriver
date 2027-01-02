@@ -185,6 +185,17 @@ describe('the groups and their rows (7.2)', () => {
     expect(rows('message')[0]!.querySelector('.title')!.textContent).toBe('Agent manager stopped: its process is gone.')
   })
 
+  it("a merge without the user's yes is said in the page's words, and settled by \"mark read\"", async () => {
+    const n = waits()
+    const merged = { line: 2, branch: 'feat/x', commit: '3f9c2a7184d05be6c1f7a90be2d4416f0c83d5a9', base: 'main', machine: 'shop-server' }
+    const m = { ...n.messages[0]!, author: { kind: 'system' as const }, record: { kind: 'found_merged' as const, id: 'l2', merged } }
+    await draw({ ...n, messages: [m] })
+    const r = rows('message')[0]!
+    expect(r.querySelector('.title')!.textContent).toBe('In main without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine shop-server.')
+    await act(async () => button(r, 'mark read').click())
+    expect(svc.calls).toContainEqual(['markRead', { channel: m.place.channel.kind, id: m.place.channel.id, root: m.place.root ?? undefined }, m.pos])
+  })
+
   it('nothing waits: it says so', async () => {
     await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')

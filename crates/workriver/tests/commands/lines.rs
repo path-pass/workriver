@@ -134,6 +134,7 @@ fn say(peer: &mut Peer, list: u64, result: Value) {
 }
 
 fn arrived(line: &LineId, ended: Option<&str>) -> Value { json!({"arrived": {"line": line, "ended": ended}}) }
+fn merged(line: &LineId, commit: &str) -> Value { json!({"arrived": {"line": line, "ended": null, "merged": commit}}) }
 fn stale(line: &LineId) -> Value { json!({"stale": {"line": line}}) }
 fn failed(line: &LineId, reason: Reason) -> Value { json!({"failed": {"line": line, "reason": reason}}) }
 fn no_mirror(repository: &RepositoryId, format: Format) -> Value { json!({"no_mirror": {"repository": repository, "format": format}}) }
@@ -736,6 +737,222 @@ fn an_answer_to_another_list_than_the_present_one_changes_nothing() {
     }
 }
 
+/// X26 as it comes over the link: what the machine says is taken at its word for nothing but which
+/// line to look at. The commit is the one the copy here holds, or nothing is told.
+#[test]
+fn a_merge_is_told_of_by_the_line_s_machine_and_by_the_commit_the_copy_holds() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let [line, empty, unread, before, none, last] = [0; 6].map(|_| w.line(&t, &w.remote));
+    let theirs = r.on_b();
+    let (held, other) = (pair('a'), pair('c').pair.head);
+    let c = held.pair.head.as_str();
+    let mirrors = Fake::with(&w.remote);
+    mirrors.holds(&w.remote, &line, &held);
+    mirrors.holds(&w.remote, &theirs, &held);
+    mirrors.holds(&w.remote, &empty, &Held { pair: Pair { base: Some(c.into()), ..held.pair.clone() }, ..held.clone() });
+    mirrors.holds(&w.remote, &before, &Held { pair: Pair { of: Definition { branch: "feat/x".into(), base: "release".into() }, ..held.pair.clone() }, ..held.clone() });
+    mirrors.0.lock().unwrap().mirrors.get_mut(w.remote.as_str()).unwrap().1.push((unread.to_string(), Holds::Unreadable { id: c.into() }));
+    let (mut a, mut b) = (r.takes(A), r.takes(B));
+    r.lists(&mirrors, later());
+    assert_eq!((list(&mut a).number, list(&mut b).number), (1, 1));
+    let told = || w.n.posted("found_merged").iter().map(|m| m.record.clone().unwrap()).collect::<Vec<_>>();
+    let reads = || mirrors.0.lock().unwrap().reads;
+
+    for (n, what) in [
+        (0, merged(&line, c)), (2, merged(&line, c)), (1, merged(&line, &other)), (1, merged(&line, "")), (1, merged(&theirs, c)),
+        (1, json!({"arrived": {"line": line, "ended": "an end", "merged": c}})), (1, arrived(&line, None)),
+        (1, merged(&empty, c)), (1, merged(&unread, c)), (1, merged(&before, c)), (1, merged(&none, c)),
+    ] {
+        say(&mut a, n, what.clone());
+        r.hears(&mut a, A, &last, 1);
+        r.lists(&mirrors, later());
+        assert_eq!(told(), Vec::<String>::new(), "by list {n}: {what}");
+    }
+    // What a stale answer put in doubt waits for the next list.
+    say(&mut a, 1, stale(&line));
+    say(&mut a, 1, merged(&line, c));
+    r.hears(&mut a, A, &last, 1);
+    r.lists(&mirrors, later());
+    assert_eq!((list(&mut a).number, told()), (2, vec![]));
+
+    let before = reads();
+    for l in [&line, &empty] { say(&mut a, 2, merged(l, c)); }
+    r.hears(&mut a, A, &last, 2);
+    r.lists(&mirrors, later());
+    assert_eq!((told(), reads()), (vec![line.to_string()], before + 1), "the copy is read once for all its lines");
+    say(&mut b, 1, merged(&theirs, c));
+    r.hears(&mut b, B, &theirs, 1);
+    r.lists(&mirrors, later());
+    assert_eq!(told(), [line.to_string(), theirs.to_string()]);
+    // Said again, on this link and on the next, it is no news.
+    say(&mut a, 2, merged(&line, c));
+    r.hears(&mut a, A, &last, 2);
+    r.lists(&mirrors, later());
+    a.close(None).unwrap();
+    r.until("the link ends", || r.server.bound(&mid(A)).is_none());
+    let mut again = r.takes(A);
+    r.lists(&mirrors, later());
+    assert_eq!(list(&mut again).number, 1);
+    say(&mut again, 1, merged(&line, c));
+    r.hears(&mut again, A, &last, 1);
+    r.lists(&mirrors, later());
+    assert_eq!(told().len(), 2);
+
+    // Nor after the data service started again.
+    let Rig { data, server, rt, _open, entry, w, .. } = r;
+    drop((server, rt, entry, _open));
+    let open = daemon::Node::data(&data, data.path(), daemon::serve_lock(&data).unwrap(), None).unwrap();
+    assert_eq!(open.parts().merges.found_merged(&mid(A), &line, ("feat/x", "main"), c).unwrap(), None);
+    assert_eq!(w.n.posted("found_merged").len(), 2);
+}
+
+/// What changes between a report and the pass that looks at it: the row as it is then decides, and
+/// the same report counts when it comes again.
+#[test]
+fn a_merge_whose_line_changed_before_it_is_looked_at_is_not_told_of() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let mirrors = Fake::with(&w.remote);
+    let c = pair('a').pair.head;
+    let base = |l: &LineId, b: &str| w.work().edit_line(&t.tl, l, &LineEdit { base: Some(b.into()), ..LineEdit::default() }).unwrap();
+    let needs = |yes| w.merges_need(yes);
+    type Step<'a> = &'a dyn Fn(&LineId);
+    let cases: [(&str, Step, Step); 3] = [
+        ("closed", &|l| r.close(&t, l), &|l| w.work().reopen_line(&t.tl, l).unwrap()),
+        ("another base", &|l| base(l, "release"), &|l| base(l, "main")),
+        ("switched off", &|_| needs(projects::MergeYes::None), &|_| needs(projects::MergeYes::User)),
+    ];
+    let mut told = 0;
+    // The same start of the machine service: a new link of it replaces the one before.
+    let opening = r.taking(A);
+    for (name, before, after) in cases {
+        let line = w.line(&t, &w.remote);
+        mirrors.holds(&w.remote, &line, &pair('a'));
+        let mut peer = r.opened(&opening);
+        r.lists(&mirrors, later());
+        let n = list(&mut peer).number;
+        say(&mut peer, n, merged(&line, &c));
+        r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
+        before(&line);
+        r.lists(&mirrors, later());
+        assert_eq!(w.n.posted("found_merged").len(), told, "{name}");
+        after(&line);
+        // A link that was replaced takes what it said with it.
+        let mut peer = r.opened(&opening);
+        r.lists(&mirrors, later());
+        let n = list(&mut peer).number;
+        say(&mut peer, n, merged(&line, &c));
+        r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
+        let mut peer = r.opened(&opening);
+        r.lists(&mirrors, later());
+        assert_eq!(w.n.posted("found_merged").len(), told, "{name}, of a link that is gone");
+        let n = list(&mut peer).number;
+        say(&mut peer, n, merged(&line, &c));
+        r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
+        r.lists(&mirrors, later());
+        told += 1;
+        assert_eq!(w.n.posted("found_merged").len(), told, "no more: {name}");
+    }
+}
+
+/// The machine says it, as a rule, once for each list. What could not be looked at waits for a pass that can;
+/// what was looked at is done until the machine says it again, also where nobody was told.
+#[test]
+fn a_merge_that_could_not_be_looked_at_is_told_of_once_when_it_can_be() {
+    type Step<'a> = &'a dyn Fn(&Rig, &Fake);
+    let unreadable = |f: &Fake, why| f.0.lock().unwrap().unreadable = why;
+    let sql = |r: &Rig, sql| r.w.n.raw().execute_batch(sql).unwrap();
+    let cases: [(&str, Duration, Step, Step); 2] = [
+        ("the copy", AGAIN_AFTER, &|_, f| unreadable(f, Some(Reason::Locked)), &|_, f| unreadable(f, None)),
+        ("the record", Duration::from_secs(5), &|r, _| sql(r, "CREATE TRIGGER no_word BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'no message, by this test'); END;"),
+            &|r, _| sql(r, "DROP TRIGGER no_word")),
+    ];
+    for (name, wait, fails, works) in cases {
+        let r = Rig::new();
+        let (t, w) = (r.w.team("t"), &r.w);
+        let line = w.line(&t, &w.remote);
+        let mirrors = Fake::with(&w.remote);
+        mirrors.holds(&w.remote, &line, &pair('a'));
+        let mut peer = r.takes(A);
+        let mut says = |n| {
+            say(&mut peer, n, merged(&line, &pair('a').pair.head));
+            r.hears(&mut peer, A, &line, n);
+        };
+        let told = || w.n.posted("found_merged").len();
+        let reads = || mirrors.0.lock().unwrap().reads;
+        r.lists(&mirrors, later());
+        says(1);
+        fails(&r, &mirrors);
+        for _ in 0..2 { assert_eq!((r.lists(&mirrors, later()), told()), (Some(wait), 0), "{name}") }
+        works(&r, &mirrors);
+        assert_eq!((r.lists(&mirrors, later()), told()), (None, 1), "{name}");
+        let before = reads();
+        assert_eq!((r.lists(&mirrors, later()), told(), reads()), (None, 1, before), "{name}");
+    }
+}
+
+/// A stale answer takes back what the machine said of the line before, a merge too: also one that waits because
+/// a look at it failed.
+#[test]
+fn a_merge_of_a_line_that_is_in_doubt_waits_for_the_next_list() {
+    for failed in [true, false] {
+        let r = Rig::new();
+        let (t, w) = (r.w.team("t"), &r.w);
+        let (line, other) = (w.line(&t, &w.remote), w.line(&t, &w.remote));
+        let mirrors = Fake::with(&w.remote);
+        mirrors.holds(&w.remote, &line, &pair('a'));
+        let mut peer = r.takes(A);
+        let mut says = |n, what| {
+            say(&mut peer, n, what);
+            r.hears(&mut peer, A, &other, n);
+        };
+        let in_base = || merged(&line, &pair('a').pair.head);
+        let told = || w.n.posted("found_merged").len();
+        r.lists(&mirrors, later());
+        says(1, in_base());
+        if failed {
+            mirrors.0.lock().unwrap().unreadable = Some(Reason::Locked);
+            r.lists(&mirrors, later());
+            mirrors.0.lock().unwrap().unreadable = None;
+        }
+        says(1, stale(&line));
+        // This pass makes the next list.
+        r.lists(&mirrors, later());
+        assert_eq!(told(), 0, "a look failed before: {failed}");
+        says(2, in_base());
+        for _ in 0..2 { r.lists(&mirrors, later()); }
+        assert_eq!(told(), 1, "a look failed before: {failed}");
+    }
+}
+
+#[test]
+fn a_merge_that_was_looked_at_with_the_switch_off_is_told_of_by_the_next_list() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, &w.remote);
+    let mirrors = Fake::with(&w.remote);
+    mirrors.holds(&w.remote, &line, &pair('a'));
+    let mut peer = r.takes(A);
+    let mut says = |n| {
+        say(&mut peer, n, merged(&line, &pair('a').pair.head));
+        r.hears(&mut peer, A, &line, n);
+    };
+    let told = || w.n.posted("found_merged").len();
+    w.merges_need(projects::MergeYes::None);
+    r.lists(&mirrors, later());
+    says(1);
+    assert_eq!((r.lists(&mirrors, later()), told()), (None, 0));
+    w.merges_need(projects::MergeYes::User);
+    assert_eq!((r.lists(&mirrors, later()), told()), (None, 0));
+    // Another list, for another line: the machine looks at all of its lines again.
+    w.line(&t, &w.remote);
+    r.lists(&mirrors, later());
+    says(2);
+    r.lists(&mirrors, later());
+    assert_eq!(told(), 1);
+}
+
 type Meanwhile<'a> = Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>;
 
 /// Mirrors with something that happens once while they are looked at: `then` before the format is
@@ -1191,6 +1408,42 @@ fn a_stale_answer_during_a_lists_making_is_kept_and_the_line_is_not_done_before_
     r.hears(&mut peer, A, &s.other, 2);
     r.lists(&mirrors, later());
     assert_eq!(lines(&list(&mut peer)), sorted(&[&s.other]));
+}
+
+/// What a machine found by one list says nothing of a line that the next defines anew, though the
+/// commit is the same: here main has it, and the line is to go into release now.
+#[test]
+fn a_merge_found_by_the_list_before_is_not_looked_at_by_the_next() {
+    let r = Rig::new();
+    let (t, w) = (r.w.team("t"), &r.w);
+    let line = w.line(&t, &w.remote);
+    let (c, peer) = (pair('a').pair.head, Mutex::new(r.takes(A)));
+    let mut mirrors = Paused { fake: Fake::with(&w.remote), ..Paused::default() };
+    mirrors.fake.holds(&w.remote, &line, &pair('a'));
+    r.lists(&mirrors, later());
+    list(&mut peer.lock().unwrap());
+    w.work().edit_line(&t.tl, &line, &LineEdit { base: Some("release".into()), ..LineEdit::default() }).unwrap();
+    // The list with the new base is being made when the machine answers the one it has.
+    mirrors.read = Mutex::new(Some(Box::new(|| {
+        say(&mut peer.lock().unwrap(), 1, merged(&line, &c));
+        r.until("it is heard", || r.said(A, &line) == Some(Ok(())));
+    })));
+    r.lists(&mirrors, later());
+    assert!(mirrors.read.lock().unwrap().is_none(), "the list was being made");
+    let peer = &mut peer.lock().unwrap();
+    assert_eq!(list(peer).number, 2);
+    // By the new list the same commit is pushed, and it is not in release.
+    let mut now = pair('a');
+    now.pair.of.base = "release".into();
+    mirrors.fake.holds(&w.remote, &line, &now);
+    say(peer, 2, r.arrived(&line));
+    r.hears(peer, A, &line, 2);
+    r.lists(&mirrors, later());
+    assert_eq!(w.n.posted("found_merged").len(), 0, "it is not in release");
+    say(peer, 2, merged(&line, &c));
+    r.hears(peer, A, &line, 2);
+    r.lists(&mirrors, later());
+    assert_eq!(w.n.posted("found_merged").len(), 1, "it is in release now");
 }
 
 #[test]

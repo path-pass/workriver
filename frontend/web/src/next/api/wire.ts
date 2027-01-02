@@ -570,6 +570,26 @@ export type FirstRun = { at_ms: number, };
 export type Found = { "marker": string } | "record";
 
 /**
+ * What X26's message says, as values: `message.said` holds them beside the text, as an agent's
+ * notice is held, for the page to say in the reader's language. The text is the English of
+ * [`fmt::Display`], for the agents, the CLI and the logs.
+ */
+export type FoundMerged = { 
+/**
+ * The line's number, which agents know it by.
+ */
+line: number, 
+/**
+ * The line's branch, which the page knows it by. It and the base are names an agent gave: for the
+ * page, and not in the text, which quotes no agent.
+ */
+branch: string, commit: string, base: string, 
+/**
+ * The name of the machine that found it.
+ */
+machine: string, };
+
+/**
  * A gate's answer with its receipt.
  */
 export type GateAnswer = { id: InputId, task: TaskId, result: GateResult, 
@@ -1364,7 +1384,11 @@ export type Record = { kind: RecordKind, id: string, failed?: Failed,
 /**
  * What the text says of an agent, by its kind; none on a record from before the kinds.
  */
-notice?: AgentNotice, question?: QuestionCard, };
+notice?: AgentNotice, 
+/**
+ * What the text says of a merge found without the user's yes.
+ */
+merged?: FoundMerged, question?: QuestionCard, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -1372,7 +1396,7 @@ notice?: AgentNotice, question?: QuestionCard, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "schedule" | "schedule_suggestion" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "schedule" | "schedule_suggestion" | "merge_request" | "merge_result" | "found_merged" | "agent" | "approval" | "question" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.

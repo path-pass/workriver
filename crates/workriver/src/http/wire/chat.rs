@@ -13,6 +13,7 @@ use crate::agents::question::Asked;
 use crate::agents::{AgentNotice, AgentState};
 use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
+use crate::merges::FoundMerged;
 use crate::projects::{Audience, ScheduleState};
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::names::{Named, Resolved};
@@ -78,6 +79,10 @@ pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notice: Option<AgentNotice>,
+    /// What the text says of a merge found without the user's yes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub merged: Option<FoundMerged>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub question: Option<QuestionCard>,
@@ -305,6 +310,7 @@ impl From<&MessageParts> for Message {
             id: r.id.clone(),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
             notice: r.said.as_deref().and_then(AgentNotice::of),
+            merged: r.said.as_deref().and_then(FoundMerged::of),
             question: r.said.as_deref().and_then(Asked::of).map(|asked| QuestionCard { asked, answer: p.answer.as_deref().map(|a| Box::new(a.into())) }),
         });
         Message {

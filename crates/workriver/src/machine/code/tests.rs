@@ -74,9 +74,10 @@ pub(crate) fn repository(place: &Path) {
 
 fn of(branch: &str) -> Definition { Definition { branch: branch.into(), base: "main".into() } }
 
-fn arrived(line: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: None } }
+fn arrived(line: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: None, merged: None } }
+fn merged(line: &str, head: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: None, merged: Some(head.into()) } }
 fn over_and_arrived(line: &str) -> Outcome { arrived_by(line, "end") }
-fn arrived_by(line: &str, end: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: Some(end.into()) } }
+fn arrived_by(line: &str, end: &str) -> Outcome { Outcome::Arrived { line: line.into(), ended: Some(end.into()), merged: None } }
 fn stale(line: &str) -> Outcome { Outcome::Stale { line: line.into() } }
 fn failed(line: &str, reason: Reason) -> Outcome { Outcome::Failed { line: line.into(), reason } }
 
@@ -321,12 +322,102 @@ fn a_branch_merged_with_commits_that_no_look_saw_keeps_what_the_copy_had() {
             r.looks();
             assert_eq!((r.pair(L1).as_ref(), r.pushed()), (Some(&had), 1), "the base first: {base_first}");
         }
-        assert_eq!(r.said(), [(1, arrived(L1))]);
+        assert_eq!(r.said(), [(1, arrived(L1)), (1, merged(L1, &had.head))]);
         // The branch goes on.
         let three = commit(&p, "three");
         r.code.turn_ended();
         r.looks();
         assert_eq!(r.holds(L1), Some(three));
+    }
+}
+
+/// The change is in the base, or in the base's upstream as last fetched, however it came there:
+/// its head is told of once, and again to each list, for what one link said goes with it.
+#[test]
+fn a_change_found_in_its_base_is_told_of_with_its_head() {
+    for way in ["a merge commit", "a fast-forward", "in the upstream alone"] {
+        let mut r = Rig::new();
+        r.make();
+        let p = r.place();
+        let far = r.dir.path().join("far.git");
+        sh(r.dir.path(), &["init", "-q", "--bare", "-b", "main", far.to_str().unwrap()]);
+        sh(&p, &["remote", "add", "origin", far.to_str().unwrap()]);
+        sh(&p, &["push", "-q", "-u", "origin", "main"]);
+        let head = commit(&p, "one");
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        assert_eq!(r.said(), [(1, arrived(L1))], "{way}");
+        match way {
+            "a merge commit" => {
+                sh(&p, &["checkout", "-q", "main"]);
+                sh(&p, &["merge", "-q", "--no-ff", "--no-edit", "feat/x"]);
+            }
+            "a fast-forward" => { sh(&p, &["branch", "-qf", "main", "feat/x"]); }
+            _ => {
+                let other = r.dir.path().join("other");
+                sh(&p, &["push", "-q", "origin", "feat/x"]);
+                sh(r.dir.path(), &["clone", "-q", far.to_str().unwrap(), other.to_str().unwrap()]);
+                sh(&other, &["merge", "-q", "--no-ff", "--no-edit", "origin/feat/x"]);
+                sh(&other, &["push", "-q", "origin", "main"]);
+                // Not before it is fetched, and nothing here fetches.
+                r.code.turn_ended();
+                r.looks();
+                assert_eq!(r.said(), []);
+                sh(&p, &["fetch", "-q"]);
+            }
+        }
+        for _ in 0..2 {
+            r.code.turn_ended();
+            r.looks();
+        }
+        assert_eq!(r.said(), [(1, merged(L1, &head))], "{way}");
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        assert_eq!(r.said(), [(2, merged(L1, &head))], "{way}");
+        r.relinked();
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        assert_eq!((r.said(), r.pushed()), (vec![(1, merged(L1, &head))], 1), "{way}");
+    }
+}
+
+/// What is not in the base by the commits the copy has is not said to be.
+#[test]
+fn what_is_not_in_its_base_by_its_own_commits_is_not_told_of_as_merged() {
+    for way in ["a squash", "a rebase", "moved back", "gone", "no commit of its own", "no commit of its own, and the base went on", "the base alone went on"] {
+        let mut r = Rig::new();
+        r.make();
+        let p = r.place();
+        if !way.starts_with("no commit") { commit(&p, "one"); }
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        sh(&p, &["checkout", "-q", "main"]);
+        let on_the_base = || { sh(&p, &["commit", "-q", "--allow-empty", "-m", "the base goes on"]); };
+        match way {
+            "a squash" => {
+                sh(&p, &["merge", "-q", "--squash", "feat/x"]);
+                sh(&p, &["commit", "-q", "-m", "squashed"]);
+            }
+            "a rebase" => {
+                on_the_base();
+                sh(&p, &["cherry-pick", "feat/x"]);
+            }
+            "moved back" => { sh(&p, &["branch", "-qf", "feat/x", "main"]); }
+            "gone" => {
+                sh(&p, &["merge", "-q", "feat/x"]);
+                sh(&p, &["branch", "-qd", "feat/x"]);
+            }
+            "no commit of its own" => {}
+            _ => on_the_base(),
+        }
+        for _ in 0..2 {
+            r.code.turn_ended();
+            r.looks();
+        }
+        r.list(&[(L1, of("feat/x"))]);
+        r.looks();
+        let said = r.said();
+        assert!(!said.is_empty() && said.iter().all(|(_, said)| *said == arrived(L1)), "{way}: {said:?}");
     }
 }
 

@@ -8,7 +8,7 @@
 mod posts;
 pub(crate) mod store;
 
-pub use posts::ChatPosts;
+pub use posts::{ChatPosts, FoundMerged};
 pub use store::{MergeRequest, MergeResult, Outcome, RequestState, Way};
 
 use store::{Own, Port};
@@ -18,7 +18,7 @@ use workriver_unit::{Backend, Fault};
 
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
-use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId};
+use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, MessageId, ProjectId, TaskId};
 use crate::projects::{self, Here, MergeYes, Model, ProjectsStore};
 use crate::work::{self, FindingState, GateResult, Intent, Line, LineState, WorkStore};
 
@@ -57,6 +57,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn requested(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest) -> Result<MessageId, Error>;
     /// A result, to the manager; it shows the result, which the request's id keys.
     fn result(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, request: &MergeRequest, result: &MergeResult) -> Result<MessageId, Error>;
+    /// X26, to the user, who alone it is for: no agent is prompted. Once for each line and commit,
+    /// by its draft; none when it was said before.
+    fn found_merged(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, found: &FoundMerged) -> Result<Option<MessageId>, Error>;
 }
 
 /// `merges` over one backend, with where it runs and what it posts through.
@@ -211,6 +214,37 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
         })
     }
 
+    /// X26: `machine` found `commit` in the base of `line`: the head of the change the copy holds,
+    /// which was found by `branch` and `base`. Tells the user, unless the line is no longer open,
+    /// that machine's and so defined; the project needs no yes; the user said yes to this commit
+    /// for this base; the line has a request for it that was neither withdrawn nor failed; or it was said before.
+    pub fn found_merged(&self, machine: &MachineId, line: &LineId, (branch, base): (&str, &str), commit: &str) -> Result<Option<MessageId>, Error> {
+        self.b.write(|unit| {
+            let view = B::view(unit);
+            let l = found("line", line, work::line(self.b, view, line)?)?;
+            let intent = intent_of(self.b, view, &l.intent)?;
+            if l.state != LineState::Open || intent.machine.as_ref() != Some(machine) || (l.branch.as_str(), l.base.as_str()) != (branch, base) {
+                return Ok(None);
+            }
+            if found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?.merge_yes == MergeYes::None {
+                return Ok(None);
+            }
+            if work::agreed_to_merge(self.b, view, &l, commit)? {
+                return Ok(None);
+            }
+            let mut requests = self.b.requests(O, view, &intent.id)?;
+            requests.retain(|r| r.line == *line && r.head_sha == commit && r.state == RequestState::Requested);
+            let ids: Vec<_> = requests.into_iter().map(|r| r.id).collect();
+            // One that did not fail has no result yet, or was merged.
+            let failed = self.b.results_of(O, view, &ids)?.iter().filter(|r| matches!(r.outcome, Outcome::Failed { .. })).count();
+            if failed != ids.len() {
+                return Ok(None);
+            }
+            let machine = found("machine", machine, projects::machine(self.b, view, machine)?)?.name;
+            let merged = FoundMerged { line: l.no, branch: l.branch, commit: commit.to_string(), base: l.base, machine };
+            self.posts.found_merged(unit, &work::system()?, &work::channel(&intent), line, &merged)
+        })
+    }
 }
 
 // --- reads (R9) ---
