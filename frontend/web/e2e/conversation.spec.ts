@@ -1063,6 +1063,8 @@ test('the input grows with wrapped text, up to eight lines, in a channel and its
   await expect.poll(size).toEqual({ lines: 1, overflow: false })
   await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBeGreaterThan(0)
   await expect.poll(bottom).toBeLessThanOrEqual(1)
+  // In a list that ends within a pixel its last row is never whole on the screen, nor read (chat/seen.ts).
+  await expect.poll(() => scroll.evaluate(e => e.getBoundingClientRect().height % 1)).toBe(0)
   await input.fill('x')
   await expect(input).toHaveCSS('outline-style', 'none')
   await expect(input).toHaveCSS('border-top-width', '1px')

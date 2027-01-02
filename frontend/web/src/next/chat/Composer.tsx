@@ -396,12 +396,12 @@ export function Composer({ place, agents, outbox, kind, about, talk }: { place: 
         onPaste={onPaste}
         aria-label={line}
         placeholder={kind === 'topic' ? undefined : line}
-        className="field max-h-[calc(8lh+14px)] w-full field-sizing-content resize-none text-sm placeholder:truncate placeholder-shown:field-sizing-fixed"
+        className="field block max-h-[calc(8lh+14px)] w-full field-sizing-content resize-none text-sm placeholder:truncate placeholder-shown:field-sizing-fixed"
         data-box=""
       />
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(files.filter((_, j) => j !== k))} />}
       {/* The keyboard stays in the field: WebKit would take it from there, and the line fold under the press. */}
-      <div className={cn('mt-1.5 flex items-center gap-2', folded && 'hidden')} data-foot-line="" onMouseDown={e => e.preventDefault()}>
+      <div className={cn('mt-2.5 flex items-center gap-2', folded && 'hidden')} data-foot-line="" onMouseDown={e => e.preventDefault()}>
         <button type="button" className="flex-none text-ink-2 hover:text-ink" aria-label={t('compose.attach')} title={t('compose.attach')} onClick={() => fileInput.current?.click()}>
           <Paperclip className="size-4" aria-hidden />
         </button>
