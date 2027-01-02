@@ -3,7 +3,7 @@
 // the projects (level one) keeps the middle as it is.
 import { useEffect, useRef, useState } from 'react'
 import { Column } from '../projects/Column'
-import { PROJECT_VIEWS, projectOf, type Address } from './address'
+import { answerOf, PROJECT_VIEWS, projectOf, type Address } from './address'
 import { Columns, useWidth, type Folds } from './Columns'
 import { ConnectionStrip } from './Connection'
 import { GoTo } from './GoTo'
@@ -27,10 +27,9 @@ import { plainKey } from '../lib/keys'
 const FOLDS = 'workriver.next.folds'
 
 /** The folds this browser kept; a damaged or misshapen value is none: the defaults. */
-function readFolds(): Folds {
+function readFolds(part: Folds['part']): Folds {
   const f = kept(FOLDS, record) ?? {}
-  // Narrow, the conversation is shown first (page.md 13).
-  return { left: f.left === true, right: f.right === true, over: false, part: 'conversation' }
+  return { left: f.left === true, right: f.right === true, over: false, part }
 }
 
 /** The conversation the right column shows for an address: the intent's, else the project's. */
@@ -69,13 +68,15 @@ export function App() {
   // What the user writes for a gate, and an answer in the seconds it can be taken back (intents/detail/answers.ts).
   const answers = useAnswers()
   const decisions = useDecisions()
-  const [folds, setFoldsState] = useState<Folds>(readFolds)
+  // Narrow, the conversation is shown first (page.md 13), but for an address of one thing's page.
+  const [folds, setFoldsState] = useState<Folds>(() => readFolds(answerOf(address) === undefined ? 'conversation' : 'work'))
   const setFolds = (f: Folds) => {
     setFoldsState(f)
     remember(FOLDS, JSON.stringify({ left: f.left, right: f.right }))
   }
   const showConversation = () => setFolds({ ...folds, right: false, part: 'conversation' })
-  useNeedsNews(needs, showConversation)
+  const showWork = () => setFolds({ ...folds, part: 'work' })
+  useNeedsNews(needs, showConversation, showWork)
   // The left column's level: the address's project, until the user goes back to level one.
   const [level, setLevel] = useState<string | null>(projectOf(address) ?? null)
   const addressProject = projectOf(address) ?? null
@@ -162,7 +163,7 @@ export function App() {
         <SharedNeeds.Provider value={needs}>
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
             <ShowConversation.Provider value={showConversation}>
-              <ShowWork.Provider value={() => setFolds({ ...folds, part: 'work' })}>
+              <ShowWork.Provider value={showWork}>
                 <RulesHome>
                   <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={decisions}><Middle address={address} /></DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
                 </RulesHome>

@@ -187,8 +187,6 @@ const zhCN: OneForm<typeof en> = {
       everyone: '建议修改「全员规矩」',
       leads: '建议修改「带队规矩」',
       manager: '建议修改「manager 的工作方式」',
-      waits: '等你答复',
-      open: '打开规矩',
     },
     gate: { answered: '都不是', done: '做完了', problem: '有问题', answer: '去回答', see: '去看' },
     line: '一条线已关闭，交接：',

@@ -199,8 +199,6 @@ const en = {
       everyone: 'Suggests a change to the project’s rules for everyone',
       leads: 'Suggests a change to the project’s rules for running the work',
       manager: 'Suggests a change to the project’s rules for the manager',
-      waits: 'waits for you',
-      open: 'open the rules',
     },
     gate: { answered: 'None of these', done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
     line: 'A line closed; its handoff:',

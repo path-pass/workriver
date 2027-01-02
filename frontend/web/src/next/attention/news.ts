@@ -14,11 +14,11 @@ import { rowPlayer, rowSound, soundWanted, useAllowSound, type Sounding } from '
 import { visible, visibleStrict } from '@/content/visible'
 import type { LiveRead } from '../api/useLive'
 import { openMessage } from '../app/openMessage'
-import { go, goToMessage } from '../app/route'
+import { go } from '../app/route'
 import { useCalled } from '../chat/text'
 import { inFront } from '../lib/front'
 import { inbox, LOG } from './select'
-import { goToNeed, type AllNeeds } from './shared'
+import { goToNeed, inConversation, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
 /** A row as news: its key, its coming, and what its notification says and opens. */
@@ -30,10 +30,10 @@ interface News extends Sounding {
 
 type T = ReturnType<typeof useAttentionText>['t']
 
-/** `talk`: brings the conversation into view, for what is in it. */
-export function newsOf(n: AllNeeds, t: T, called: ReturnType<typeof useCalled>, talk: () => void): News[] {
-  // A card, where it is answered; when it cannot be read, "needs you", where its row is.
-  const card = (id: string) => () => void openMessage(id).catch(() => (go({ kind: 'home', right: 'needs' }), true)).then(went => went && talk())
+/** `talk`: brings the conversation into view, for what is in it; `work`: the middle, for a page. */
+export function newsOf(n: AllNeeds, t: T, called: ReturnType<typeof useCalled>, talk: () => void, work: () => void): News[] {
+  // A card, on its page; when it cannot be read, "needs you", where its row is.
+  const card = (id: string) => () => void openMessage(id, undefined, true).then(went => went && work(), () => (go({ kind: 'home', right: 'needs' }), talk()))
   return inbox(n).map((r): News => {
     const open = () => goToNeed(r)
     switch (r.kind) {
@@ -56,7 +56,7 @@ export function newsOf(n: AllNeeds, t: T, called: ReturnType<typeof useCalled>, 
       case 'stopped':
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.stopped', { agent: visible(r.stopped.agent_name) }), body: `${r.stopped.name} ${visible(r.stopped.title)}`, open }
       case 'gate':
-        return { key: r.key, once: `${r.key}@${r.gate.since}`, title: t('notify.gate'), body: `${r.gate.name} ${visible(r.gate.title)}`, open }
+        return { key: r.key, once: `${r.key}@${r.gate.since}`, title: t('notify.gate'), body: `${r.gate.name} ${visible(r.gate.title)}`, open: () => (open(), work()) }
       case 'lead':
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.lead'), body: `i${r.lead.no} ${visible(r.lead.title)}`, open }
       case 'manager':
@@ -64,7 +64,7 @@ export function newsOf(n: AllNeeds, t: T, called: ReturnType<typeof useCalled>, 
       case 'findings':
         return { key: r.key, once: `${r.key}@${r.since}`, title: t('notify.findings'), body: `${r.findings.name} ${visible(r.findings.title)}`, open }
       case 'message':
-        return { key: r.key, once: r.key, title: t('notify.message'), body: visible(r.message.text.split('\n')[0]!), open: () => (goToMessage(r.message), talk()) }
+        return { key: r.key, once: r.key, title: t('notify.message'), body: visible(r.message.text.split('\n')[0]!), open: () => (open(), inConversation(r) ? talk() : work()) }
       case 'cut_off':
         return { key: `cut_off:${r.machine.machine}`, once: r.key, title: t('notify.cutOff'), body: visible(r.machine.name), open }
       case 'sign_in':
@@ -78,19 +78,19 @@ export function newsOf(n: AllNeeds, t: T, called: ReturnType<typeof useCalled>, 
 }
 
 /** The sound and the notification for the shared read's new rows (App.tsx). */
-export function useNeedsNews(read: LiveRead<AllNeeds>, showConversation: () => void) {
+export function useNeedsNews(read: LiveRead<AllNeeds>, showConversation: () => void, showWork: () => void) {
   const { t } = useAttentionText()
   const called = useCalled()
   // As the columns are when it is clicked, not when it came.
-  const show = useRef(showConversation)
-  show.current = showConversation
+  const show = useRef({ showConversation, showWork })
+  show.current = { showConversation, showWork }
   const play = useRef(rowPlayer())
   const shown = useRef(rowSound())
   // The notifications shown, by their row's key: each is closed when its row leaves.
   const open = useRef(new Map<string, Notification>())
   useEffect(() => {
     if (read.data === undefined) return
-    const rows = newsOf(read.data, t, called, () => show.current())
+    const rows = newsOf(read.data, t, called, () => show.current.showConversation(), () => show.current.showWork())
     void play.current(rows, soundWanted())
     const fresh = new Set(shown.current(rows, notifyWanted() && !inFront()))
     const here = new Set(rows.map(r => r.key))

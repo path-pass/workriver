@@ -14,7 +14,7 @@ import * as calls from '../api/calls'
 import { going } from '../api/live'
 import type { Needs } from '../api/messages'
 import { useLive, type LiveRead } from '../api/useLive'
-import { go } from '../app/route'
+import { answerable, go, goToAnswer, goToMessage, goToSchedule } from '../app/route'
 import type { InboxRow } from './select'
 
 export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
@@ -53,17 +53,32 @@ export function useNeeds(): LiveRead<AllNeeds> {
   return shared
 }
 
+/** Whether a row leads to the conversation: of a merge found without the user's yes there is nothing to answer. */
+export const inConversation = (r: InboxRow) => r.kind === 'message' && r.message.record?.kind === 'found_merged'
+
 /**
- * A row whose thing is dealt with in the middle, opened there. `right`: from the list, which
- * stays beside it, so that several can be gone through.
+ * A row, opened where its thing is dealt with: what is answered or read, on its page. `right`: from
+ * the list, which stays beside it, so that several can be gone through.
  */
 export function goToNeed(r: InboxRow, right?: 'needs') {
   switch (r.kind) {
     case 'gate':
-    case 'stopped': {
-      const t = r.kind === 'gate' ? r.gate : r.stopped
-      return go({ kind: 'intent', project: t.project, intent: t.intent, task: t.task, right })
+      return goToAnswer(r.gate, { right })
+    // The thread of these is not in the row: their page puts it into the address.
+    case 'approval':
+      return goToAnswer({ project: r.approval.project, intent: r.approval.intent ?? undefined, card: r.approval.approval.card }, { right })
+    case 'question':
+      return goToAnswer({ project: r.question.project, intent: r.question.intent?.id, card: r.question.message }, { right })
+    case 'rules':
+      return goToAnswer({ project: r.rules.project, card: r.rules.message }, { right })
+    case 'message': {
+      const { record, project } = r.message
+      // Answered where the schedules are.
+      if (record?.kind === 'schedule_suggestion') return goToSchedule(project, record.id)
+      return inConversation(r) ? goToMessage(r.message) : goToAnswer(answerable(r.message), { right })
     }
+    case 'stopped':
+      return go({ kind: 'intent', project: r.stopped.project, intent: r.stopped.intent, task: r.stopped.task, right })
     case 'lead':
       return go({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
     case 'manager':

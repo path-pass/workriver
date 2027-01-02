@@ -26,7 +26,7 @@ const moved: unknown[] = []
 const full = vi.fn()
 /** One column at a time, the work comes into view (page.md 13). */
 const shown = vi.fn()
-vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }) }))
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }), answerable: (m: Message) => ({ card: m.id }), goToAnswer: (page: object) => void moved.push(page) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
@@ -209,7 +209,7 @@ describe("a task's events", () => {
     expect(moved.pop()).toEqual({ project: review.project, task: { id: review.record!.id, intent: review.place.channel.id, root: review.place.root } })
   })
 
-  it("a gate waiting: one line with a link to its panel, where it is answered; no text of it, no button that answers", async () => {
+  it("a gate waiting: one line with a link to its page, where it is answered; no text of it, no button that answers", async () => {
     const m = of(f.threads.waits, 'gate')
     const task = m.record!.task!
     await draw(m)
@@ -217,7 +217,7 @@ describe("a task's events", () => {
     expect(card().querySelector('[data-gate-state="waiting"]')!.className).toContain('text-you-ink')
     expect(card().querySelector('[data-text], textarea, form')).toBeNull()
     await click('answer it')
-    expect(moved.pop()).toEqual({ project: m.project, task: { id: task.id, intent: m.place.channel.id, root: m.place.root } })
+    expect(moved.pop()).toEqual({ card: m.id, task: task.id })
     expect(shown).toHaveBeenCalledOnce()
   })
 
