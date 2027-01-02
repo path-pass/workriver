@@ -106,6 +106,8 @@ test('by key 4: made in the form, run once for two presses, paused, changed and 
   const request = await sent
   expect(request.url()).toMatch(/\/pause$/)
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeDisabled()
+  // By the mouse while it has the focus, which WebKit then takes off it.
+  await nightly.getByRole('button', { name: 'Resume' }).focus()
   await nightly.getByRole('button', { name: 'Resume' }).click()
   await expect(nightly).toContainText('Next: ')
 

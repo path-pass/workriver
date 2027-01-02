@@ -2241,7 +2241,8 @@ later; the conversation, an agent's output and the flow each need a design of th
   that ends that press does the act, once, on that target. A click that names its pointer ends
   that pointer's press and no other. A release elsewhere, a cancel, a context menu, the window or
   the button losing the focus, a release that no click follows within a second: nothing is done;
-  nor by a pointer's click that ends no press on record.
+  nor by a pointer's click that ends no press on record. A pointer's press goes on when the focus
+  goes from the button to nothing or to what holds it, as WebKit moves it at a mouse press.
 - A press that begins while the act is not offered (its button is there for the focus alone), or
   while its write is on its way, does nothing, whatever has changed by its release.
 - There for the focus alone it looks unavailable, not on its way: struck through, its border
