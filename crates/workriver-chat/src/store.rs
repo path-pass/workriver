@@ -79,8 +79,8 @@ pub trait Port: Backend {
     /// Needs: read in the unit that would post it, no other unit posts before it commits.
     fn drafted(&self, own: Own, view: &Self::View<'_>, author: &Author, draft: &str) -> Result<Option<MessageId>, Fault>;
 
-    /// Whether the user wrote in the thread of `root` at `since` or later.
-    fn user_wrote(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: &MessageId, since: &str) -> Result<bool, Fault>;
+    /// Whether the user wrote in the thread of `root` after the message `after` of its channel.
+    fn user_wrote(&self, own: Own, view: &Self::View<'_>, channel: &ChannelKey, root: &MessageId, after: &MessageId) -> Result<bool, Fault>;
 
     /// One message, whole.
     fn message(&self, own: Own, view: &Self::View<'_>, id: &MessageId) -> Result<Option<Message>, Fault>;

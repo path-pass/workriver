@@ -343,10 +343,10 @@ impl Port for Sqlite {
         got.map(|s| id(MessageId::parse, &s)).transpose()
     }
 
-    fn user_wrote(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: &MessageId, since: &str) -> Result<bool, Fault> {
+    fn user_wrote(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: &MessageId, after: &MessageId) -> Result<bool, Fault> {
         view.conn().prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM message WHERE project_id = ?1 AND intent_id IS ?2 AND thread_root = ?3 AND author = 'human' AND created_at >= ?4)",
-        ).map_err(fault)?.query_row(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), root.as_str(), since], |r| r.get(0)).map_err(fault)
+            "SELECT EXISTS (SELECT 1 FROM message WHERE project_id = ?1 AND intent_id IS ?2 AND thread_root = ?3 AND author = 'human' AND pos > (SELECT pos FROM message WHERE id = ?4))",
+        ).map_err(fault)?.query_row(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), root.as_str(), after.as_str()], |r| r.get(0)).map_err(fault)
     }
 
     fn message(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Message>, Fault> {

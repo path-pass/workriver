@@ -187,6 +187,24 @@ fn a_question_takes_one_answer_to_one_opening() {
     assert_eq!(a.stands(&card), "answered 3", "it may have arrived");
 }
 
+/// Two windows that answer one opening at the same moment: one of them is the answer, whichever it
+/// is, and the other is told which message stands.
+#[test]
+fn two_answers_at_once_are_one_answer() {
+    let a = asked();
+    for round in 0..40 {
+        let card = a.ask(&a.xc, &format!("Question {round}?")).unwrap();
+        let (messages, deliveries) = a.written();
+        let go = std::sync::Barrier::new(2);
+        let answer = |text: &str| { go.wait(); a.answer(&card, 1, text) };
+        let (red, blue) = std::thread::scope(|t| { let red = t.spawn(|| answer("red")); (answer("blue"), red.join().unwrap()) });
+        let (stands, refused) = if red.is_ok() { (red.unwrap(), blue) } else { (blue.unwrap(), red) };
+        assert_eq!(a.row(&card).state, question::State::Answered(stands.clone()), "{round}");
+        assert_eq!(named(refused, "message"), Some(stands.to_string()), "{round}");
+        assert_eq!(a.written(), (messages + 1, deliveries + 1), "{round}");
+    }
+}
+
 /// A take-back that is only asked for, and one that came too late, leave the answer as it stands.
 #[test]
 fn a_take_back_opens_a_question_only_by_its_end() {
@@ -301,6 +319,8 @@ fn a_question_is_one_line_with_no_option_or_two_to_eight_that_differ() {
     assert_eq!(refusal(a.post(&a.xc, post(a.channel(), Some(Recipient::Teamlead)))), "inputs.question_invalid", "to somebody");
     assert_eq!(a.written(), before);
 
+    let most: Vec<String> = (0..8).map(|n| n.to_string() + &"界".repeat(199)).collect();
+    a.ask_in(&a.xc, a.channel(), of(&"界".repeat(200), &most.iter().map(String::as_str).collect::<Vec<_>>())).expect("the most that is allowed");
     let card = a.post(&a.xc, Post { ask: Some(of("Wh\u{200b}ich?", &["red", "blue"])), ..post(a.channel(), None) }).unwrap();
     let m = a.message(&card);
     assert_eq!(m.text, "Which?\n\nwhy", "whoever reads the chat has it whole");
@@ -399,6 +419,25 @@ fn a_question_is_over_with_its_agent_its_intent_or_its_project() {
     assert_eq!(refusal(a.answer(&project, 1, "yes")), "inputs.question_over");
 }
 
+/// A question whose agent or intent is not in the store is a broken store, not a question that is over.
+#[test]
+fn a_question_whose_owner_is_missing_is_a_fault() {
+    let a = asked();
+    let b = a.w().n.b;
+    let card = a.ask(&a.xc, "Which colour?").unwrap();
+    for column in ["agent_id", "intent_id"] {
+        let gone = workriver_unit::new_id();
+        let was: String = a.w().n.raw().query_row(&format!("SELECT {column} FROM question"), [], |r| r.get(0)).unwrap();
+        let set = |to: &str| assert_eq!(a.w().n.raw().execute(&format!("UPDATE question SET {column} = ?1"), [to]).unwrap(), 1);
+        set(&gone);
+        for read in [b.read(|v| question::waiting(b, v, None)).map(drop), b.read(|v| question::of_cards(b, v, std::slice::from_ref(&card))).map(drop)] {
+            assert!(read.as_ref().is_err_and(|f| f.to_string().contains(&gone)), "{column}: {read:?}");
+        }
+        set(&was);
+    }
+    assert_eq!(a.waiting(None), [card]);
+}
+
 /// One row for each card, oldest first, with who asks and the task they are doing, and one of its
 /// project's and its intent's number; never an unread message. It is there until it is answered or
 /// settled, read or not.
@@ -443,12 +482,15 @@ fn what_waits_is_one_row_and_one_number() {
 // ---- who may not ask again in its thread ----
 
 /// While a question or a gate waits, whoever put it there writes no second message to the user
-/// beside it; everybody else may, and after the user wrote there so may they.
+/// beside it; everybody else may, and after the user wrote there so may they: after by its place in
+/// the channel, whatever the clock says.
 #[test]
 fn nobody_asks_twice_in_the_thread_of_what_waits() {
     let a = asked();
     let w = a.w();
     let (x, tl) = (&a.xc, &a.c.team.tl);
+    let dated = |m: MessageId, at: &str| assert_eq!(w.n.raw().execute("UPDATE message SET created_at = ?1 WHERE id = ?2", [at, m.as_str()]).unwrap(), 1);
+    let (long_ago, some_day) = ("2020-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z");
     let card = a.ask(x, "Which colour?").unwrap();
     let again = || a.say(x, &card, Recipient::Human, "And which size?");
     assert_eq!((refusal(again()), named(again(), "question")), ("inputs.waits_in_thread".into(), Some(card.to_string())));
@@ -457,25 +499,60 @@ fn nobody_asks_twice_in_the_thread_of_what_waits() {
         a.say(by, &card, Recipient::Human, who).unwrap();
     }
     assert_eq!(refusal(again()), "inputs.waits_in_thread", "the user wrote nothing yet");
-    a.say(&w.user, &card, Recipient::Agent(a.c.x.id.clone()), "Of what?").unwrap();
+    dated(a.say(&w.user, &card, Recipient::Agent(a.c.x.id.clone()), "Of what?").unwrap(), long_ago);
     again().expect("the user wrote there");
     let settled = a.ask(x, "Which size?").unwrap();
     a.settle(x, &settled).unwrap();
     a.say(x, &settled, Recipient::Human, "I took the large one").unwrap();
 
-    // A gate of the teamlead's, which the user has answered once: since it waits again.
-    let gate = w.work().add_task(tl, &a.c.team.intent, &w.new_task(&a.c.team, Kind::Gate, "Merge it?")).unwrap();
+    // A gate of the teamlead's and one of a worker's, each in a thread where the user wrote before.
+    let task = w.task(&a.c.team, Kind::Implement, None);
+    w.work().assign(tl, &task, &a.c.x.id).unwrap();
+    w.work().start_task(x, &task).unwrap();
+    for (by, other, new) in [(tl, x, w.new_task(&a.c.team, Kind::Gate, "Merge it?")), (x, tl, NewTask { blocks: Some(task), ..new_task_on(None, Kind::Gate, "Sign in") })] {
+        let gate = w.work().add_task(by, &a.c.team.intent, &new).unwrap();
+        let root = a.thread(&gate);
+        dated(a.say(&w.user, &root, Recipient::Teamlead, "before").unwrap(), some_day);
+        w.pass();
+        let beside = |by: &Calling| a.say(by, &root, Recipient::Human, "It is ready");
+        assert_eq!((refusal(beside(by)), named(beside(by), "gate")), ("inputs.waits_in_thread".into(), Some(gate.to_string())), "written before it waited");
+        // The way each is told is one it may go.
+        let (told, note) = (beside(by).unwrap_err().to_string(), w.work().add_note(by, &gate, "It is ready"));
+        if note.is_ok() {
+            assert!(told.ends_with("Add to it with: workriver task note"), "{told}");
+        } else {
+            assert_eq!(named(note, "row").as_deref(), Some("T10"));
+            assert!(told.ends_with("To add to it, write to the teamlead here: --to teamlead"), "{told}");
+            a.say(by, &root, Recipient::Teamlead, "It is ready").unwrap();
+        }
+        beside(other).expect("who did not make it");
+        dated(a.say(&w.user, &root, Recipient::Teamlead, "What changed?").unwrap(), long_ago);
+        beside(by).expect("the user wrote there");
+        w.answer(&gate, Verdict::Done(None));
+        beside(by).unwrap();
+    }
+}
+
+/// A thread that is in another channel is answered as one that is not there: nothing says that a
+/// question or a gate waits in it, or how to end it.
+#[test]
+fn a_thread_of_another_channel_tells_nothing_of_what_waits_in_it() {
+    let a = asked();
+    let w = a.w();
+    let question = a.ask_in(&w.mc, Place::main(Channel::Project(w.project.clone())), of("Which colour?", &[])).unwrap();
+    let here = a.ask_in(&w.mc, a.channel(), of("Which size?", &[])).unwrap();
+    let gate = w.work().add_task(&a.c.team.tl, &a.c.team.intent, &w.new_task(&a.c.team, Kind::Gate, "Merge it?")).unwrap();
     w.pass();
-    let root = a.thread(&gate);
-    let beside = |by: &Calling| a.say(by, &root, Recipient::Human, "It is ready");
-    assert_eq!((refusal(beside(tl)), named(beside(tl), "gate")), ("inputs.waits_in_thread".into(), Some(gate.to_string())));
-    beside(x).expect("who did not make it");
-    w.n.raw().execute("UPDATE message SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1", [a.say(&w.user, &root, Recipient::Teamlead, "before").unwrap().as_str()]).unwrap();
-    assert_eq!(refusal(beside(tl)), "inputs.waits_in_thread", "written before it waited");
-    a.say(&w.user, &root, Recipient::Teamlead, "What changed?").unwrap();
-    beside(tl).unwrap();
-    w.answer(&gate, Verdict::Done(None));
-    beside(tl).unwrap();
+    let second = w.team("another");
+    let post = |by: &Calling, channel: Channel, root: &MessageId| a.post(by, Post { place: Place::thread(channel, root.clone()), to: Some(Recipient::Human), text: "And?".into(), draft: None, files: vec![], ask: None });
+    let (project, intent) = (|| Channel::Project(w.project.clone()), || Channel::Intent(a.c.team.intent.clone()));
+    for (root, what) in [(&question, "the project's question"), (&message_id(), "nothing")] {
+        assert_eq!(refusal(post(&w.mc, intent(), root)), "chat.root_elsewhere", "{what}");
+    }
+    for (root, what) in [(&here, "the intent's question"), (&a.thread(&gate), "the intent's gate")] {
+        assert_eq!(refusal(post(&w.mc, project(), root)), "chat.root_elsewhere", "{what}");
+        assert_eq!(refusal(post(&second.tl, Channel::Intent(second.intent.clone()), root)), "chat.root_elsewhere", "{what}");
+    }
 }
 
 // ---- Codex's own ----

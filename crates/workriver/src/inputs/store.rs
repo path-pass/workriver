@@ -5,10 +5,11 @@
 
 use workriver_unit::{Backend, Fault};
 
+use crate::access::AgentRef;
 use crate::agents::{CloseOutcome, Listed};
 use crate::delivery::Answer;
 use super::question::Row;
-use crate::ids::{AgentId, ApprovalId, InputId, MachineId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
 use crate::work::{GateRefusal, Verdict};
 
 /// The witness of a call from inside `inputs`.
@@ -144,8 +145,8 @@ pub trait Port: Backend {
     /// Every request pending, oldest first.
     fn waiting(&self, own: Own, view: &Self::View<'_>) -> Result<Vec<Waiting>, Fault>;
 
-    /// Writes a question's row.
-    fn insert_question(&self, own: Own, unit: &mut Self::Unit<'_>, q: &Row) -> Result<(), Fault>;
+    /// Writes the row of the question of `card`, which `agent` asks: open, at its first opening.
+    fn insert_question(&self, own: Own, unit: &mut Self::Unit<'_>, card: &MessageId, agent: &AgentRef, intent: Option<&IntentId>) -> Result<(), Fault>;
     /// Those of `cards` that are a question's, in no order.
     /// Needs: read in a unit, no other unit writes one before that unit commits.
     fn questions_in(&self, own: Own, view: &Self::View<'_>, cards: &[MessageId]) -> Result<Vec<Row>, Fault>;

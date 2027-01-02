@@ -12,6 +12,7 @@ use workriver_unit::{Fault, FaultKind};
 
 use crate::inputs::question::{self, State};
 use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
+use crate::access::AgentRef;
 use crate::agents::{CloseOutcome, Listed};
 use crate::work::{GateRefusal, GateResult, Verdict};
 use crate::delivery::Answer;
@@ -167,14 +168,6 @@ fn offer_columns(o: &Offer) -> (&'static str, String) {
 // --- question ---
 
 const QUESTION_COLUMNS: &str = "id, agent_id, project_id, intent_id, state, opening, answer";
-
-fn question_state(s: &State) -> (&'static str, Option<&str>) {
-    match s {
-        State::Open => ("open", None),
-        State::Answered(m) => ("answered", Some(m.as_str())),
-        State::Settled => ("settled", None),
-    }
-}
 
 fn questions(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<Vec<question::Row>, Fault> {
     const T: &str = "question";
@@ -476,10 +469,9 @@ impl Port for Sqlite {
         rows.into_iter().map(|(a, since)| Ok(Waiting { approval: approval(a)?, since })).collect()
     }
 
-    fn insert_question(&self, _: Own, unit: &mut Unit<'_>, q: &question::Row) -> Result<(), Fault> {
-        let (state, answer) = question_state(&q.state);
-        unit.conn().prepare_cached(&format!("INSERT INTO question VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7)")).map_err(fault)?
-            .execute(params![q.card.as_str(), q.agent.as_str(), q.project.as_str(), q.intent.as_ref().map(|i| i.as_str()), state, q.opening, answer]).map(drop).map_err(fault)
+    fn insert_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId, agent: &AgentRef, intent: Option<&IntentId>) -> Result<(), Fault> {
+        unit.conn().prepare_cached(&format!("INSERT INTO question(id, created_at, updated_at, agent_id, project_id, intent_id, state) VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, 'open')")).map_err(fault)?
+            .execute(params![card.as_str(), agent.id.as_str(), agent.project.as_str(), intent.map(|i| i.as_str())]).map(drop).map_err(fault)
     }
 
     fn questions_in(&self, _: Own, view: &View<'_>, cards: &[MessageId]) -> Result<Vec<question::Row>, Fault> {

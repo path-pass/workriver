@@ -9,12 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 use workriver_chat::{Chat, ChatStore, Message, Quiet, RecordRef, clean, one_line};
-use workriver_unit::Fault;
+use workriver_unit::{Fault, FaultKind};
 
 use super::store::Own;
 use super::{InputsStore, Post};
 use crate::access::chat::{self as access_chat, Channel, Place, Recipient, Scope};
-use crate::access::{Action, AgentRef, Caller, Error, Target, Why, authorize};
+use crate::access::{Action, AgentRef, Caller, Error, Role, Target, Why, authorize};
 use crate::agents::{self, AgentState, AgentsStore};
 use crate::ids::{AgentId, IntentId, MessageId, ProjectId};
 use crate::projects::{self, ProjectsStore};
@@ -95,17 +95,22 @@ type Of<'a> = (&'a AgentId, &'a ProjectId, Option<&'a IntentId>);
 
 /// Which of these questions may wait for the user: the agent is not closed, the intent is under
 /// way, the project is open. **The one place that says so.** Nothing is written when one of these
-/// ends, so a question waits again when it goes on.
+/// ends, so a question waits again when it goes on. An agent or an intent that is not here is a fault.
 fn may_wait<B: AgentsStore + WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, of: &[Of<'_>]) -> Result<Vec<bool>, Fault> {
     if of.is_empty() {
         return Ok(vec![]);
     }
     let agents: Vec<_> = of.iter().map(|q| q.0.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-    let agents: BTreeSet<_> = agents::agents_in(b, view, &agents)?.into_iter().filter(|a| a.state != AgentState::Closed).map(|a| a.id).collect();
+    let agents: BTreeMap<_, _> = agents::agents_in(b, view, &agents)?.into_iter().map(|a| (a.id, a.state != AgentState::Closed)).collect();
     let intents: Vec<_> = of.iter().filter_map(|q| q.2.cloned()).collect::<BTreeSet<_>>().into_iter().collect();
-    let intents: BTreeSet<_> = work::intents_in(b, view, &intents)?.into_iter().filter(|i| i.state.phase() == Phase::UnderWay).map(|i| i.id).collect();
+    let intents: BTreeMap<_, _> = work::intents_in(b, view, &intents)?.into_iter().map(|i| (i.id, i.state.phase() == Phase::UnderWay)).collect();
     let projects: BTreeSet<_> = projects::open_projects_here(b, view)?.into_iter().map(|p| p.id).collect();
-    Ok(of.iter().map(|(agent, project, intent)| agents.contains(*agent) && projects.contains(*project) && intent.is_none_or(|i| intents.contains(i))).collect())
+    let missing = |what: String| Fault::new(FaultKind::Broken, format!("a question names {what}, which is not here"));
+    of.iter().map(|(agent, project, intent)| {
+        let agent = *agents.get(*agent).ok_or_else(|| missing(format!("agent {agent}")))?;
+        let intent = intent.map_or(Ok(true), |i| intents.get(i).copied().ok_or_else(|| missing(format!("intent {i}"))))?;
+        Ok(agent && intent && projects.contains(*project))
+    }).collect()
 }
 
 /// `rows`, each with whether it may wait.
@@ -163,7 +168,7 @@ pub(crate) fn put<B: InputsStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut 
     let record = RecordRef { said: Some(said), ..RecordKind::Question.record(&agent.id) };
     let intent = intent_of(&place).cloned();
     let card = chat.post_quiet(unit, by, place, text, Quiet::Nobody, Some(record), draft)?;
-    b.insert_question(O, unit, &Row { card: card.clone(), agent: agent.id.clone(), project: agent.project.clone(), intent, state: State::Open, opening: 1 })?;
+    b.insert_question(O, unit, &card, agent, intent.as_ref())?;
     Ok(card)
 }
 
@@ -236,22 +241,26 @@ pub(super) fn answered_by<B: InputsStore + AgentsStore + WorkStore + ProjectsSto
 }
 
 /// Whoever put a question or a gate before the user in the thread `place` writes no second message
-/// to the user beside it while it waits, unless the user wrote there since.
+/// to the user beside it while it waits, unless the user wrote there after its card.
 pub(super) fn beside<B: InputsStore + AgentsStore + WorkStore + ProjectsStore + ChatStore>(b: &B, chat: &Chat<B>, view: &B::View<'_>, agent: &AgentRef, place: &Place) -> Result<(), Error> {
     let Some(root) = &place.root else { return Ok(()) };
-    let (waits, since) = if let Some((q, true)) = one(b, view, root)?
+    // A thread that is elsewhere is chat's to refuse, and nothing is said of what waits in it.
+    let Some(first) = chat.given(view, root)?.filter(|m| m.place.channel == place.channel) else { return Ok(()) };
+    let (waits, card) = if by_command(&first)
+        && let Some((q, true)) = one(b, view, root)?
         && q.state == State::Open
         && q.agent == agent.id
-        && asked_by_command(chat, view, root)?.is_some()
     {
-        (Why::new("inputs.waits_in_thread", format!("Question {root} waits for the user here. To change it: workriver chat settle {root}, then ask again.")).with("question", root), String::new())
+        (Why::new("inputs.waits_in_thread", format!("Question {root} waits for the user here. To change it: workriver chat settle {root}, then ask again.")).with("question", root), q.card)
     } else {
         let gates = work::waiting_gates(b, view, &[agent.project.clone()].into())?;
         let Some(g) = gates.into_iter().find(|g| g.task.thread_root == *root && g.task.made_by == Some(By::Agent(agent.id.clone()))) else { return Ok(()) };
         let id = &g.task.id;
-        (Why::new("inputs.waits_in_thread", format!("Gate {id} waits for the user here. Add to it with: workriver task note")).with("gate", id), g.since)
+        // T10: a worker adds a note to its own task only.
+        let how = if agent.role == Role::Worker { "To add to it, write to the teamlead here: --to teamlead" } else { "Add to it with: workriver task note" };
+        (Why::new("inputs.waits_in_thread", format!("Gate {id} waits for the user here. {how}")).with("gate", id), g.card)
     };
-    if chat.user_wrote(view, place, &since)? { Ok(()) } else { Err(Error::Invalid(waits)) }
+    if chat.user_wrote(view, place, &card)? { Ok(()) } else { Err(Error::Invalid(waits)) }
 }
 
 /// W23b, T18b: who asked the question of `card` settles it, which says nothing of an answer: the

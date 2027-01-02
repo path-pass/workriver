@@ -264,10 +264,10 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(self.b.message(OWN, read, message)?)
     }
 
-    /// Whether the user wrote in the thread `place` at `since` or later, for a caller who may post there.
-    pub fn user_wrote(&self, read: &B::View<'_>, place: &Place, since: &str) -> Result<bool> {
+    /// Whether the user wrote in the thread `place` after the message `after`, for a caller who may post there.
+    pub fn user_wrote(&self, read: &B::View<'_>, place: &Place, after: &MessageId) -> Result<bool> {
         let (Some(key), Some(root)) = (self.info(read, &place.channel)?, &place.root) else { return Ok(false) };
-        Ok(self.b.user_wrote(OWN, read, &key, root, since)?)
+        Ok(self.b.user_wrote(OWN, read, &key, root, after)?)
     }
 
     /// A message's place, when `scope` may read the message: whether a recipient may see the
