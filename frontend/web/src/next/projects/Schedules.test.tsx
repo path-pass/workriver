@@ -10,7 +10,7 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { ProjectSchedules, Rules, Said, Schedule } from '../api/wire'
 import { Refused } from '../api/client'
-import { Live } from '../api/live'
+import { Live, READ_EVERY_MS } from '../api/live'
 import type { Notice } from '../api/stream'
 import { LiveContext } from '../api/useLive'
 import { RulesContext } from './rules'
@@ -33,10 +33,13 @@ const svc = vi.hoisted(() => {
     asked: [] as string[],
     first: 0,
     firstRefused: null as unknown,
-    /** Each schedule by its id, as it is read alone. */
+    /** Each schedule by its id, as it is read alone; an error: that read fails. */
     one: {} as Record<string, unknown>,
+    /** What an answer waits for. */
+    wait: {} as { list?: Promise<void>; first?: Promise<void>; post?: Promise<void> },
     post: (name: string) => async (...args: unknown[]) => {
       svc.posts.push([name, ...args])
+      await svc.wait.post
       if (svc.refuse !== null) throw svc.refuse
       return svc.list
     },
@@ -44,11 +47,18 @@ const svc = vi.hoisted(() => {
   return svc
 })
 vi.mock('../api/calls', () => ({
-  schedules: async () => svc.list,
-  schedule: async (_: string, id: string) => svc.one[id],
+  schedules: async () => {
+    await svc.wait.list
+    return svc.list
+  },
+  schedule: async (_: string, id: string) => {
+    if (svc.one[id] instanceof Error) throw svc.one[id]
+    return svc.one[id]
+  },
   liveAgents: async () => [{ id: 'mgr', name: 'har\u202Ebor' }],
   firstRun: async (_: string, at: string, zone: string) => {
     svc.asked.push(`${at} ${zone}`)
+    await svc.wait.first
     if (svc.firstRefused !== null) throw svc.firstRefused
     return { at_ms: svc.first }
   },
@@ -73,7 +83,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: NOW })
   // Shown again, the page reads the time anew: a test does not begin where the last one ended.
   document.dispatchEvent(new Event('visibilitychange'))
-  Object.assign(svc, { list: list(), posts: [], refuse: null, asked: [], first: NOW + 86_400_000, firstRefused: null, one: {} })
+  Object.assign(svc, { list: list(), posts: [], refuse: null, asked: [], first: NOW + 86_400_000, firstRefused: null, one: {}, wait: {} })
   opened.length = 0
   live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
@@ -122,6 +132,29 @@ const write = async (el: HTMLInputElement | HTMLTextAreaElement, v: string) => {
 const change = async (id: string) => {
   await press(button(`Actions of do ${id}`))
   await press(button('Change'))
+}
+/** An answer held back until the test lets it go. */
+const held = () => {
+  let go!: () => void
+  return { until: new Promise<void>(ok => (go = ok)), go: async () => { go(); await settle() } }
+}
+/** What is seen of `el`: without what only keeps its room. */
+const seen = (el: Element) => {
+  const copy = el.cloneNode(true) as Element
+  copy.querySelectorAll('.invisible').forEach(x => x.remove())
+  return copy.textContent
+}
+const fire = (el: Element, e: Event) => act(async () => void el.dispatchEvent(e))
+const key = (type: 'keydown' | 'keyup') => new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true })
+/** Space held on `b` while `meanwhile` comes, then let go: the browser clicks then, unless it is told not to. */
+const hold = async (b: HTMLButtonElement, meanwhile: () => Promise<void>) => {
+  await act(async () => b.focus())
+  await fire(b, key('keydown'))
+  await meanwhile()
+  const up = key('keyup')
+  await fire(b, up)
+  if (!b.disabled && !up.defaultPrevented) await act(async () => b.click())
+  await settle()
 }
 const comesTo = () => host.querySelector('[data-comes-to]')!.textContent
 
@@ -198,6 +231,23 @@ describe('a row', () => {
     expect(row('b').querySelector('[role=alert]')).toBeNull()
   })
 
+  it('a press does what its button said when it began, whatever is read before it ends', async () => {
+    svc.list = list(schedule('a'), schedule('b', { last: ran('m1') }))
+    await show()
+    await hold(button('Pause', row('a')) as HTMLButtonElement, () => reread(list(schedule('a', { state: 'paused', next_at_ms: null }), schedule('b', { last: ran('m1') }))))
+    expect(button('Resume', row('a'))).toBeDefined()
+    expect(svc.posts).toEqual([['set', 'a', 'pause']])
+    await hold(button('Run now', row('b')) as HTMLButtonElement, () => reread(list(schedule('a'), schedule('b', { last: ran('m2') }))))
+    expect(svc.posts.slice(1)).toEqual([['run', 'b', 'm1']])
+  })
+
+  it('the second click of a double click on Pause does not resume', async () => {
+    svc.list = list(schedule('a', { state: 'paused', next_at_ms: null }))
+    await show()
+    await fire(button('Resume', row('a')), new MouseEvent('click', { bubbles: true, detail: 2 }))
+    expect(svc.posts).toEqual([])
+  })
+
   it('is deleted after its one question, which says what goes on', async () => {
     svc.list = list(schedule('a', { last: ran('m', { word: 'in_progress' }) }), schedule('b'))
     await show()
@@ -265,6 +315,56 @@ describe('the form', () => {
     expect(svc.posts).toEqual([['make', 'p', { text: 'look at the issues', rule: { kind: 'daily', at: '09:15', zone } }]])
     expect(host.querySelector('form')).toBeNull()
     expect(row('new')).not.toBeNull()
+  })
+
+  it('is not saved before its first run is shown; one that could not be read is asked for again', async () => {
+    const first = held()
+    svc.wait.first = first.until
+    await add()
+    await write(area(), 'x')
+    const save = () => button('Save')
+    expect(save().disabled).toBe(true)
+    await first.go()
+    expect(save().disabled).toBe(false)
+    svc.firstRefused = new Error('cut')
+    await write(time(), '09:15')
+    expect(comesTo()).toContain('Could not read')
+    expect(save().disabled).toBe(true)
+    await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(svc.posts).toEqual([])
+    svc.firstRefused = null
+    await press(button('Try again'))
+    await settle(READ_EVERY_MS)
+    expect(comesTo()).toContain('First run if you save now: ')
+    expect(save().disabled).toBe(false)
+    // An interval owes none.
+    svc.firstRefused = new Error('cut')
+    await write(time(), '09:20')
+    await press(radio(1))
+    expect(save().disabled).toBe(false)
+  })
+
+  it('takes no change and no Cancel while it is being saved, and has the focus again when it was refused', async () => {
+    await add()
+    await write(area(), 'x')
+    const post = held()
+    Object.assign(svc, { wait: { post: post.until }, refuse: refused('projects.not_open') })
+    await act(async () => button('Save').focus())
+    await press(button('Save'))
+    for (const el of [area(), time(), radio(1), button('Cancel'), button('Save')]) expect(el.matches(':disabled') || el.closest('fieldset:disabled') !== null).toBe(true)
+    await post.go()
+    expect(area().closest('fieldset:disabled')).toBeNull()
+    expect(area().value).toBe('x')
+    expect(document.activeElement).toBe(button('Save'))
+  })
+
+  it('has the notice, with the link to each empty text of the rules', async () => {
+    await show(rules('', ''))
+    await press(button('Scheduled instruction'))
+    const words = host.querySelector('form')!.textContent
+    const order = ['The manager may do', 'Rules for running the work: empty.', 'Rules for the manager: empty.', 'Cancel'].map(w => words.indexOf(w))
+    expect(order[0]).toBeGreaterThan(0)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
   })
 
   it('shows no first run for an interval, but how often it can run', async () => {
@@ -357,8 +457,8 @@ describe('a suggestion', () => {
     await press(button('Accept', box('a')))
     expect(svc.posts).toEqual([['set', 'a', 'accept']])
     expect(boxes()).toEqual(['a', 'b'])
-    expect(box('a').textContent).toContain('Accepted')
-    expect(box('a').textContent).not.toContain('By har')
+    expect(seen(box('a'))).toContain('Accepted')
+    expect(seen(box('a'))).not.toContain('By har')
     expect(button('Accept', box('a')).disabled).toBe(true)
     expect(row('a').getAttribute('aria-current')).toBeNull()
   })
@@ -372,6 +472,76 @@ describe('a suggestion', () => {
     expect(box('a').querySelector('[role=status]')!.textContent).toBe(word)
     expect([button('Accept', box('a')), button('Decline', box('a'))].map(b => b.disabled)).toEqual([true, true])
     expect(box('b').querySelector('[role=status]')!.textContent).toBe('Waits for your answer')
+  })
+
+  it('accepted here it is the user’s at once, whatever becomes of its read', async () => {
+    svc.list = waiting(suggested('a'))
+    svc.one = { a: new Error('cut') }
+    await show()
+    svc.list = list(schedule('a'))
+    await press(button('Accept', box('a')))
+    expect(box('a').querySelector('[role=status]')!.textContent).toBe('Accepted')
+    expect(seen(box('a'))).not.toContain('By har')
+    expect(box('a').querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('answered elsewhere, what became of it is said, or that it could not be read, with another try', async () => {
+    svc.list = waiting(suggested('a'), suggested('b'))
+    await show()
+    svc.one = { a: new Error('cut') }
+    await reread(waiting(suggested('b')))
+    expect(box('a').querySelector('[role=status]')!.textContent).toBe('')
+    expect(box('a').querySelector('[role=alert]')!.textContent).toContain('Could not read')
+    svc.one = { a: suggested('a', { state: 'outdated' }) }
+    await press(button('Try again', box('a')))
+    await settle(READ_EVERY_MS)
+    expect(box('a').querySelector('[role=status]')!.textContent).toBe('Replaced')
+    expect(box('a').querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('answered elsewhere it keeps the words it had, whatever they are changed to there', async () => {
+    svc.list = waiting(suggested('a'), suggested('b', { rule: { kind: 'daily', at: '08:00', zone: 'UTC' } }))
+    await show()
+    const rest = (id: string) => seen(box(id)).replace(/^By har⟨U\+202E⟩borSee its message/, '').replace(/Waits for your answer|Accepted/, '')
+    const before = rest('a')
+    svc.one = { a: schedule('a', { text: 'all\nnew\nwords', rule: { kind: 'daily', at: '09:00', zone: 'UTC' } }) }
+    await reread({ ...list(schedule('a', { text: 'all\nnew\nwords' })), waiting: [suggested('b')] })
+    expect(box('a').querySelector('[role=status]')!.textContent).toBe('Accepted')
+    expect(rest('a')).toBe(before)
+    expect(before).toContain('Every hour, from when you accept')
+  })
+
+  it('is not accepted before its first run is shown, but can be declined; asked for again once it is past', async () => {
+    const first = held()
+    Object.assign(svc, { wait: { first: first.until }, list: waiting(suggested('a', { rule: { kind: 'daily', at: '08:00', zone: 'UTC' } })), first: NOW + 1_800_000 })
+    await show()
+    expect([button('Accept', box('a')), button('Decline', box('a'))].map(b => b.disabled)).toEqual([true, false])
+    await first.go()
+    expect(button('Accept', box('a')).disabled).toBe(false)
+    svc.firstRefused = new Error('cut')
+    await settle(1_860_000)
+    expect(button('Accept', box('a')).disabled).toBe(true)
+    expect(box('a').textContent).toContain('Could not read')
+    Object.assign(svc, { firstRefused: null, first: NOW + 86_400_000 })
+    await press(button('Try again', box('a')))
+    await settle(READ_EVERY_MS)
+    expect(button('Accept', box('a')).disabled).toBe(false)
+  })
+
+  it('opened by its card before the list has it, it can be answered once the list comes', async () => {
+    await show()
+    const late = held()
+    svc.wait.list = late.until
+    svc.list = waiting(suggested('a'))
+    svc.one = { a: suggested('a') }
+    await act(async () => live.notice({ kinds: ['projects'] } as Notice))
+    await show(undefined, 'a')
+    expect(box('a').textContent).toContain('Waits for your answer')
+    await late.go()
+    await settle(1000)
+    expect(boxes()).toEqual(['a'])
+    await press(button('Accept', box('a')))
+    expect(svc.posts).toEqual([['set', 'a', 'accept']])
   })
 
   it('a refused answer says why in its place', async () => {

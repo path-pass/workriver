@@ -1284,7 +1284,7 @@ A switch at the top: **merges | to-dos | manager | schedules**. **It opens on th
 manager's addition, answered with the same «行»): a project picked shows its roadmap first,
 and the switch keeps no other choice between visits. Nothing here lists the intents.
 "Schedules" says how many suggestions wait for the user ("2 waiting"), and the room for it is kept while
-none does. Where the switch has no room beside the project's name, it stands under it.
+none does. Where the switch and that room do not fit beside the project's name, both stand under it.
 
 - **Merges** (R9): the project's merge requests across its repositories, read whole,
   **grouped by intent in the intents' rank, and within an intent as its team made them**.
@@ -1366,7 +1366,9 @@ none does. Where the switch has no room beside the project's name, it stands und
   - **Run now** sends the last run the row shows, so that two presses on it start one (W42). It stays
     off for five seconds after a press, also when another Last is read meanwhile, and while the last
     run has not ended or the schedule is paused. **Pause** and **Resume** have one place, as wide as
-    the longer word. **Change** and **Delete** are behind the row's "⋯"; Delete asks once.
+    the longer word. A press of these is section 10's: it does what the button said, with the last
+    run the row named, when the press began. **Change** and **Delete** are behind the row's "⋯";
+    Delete asks once.
   - **The form** stands in the row's place, or above the list for a new one: the instruction; daily at
     a time in a zone, the browser's for a new one, or every N hours, half hours from 0.5 to 24. Under
     the rule stands what it comes to: for a daily one its first run if it is saved now, which the
@@ -1374,6 +1376,8 @@ none does. Where the switch has no room beside the project's name, it stands und
     counts from the save, and how many regular runs 24 hours can have. The rule it has already keeps
     and shows Next; a paused schedule shows "Paused". What the user leaves alone in the form is sent
     as it is now, not as it was when the form opened. A refusal stands beside the field it is of.
+    There is no Save before the first run that is owed is shown; one that could not be read says so in
+    its place, with "try again". While the form is being saved it takes no change and no Cancel.
   - **What a write leaves running** is said by Pause (the button's tip), by Save and by Delete, once the
     schedule has run: that the work of earlier runs goes on, and, while the last run has not ended, that it is
     asked back and may still start.
@@ -1384,11 +1388,15 @@ none does. Where the switch has no room beside the project's name, it stands und
     read: who wrote it, with a link to its message; the instruction whole, never folded, drawn by
     `visibleStrict` as a change of the rules is (section 4); its rule; for a daily one its first run if it
     is accepted now, for an interval that it counts from then, and how many regular runs 24 hours can
-    have; Accept and Decline, and that each run gives these words as the user's own. It has no Edit: a
-    schedule is changed once it is accepted. One answered, here or elsewhere, keeps its place without its
-    actions and says what became of it, until the view is opened again; one accepted here comes into the
+    have; Accept and Decline, and that each run gives these words as the user's own. There is no Accept
+    before the first run is shown, as for Save; Decline does not wait for it. It has no Edit: a
+    schedule is changed once it is accepted. One answered, here or elsewhere, keeps its place, its words
+    and its lines as they were, without its actions, until the view is opened again. It says what became
+    of it, or that this could not be read, with "try again"; an accepted one no longer says who wrote
+    it, and what it is changed to later is its row's to show. One accepted here comes into the
     list. One that a card leads to is read by its id: it is shown though it no longer waits, and
-    one that was accepted is its row in the list.
+    one that was accepted is its row in the list. One that the list does not have yet comes to its
+    place, with its answer, when the list does.
   - **Nothing moves by itself**: a schedule made in another window, and a suggestion that comes, wait
     behind one "N new"; a schedule deleted there keeps its place and says so.
 - A project with no intent: "no intents started yet: start one from the to-dos, or tell
@@ -2404,7 +2412,7 @@ on the page. The user asks the teamlead in its channel.
 | ⌘K / Ctrl+K | Go to: projects, intents and tasks by name (`i14`, `i14#5`) and title; tasks **after the cutover** (the user, 2026-12-13, «a») |
 | ⌘B / Ctrl+B | Fold the left column |
 | ⌘\ / Ctrl+\ | Fold the right column |
-| 1 / 2 / 3, and 4 for a project (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager / schedules) |
+| 1 / 2 / 3, and 4 for a project (outside a text field and a list: a digit on a list finds one of its choices) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager / schedules) |
 | G then M | The machines in the middle |
 | G then C / G then N | The right column: conversation / needs you (decision 128) |
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
@@ -2558,8 +2566,9 @@ four, with files or without, is at most 1 MiB (`http.texts_too_large`). A task's
   rule 4). **The one exception** (the manager, 2026-12-10): the one read of "needs you"
   (7.2) reads in a hidden tab too, while the sound or the notification is on, so either
   can tell of a new row while the user looks elsewhere; with both off it is hidden as any
-  view. With nothing changing it reads nothing (the idle bound, 15). The one read made with no
-  notice is one that got no answer (11): a view that has its answers runs no timer. The page
+  view. With nothing changing it reads nothing (the idle bound, 15). Two reads are made with no
+  notice: one that got no answer (11), and a daily schedule's first run, asked again once it has
+  passed while it is shown (6.1). Else a view that has its answers runs no timer. The page
   has one, for the stream's silence (11): each byte sets it anew.
 - **Read when asked, never polled**: processes, the whole request, a diff (a line's commits without
   their patches are read on `code`, 5.1b), a long message, `raw`.
@@ -2839,7 +2848,7 @@ the read's one view. The parts of every response that has an addition:
 | `projects/{id}/repositories` | R2a | — (a teamlead and a worker have R2a and not R2: with the project as the only base they could not read what is theirs) |
 | `intents/{id}` | R4 | The team: R5. The lines: R6. Their merge requests and results: R9. The counts of tasks by state: R7 |
 | `intents/{id}/tasks`, `tasks/{id}` | R7; **for a blind worker R8**: its one task, and every other object named there as its id only: no names, no cause | A gate's answers with their words (section 9): R24 (the user) |
-| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** It carries what the card draws and no more (`TaskCard`, `FindingCard`, `TodoCard`, `RulesCard`: none of its texts, notes or answers, which are its own read's). **A list carries each record once, in tables by id beside the messages (`records`: tasks, findings, to-dos, rules, approvals), and a message's card names it by kind and id**: a long title is sent once, not with each of its notices, and while the answer is made a record is read once and held once, also a review that only its findings' cards need (it is then no part of the answer). The same in `needs`, `unread` and one message. The page gives each message its record as the answer comes in (`api/messages.ts`): nothing after that knows of the tables. An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7 (its answers, R24, are in the task's own read). A version of the project's rules or a suggestion: which of the three texts it is of, R2b (the user); whether it still waits is that read's. A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
+| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** It carries what the card draws and no more (`TaskCard`, `FindingCard`, `TodoCard`, `RulesCard`, `ScheduleCard`: none of its texts, notes or answers, which are its own read's). **A list carries each record once, in tables by id beside the messages (`records`: tasks, findings, to-dos, rules, schedules, approvals), and a message's card names it by kind and id**: a long title is sent once, not with each of its notices, and while the answer is made a record is read once and held once, also a review that only its findings' cards need (it is then no part of the answer). The same in `needs`, `unread` and one message. The page gives each message its record as the answer comes in (`api/messages.ts`): nothing after that knows of the tables. An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7 (its answers, R24, are in the task's own read). A version of the project's rules or a suggestion: which of the three texts it is of, R2b (the user); whether it still waits is that read's. A suggested schedule: what became of it, R28 (the user). A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
 | `approvals/{id}` | R10 (the row and its answers' deliveries) | — (the whole request is its own route, R11) |
 | `agents`, `agents/{id}` | R12: the row, and section 5.3's situation as far as the row and its machine's observations give it; **never what its last close found** | The user's stops and closes, what waits, that it is held at an unconfirmed message and how many wait behind it: R24 as widened (the user). What its last close found (the processes it ended, left alive or could not tell) and the leftovers' count: R19 (the user; a teamlead for an agent of its intent) |
 | `agents/{id}/processes`, `machines/{id}/processes` | R19 | The sweeps that are not final, with their words (section 9): R24 (the user). Output files' sizes: R13, per agent. What the read could not read, line by line: the user; anyone else, only that the list is not complete |

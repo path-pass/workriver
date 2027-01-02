@@ -1,8 +1,9 @@
 // A project's schedules (page.md 6.1): made, run, paused, changed and deleted on the page (W42),
-// suggested by the manager and answered (W43, W44), and their cards (8.1), in real browsers. The manager is the made-up harness's: it does what the last word of a
-// run says, and "reply" is a turn with an output.
+// suggested by the manager and answered (W43, W44), and their cards (8.1), in real browsers. The
+// manager is the made-up harness's: it does what the last word of a run says, and "reply" is a turn
+// with an output.
 import { project, signIn, type Daemon } from './daemon'
-import { choose, enter, expect, idleManager, rewrite, test } from './fixtures'
+import { enter, expect, idleManager, rewrite, test } from './fixtures'
 import { moved, places } from './still'
 import type { Page } from '@playwright/test'
 import type { ProjectSchedules, ScheduleRule } from '../src/next/api/wire'
@@ -12,6 +13,13 @@ test.use({ timezoneId: 'Asia/Tokyo' })
 
 const view = (page: Page) => page.locator('[data-schedules]')
 const row = (page: Page, words: string) => page.locator('[data-schedule]').filter({ hasText: words })
+const box = (page: Page, id: string) => page.locator(`[data-suggestion="${id}"]`)
+/** The project's schedules on a narrow page, where the middle is a place of its own. */
+async function narrow(page: Page, d: Daemon, id: string) {
+  await page.setViewportSize({ width: 420, height: 860 })
+  await signIn(page, d, { path: `/p/${id}?view=schedules` })
+  await page.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Work' }).click()
+}
 const read = (d: Daemon, id: string) => d.api.get<ProjectSchedules>(`/api/projects/${id}/schedules`)
 async function make(d: Daemon, id: string, text: string, rule: ScheduleRule = { kind: 'every', minutes: 1440 }) {
   expect((await d.api.post(`/api/projects/${id}/schedules`, { text, rule })).status).toBe(200)
@@ -55,7 +63,15 @@ test('by key 4: made in the form, run once for two presses, paused, changed and 
   await expect(form).toContainText(/First run if you save now: .*8:00/)
   await form.getByLabel('Instruction to the manager').fill('Note the nightly builds.\nThen reply')
   await form.getByRole('radio', { name: 'Every N hours' }).click()
-  await choose(form, page, /^Hours$/, /^3.5$/)
+  // A digit on a list, closed or open, finds one of its choices: it is not the page's key, and the draft stays.
+  const hours = form.getByLabel(/^Hours$/)
+  await hours.press('2')
+  await expect(hours).toHaveText('2')
+  await hours.click()
+  await page.keyboard.press('3')
+  await expect(page.getByRole('option', { name: '3', exact: true })).toBeFocused()
+  await page.getByRole('option', { name: '3.5', exact: true }).click()
+  await expect(form.getByLabel('Instruction to the manager')).toHaveValue('Note the nightly builds.\nThen reply')
   await expect(form).toContainText('Every 3.5 hours, from when you save')
   await expect(form).toContainText('Up to 7 regular runs in 24 hours')
   await expect(form).not.toContainText('First run')
@@ -67,8 +83,8 @@ test('by key 4: made in the form, run once for two presses, paused, changed and 
   await expect(nightly).toContainText('Not run yet')
   const before = await places(view(page))
   await nightly.getByRole('button', { name: 'Run now' }).dblclick()
-  await expect(nightly).toContainText('took effect')
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeDisabled()
+  await expect(nightly).toContainText('took effect')
   expect(await moved(view(page), before)).toEqual([])
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeEnabled()
   const [one] = (await read(d, id)).items
@@ -77,8 +93,14 @@ test('by key 4: made in the form, run once for two presses, paused, changed and 
   await expect(page).toHaveURL(new RegExp(`view=schedules.*#m-${one!.last!.message}$`))
   await expect(page.locator(`[data-message="${one!.last!.message}"]`)).toBeInViewport()
 
-  await nightly.getByRole('button', { name: 'Pause' }).click()
+  // Paused elsewhere while the key is down on Pause: the press is still a pause.
+  await nightly.getByRole('button', { name: 'Pause' }).focus()
+  await page.keyboard.down(' ')
+  expect((await d.api.post(`/api/schedules/${one!.id}/pause`, {})).status).toBe(200)
   await expect(nightly).toContainText('Paused')
+  const sent = page.waitForRequest(r => r.method() === 'POST' && /\/(pause|resume)$/.test(r.url()))
+  await page.keyboard.up(' ')
+  expect((await sent).url()).toMatch(/\/pause$/)
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeDisabled()
   await nightly.getByRole('button', { name: 'Resume' }).click()
   await expect(nightly).toContainText('Next: ')
@@ -97,9 +119,7 @@ test('the first run is in the browser’s time, whatever the rule’s zone; the 
   const { id } = await project(d, 'harbor')
   // Four hours west of Greenwich: 08:00 there is 12:00 UTC, 21:00 in this browser.
   await make(d, id, 'over the sea', { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' })
-  await page.setViewportSize({ width: 420, height: 860 })
-  await signIn(page, d, { path: `/p/${id}?view=schedules` })
-  await page.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Work' }).click()
+  await narrow(page, d, id)
   await expect(row(page, 'over the sea')).toContainText(/Daily at 08:00 \(Etc\/GMT\+4\).*Next: .* 9:00/)
   await change(page, 'over the sea')
   const comes = page.locator('[data-comes-to]')
@@ -138,45 +158,39 @@ test('a suggestion is opened by its card, read whole and accepted; one that come
   await idleManager(d, id)
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page, d, { path: `/p/${id}` })
-  const tabs = page.getByRole('tablist').first()
-  await expect(tabs.getByRole('tab', { name: 'Schedules' })).toBeVisible()
-  const before = await tabs.getByRole('tab').evaluateAll(all => all.map(t => t.getBoundingClientRect().x))
   const one = await suggest(d, id, 'Look\u00a0at the issues.\n\nThen reply', { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' })
-  await expect(tabs.getByRole('tab', { name: 'Schedules · 1 waiting' })).toBeVisible()
-  expect(await tabs.getByRole('tab').evaluateAll(all => all.map(t => t.getBoundingClientRect().x))).toEqual(before)
 
   const card = (words: string) => page.locator('[data-card="schedule_suggestion"]').filter({ hasText: words })
   await expect(card('Look')).toContainText('Suggests a scheduled instruction')
   await expect(card('Look')).toContainText('Waits for your answer')
   await card('Look').getByRole('button', { name: 'answer it' }).click()
   await expect(page).toHaveURL(new RegExp(`view=schedules&schedule=${one.id}`))
-  const box = (sid: string) => page.locator(`[data-suggestion="${sid}"]`)
-  await expect(box(one.id)).toBeFocused()
-  await expect(box(one.id).locator('[data-words]')).toHaveText('Look⟨U+00A0⟩at the issues.\n\nThen reply', { useInnerText: true })
+  await expect(box(page, one.id)).toBeFocused()
+  await expect(box(page, one.id).locator('[data-words]')).toHaveText('Look⟨U+00A0⟩at the issues.\n\nThen reply', { useInnerText: true })
   // 08:00 four hours west of Greenwich, in this browser's time.
-  await expect(box(one.id)).toContainText(/Daily at 08:00 \(Etc\/GMT\+4\).*First run if you accept now: .* 9:00/)
+  await expect(box(page, one.id)).toContainText(/Daily at 08:00 \(Etc\/GMT\+4\).*First run if you accept now: .* 9:00/)
 
   const placed = await places(view(page))
   const two = await suggest(d, id, 'Count the open requests')
   await expect(view(page).getByRole('button', { name: '1 new' })).toBeVisible()
-  await expect(box(two.id)).toHaveCount(0)
+  await expect(box(page, two.id)).toHaveCount(0)
   expect(await moved(view(page), placed)).toEqual([])
 
-  await box(one.id).getByRole('button', { name: 'Accept' }).click()
-  await expect(box(one.id).getByRole('status')).toHaveText('Accepted')
+  await box(page, one.id).getByRole('button', { name: 'Accept' }).click()
+  await expect(box(page, one.id).getByRole('status')).toHaveText('Accepted')
   await expect(card('Look')).toContainText('Accepted')
   await expect(page.locator(`[data-schedule="${one.id}"]`)).toContainText('Not run yet')
   await view(page).getByRole('button', { name: '1 new' }).click()
-  await expect(box(two.id)).toContainText('Every 3.5 hours, from when you accept')
-  await box(two.id).getByRole('button', { name: 'Decline' }).click()
-  await expect(box(two.id).getByRole('status')).toHaveText('Declined')
+  await expect(box(page, two.id)).toContainText('Every 3.5 hours, from when you accept')
+  await box(page, two.id).getByRole('button', { name: 'Decline' }).click()
+  await expect(box(page, two.id).getByRole('status')).toHaveText('Declined')
   expect((await read(d, id)).items.map(s => s.id)).toEqual([one.id])
 
   // From their cards, whatever became of them: an answered one is no more the manager's to answer.
   await page.keyboard.press('1')
   await card('Count').getByRole('button', { name: 'see it' }).click()
-  await expect(box(two.id)).toContainText('Declined')
-  await expect(box(two.id).getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  await expect(box(page, two.id)).toContainText('Declined')
+  await expect(box(page, two.id).getByRole('button', { name: 'Accept' })).toHaveCount(0)
   await card('Look').getByRole('button', { name: 'see it' }).click()
   await expect(page.locator(`[data-schedule="${one.id}"]`)).toBeFocused()
   await page.reload()
@@ -196,17 +210,90 @@ test('a suggestion answered in another window says so in its place', async ({ pa
   try {
     const second = await other.newPage()
     await signIn(second, d, { path: `/p/${id}?view=schedules` })
-    await second.locator(`[data-suggestion="${one.id}"]`).getByRole('button', { name: 'Decline' }).click()
-    await expect(second.locator(`[data-suggestion="${one.id}"]`)).toContainText('Declined')
+    await box(second, one.id).getByRole('button', { name: 'Decline' }).click()
+    await expect(box(second, one.id)).toContainText('Declined')
   } finally {
     await other.close()
   }
-  const box = page.locator(`[data-suggestion="${one.id}"]`)
-  await expect(box.getByRole('status')).toHaveText('Declined')
-  await expect(box.getByRole('button', { name: 'Accept' })).toBeDisabled()
-  await expect(page.locator(`[data-suggestion="${two.id}"]`).getByRole('status')).toHaveText('Waits for your answer')
+  await expect(box(page, one.id).getByRole('status')).toHaveText('Declined')
+  await expect(box(page, one.id).getByRole('button', { name: 'Accept' })).toBeDisabled()
+  await expect(box(page, two.id).getByRole('status')).toHaveText('Waits for your answer')
   expect(await moved(view(page), before)).toEqual([])
 })
+
+test('suggestions accepted and rewritten elsewhere move nothing on a narrow page', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  const hours = await suggest(d, id, 'the hours')
+  const day = await suggest(d, id, 'the day', { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' })
+  const last = await suggest(d, id, 'the last')
+  await narrow(page, d, id)
+  await expect(box(page, day.id)).toContainText('First run if you accept now')
+  const before = await places(view(page))
+  for (const s of [hours, day]) {
+    expect((await d.api.post(`/api/schedules/${s.id}/accept`, {})).status).toBe(200)
+    expect((await d.api.post(`/api/schedules/${s.id}/edit`, { text: 'now\nof\nmany\nlines', rule: { kind: 'every', minutes: 60 } })).status).toBe(200)
+    await expect(box(page, s.id).getByRole('status')).toHaveText('Accepted')
+  }
+  await expect(view(page).getByRole('button', { name: '2 new' })).toBeVisible()
+  await expect(box(page, hours.id).locator('[data-words]')).toHaveText('the hours')
+  await expect(box(page, last.id).getByRole('button', { name: 'Accept' })).toBeEnabled()
+  expect(await moved(view(page), before)).toEqual([])
+})
+
+test('a suggestion that comes moves no choice of the middle, at any width', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  await narrow(page, d, id)
+  const tabs = page.getByRole('tab')
+  const boxes = async () => {
+    const all: number[][] = []
+    for (let width = 380; width <= 720; width += 20) {
+      await page.setViewportSize({ width, height: 860 })
+      all.push(await tabs.evaluateAll(all => all.slice(0, 4).flatMap(t => [t.getBoundingClientRect().x, t.getBoundingClientRect().y])))
+    }
+    return all
+  }
+  await expect(page.getByRole('tab', { name: 'Schedules', exact: true })).toBeVisible()
+  const before = await boxes()
+  // Under the project's name where it is narrow, beside it where there is room.
+  expect(new Set(before.map(b => b[1])).size).toBe(2)
+  await suggest(d, id, 'Count the open requests')
+  await expect(page.getByRole('tab', { name: 'Schedules · 1 waiting' })).toBeVisible()
+  expect(await boxes()).toEqual(before)
+})
+
+// As long as one can be: 2,048 bytes.
+for (const [what, text] of [['one unbroken word', `${'w'.repeat(2044)}END.`], ['many lines', `${'w\n'.repeat(1022)}END.`]] as const) {
+  test(`the longest suggestion is read to its end before its answer on a narrow page: ${what}`, async ({ page, d }) => {
+    const { id } = await project(d, 'harbor')
+    await idleManager(d, id)
+    const one = await suggest(d, id, text)
+    await narrow(page, d, id)
+    const accept = box(page, one.id).getByRole('button', { name: 'Accept' })
+    await accept.scrollIntoViewIfNeeded()
+    const seen = await box(page, one.id).locator('[data-words]').evaluate(words => {
+      const range = document.createRange()
+      const node = words.lastChild!
+      range.setStart(node, node.textContent!.length - 4)
+      range.setEnd(node, node.textContent!.length)
+      const end = range.getBoundingClientRect()
+      const inside: string[] = []
+      for (let e: Element | null = words; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== 'visible') inside.push(getComputedStyle(e).overflowY)
+      return {
+        text: words.textContent,
+        end: range.toString(),
+        /** Where the end is drawn, the words are, and nothing over them. */
+        at: document.elementFromPoint(end.x + end.width / 2, end.y + end.height / 2) === words,
+        bottom: end.bottom,
+        wide: [...document.querySelectorAll('[data-schedules], [data-schedules] *')].filter(e => getComputedStyle(e).display !== 'inline' && e.scrollWidth > e.clientWidth + 1 && e.checkVisibility({ visibilityProperty: true })).map(e => e.tagName),
+        inside,
+      }
+    })
+    expect({ ...seen, bottom: 0 }).toEqual({ text, end: 'END.', at: true, bottom: 0, wide: [], inside: ['auto'] })
+    expect(seen.bottom).toBeLessThan((await accept.boundingBox())!.y)
+  })
+}
 
 test('a run’s card: the instruction alone; asked back, too late, and taken back after its schedule was deleted', async ({ page, d }) => {
   const { id } = await project(d, 'harbor')

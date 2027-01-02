@@ -23,6 +23,7 @@ import { useSaidWords } from '../chat/StateLine'
 import { useChatText } from '../chat/text'
 import { useMinute } from '../lib/clock'
 import { useKept } from '../lib/kept'
+import { usePress } from '../lib/press'
 import { ActDialog } from './forms'
 import { Earlier, EmptyRules, ScheduleForm } from './ScheduleForm'
 import { called, failed, runs } from './schedule'
@@ -44,6 +45,8 @@ export function Schedules({ project, live, at }: { project: string; live: LiveRe
   const came = waiting.came.length + kept.came.length
   // Accepted here, the view stays at its suggestion.
   const row = waiting.shown.some(s => s.row.id === at) ? undefined : at
+  // Read alone before the lists had it, it comes to its place in them, where it is answered.
+  for (const l of [waiting, kept]) if (row !== undefined && l.came.includes(row)) l.again()
   const [adding, setAdding] = useState(false)
   if (now === undefined) return live.error !== undefined ? <FailedRead error={live.error} retry={live.retry} /> : <Placeholder />
   const answered = (r: Receipt<ProjectSchedules>) => {
@@ -81,8 +84,8 @@ export function Schedules({ project, live, at }: { project: string; live: LiveRe
             key={s.id}
             project={project}
             id={s.id}
-            waits={settled ? undefined : s}
             was={s}
+            waits={!settled}
             at={s.id === at}
             onAnswer={(r, accepted) => {
               answered(r)
@@ -119,6 +122,12 @@ function Row({ project, schedule: s, at, gone, onAnswer, onDeleted }: { project:
   const paused = s.state === 'paused'
   const next = <Next schedule={s} gone={gone} />
   const answered = (done: { value: Receipt<ProjectSchedules> } | null) => done && onAnswer(done.value)
+  // What the button said when the press began, whatever is read before it ends.
+  const run = usePress(s.last?.message ?? null, !(gone || held || act.busy || paused || runs(s.last)), last => {
+    setHeld(true)
+    void act.run(() => calls.runSchedule(s.id, last)).then(answered)
+  })
+  const turn = usePress<'pause' | 'resume'>(paused ? 'resume' : 'pause', !(gone || act.busy), to => void act.run(() => calls.setSchedule(s.id, to)).then(answered))
   if (open === 'change') {
     return (
       <li ref={li} className="border-b border-line py-2" data-schedule={s.id}>
@@ -134,16 +143,13 @@ function Row({ project, schedule: s, at, gone, onAnswer, onDeleted }: { project:
           size="xs"
           variant="outline"
           disabled={gone || held || act.busy || paused || runs(s.last)}
-          onClick={() => {
-            setHeld(true)
-            void act.run(() => calls.runSchedule(s.id, s.last?.message ?? null)).then(answered)
-          }}
+          {...run.handlers}
         >
           {t('schedules.run')}
         </Button>
         <Tip text={paused || s.last === null ? null : <div><Earlier schedule={s} /></div>}>
           {/* The same place for both, as wide as the longer: a second click is the same button's. */}
-          <Button size="xs" variant="ghost" className="grid" disabled={gone || act.busy} onClick={e => e.detail <= 1 && void act.run(() => calls.setSchedule(s.id, paused ? 'resume' : 'pause')).then(answered)}>
+          <Button size="xs" variant="ghost" className="grid" disabled={gone || act.busy} {...turn.handlers} onClick={e => e.detail <= 1 && turn.handlers.onClick(e)}>
             {(['pause', 'resume'] as const).map(a => <span key={a} className={cn('col-start-1 row-start-1', (a === 'resume') !== paused && 'invisible')}>{t(`schedules.${a}`)}</span>)}
           </Button>
         </Tip>

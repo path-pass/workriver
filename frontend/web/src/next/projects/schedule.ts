@@ -1,5 +1,5 @@
 // What the page tells of a schedule (page.md 6.1): of its text, its rule and its last run.
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import type { LastRun, ScheduleRule, ScheduleState } from '../api/wire'
@@ -32,14 +32,24 @@ export const runs = (last: LastRun | null) => last !== null && (last.said.word =
 /** Whether the last run ended without the manager having worked by it. */
 export const failed = (last: LastRun) => ['did_not_take_effect', 'not_delivered_ended', 'cannot_be_confirmed'].includes(last.said.word)
 
-/** When a daily rule would first run, were it put in force now, by the service; asked again once it is past. */
-export function useFirstRun(project: string, rule: ScheduleRule | null): { at?: number; error: unknown } {
+/** When a daily rule would first run; `owed`: it is not known, and the rule is not put in force before it is shown. */
+export interface First {
+  at?: number
+  error: unknown
+  owed: boolean
+  retry(): void
+}
+
+/** When a daily rule would first run, were it put in force now, by the service; once it is past, it is asked as a new one. */
+export function useFirstRun(project: string, rule: ScheduleRule | null): First {
   const daily = rule?.kind === 'daily' && rule.at !== '' ? rule : null
-  const { data, error, retry } = useLive(daily && `first:${project}:${daily.at}:${daily.zone}`, [], () => calls.firstRun(project, daily!.at, daily!.zone))
   const now = useMinute(daily !== null)
+  const [since, setSince] = useState(now)
+  const { data, error, retry } = useLive(daily && `first:${project}:${daily.at}:${daily.zone}:${since}`, [], () => calls.firstRun(project, daily!.at, daily!.zone))
   const past = data !== undefined && data.at_ms <= now
   useEffect(() => {
-    if (past) retry()
-  }, [past, now, retry])
-  return { at: past ? undefined : data?.at_ms, error }
+    if (past) setSince(now)
+  }, [past, now])
+  const at = past ? undefined : data?.at_ms
+  return { at, error, owed: rule?.kind === 'daily' && at === undefined, retry }
 }
