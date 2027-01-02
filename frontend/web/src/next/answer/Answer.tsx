@@ -41,6 +41,7 @@ import { RulesContext } from '../projects/rules'
 import { SuggestionButtons } from '../projects/RulesTabs'
 import { Next } from './Next'
 import { Block, Keeps, Page, type Frame } from './Page'
+import { Talk } from './Talk'
 import { useAnswerText } from './text'
 
 type At = Extract<Address, { kind: 'project' | 'intent' }>
@@ -85,6 +86,7 @@ function Gate({ task, parts, rows, project }: { task: string; parts: IntentOne; 
     <RefsContext.Provider value={lookup}>
       <Page
         of={task} project={project} intent={intent} name={n.name} back={() => goToTask(project.id, { id: task, intent: intent.id })}
+        talk={waits => <Talk of={task} at={{ ...at, root: gate.thread_root, intentNo: `i${intent.no}`, task }} waits={waits} open={intent.state === 'delegated'} besides={[gate.thread_root]} />}
         icon={kindIcon(n.its, 'you')} kind={kindName(t, n.its)} title={<span lang={contentLang(n.title)}>{visible(n.title)}</span>}
         input={{
           beside: times && [times.you ? t('task.you') : visible(times.by ?? ''), when(Date.parse(times.made))].join(' · '),
@@ -127,6 +129,12 @@ function MessageRead({ address, id }: { address: At; id: string }) {
   const frame: Frame = {
     of: id, project, intent,
     back: () => go({ ...address, view: undefined, of: undefined }),
+    talk: waits => (
+      <Talk
+        of={id} at={{ project: project.id, intent: intent?.id, intentNo: intent && `i${intent.no}`, root: m.place.root ?? id }} waits={waits} open={!intent || intent.state === 'delegated'}
+        asker={r?.approval?.agent ?? (m.author.kind === 'agent' ? m.author.agent : undefined)} besides={[id, r?.question?.answer?.id]}
+      />
+    ),
   }
   const card = m as Carded
   return (

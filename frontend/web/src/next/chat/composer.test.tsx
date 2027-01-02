@@ -595,3 +595,90 @@ describe('the files attached and not sent', () => {
     expect([box().value, names()]).toEqual(['see this', []])
   })
 })
+
+describe("the Talk's box on a page of one thing (5.4)", () => {
+  const t1 = { ...place, root: 'r1' }
+  const draft = async (p: Place, talk?: { of: string; asker?: string }) => {
+    await act(async () => root.render(<></>))
+    await draw(p, true, undefined, { kind: 'ask', talk })
+  }
+  const foot = () => host.querySelector('[data-foot-line]')!.classList.contains('hidden') ? 'folded' : 'open'
+
+  it('has a draft of its own, text and files, by what the page is of: none writes over another, nor over the conversation beside it', async () => {
+    await draft(t1, { of: 'q1' })
+    await type('of the first')
+    await attach('first.png')
+    await draft(t1, { of: 'q2' })
+    expect([box().value, host.querySelector('[data-attached]')]).toEqual(['', null])
+    await type('of the second')
+    await draft(t1)
+    expect([box().value, host.querySelector('[data-attached]')]).toEqual(['', null])
+    await type('beside')
+    await draft(t1, { of: 'q1' })
+    expect([box().value, host.querySelector('[data-attached]')!.textContent]).toEqual(['of the first', expect.stringContaining('first.png')])
+    await send()
+    await flush()
+    // What is posted goes to the thread as ever.
+    expect(sent.map(p => [p.to.root, p.text, p.files.length])).toEqual([['r1', 'of the first', 1]])
+  })
+
+  it('goes to who asked, by their id; to another, once the user picks them, a role too', async () => {
+    await draft(t1, { of: 'q1', asker: 'w3' })
+    expect([box().placeholder, host.querySelector('[data-recipient-chip]')!.textContent]).toEqual(['Ask worker-3', '→ worker-3'])
+    await type('why?')
+    await send()
+    await type('@')
+    await act(async () => (document.querySelector('[data-pick=""]') as HTMLButtonElement).click())
+    expect(box().placeholder).toBe('Ask teamlead')
+    await type('and you?')
+    await send()
+    await flush()
+    expect(sent.map(p => p.recipient)).toEqual(['agent:w3', 'teamlead'])
+  })
+
+  it('is one line, and opens with the keyboard in it; left empty it is one line again, left with words or a file it is not', async () => {
+    await draft(t1, { of: 'q1' })
+    expect(foot()).toBe('folded')
+    act(() => box().focus())
+    expect(foot()).toBe('open')
+    act(() => box().blur())
+    expect(foot()).toBe('folded')
+    act(() => box().focus())
+    await attach('one.png')
+    act(() => box().blur())
+    expect(foot()).toBe('open')
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove one.png"]')!.click())
+    await type('words')
+    act(() => box().blur())
+    expect(foot()).toBe('open')
+  })
+})
+
+describe('the open box, as the code view reaches it (5.2)', () => {
+  it('while drawn it is the open one: a text added goes after a blank line, takes the focus and is kept as the draft; gone, there is none', async () => {
+    const { OpenBox, OpenBoxContext } = await import('./openBox')
+    const open = new OpenBox()
+    const drawIn = () =>
+      act(async () =>
+        root.render(
+          <LiveContext.Provider value={live}>
+            <OpenBoxContext.Provider value={open}>
+              <OutboxesContext.Provider value={outboxes}><Composer kind="topic" place={place} agents={{ byId, error: undefined, retry: () => {} }} outbox={outbox} /></OutboxesContext.Provider>
+            </OpenBoxContext.Provider>
+          </LiveContext.Provider>,
+        ),
+      )
+    await drawIn()
+    await act(async () => open.now()!('`a.txt` L2\n```txt\ntwo\n```'))
+    expect(box().value).toBe('`a.txt` L2\n```txt\ntwo\n```')
+    await type('see this\n')
+    await act(async () => open.now()!('`b.txt`'))
+    await act(async () => new Promise(r => requestAnimationFrame(() => r(undefined))))
+    expect(box().value).toBe('see this\n\n`b.txt`')
+    expect(document.activeElement).toBe(box())
+    expect(box().selectionStart).toBe(box().value.length)
+    expect(localStorage.getItem(Object.keys(localStorage).find(k => k.includes('draft'))!)).toContain('`b.txt`')
+    await act(async () => root.render(<></>))
+    expect(open.now()).toBeNull()
+  })
+})

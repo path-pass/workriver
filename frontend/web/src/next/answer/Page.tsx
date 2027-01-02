@@ -22,9 +22,11 @@ export interface Frame {
   /** Its page's name, `i25#24`; an intent's own, `i25`, for a message of its channel. */
   name?: string
   back: () => void
+  /** What is said of it, under it. */
+  talk: (waits: boolean) => ReactNode
 }
 
-export function Page({ of, project, intent, name = intent && `i${intent.no}`, back, icon, kind, title, input, output, children }: Frame & {
+export function Page({ of, project, intent, name = intent && `i${intent.no}`, back, talk, icon, kind, title, input, output, children }: Frame & {
   icon: string
   kind: string
   title: ReactNode
@@ -64,6 +66,7 @@ export function Page({ of, project, intent, name = intent && `i${intent.no}`, ba
             </div>
           )}
           {children}
+          {talk(output?.yours === true)}
         </div>
       </div>
     </div>

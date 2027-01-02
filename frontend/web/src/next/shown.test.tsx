@@ -37,6 +37,7 @@ import type { Commits } from './intents/commits'
 import { AnswersContext, useAnswers } from './intents/detail/answers'
 import { DecisionsContext, useDecisions } from './intents/detail/decisions'
 import { GateDraftsContext } from './intents/detail/drafts'
+import { HeldAnswers } from './intents/detail/Held'
 import { LoosePanel } from './intents/detail/Loose'
 import { TaskNode } from './intents/Flow'
 import type { NodeFacts } from './intents/graph'
@@ -47,12 +48,13 @@ import { SharedProjects, type Projects } from './projects/shared'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // The reads a place here makes by itself: the repositories of the project, for the key of its lines; what the page of one thing is of.
-const got = vi.hoisted(() => ({ message: undefined as unknown, task: undefined as unknown, title: '', agent: {} as unknown }))
+const got = vi.hoisted(() => ({ message: undefined as unknown, said: undefined as unknown, task: undefined as unknown, title: '', agent: {} as unknown }))
 vi.mock('./api/calls', async actual => ({
   ...(await actual<object>()),
   project: async () => ({ project: { id: 'p', title: got.title }, repositories: [] }),
   intent: async () => ({ intent: { id: 'i', project: 'p', no: 14, title: got.title, state: 'delegated', findings: 'teamlead' }, team: { state: 'working' }, lines: [], tasks: [] }),
   message: async () => ({ message: got.message, names: {} }),
+  chat: async () => ({ messages: [got.said], upto: '9' }),
   task: async () => got.task,
   tasks: async () => [got.task],
   taskWhole: async () => ({ task: got.task, names: {} }),
@@ -204,7 +206,7 @@ describe('each place by itself', () => {
     await within(<LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i' }} hash={commit.hash} intentNo={1} lines={[line]} rows={[row]} commits={new Map([['l1', { items: [commit], more: false }]]) as unknown as Commits} narrow={false} />)
     const choice = host.querySelector<HTMLElement>('[role="combobox"]')
     await act(async () => choice?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    marked(3)
+    marked(2)
   })
 
   it("a line's branch in the key, and on hover; in the key folded", async () => {
@@ -262,6 +264,9 @@ describe('each place by itself', () => {
       const answers = useAnswers()
       return <SharedProjects.Provider value={{ data: { items: [{}, {}] } } as unknown as Projects}><Waiting n={next}><AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider></Waiting></SharedProjects.Provider>
     }
+    // What the Talk says: who wrote it, and the words; its line names who gets it.
+    got.said = { ...open, id: 's', kind: 'text', text: X, record: null, recipient: 'human' }
+    const line = () => expect(host.querySelector<HTMLTextAreaElement>('[data-talk] textarea')!.placeholder).toContain(SHOWN)
     const at = { kind: 'intent', project: 'p', intent: 'i', view: 'answer' } as const
     const m: Message = { ...open, id: 'm', project: 'p', text: X, record: null, place: { channel: { kind: 'intent', id: 'i' }, root: null } }
     const record = (r: object) => ({ ...m, record: { id: by, ...r } }) as Message
@@ -270,23 +275,34 @@ describe('each place by itself', () => {
       return record({ kind: 'approval', approval: { ...approval!, agent: by, summary: X, why: X } })
     }
     for (const [kind, of, times] of [
-      ['Question', { ...record({ kind: 'question', question: { ...open.record!.question!, questions: [{ title: X, options: [X, 'b'] }] } }), text: `${X}\n\n${X}` }, 9],
+      ['Question', { ...record({ kind: 'question', question: { ...open.record!.question!, questions: [{ title: X, options: [X, 'b'] }] } }), text: `${X}\n\n${X}` }, 11],
       // The command itself is drawn in the stricter form (`visibleStrict`).
-      ['Approval', asked('command'), 8],
-      ['Approval', asked('question'), 8],
-      ['Rules', record({ id: 'v2', kind: 'rules', rules: { audience: 'leads' } }), 9],
-      ['Message', m, 8],
+      ['Approval', asked('command'), 10],
+      ['Approval', asked('question'), 10],
+      ['Rules', record({ id: 'v2', kind: 'rules', rules: { audience: 'leads' } }), 11],
+      ['Message', m, 10],
     ] as [string, Message, number][]) {
       got.message = of
       await within(<Held><Answer key={kind + times} address={{ ...at, of: 'm' }} /></Held>)
       await vi.waitFor(() => marked(times))
       expect(host.querySelector('h1')!.textContent).toMatch(new RegExp(`^${kind}: `))
+      line()
     }
     got.task = { id: 't', intent: 'i', no: 1, line: 'l', kind: 'gate', subkind: 'decide', choice: true, title: X, state: 'waiting', agent: null, after: [], text: X, options: [{ id: 'a', label: X }], thread_root: 'r', made_by: by, made_at: open.created_at, causes: [], evidence: [], findings: [], notes: [], answers: [] }
     await within(<Held><Answer key="gate" address={{ ...at, task: 't' }} /></Held>)
-    await vi.waitFor(() => marked(9))
+    await vi.waitFor(() => marked(11))
     expect(host.querySelector('h1')!.textContent).toMatch(/^Decision: /)
     got.title = ''
+  })
+
+  it('what a box is for and who gets it, and an answer that is held: its title and its words', async () => {
+    got.said = { ...open, id: 's', kind: 'text', text: 'b', record: null, recipient: 'human' }
+    const agents = { byId: new Map(), error: undefined, retry: () => {} }
+    const { Conversation } = await import('./chat/Thread')
+    await within(<Waiting n={{}}><Conversation of={{ project: 'p', intent: 'i', root: 'r' }} about={X} talk={{ agents, outboxes: new Outboxes(), open: true, ready: true }} /></Waiting>)
+    expect(host.querySelector('[data-about]')!.textContent).toBe(M)
+    await within(<AnswersContext.Provider value={{ sent: { t: { title: X, words: X, note: X, delivery: { step: 'pending' } } } } as never}><HeldAnswers open={undefined} /></AnswersContext.Provider>)
+    marked(3)
   })
 
   it('"needs you": who asks and what, the intent, the project, a command’s beginning', async () => {

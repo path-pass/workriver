@@ -82,19 +82,24 @@ function readDraft(key: string): { text: string; to: To | null } {
 }
 
 /**
- * `about`: what its place is called, over the field.
+ * `about`: what its place is called, over the field. `talk`: it is the box of a page of one thing
+ * (answer/Talk.tsx), what that is `of`, and the agent that asked: it has a draft of its own beside
+ * the conversation's, goes to who asked until the user picks another, and is one line until the
+ * keyboard, words or files are in it.
  */
-export function Composer({ place, agents, outbox, kind, about }: { place: Place; agents: Agents; outbox: Outbox; kind: Kind; about?: ReactNode }) {
+export function Composer({ place, agents, outbox, kind, about, talk }: { place: Place; agents: Agents; outbox: Outbox; kind: Kind; about?: ReactNode; talk?: { of: string; asker?: string } }) {
   const { t } = useChatText()
   const live = useLiveContext()
   const owner: Role = place.intent ? 'teamlead' : 'manager'
-  const key = draftKey(place)
+  const key = talk ? `wr.next.draft:talk:${talk.of}` : draftKey(place)
   const first = useMemo(() => readDraft(key), [key])
   const [text, setText] = useState(first.text)
-  const [to, setTo] = useState<To | null>(first.to)
+  const [chosen, setTo] = useState<To | null>(first.to)
+  const to = chosen ?? (talk?.asker === undefined ? null : `agent:${talk.asker}` as const)
   const outboxes = useOutboxes()
   const files = useSyncExternalStore(outboxes.subscribe, () => outboxes.files(key))
   const setFiles = (to: readonly File[]) => outboxes.attach(key, to)
+  const [inside, setInside] = useState(false)
   const [picking, setPicking] = useState(false)
   const [resolved, setResolved] = useState<ReadonlyMap<string, Resolution>>(new Map())
   const [failed, setFailed] = useState<unknown>(undefined)
@@ -167,7 +172,7 @@ export function Composer({ place, agents, outbox, kind, about }: { place: Place;
     box.current?.setSelectionRange(at, at)
   })
 
-  useEffect(() => remember(key, JSON.stringify(text === '' && to === null ? null : { text, to })), [key, text, to])
+  useEffect(() => remember(key, JSON.stringify(text === '' && chosen === null ? null : { text, to: chosen })), [key, text, chosen])
 
   // This box is the open one while it is drawn: what another part adds (the code view's
   // picked lines, 5.2) goes after its text, and the box takes the focus, its caret at the end.
@@ -350,8 +355,12 @@ export function Composer({ place, agents, outbox, kind, about }: { place: Place;
   const shown = text === '' ? NONE : seen
   const unresolved = shown.typed.filter(n => resolved.get(n)?.kind === 'not_here')
   const line = kind === 'topic' ? t('compose.topic') : t(`compose.${kind}.to`, { name: who })
+  const folded = talk !== undefined && !inside && !picking && text === '' && files.length === 0
   return (
-    <div className="relative flex-none border-t border-line px-3 py-2" data-composer="">
+    <div
+      className={cn('relative flex-none', !talk && 'border-t border-line px-3 py-2')} data-composer=""
+      onFocus={() => setInside(true)} onBlur={e => !e.currentTarget.contains(e.relatedTarget) && setInside(false)}
+    >
       {hash !== null && options.length > 0 && (
         <ul role="listbox" className="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md border border-line bg-canvas py-1 text-xs shadow-md" data-completion="">
           {options.map((o, k) => (
@@ -391,7 +400,8 @@ export function Composer({ place, agents, outbox, kind, about }: { place: Place;
         data-box=""
       />
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(files.filter((_, j) => j !== k))} />}
-      <div className="mt-1.5 flex items-center gap-2" data-foot-line="">
+      {/* The keyboard stays in the field: WebKit would take it from there, and the line fold under the press. */}
+      <div className={cn('mt-1.5 flex items-center gap-2', folded && 'hidden')} data-foot-line="" onMouseDown={e => e.preventDefault()}>
         <button type="button" className="flex-none text-ink-2 hover:text-ink" aria-label={t('compose.attach')} title={t('compose.attach')} onClick={() => fileInput.current?.click()}>
           <Paperclip className="size-4" aria-hidden />
         </button>
@@ -427,7 +437,8 @@ export function Composer({ place, agents, outbox, kind, about }: { place: Place;
               agents={agents.byId === undefined ? [] : [...agents.byId.values()]}
               to={to}
               onPick={r => {
-                setTo(r)
+                // Of who asked, the owner is another.
+                setTo(r ?? (talk?.asker === undefined ? null : owner))
                 setPicking(false)
               }}
             />

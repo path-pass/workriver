@@ -26,7 +26,7 @@ import { SharedProjects, type Projects } from '../projects/shared'
 import { Answer } from './Answer'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ m: undefined as unknown, task: undefined as unknown, rows: [] as unknown[], rules: undefined as unknown, answerRules: vi.fn() }))
+const got = vi.hoisted(() => ({ m: undefined as unknown, task: undefined as unknown, rows: [] as unknown[], rules: undefined as unknown, answerRules: vi.fn(), chat: [] as unknown[], intent: 'delegated' }))
 vi.mock('../api/calls', async actual => ({
   ...(await actual<object>()),
   message: async () => {
@@ -34,10 +34,11 @@ vi.mock('../api/calls', async actual => ({
     return { message: got.m, names: {} }
   },
   project: async (id: string) => ({ project: { id, title: 'harbor' } as Project, repositories: [] }),
-  intent: async (id: string) => ({ intent: { id, project: 'p1', no: 14, title: 'Harden the fixtures', state: 'delegated', findings: 'teamlead' }, team: { state: 'working' }, lines: [], tasks: [] }),
+  intent: async (id: string) => ({ intent: { id, project: 'p1', no: 14, title: 'Harden the fixtures', state: got.intent, findings: 'teamlead' }, team: { state: 'working' }, lines: [], tasks: [] }),
   liveAgents: async () => [{ id: AGENT, name: 'firefox', role: 'worker', state: 'working' } as Agent],
   closedAgents: async () => [],
   unread: async () => ({ items: [] }),
+  chat: async (place: { root?: string }) => ({ messages: place.root === undefined ? [] : got.chat, upto: '9' }),
   approvalRequest: async () => new Promise(() => {}),
   task: async () => ({ intent: 'i1' }),
   tasks: async () => got.rows,
@@ -71,6 +72,8 @@ beforeEach(() => {
   live = new Live({ hidden: () => false }, () => 0)
   outboxes = new Outboxes(() => new Promise(() => {}))
   waits = undefined
+  got.chat = []
+  got.intent = 'delegated'
   got.rows = [row('t1'), row('t2', { state: 'todo', after: ['t1'] }), row('t3', { state: 'todo', after: ['t1'] })]
   got.answerRules.mockReset().mockResolvedValue({})
 })
@@ -320,4 +323,40 @@ it.each([
   await answer()
   expect(nextOne()!.textContent).toBe('Next to answer: i14#24 Manual test Another build')
   expect(document.activeElement).toBe(nextOne())
+})
+
+// The box of the Talk: what is said there, and to whom. What the Talk itself does: talk.test.tsx.
+const line = () => host.querySelector<HTMLTextAreaElement>('[data-talk] [data-box]')?.placeholder
+const answer = { ...MESSAGE, id: 'm2', text: 'red', author: { kind: 'user' }, recipient: `agent:${AGENT}`, kind: 'text' } as Message
+it.each([
+  ['a question', question(), 'Ask firefox'],
+  ['one that is answered', question({ state: 'answered', answer }), 'Reply to firefox'],
+  ['an approval', approval('command'), 'Ask firefox'],
+  ['a suggested change of the rules', suggested, 'Ask firefox'],
+  ['a report', { ...MESSAGE, text: 'The port is done.' }, 'Reply to firefox'],
+  ['a word of workriver', carded({ id: 'm0', kind: 'delivery_failed', failed: { card: null, said: { agent: AGENT, kind: 'message', word: 'did_not_take_effect', reason: 'refused', since: null, beside: null, take_back: null } } }, { author: { kind: 'system' } }), 'Write to teamlead'],
+])('the Talk of %s', async (_, m, says) => {
+  got.m = m
+  got.rules = rule('v2')
+  // The page shows both over it.
+  got.chat = [m, answer]
+  await open(M1)
+  expect(line()).toBe(says)
+  expect(host.querySelectorAll('[data-talk] [data-message="m1"]')).toHaveLength(0)
+  expect(host.querySelectorAll('[data-talk] [data-message="m2"]')).toHaveLength(says === 'Reply to firefox' && (m as Message).record !== null ? 0 : 1)
+})
+
+it("the Talk of a gate is its thread's, with its teamlead; one of an ended intent has no line", async () => {
+  got.task = gate()
+  got.chat = [{ ...answer, text: 'Why now?' }]
+  await open('/p/p1/i/i1?view=answer&task=t1')
+  expect(line()).toBe('Ask teamlead')
+  expect(block('Talk')!.textContent).toContain('Why now?')
+  got.task = gate({ state: 'answered', result: { kind: 'accept', note: '' } as never })
+  await again()
+  expect(line()).toBe('Write to teamlead')
+  got.intent = 'abandoned'
+  await open(M1.replace('m1', 'm9'))
+  await open('/p/p1/i/i1?view=answer&task=t1')
+  expect([block('Talk') !== undefined, line()]).toEqual([true, undefined])
 })
