@@ -5,7 +5,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { Agent, GateAnswer, LineCode, LineDiff, TaskRow } from '../src/next/api/wire'
 import { codeLine, copied, makeRepository } from './code'
 import { signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, rewrite, settled, test, waits, workersStopped } from './fixtures'
+import { expect, idleTeamlead, pressOutside, rewrite, settled, test, waits, workersStopped } from './fixtures'
 import { moved, places } from './still'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
@@ -334,7 +334,7 @@ test('a gate shows the design it asked about, not the one delivered while it wai
   }
   await expect(asks).not.toContainText('Tokens go to the keychain.')
   await read(() => page.keyboard.press('Escape'))
-  await read(() => page.mouse.click(4, 4))
+  await read(() => pressOutside(page))
   await panel.getByRole('radio', { name: 'OK' }).click()
   await panel.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(panel.locator('[data-answer="confirmed"]')).toBeVisible({ timeout: 15_000 })

@@ -1247,7 +1247,7 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   await expect(page.locator('[data-box]')).toHaveValue('A second topic')
 })
 
-test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
+fixedTest('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
@@ -1260,6 +1260,8 @@ test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   await settled(page)
   await expect(list(page)).not.toHaveAttribute('data-end', '')
+  // Nothing came meanwhile, and the newest was seen before: nothing is marked.
+  await expect(list(page).locator('[data-to-newest]')).not.toHaveAttribute('data-heard', '')
   // To the newest: read anew from the newest, at its bottom.
   await list(page).locator('[data-to-newest]').click()
   await expect(list(page)).toHaveAttribute('data-end', '')
@@ -1762,7 +1764,8 @@ fixedTest('a_thread_opens_at_the_end_of_a_table_drawn_late_and_follows_the_next_
   await expect(list(page).locator(`[data-message="${next}"]`)).toBeInViewport({ ratio: 1 })
 })
 
-test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lands_on_a_jump', async ({ page, d }) => {
+// The manager stays stopped: no answer of its own comes beside the replies.
+fixedTest('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lands_on_a_jump', async ({ page, d }) => {
   test.setTimeout(120_000)
   const harbor = await project(d, 'harbor')
   const place = `project:${harbor.id}`
@@ -1781,7 +1784,7 @@ test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lan
   await settled(page)
   const scroller = list(page).locator('[data-scroller]')
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
-  // Opened at its newest (the service's own answers may have come after the replies).
+  // Opened at its newest.
   await expect(list(page).locator('[data-message]').last()).toBeInViewport()
   await expect.poll(gap).toBeLessThanOrEqual(2)
   // A new reply at the bottom is followed.
@@ -1805,9 +1808,13 @@ test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lan
   await expect(list(page)).not.toHaveAttribute('data-first', first!)
   await settled(page)
   await expect(page.locator(`[data-message="${kept}"]`)).toBeInViewport()
-  // Drawn below if the list still reaches the newest; else "to the newest" is marked.
-  const up = (await d.api.post<{ message: { id: string } }>(`/api/chat/post`, { place, root, text: 'Made-up reply while the reader is up' })).body.message.id
-  await expect(page.locator(`[data-message="${up}"]`).or(list(page).locator('[data-to-newest][data-heard]'))).toBeAttached()
+  // The list still reaches the newest, which the reader saw, and keeps one page below the view's: a
+  // reply is read, and dropped with its page at once. No notice follows it; "to the newest" says that it came.
+  await expect(list(page)).toHaveAttribute('data-last', next)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  expect((await d.api.post(`/api/chat/post`, { place, root, text: 'Made-up reply while the reader is up' })).status).toBe(200)
+  await expect(list(page).locator('[data-to-newest]')).toHaveAttribute('data-heard', '')
+  await expect(list(page)).toHaveAttribute('data-last', next)
   await settled(page)
   await expect(page.locator(`[data-message="${kept}"]`)).toBeInViewport()
   // A jump to a message the list holds, out of view below: the last it holds.

@@ -1,7 +1,7 @@
 // A project's rules (page.md 4): written, suggested by the manager, read and answered, in
 // real browsers. The manager is the made-up harness's: it suggests by the service's own route.
 import { project, signIn } from './daemon'
-import { enter, expect, idleManager, settled, suggest, test } from './fixtures'
+import { enter, expect, idleManager, pressOutside, settled, suggest, test } from './fixtures'
 import type { Locator, Page } from '@playwright/test'
 import type { ProjectRules } from '../src/next/api/wire'
 
@@ -218,11 +218,8 @@ test('closed, the keyboard is back where the window was opened from, but after a
   await expect(card).toBeFocused()
   await card.click()
   await expect(dialog(page)).toBeVisible()
-  // A window hears presses beside it a tick after it is there: one right on its heels is lost.
-  await expect(async () => {
-    await page.mouse.click(4, 4)
-    await expect(dialog(page)).toBeHidden({ timeout: 500 })
-  }).toPass()
+  await pressOutside(page)
+  await expect(dialog(page)).toBeHidden()
   await expect(card).toBeFocused()
 
   await byKeys(card)

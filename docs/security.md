@@ -91,7 +91,7 @@ What agents, repositories and harnesses write is shown to you as content, never 
   command you are asked to approve reads as it will run.
 - Diagrams are shown as images. An attached file opened on its own runs no script.
 - A message signed by workriver is a fixed sentence and quotes no agent. Two kinds carry more,
-  each after words that say whose it is: your own note (to a question you answered, a task or a
+  each after words that say whose it is: your own note (to a gate you answered, a task or a
   finding), and a scheduled instruction, which you wrote, or were shown whole and accepted.
 
 ## What it does not protect against
