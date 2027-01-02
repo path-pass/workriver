@@ -326,6 +326,41 @@ describe("a task's thread", () => {
   })
 })
 
+describe("an answer on its way in a question's thread", () => {
+  const of = { project: 'p', intent: 'i1', root: 'card' }
+  const row = (id: string, draft: string | null): Message => ({
+    id, project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: id === 'card' ? null : 'card' }, author: { kind: 'user' },
+    kind: 'text', text: id, long: false, record: null, recipient: 'agent:w', created_at: '2026-12-10T08:00:00Z',
+    pos: got.rows.length + 1, replies: null, replies_shown: null, draft, attachments: [],
+  })
+  const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.dataset.row)
+  const answer = async (send: () => Promise<unknown>) => {
+    const outboxes = new Outboxes(send)
+    outboxes.of(of).add({ draft: 'card', message: { ...row(pendingId('card'), 'card') }, post: async () => ({ to: { channel: 'intent', id: 'i1', root: 'card' }, text: 'x', draft: 'card', files: [] }), byReceipt: true })
+    await show(<Conversation of={of} talk={{ ...talk(), outboxes }} />)
+    await flush()
+  }
+
+  it('is drawn beside the answer of another window, which has the same draft, each a row of its own', async () => {
+    const error = vi.spyOn(console, 'error')
+    got.rows.push(row('card', null), row('theirs', 'card'))
+    await answer(() => Promise.reject(new Refused(422, { kind: 'invalid', code: 'x', message: 'answered', params: {} })))
+    expect(drawn()).toEqual(['card', 'theirs', pendingId('card')])
+    expect(host.querySelector('[data-not-sent="refused"]')).not.toBeNull()
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('is the row its receipt names once that is here, also when the list had it before the receipt came', async () => {
+    let receipt!: (id: string) => void
+    got.rows.push(row('card', null), row('mine', 'card'))
+    await answer(() => new Promise(r => (receipt = r)))
+    expect(drawn()).toEqual(['card', 'mine', pendingId('card')])
+    await act(async () => receipt('mine'))
+    await flush()
+    expect(drawn()).toEqual(['card', 'mine'])
+  })
+})
+
 describe('reopening from the intent channel', () => {
   it.each([
     ['done', 'finished', 'open', true, false],

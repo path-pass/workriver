@@ -12,7 +12,7 @@ import type { Post } from '../../api/conversation'
 import type { Message } from '../../api/messages'
 import type { Agent, Question } from '../../api/wire'
 import { MessageRow, RowContext } from '../Message'
-import { Opened, OpenedContext } from '../opened'
+import { CardDraftsContext, Opened, OpenedContext } from '../opened'
 import { Outboxes, OutboxesContext } from '../outbox'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
@@ -34,12 +34,13 @@ beforeAll(async () => {
   await import('@/content/Markdown')
 })
 
-let host: HTMLDivElement, root: Root, opened: Opened, posts: Post[], answer: () => Promise<unknown>, outboxes: Outboxes
+let host: HTMLDivElement, root: Root, opened: Opened, drafts: Opened, posts: Post[], answer: () => Promise<unknown>, outboxes: Outboxes
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   opened = new Opened()
+  drafts = new Opened()
   posts = []
   answer = async () => 'm1'
   outboxes = new Outboxes(p => (posts.push(p), answer()))
@@ -54,6 +55,7 @@ async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'worki
   await act(async () => {
     root.render(
       <TooltipProvider>
+        <CardDraftsContext.Provider value={drafts}>
         <OutboxesContext.Provider value={outboxes}>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents: state === 'unread' ? undefined : new Map(state === null ? [] : [[by, agent(state)]]) }}>
             <RowContext.Provider value={{}}>
@@ -63,6 +65,7 @@ async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'worki
             </RowContext.Provider>
           </RefsContext.Provider>
         </OutboxesContext.Provider>
+        </CardDraftsContext.Provider>
       </TooltipProvider>,
     )
   })
@@ -218,6 +221,81 @@ describe('not answered', () => {
     answer = async () => 'm1'
     await click('send again')
     expect(posts.map(p => p.draft)).toEqual([open.id, open.id])
+  })
+})
+
+describe('what is being written', () => {
+  const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
+  /** The card once `text` answered it, as the list gives it: of a long one the beginning. */
+  const by = (card: Message, text: string, long = false): Message => ({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, text, long } } } })
+  const left = () => host.querySelector('[data-left]')
+  const form = () => [host.querySelector<HTMLInputElement>('input:checked')?.closest('label')!.textContent, ...[...host.querySelectorAll<HTMLInputElement>('input[type="text"]')].map(i => i.value)]
+
+  it('is the page’s, by its card: there in another conversation, and after the way back', async () => {
+    await draw(two)
+    await pick('blue')
+    await type(1, 'it is')
+    opened = new Opened()
+    await draw(two)
+    expect(form()).toEqual(['blue', '', 'it is'])
+    await draw({ ...two, id: 'another' })
+    expect(form()).toEqual([undefined, '', ''])
+  })
+
+  it('answered from another window: it stays under that answer, each part with its question, to copy or discard; discarded it does not come back', async () => {
+    await draw(two)
+    await type(1, 'it is\u200b calm')
+    await draw(by(two, '> Which colour?\n\nred\n\n> Why?\n\nno reason'))
+    expect(left()!.querySelector('p')!.textContent).toBe('> Why?\n\nit is⟨U+200B⟩ calm')
+    expect(left()!.querySelector('[data-copy], button')!.textContent).toMatch(/copy/i)
+    await click('Discard')
+    expect(left()).toBeNull()
+    await draw(two)
+    expect(form()).toEqual([undefined, '', ''])
+  })
+
+  it('sent from two windows: the words that are not the answer stay, without the one question, which the heading says', async () => {
+    await draw(open)
+    await pick('blue')
+    await click('send')
+    await draw(by(open, '> Which colour?\n\nred'))
+    expect(left()!.querySelector('p')!.textContent).toBe('blue')
+  })
+
+  it('the answer itself is not said twice; opened again the form has it still, and what was made of it meanwhile', async () => {
+    await draw(open)
+    await pick('blue')
+    await click('send')
+    await draw(by(open, '> Which colour?\n\nblue'))
+    expect(left()).toBeNull()
+    await draw(open)
+    expect(form()).toEqual(['blue', ''])
+    await type(0, 'green')
+    await draw(by(open, '> Which colour?\n\nblue'))
+    expect(left()!.querySelector('p')!.textContent).toBe('green')
+  })
+
+  it('a long answer, of which the list has the beginning: not said twice as it was sent, and what was changed past it stays', async () => {
+    const long = 'word '.repeat(1000).trim()
+    await draw(open)
+    await type(0, long)
+    await click('send')
+    const card = by(open, `> Which colour?\n\n${long}`.slice(0, 1200), true)
+    await draw(card)
+    expect(left()).toBeNull()
+    await draw(open)
+    await type(0, `${long} more`)
+    await draw(card)
+    expect(left()!.querySelector('p')!.textContent).toBe(`${long} more`)
+  })
+
+  it('its agent closed: it stays under what was asked, to copy or discard', async () => {
+    await draw(open)
+    await pick('blue')
+    await draw(open, 'closed')
+    expect(left()!.querySelector('p')!.textContent).toBe('blue')
+    await click('Discard')
+    expect(left()).toBeNull()
   })
 })
 

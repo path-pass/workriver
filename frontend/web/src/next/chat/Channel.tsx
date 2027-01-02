@@ -14,6 +14,7 @@ import { flushSync } from 'react-dom'
 import * as calls from '../api/calls'
 import { isNotHere } from '../api/client'
 import type { Reader } from '../api/live'
+import type { Message } from '../api/messages'
 import { useLive, useLiveContext } from '../api/useLive'
 import { Button } from '@/ui/primitives/button'
 import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller } from '@/ui/primitives/message-scroller'
@@ -26,7 +27,7 @@ import type { Held } from './list'
 import { ListedRow, PendingContext, SeenContext } from './Message'
 import { OpenedContext, useOpenedIn, type Opened } from './opened'
 import { Seen } from './seen'
-import { pendingId, sentSince, usePending, type Outbox } from './outbox'
+import { pendingId, sentSince, usePending, writtenAs, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
 import { pageOf, windowOf, type Zone } from './window'
@@ -107,9 +108,10 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
     // `newest` is the same act each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, read])
+  // Also once a receipt came: of an answer in a question's card the list may have had the message before.
   useEffect(() => {
     if (read) outbox.written(read.items)
-  }, [read, outbox])
+  }, [read, outbox, pending])
   // The rows drawn: the list read, and below it, once it reaches the newest, what the user sent
   // that it does not show written yet. Those are the drawing's alone: the pages, read on and
   // kept, are the list read.
@@ -120,8 +122,7 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
     if (!read) return
     const { rows, sizes } = fold(read.pages, read.end, { all, opened: unfolded, at, root: of.root, headed })
     if (read.end && pending.length > 0) {
-      const drafts = new Set(read.items.map(m => m.draft))
-      for (const p of pending) if (!drafts.has(p.draft)) rows.push(p.message)
+      for (const p of pending) if (!writtenAs(p, read.items)) rows.push(p.message)
     }
     return { rows, sizes }
   }, [read, pending, all, unfolded, at, of.root, headed])
@@ -240,6 +241,14 @@ function List(props: ListProps) {
 function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: ListProps) {
   const { t } = useChatText()
   const messages = items.filter(r => !isFold(r))
+  const ids = new Set(messages.map(m => m.id))
+  // A message sent from here is one row from its draft on: the row drawn for it becomes the written
+  // one, so the reader's row is not lost with the change. Another window's answer to a question
+  // stands beside the one sent from here, under the same draft: a row of its own.
+  const keyOf = ({ id, draft }: Message) => {
+    const from = draft === null ? id : pendingId(draft)
+    return ids.has(from) ? id : from
+  }
   const { scrollToMessage } = useMessageScroller()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false })
@@ -333,8 +342,6 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     <MessageScroller className="flex-1" data-conversation-list="" data-count={messages.length} data-first={messages[0]?.id} data-last={messages.at(-1)?.id} data-end={held.end ? '' : undefined}>
       <MessageScrollerViewport ref={scroller} data-scroller="" aria-label={t('list')} onScroll={look}>
         <MessageScrollerContent ref={box} className="gap-0" data-rows="">
-          {/* A message sent from here is one row from its draft on: the row drawn for it becomes
-              the written one, so the reader's row is not lost with the change. */}
           {items.map(m => isFold(m) ? (
             <MessageScrollerItem key={m.id} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
               {/* One height whatever it counts: nothing moves when a message joins it. */}
@@ -350,7 +357,7 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
               </button>
             </MessageScrollerItem>
           ) : (
-            <MessageScrollerItem key={m.draft !== null ? pendingId(m.draft) : m.id} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
+            <MessageScrollerItem key={keyOf(m)} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
               <Row m={m} at={m.id === at} />
             </MessageScrollerItem>
           ))}

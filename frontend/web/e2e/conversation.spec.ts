@@ -291,6 +291,38 @@ test('a question the agent does not wait for is answered on its card, once, whil
   })
 })
 
+test('what is written in a question\'s card is there in its thread and after, and stays when another window answers first', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, text: 'see to the button: asides', draft: crypto.randomUUID() })
+  const asked = page.locator('[data-conversation-list] [data-message]', { has: page.locator('[data-card="question"]') })
+  const card = asked.locator('[data-card="question"]')
+  await card.getByRole('radio', { name: 'blue' }).check()
+  await card.getByRole('textbox').last().fill('Sa')
+  const id = (await asked.getAttribute('data-message'))!
+  await asked.hover()
+  await asked.locator('[data-reply]').click()
+  await expect(page).toHaveURL(new RegExp(`thread=${id}`))
+  await expect(card.getByRole('radio', { name: 'blue' })).toBeChecked()
+  await expect(card.getByRole('textbox').last()).toHaveValue('Sa')
+  await card.getByRole('textbox').last().fill('Save')
+  await page.goBack()
+  await expect(page).not.toHaveURL(/thread=/)
+  await expect(card.getByRole('textbox').last()).toHaveValue('Save')
+  // Another window of the user's answers, as its card does.
+  const theirs = '> Which colour should the button be?\n\nred\n\n> What should it say?\n\nGo'
+  expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, root: id, to: `agent:${b.lead}`, text: theirs, draft: id })).status).toBe(200)
+  await expect(card.locator('[data-text]')).toContainText('red')
+  const left = card.locator('[data-left]')
+  await expect(left).toContainText('blue')
+  await expect(left).toContainText('Save')
+  await left.getByRole('button', { name: 'discard' }).click()
+  await expect(left).toHaveCount(0)
+  await page.reload()
+  await expect(card.locator('[data-text]')).toContainText('red')
+  await expect(left).toHaveCount(0)
+})
+
 test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {
   const b = await idleTeamlead(d)
   await signIn(page, d)

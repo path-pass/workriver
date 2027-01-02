@@ -1547,7 +1547,9 @@ conversation stays the one that was open.
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
   for as long as the conversation is shown, a jump to another of its messages included, so a
   row read again is drawn as it was left:
-  "show all" and the text it read, a card's whole request shown, a question's answers given. The same parts in "needs you" keep their own.
+  "show all" and the text it read, a card's whole request shown. The same parts in "needs you" keep their own.
+  **What is written in a card's form is the page's**, by the card, whatever conversation is
+  shown: it is there after a change of thread and back. A reload loses it.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id**, in batches of up to
   200 (`GET /api/messages?ids=`). The read includes folded channel roots on the pages
@@ -1657,7 +1659,9 @@ conversation stays the one that was open.
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
   but held, and made again when sent again; a text with no "@" waits on no list); a second press finds only what was typed since, and nothing clears
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
-  leaving a place loses none of it, and it is sent again when the stream is back. Once one is
+  leaving a place loses none of it, and it is sent again when the stream is back. The list shows
+  one written by its draft; an answer in a question's card (8.4) only by the message its own
+  receipt names, since another window may have answered under the same draft. Once one is
   posted, what made it (its text, its files) is let go: its row keeps only what it shows
   until the list draws it written. A post
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
@@ -2020,10 +2024,13 @@ is the message's heading (7.1) and is not said again in the card; asked in a thr
   be), sends one message to that agent through the outbox (7.1): for
   each question its title as a quote, an empty line, the answer. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft: a card
-  has one answer. A change of mind is written in the box.
+  has one answer. A change of mind is written in the box. Sending leaves the form as it is, so a
+  refused answer is there to change, and an edit made meanwhile is not written over.
 - **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
-  is in (delivery.md section 5), so it takes effect while the agent works on.
+  is in (delivery.md section 5), so it takes effect while the agent works on. What was being
+  written here and is not that answer (another window answered first) stays under it, to copy or
+  discard; under a closed agent's card too.
 - **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
   started again or on a machine cut off, it is answered as ever; the delivery waits.
 - **Its output came late**: the card stands where it came. When that is a minute or more after

@@ -2,20 +2,23 @@
 // here by a message of the user's to that agent, in the card's own thread (a card in a thread: in
 // that thread). The answer goes the way of every message the user sends (outbox.ts), under the
 // card's id as its draft, so a card has one; another word on it is written in the box. Answered,
-// the card is the answer with its state line, the choices on asking.
+// the card is the answer with its state line, the choices on asking. What was being written here
+// and is not that answer stays under it, to copy or discard.
 import { useContext } from 'react'
 import { visible } from '@/content/visible'
 import type { Message } from '../../api/messages'
+import type { Question } from '../../api/harness'
 import type * as wire from '../../api/wire'
+import { Left } from '../../intents/detail/late'
 import { clean } from '../compose'
 import { NotSent, MessageText } from '../Message'
-import { useOpened } from '../opened'
+import { CardDraftsContext, useOpened } from '../opened'
 import { drawn, useOutboxes, usePending } from '../outbox'
 import { RefsContext } from '../refs'
 import { StateLine } from '../StateLine'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
-import { QuestionForm } from './Question'
+import { answerOf, NOTHING, QuestionForm, useCardDraft } from './Question'
 
 const MINUTE = 60_000
 
@@ -34,6 +37,7 @@ export function QuestionCard({ m, q }: { m: Carded; q: wire.QuestionCard }) {
 function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   const { t } = useChatText()
   const { agents } = useContext(RefsContext)!
+  const drafts = useContext(CardDraftsContext)
   const agent = m.record.id
   const { channel } = m.place
   const root = m.place.root ?? m.id
@@ -45,15 +49,17 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
       <>
         <Choices m={m} q={q} />
         <p className="text-xs text-ink-2">{t('agent.closed')}</p>
+        <Unsent m={m} q={q} />
       </>
     )
   }
-  const form = { questions: q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.map(label => ({ label })), multi: false, other: true })) }
   const send = (given: Record<string, string[]>) => {
-    const text = q.questions.map((x, k) => quote(x) + given[k]!.join(', ')).join('\n\n')
+    const text = messageOf(q, k => given[k]!)
     const recipient = `agent:${agent}` as const
+    drafts.set(m.id, 'sent', drafts.get(m.id, 'answers'))
     outbox.add({
       draft: m.id,
+      byReceipt: true,
       message: drawn({ project: m.project, intent: channel.kind === 'intent' ? channel.id : undefined, root }, text, recipient, m.id),
       post: async () => ({ to: { channel: channel.kind, id: channel.id, root }, recipient, text, draft: m.id, files: [] }),
     })
@@ -61,7 +67,7 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   return (
     <>
       {/* Not before its agent is read: a closed one would never get the card's one answer. */}
-      <QuestionForm id={m.id} form={form} busy={sent !== undefined || agents === undefined} send={send} beside={t('ask.goesOn')} />
+      <QuestionForm id={m.id} form={{ questions: questionsOf(m, q) }} busy={sent !== undefined || agents === undefined} send={send} beside={t('ask.goesOn')} />
       {(sent?.state === 'held' || sent?.state === 'refused') && <NotSent p={sent} outbox={outbox} />}
     </>
   )
@@ -82,9 +88,36 @@ function Answered({ m, q, answer }: { m: Carded; q: wire.QuestionCard; answer: M
       {/* What was sent is stored without the signs that hide. */}
       <MessageText m={answer} said={headed(m, 0) ? clean(quote(q.questions[0]!)) : undefined} />
       <StateLine m={answer} />
+      <Unsent m={m} q={q} answer={answer} />
     </>
   )
 }
+
+/** What is written in the card's form, now that the form is gone: nothing where the answer that stands is just that. */
+function Unsent({ m, q, answer }: { m: Message; q: wire.QuestionCard; answer?: Message }) {
+  const [drafted, setDrafted] = useCardDraft(m.id)
+  const sent = useContext(CardDraftsContext).get(m.id, 'sent') === drafted
+  const given = questionsOf(m, q).map(x => answerOf(drafted, x))
+  const some = q.questions.flatMap((x, k) => (given[k]!.length > 0 ? [{ x, words: given[k]!.join(', ') }] : []))
+  if (some.length === 0) return null
+  const whole = clean(messageOf(q, k => given[k]!))
+  // Of a long answer only the beginning is here: what was changed since it was sent may be past it.
+  if (answer && (answer.long ? sent && whole.startsWith(answer.text) : whole === answer.text)) return null
+  const text = q.questions.length === 1 ? some[0]!.words : some.map(s => quote(s.x) + s.words).join('\n\n')
+  return (
+    <div className="flex flex-col gap-1 rounded-sm border border-line px-2 py-1" data-left="">
+      <p className="text-sm wrap-anywhere whitespace-pre-wrap">{visible(text)}</p>
+      <Left text={text} discard={() => setDrafted(NOTHING)} />
+    </div>
+  )
+}
+
+/** Its questions as a form's. */
+const questionsOf = (m: Message, q: wire.QuestionCard): Question[] =>
+  q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.map(label => ({ label })), multi: false, other: true }))
+
+/** The message that answers it: each question over what is given to it. */
+const messageOf = (q: wire.QuestionCard, given: (k: number) => string[]) => q.questions.map((x, k) => quote(x) + given(k).join(', ')).join('\n\n')
 
 /** A question over its answer, in the message that is sent. */
 const quote = (x: wire.QuestionCard['questions'][number]) => `> ${x.title.replaceAll('\n', '\n> ')}\n\n`

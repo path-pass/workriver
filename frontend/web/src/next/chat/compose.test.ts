@@ -288,6 +288,57 @@ describe('the outbox', () => {
     expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([['b', 'sent']])
   })
 
+  describe("an answer in a question's card, which another window may give too", () => {
+    const answer = { ...item('card'), byReceipt: true as const }
+    const theirs = { id: 'theirs', draft: 'card' } as Message
+    const mine = { id: 'mine', draft: 'card' } as Message
+
+    it('on its way, another answer under the same draft does not end it, nor its turn; written, it goes by the message its own receipt names', async () => {
+      const answers: ((v: unknown) => void)[] = []
+      const send = vi.fn((_: Post) => new Promise(r => answers.push(r)))
+      const o = new Outbox(send)
+      o.add(answer)
+      o.add(item('b'))
+      o.written([theirs])
+      await settle()
+      expect(send.mock.calls.map(c => c[0].draft)).toEqual(['card'])
+      expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([['card', 'sending'], ['b', 'sending']])
+      answers[0]!('mine')
+      await settle()
+      expect(send.mock.calls.map(c => c[0].draft)).toEqual(['card', 'b'])
+      o.written([theirs])
+      expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([['card', 'sent'], ['b', 'sending']])
+      o.written([mine])
+      expect(o.snapshot().map(p => p.draft)).toEqual(['b'])
+    })
+
+    it('refused, it stays with its refusal, the list read anew before it and after', async () => {
+      let no!: (e: unknown) => void
+      const o = new Outbox(() => new Promise((_, r) => (no = r)))
+      o.add(answer)
+      await settle()
+      o.written([theirs])
+      no(new Error('answered'))
+      await settle()
+      o.written([theirs])
+      expect(o.snapshot()).toMatchObject([{ draft: 'card', state: 'refused', message: answer.message }])
+    })
+
+    it('its reply lost, it is sent again though the list shows it, and goes by the receipt that then comes', async () => {
+      const send = vi.fn().mockRejectedValueOnce(new Unreachable()).mockResolvedValue('mine')
+      const o = new Outbox(send)
+      o.add(answer)
+      await settle()
+      o.written([mine])
+      expect(o.snapshot().map(p => p.state)).toEqual(['held'])
+      o.release()
+      await settle()
+      expect(send).toHaveBeenCalledTimes(2)
+      o.written([mine])
+      expect(o.snapshot()).toEqual([])
+    })
+  })
+
   it("asks for the browser's leave warning only while a post is held or sending; nothing is stored, nothing runs otherwise", async () => {
     const leaving = () => {
       const e = new Event('beforeunload', { cancelable: true })

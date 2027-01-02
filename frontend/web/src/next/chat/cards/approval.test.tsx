@@ -16,7 +16,7 @@ import { fieldsOf, formOf } from '../../api/harness'
 import { LiveContext } from '../../api/useLive'
 import { LARGE } from '../../agents/output/text'
 import { MessageRow, RowContext } from '../Message'
-import { Opened, OpenedContext } from '../opened'
+import { CardDraftsContext, Opened, OpenedContext } from '../opened'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 import { CardPlace } from './Card'
@@ -46,13 +46,14 @@ vi.mock('../../app/route', () => ({ go: () => {} }))
 beforeAll(async () => {
   await import('@/content/Markdown')
 })
-let opened: Opened
+let opened: Opened, drafts: Opened
 let host: HTMLDivElement, root: Root, live: Live
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   opened = new Opened()
+  drafts = new Opened()
   live = new Live({ hidden: () => false }, () => 0)
   svc.answers.splice(0)
   svc.requests.splice(0)
@@ -72,11 +73,13 @@ const draw = (m: Message) =>
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents: new Map() }}>
             <RowContext.Provider value={{}}>
+              <CardDraftsContext.Provider value={drafts}>
               <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <MessageRow m={m} at={false} />
               </CardPlace.Provider>
               </OpenedContext.Provider>
+              </CardDraftsContext.Provider>
             </RowContext.Provider>
           </RefsContext.Provider>
         </TooltipProvider>
