@@ -521,7 +521,7 @@ test('who asks is read whole in the narrowest panel, however long the worker\'s 
       await page.reload()
       const title = row.locator('.title')
       await expect(title).toHaveText(name + asking)
-      const cut = await title.evaluate((e, n) => {
+      const cut = () => title.evaluate((e, n) => {
         const words = document.createRange()
         words.setStart(e.firstChild!, n)
         words.setEnd(e.firstChild!, e.textContent!.length)
@@ -530,8 +530,8 @@ test('who asks is read whole in the narrowest panel, however long the worker\'s 
         // WebKit gives words cut with an ellipsis a place inside the box.
         return { out, wider: e.scrollWidth > e.clientWidth + 1 }
       }, name.length)
-      expect(cut, `${lang}, ${name}`).toEqual({ out: [], wider: false })
-      expect(await row.locator('.top > span').first().evaluate(e => Math.round(e.clientHeight / Number.parseFloat(getComputedStyle(e).lineHeight)))).toBe(2)
+      await expect.poll(cut, `${lang}, ${name}`).toEqual({ out: [], wider: false })
+      await expect.poll(() => row.locator('.top > span').first().evaluate(e => Math.round(e.clientHeight / Number.parseFloat(getComputedStyle(e).lineHeight)))).toBe(2)
     }
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

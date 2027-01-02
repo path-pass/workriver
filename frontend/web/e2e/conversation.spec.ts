@@ -339,6 +339,7 @@ test('what is written in a question\'s card is there in its thread and after, an
   await expect(card.getByRole('textbox').last()).toHaveValue('Save')
   // Another window of the user's answers, as its card does.
   const theirs = '> Which colour should the button be?\n\nred\n\n> What should it say?\n\nGo'
+  // once: the service's answer; of the page it holds the message's id, which never changes.
   expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, root: id, to: `agent:${b.lead}`, text: theirs, draft: id })).status).toBe(200)
   await expect(card.locator('[data-text]')).toContainText('red')
   const left = card.locator('[data-left]')
