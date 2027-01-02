@@ -8,6 +8,8 @@ import { atFirstMeasured, expect, fixedTest, managersRestarted, rewrite, settled
 interface Message {
   id: string
   author: { kind: string }
+  kind: string
+  recipient: string | null
 }
 interface ChatPage {
   messages: Message[]
@@ -1464,8 +1466,9 @@ test('a_jump_lands_on_a_message_the_list_holds_and_on_one_it_does_not', async ({
   await page.goto(`${new URL(page.url()).origin}${at}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  // One the list holds, out of view above; then one far up, which it does not hold.
-  const held = messages[messages.length - 30]!.id
+  // One the list holds and draws, out of view above: to nobody, for one between agents is folded.
+  // Then one far up, which it does not hold.
+  const held = messages.slice(0, -29).findLast(m => m.kind === 'text' && m.recipient === null)!.id
   await expect(page.locator(`[data-message="${held}"]`)).toBeAttached()
   await expect(page.locator(`[data-message="${held}"]`)).not.toBeInViewport()
   await jumpInside(page, held)
