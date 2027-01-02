@@ -255,7 +255,8 @@ fn shorter_sentences_keep_their_conditions() {
     assert!(task.contains("What changes the task, or what you learn later about your finding, is a note on that task or finding, never only a message."),"{task}");
 }
 
-/// Two teams must not do the same part; the teamlead of a team that finished is closed and answers nobody.
+/// Two teams must not do the same part. A team that finished has none left to settle, whether its
+/// teamlead is closed already or a question of its own still waits.
 #[test]
 fn the_part_is_settled_with_a_teamlead_at_work_before_a_split() {
     let manager = run(&mut cli(&["guide","manager-work"]),0);
