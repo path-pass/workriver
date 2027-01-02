@@ -726,6 +726,7 @@ the present page's panel: the same order, words and marks, on what the new recor
     held. The line that misses it stands under the field, in the words of the pick, and the field has the ring and the keyboard, so it
     comes into sight. The line goes as soon as the field has a text, or something is picked that needs none. Picking
     alone moves neither the keyboard nor the page: with the arrow keys one passes over "Problem".
+    An arrow key picks on the list alone: one pressed elsewhere and still down as the keyboard comes to the list picks nothing.
   - **"Answer" also takes ⌘↵ or Ctrl+Enter** (7.1's key, on the button), from inside the form only. One press is one:
     what comes while a key is held down does nothing. In the panel its line stays in sight at the foot while the form
     scrolls, and what the keyboard goes to stops above it. When the form goes away under the keyboard, and when
@@ -765,6 +766,7 @@ the present page's panel: the same order, words and marks, on what the new recor
     "Discard", ends it.** Once the gate no longer waits (answered in another window, dropped, its intent ended) a
     timer still running ends and nothing more is sent, and what was being written stays under the answer that
     stands, to read, copy or discard, its files too; also after a lost reply and after a receipt that says not accepted.
+    "Discard" takes that and nothing else: a gate known to be over before the panel has read it stays over.
   - **It can be undone for three seconds.** After "Answer" the answer stands in the form's place
     under "Not sent yet → Recorded" with "Undo" and "Copy message", and the page sends it when they
     are over; the panel may be closed. Undone, nothing was sent and the form is there with all that
@@ -1332,6 +1334,7 @@ So the pick, the note, the files and "Undo" are the same in both, and one window
   not here, or may not be read, is "not here", and so is a task that is no gate.
 - **The keyboard is on the title at every arrival**, the same row pressed again too, never in the form, also where a pick
   or words were kept: a page that was not read is not answered by a key. "Answer" and its keys are 5.1a's and 8.4's.
+  It shows its ring there as the browser has it, after a key and not after the mouse; never when a notification led there.
 - **"Add to what it asks" is the last thing in the Input of every gate that is not done**: the panel's own (W39), with its one draft. It opens in
   its place. When the gate is answered or ends while the page is open the button goes and its line stays empty; words begun
   stay, with why they cannot be sent.

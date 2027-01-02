@@ -11,6 +11,7 @@ import { visible } from '@/content/visible'
 import type { Message } from '../../api/messages'
 import type * as wire from '../../api/wire'
 import { Left } from '../../intents/detail/late'
+import { Prose } from '../../intents/detail/Prose'
 import { Stays } from '../../lib/Stays'
 import { clean, headingOf, written } from '../compose'
 import { NotSent, MessageText } from '../Message'
@@ -126,7 +127,7 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
         </button>
       </div>
       {open && <Choices q={q} headed={mine.headed} />}
-      {(choice === undefined || said === undefined) && <MessageText m={choice === undefined ? answer : { ...answer, text: title }} said={said} />}
+      {choice === undefined ? <MessageText m={answer} said={said} /> : said === undefined && <div className="min-w-0 text-sm break-words" data-text=""><Prose text={title} fold={false} /></div>}
       {choice !== undefined && <p className="text-sm wrap-anywhere whitespace-pre-wrap" data-text="" data-choice="">{visible(choice)}</p>}
       {choice !== undefined && withWords(choice) && <MessageText m={answer} said={`${title}${clean(choice)}\n\n`} />}
       <StateLine m={answer} />

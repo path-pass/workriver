@@ -304,6 +304,15 @@ describe('an answer with a choice and words', () => {
     await draw(said(star, `> ${title}\n\nblue`, true))
     expect(drawn()).toEqual(['blueshow all'])
   })
+
+  it('a long one in a thread stands once: the question, the choice, and the words, which alone are opened', async () => {
+    const begins = `> ${title}\n\n*red*\n\nword`
+    full.mockResolvedValue({ message: { text: `${begins} and *all* the rest` }, names: {} })
+    await draw(said({ ...star, place: { ...star.place, root: 'r1' } }, begins, true))
+    expect(drawn()).toEqual([title, '*red*', 'wordshow all'])
+    await click('show all')
+    expect(drawn()).toEqual([title, '*red*', 'word and all the rest'])
+  })
 })
 
 describe('what is being written', () => {

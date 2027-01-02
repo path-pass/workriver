@@ -12,7 +12,9 @@ import type { Message } from '../api/messages'
 import { LiveContext } from '../api/useLive'
 import type { Agent, Approval, Project, ProjectRules, Record as Card, TaskDetail, TaskRow } from '../api/wire'
 import { parse } from '../app/address'
+import { openMessage } from '../app/openMessage'
 import { goToAnswer } from '../app/route'
+import { goToNeed } from '../attention/shared'
 import { Outboxes, OutboxesContext } from '../chat/outbox'
 import fixtures from '../chat/cards/__fixtures__/cards.json'
 import { AnswersContext, useAnswers } from '../intents/detail/answers'
@@ -148,6 +150,29 @@ it('led to again, its heading has the keyboard again', async () => {
   act(() => head().blur())
   await act(async () => goToAnswer({ project: 'p1', intent: 'i1', card: 'm1' }))
   expect(document.activeElement).toBe(head())
+})
+
+it('led to by a notification, its heading has the keyboard without a ring, whatever was typed last; by the page or the way back, as the browser draws it', async () => {
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+  const quiet = { preventScroll: true, focusVisible: false }, drawn = { preventScroll: true }
+  const last = () => focus.mock.lastCall![0]
+  got.m = question()
+  got.task = gate()
+  await openMessage('m1', undefined, true)
+  await open(M1)
+  expect(last()).toEqual(quiet)
+  act(() => goToAnswer({ project: 'p1', intent: 'i1', card: 'm1' }))
+  expect(last()).toEqual(drawn)
+  await open(GATE)
+  const waits = { kind: 'gate', gate: { project: 'p1', intent: 'i1', task: 't1', card: 'c1' } } as never
+  act(() => goToNeed(waits))
+  expect(last()).toEqual(quiet)
+  act(() => goToNeed(waits, 'needs'))
+  expect(last()).toEqual(drawn)
+  act(() => goToNeed(waits))
+  act(() => void window.dispatchEvent(new PopStateEvent('popstate')))
+  await open(M1)
+  expect(last()).toEqual(drawn)
 })
 
 it('a change of the rules is accepted once, by its own id; edited, in the rules window', async () => {

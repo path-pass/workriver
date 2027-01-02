@@ -305,7 +305,10 @@ test("a request's notification, clicked with the conversation folded, opens its 
     return n !== undefined
   }, `workriver:approval:${id}`)
   await expect.poll(click).toBe(true)
-  await expect(page.locator(`[data-answer-page="${card}"] h1`)).toBeFocused()
+  const title = page.locator(`[data-answer-page="${card}"] h1`)
+  await expect(title).toBeFocused()
+  // The last thing pressed here was a key, and it did not lead there.
+  await expect(title).toHaveCSS('outline-style', 'none')
   await expect(page).toHaveURL(new RegExp(`/i/${intent}\\?view=answer&message=${card}#m-${card}$`))
   await expect(talk).toBeHidden()
   await page.locator('[data-level="two"] .picked .row-main').click()

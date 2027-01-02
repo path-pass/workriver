@@ -58,24 +58,25 @@ export const inConversation = (r: InboxRow) => r.kind === 'message' && r.message
 
 /**
  * A row, opened where its thing is dealt with: what is answered or read, on its page. `right`: from
- * the list, which stays beside it, so that several can be gone through.
+ * the list, which stays beside it, so that several can be gone through; else from a notification.
  */
 export function goToNeed(r: InboxRow, right?: 'needs') {
+  const by = right === undefined ? { outside: true } : { right }
   switch (r.kind) {
     case 'gate':
-      return goToAnswer(r.gate, { right })
+      return goToAnswer(r.gate, by)
     // The thread of these is not in the row: their page puts it into the address.
     case 'approval':
-      return goToAnswer({ project: r.approval.project, intent: r.approval.intent ?? undefined, card: r.approval.approval.card }, { right })
+      return goToAnswer({ project: r.approval.project, intent: r.approval.intent ?? undefined, card: r.approval.approval.card }, by)
     case 'question':
-      return goToAnswer({ project: r.question.project, intent: r.question.intent?.id, card: r.question.message }, { right })
+      return goToAnswer({ project: r.question.project, intent: r.question.intent?.id, card: r.question.message }, by)
     case 'rules':
-      return goToAnswer({ project: r.rules.project, card: r.rules.message }, { right })
+      return goToAnswer({ project: r.rules.project, card: r.rules.message }, by)
     case 'message': {
       const { record, project } = r.message
       // Answered where the schedules are.
-      if (record?.kind === 'schedule_suggestion') return goToSchedule(project, record.id)
-      return inConversation(r) ? goToMessage(r.message) : goToAnswer(answerable(r.message), { right })
+      if (record?.kind === 'schedule_suggestion') return goToSchedule(project, record.id, right === undefined)
+      return inConversation(r) ? goToMessage(r.message) : goToAnswer(answerable(r.message), by)
     }
     case 'stopped':
       return go({ kind: 'intent', project: r.stopped.project, intent: r.stopped.intent, task: r.stopped.task, right })

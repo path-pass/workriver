@@ -12,7 +12,7 @@ let opening: { view?: object } | null = null
 for (const moved of [MOVED, 'popstate']) window.addEventListener(moved, () => (opening = null))
 
 /**
- * Reads where message `id` is and goes there, or with `page` to the page of it. Whether it went: not when another was asked for
+ * Reads where message `id` is and goes there, or with `page`, from a notification, to the page of it. Whether it went: not when another was asked for
  * since, nor when the user moved the page or left `view` meanwhile; then a refusal is not told
  * either. Else a message that cannot be read is the caller's to say.
  */
@@ -21,7 +21,7 @@ export async function openMessage(id: string, view?: object, page = false): Prom
   try {
     const { m, own } = page ? { m: (await calls.message(id)).message } : await read(id)
     if (opening !== mine) return false
-    if (page) goToAnswer(answerable(m))
+    if (page) goToAnswer(answerable(m), { outside: true })
     else goToMessage(m, own)
     return true
   } catch (e) {

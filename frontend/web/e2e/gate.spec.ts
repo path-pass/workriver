@@ -51,6 +51,16 @@ test('from "needs you" to its page: a note and a pasted picture, taken back, sen
   await panel.getByRole('button', { name: 'Undo' }).click()
   await expect(form.locator('textarea')).toHaveValue('the page is blank')
   await expect(picture).toBeVisible()
+  // The keys that answer, pressed in the picture opened over the form, are not the form's.
+  await picture.click()
+  const viewer = page.locator('[data-viewer]')
+  await viewer.locator('[tabindex="0"]').focus()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await viewer.getByRole('button', { name: 'Close' }).click()
+  await expect(viewer).toHaveCount(0)
+  await expect(panel.locator('[data-sent]')).toHaveCount(0)
+  await expect(form.locator('textarea')).toHaveValue('the page is blank')
+  await expect(picture).toBeVisible()
   // Its panel in the flow has the same words, and kept them for the page.
   await panel.locator('[data-back-to]').click()
   await expect(page.locator(`.react-flow__node[data-id="${g.gate}"]`)).toBeVisible()
@@ -423,8 +433,17 @@ test.describe('a merge gate', () => {
       const [yes, no] = [form.getByRole('radio', { name: /^Yes/ }), form.getByRole('radio', { name: /^No/ })]
       // Neither is picked, and "Answer" waits for one: the group reached by the keyboard picks nothing, nor does Enter in it.
       const submit = form.getByRole('button', { name: 'Answer', exact: true })
-      await form.locator('textarea').focus()
-      await page.keyboard.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab')
+      const back = browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab'
+      // Nor does an arrow pressed in the note and still down.
+      await form.locator('textarea').fill('not like this')
+      await page.keyboard.down('ArrowLeft')
+      await page.keyboard.press(back)
+      await expect(yes).toBeFocused()
+      for (const r of [yes, no]) await expect(r).not.toBeChecked()
+      await expect(submit).toBeDisabled()
+      await page.keyboard.up('ArrowLeft')
+      await form.locator('textarea').fill('')
+      await page.keyboard.press(back)
       await expect(yes).toBeFocused()
       await page.keyboard.press('Enter')
       for (const r of [yes, no]) await expect(r).not.toBeChecked()

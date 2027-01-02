@@ -69,7 +69,7 @@ export interface Answers {
   recheck(task: string): void
   /** The gate no longer waits: nothing more is sent or said of an answer from here. What was written stays. */
   stop(task: string): void
-  /** The user lets go of what was written. */
+  /** The user lets go of what was written, and of nothing else: what is known of the gate stays until its own read has it. */
   discard(task: string): void
 }
 
@@ -170,7 +170,7 @@ export function useAnswers(): Answers {
       stop,
       discard(task: string) {
         drafts.delete(task)
-        stop(task)
+        setSent(all => ({ ...all }))
       },
     }
   }, [drafts, live])

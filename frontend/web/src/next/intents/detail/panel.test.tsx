@@ -478,14 +478,10 @@ describe('its output', () => {
     }
   })
 
-  const given = (o: object) => ({ id: 'a9', task: ID(1), result: 'problem', text: 'seen by another', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [{ id: 'f9', name: 'theirs.txt', mime: 'text/plain', size: 4 }], ...o })
-  it.each([
-    ['answered elsewhere', { state: 'answered', answers: [given({})] }, 'theirs.txt'],
-    ['answered with the same words and other files', { state: 'answered', answers: [given({ result: 'done', text: null })] }, 'theirs.txt'],
-    ['dropped', { state: 'dropped', answers: [] }, null],
-  ])('a gate found %s after an answer no reply came for is drawn as it is, before the panel reads it again and after', async (_, over, file) => {
+  const gate = (o: object) => whole({ kind: 'gate', agent: null, ...o } as never)
+  /** Answered here with no reply, and found `over` by the read after it. */
+  const lost = async (over: object) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const gate = (o: object) => whole({ kind: 'gate', agent: null, ...o } as never)
     await draw(gate({ state: 'waiting', answers: [] }))
     vi.useFakeTimers()
     try {
@@ -495,6 +491,14 @@ describe('its output', () => {
     } finally {
       vi.useRealTimers()
     }
+  }
+  const given = (o: object) => ({ id: 'a9', task: ID(1), result: 'problem', text: 'seen by another', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [{ id: 'f9', name: 'theirs.txt', mime: 'text/plain', size: 4 }], ...o })
+  it.each([
+    ['answered elsewhere', { state: 'answered', answers: [given({})] }, 'theirs.txt'],
+    ['answered with the same words and other files', { state: 'answered', answers: [given({ result: 'done', text: null })] }, 'theirs.txt'],
+    ['dropped', { state: 'dropped', answers: [] }, null],
+  ])('a gate found %s after an answer no reply came for is drawn as it is, before the panel reads it again and after', async (_, over, file) => {
+    await lost(over)
     const drawn = () => {
       // What was sent from here is kept under it, to read.
       expect([host.querySelector<HTMLTextAreaElement>('[data-gate-form] textarea')!.readOnly, host.querySelector('[data-sent]'), head().hasAttribute('data-you')]).toEqual([true, null, false])
@@ -503,6 +507,23 @@ describe('its output', () => {
     drawn()
     // A read of the panel that was on its way since before still says waiting: it is the older one.
     await again(gate({ state: 'waiting', answers: [] }))
+    drawn()
+    await again(gate(over))
+    drawn()
+  })
+
+  it.each([
+    ['answered', { state: 'answered', answers: [given({})] }, 'delegated', 1],
+    ['dropped', { state: 'dropped', answers: [] }, 'delegated', 0],
+    ['dropped, and its intent ended', { state: 'dropped', answers: [] }, 'abandoned', 0],
+  ] as const)('"Discard" at a gate found %s, before the panel has read that: what was written goes, and no form comes back', async (_, over, intent, answers) => {
+    await lost(over)
+    const waiting = gate({ state: 'waiting', answers: [] })
+    await draw(waiting, { intent })
+    await press([...host.querySelectorAll('[data-gate-form] button')].find(b => b.textContent === 'Discard')!)
+    const drawn = () => expect([host.querySelector('[data-gate-form]'), host.querySelectorAll('[data-answer]').length, head().hasAttribute('data-you')]).toEqual([null, answers, false])
+    drawn()
+    await again(waiting)
     drawn()
     await again(gate(over))
     drawn()

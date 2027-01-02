@@ -61,6 +61,7 @@ test('each way to a gate leads to its page, with the keyboard on its title; the 
   // A pasted address.
   await page.goto(new URL(`${P}?view=answer&task=${g.gate}`, page.url()).href)
   await arrived(page, g.gate, its)
+  await expect(title(page)).toHaveCSS('outline-style', 'solid')
 })
 
 test('of two projects with a gate of the same number and title, its page says which', async ({ page, d }) => {

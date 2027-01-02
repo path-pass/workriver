@@ -27,6 +27,16 @@ function lastPlace(): URL | null {
 }
 
 const LED = 'workriver:led'
+let notified = false
+for (const moved of [MOVED, 'popstate']) window.addEventListener(moved, () => (notified = false))
+/** Says what was led to. `from`: a notification led there, until the page moves. */
+function led(id: string, from = false) {
+  notified = from
+  window.dispatchEvent(new CustomEvent(LED, { detail: id }))
+}
+/** Whether a notification led to where the page is: the browser would draw a ring there by what was typed last, which has nothing to do with it. */
+export const fromOutside = () => notified
+
 /** `a`, whichever finding of its task is named; a task is in the flow, whether or not the address says so. */
 const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined, view: a.task !== undefined && a.view === 'flow' ? undefined : a.view } : a)
 
@@ -47,7 +57,7 @@ export function go(a: Address, replace = false) {
  */
 export function goToTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
   toTask(project, t)
-  if (t.finding !== undefined) window.dispatchEvent(new CustomEvent(LED, { detail: t.finding }))
+  if (t.finding !== undefined) led(t.finding)
 }
 
 function toTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
@@ -81,19 +91,19 @@ export interface Answerable { project: string; intent?: string; task?: string; c
 export const answerable = ({ id, project, place: { channel, root } }: Pick<Message, 'id' | 'project' | 'place'>): Answerable =>
   ({ project, intent: channel.kind === 'intent' ? channel.id : undefined, card: id, thread: root ?? undefined })
 
-/** The page of one thing, in the middle, the conversation beside it at its card. `right`: what was there stays in front. `replace`: the address of that page, put right. */
-export function goToAnswer({ project, intent, task, card, thread }: Answerable, { right, replace }: { right?: Right; replace?: boolean } = {}) {
+/** The page of one thing, in the middle, the conversation beside it at its card. `right`: what was there stays in front. `replace`: the address of that page, put right. `outside`: from a notification. */
+export function goToAnswer({ project, intent, task, card, thread }: Answerable, { right, replace, outside }: { right?: Right; replace?: boolean; outside?: boolean } = {}) {
   const at = { project, view: 'answer', of: card, message: card, right } as const
   // A gate's conversation is its own thread, by its task.
   go(intent === undefined ? { kind: 'project', ...at, thread } : { kind: 'intent', intent, ...at, task, thread: task === undefined ? thread : undefined }, replace)
-  if (!replace) window.dispatchEvent(new CustomEvent(LED, { detail: task ?? card }))
+  if (!replace) led(task ?? card, outside)
 }
 
-/** The project's schedules, at `schedule`, also when that is the one named already; the conversation stays as it is. */
-export function goToSchedule(project: string, schedule: string) {
+/** The project's schedules, at `schedule`, also when that is the one named already; the conversation stays as it is. `outside`: from a notification. */
+export function goToSchedule(project: string, schedule: string, outside = false) {
   const a = here()
   go({ ...(a.kind === 'project' && a.project === project ? a : { kind: 'project', project }), view: 'schedules', schedule })
-  window.dispatchEvent(new CustomEvent(LED, { detail: schedule }))
+  led(schedule, outside)
 }
 
 /** `then`, each time something led to `id`, a finding, a schedule or what a page is of, whether or not the address changed by it. */

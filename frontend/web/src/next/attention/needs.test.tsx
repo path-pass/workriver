@@ -661,7 +661,7 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     for (const [, , , o] of told.notified) await act(async () => (o as { open: () => void }).open())
     expect(svc.calls.filter(c => c[0] === 'message').map(c => c[1])).toEqual(['q1', 'm9'])
     const page = expect.objectContaining({ card: f.asks.card.message.id })
-    expect(moved).toEqual([{ page }, 'the work', { page }, 'the work'])
+    expect(moved).toEqual([{ page, outside: true }, 'the work', { page, outside: true }, 'the work'])
     await tell(n)
     expect([told.played.length, told.notified.length, told.closed]).toEqual([2, 2, ['message:q1', 'message:m9']])
   })
@@ -698,9 +698,9 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     await tell({ ...before, messages: [...before.messages, m], approvals: [asks().approvals[0]!] })
     const [message, request] = told.notified.map(x => x[3] as { open: () => void })
     message!.open()
-    expect(moved.splice(0)).toEqual([{ page: expect.objectContaining({ card: m.id }), right: undefined }, 'the work'])
+    expect(moved.splice(0)).toEqual([{ page: expect.objectContaining({ card: m.id }), outside: true }, 'the work'])
     request!.open()
-    await vi.waitFor(() => expect(moved).toEqual([{ page: expect.objectContaining({ card: f.asks.card.message.id }) }, 'the work']))
+    await vi.waitFor(() => expect(moved).toEqual([{ page: expect.objectContaining({ card: f.asks.card.message.id }), outside: true }, 'the work']))
   })
 
   it('a notification does not stay until clicked; it is closed when its row leaves (P2-5)', async () => {
