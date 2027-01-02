@@ -704,16 +704,30 @@ query, so no count, time or place to go on from tells of another.
 - **Two marks keep a post of the user's from being taken for an instruction**: it was asked back;
   or it answers a question, whose words and choices are the asking agent's. The post's draft names
   the question, also once that is open again.
-- Ended and abandoned intents are searched like any other. To-dos, goals, briefs, rules, what was
-  answered to an approval, and files are not.
+- Ended and abandoned intents are searched like any other.
+
+**What is never found**, also not with `--all`, and the command that shows it. So nothing found is no
+proof that the user never decided it.
+
+| | |
+|---|---|
+| To-dos, goals, briefs, the project's rules | `todo list`, `todo show`, `intent show`, `brief` |
+| A note on a finding, and a decision of one changed, once its intent has ended; why a finding that was put off is dropped | `task show --full` |
+| The note with an intent that is done, abandoned or replaced | `intent show` |
+| What was answered to an approval | – |
+| The names of files and what they hold | a hit says how many files it has, as in `chat read` |
 
 **What matches.** One to five phrases of at most 100 characters; all must stand in the same message or
 gate, none from a title into the text or from one option into another.
 
-- Upper and lower case are the same, and full and half width.
+- Upper and lower case are the same. So are full and half width of Latin letters, digits and signs
+  (`ＰＲ`, `pr`), not of kana.
 - Between two characters of which one is Chinese, Japanese or Korean, blanks, the marks `* _ ~`, the
-  backtick and one line end, with the `>` after it, are skipped. Between two others only the marks
-  are, and a space in the phrase stands for blanks, marks and at most one line end.
+  backtick and one line end, with the `>` after it, are skipped, in any order. Between two others only
+  the marks are, and a space in the phrase stands for a blank or a line end, with any more blanks and
+  marks around it and at most one line end.
+- What hides in a text or turns its order of reading is taken out of a gate's and a question's words
+  before, as it is of a post when it is written.
 - Nothing reaches over an empty line or from one cell of a table into the next. Simplified and
   traditional characters are not the same, nor are two words of one meaning.
 
@@ -724,6 +738,7 @@ in Chinese, and says no error; `instr` and `LIKE`, which miss a word with a mark
 **The answer**
 
 - Newest first, 10 hits, `--limit` up to 50. One message is one hit: where its gate matches, the gate.
+  Of a title or an option the answer holds the beginning; it is matched whole.
 - A hit has its head as in `chat read` (a gate its id, time, title and how it was answered), the marks,
   the intent's title and the record's name, and one line of at most 120 characters around the
   first place of the first phrase. What others wrote is behind the prefix or in quotes.
@@ -736,10 +751,11 @@ in Chinese, and says no error; `instr` and `LIKE`, which miss a word with a mark
 - **One order for reading, showing and going on: the id.** It is the search's alone, for a project's
   rows have no common `pos`. `--before` is a bound on it: the last hit shown, if more were found; else
   the last message read, when the time was over. So every hit comes once.
-- It reads for about 10 seconds, one message at least, then answers with what it has.
-- **One search at a time** in the data service. The next waits up to 10 seconds, without a thread
-  or a connection, then is told that another runs (`chat.find_busy`). The permit ends with the
-  reading, not with the request.
+- It reads for about 10 seconds, one message at least, then answers with what it has. Of a hit it keeps
+  what is shown, never the text. A gate or a question that cannot be read is a fault, not a miss.
+- **One search at a time** in the data service, the making of its patterns with it. The next waits up
+  to 10 seconds, without a thread or a connection, then is told that another runs
+  (`chat.find_busy`). The permit ends with the reading, not with the request.
 - The phrases are in no log and no error.
 
 **When an index pays**: when a usual search often ends before the beginning. On made-up messages and

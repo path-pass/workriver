@@ -8,8 +8,9 @@ use crate::views::find::{Found, Hit, Of};
 /// intent
 ///
 /// All phrases must stand in the same message or gate, as written. Upper and lower case, full and half
-/// width, marks as in **bold** and one line end make no difference; other words of the same meaning are
-/// not found, nor traditional characters for simplified ones. Try a short word first.
+/// width of Latin letters, digits and signs, marks as in **bold** and one line end make no difference;
+/// other words of the same meaning are not found, nor traditional characters for simplified ones. Try a
+/// short word first.
 #[derive(clap::Args)]
 pub struct Find {
     /// 1 to 5 phrases of at most 100 characters; quote one that holds a space
