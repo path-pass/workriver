@@ -68,3 +68,23 @@ fn what_does_not_answer_is_asked_once_and_waited_for_once() {
     let until = Instant::now() + LONG;
     while asked.get(LONG, || 4) != Some(4) { assert!(Instant::now() < until) }
 }
+
+/// The two services are not upgraded at once: each goes on with the answers of the other from
+/// before a merge was told of.
+#[test]
+fn an_arrival_is_read_with_and_without_the_merge_it_may_tell_of() {
+    /// The answer as the services knew it before.
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Before { Arrived { line: String, ended: Option<String> } }
+
+    let now = |merged: Option<&str>| Outcome::Arrived { line: "l".into(), ended: None, merged: merged.map(Into::into) };
+    let before = || Before::Arrived { line: "l".into(), ended: None };
+    let text = |v: &Before| serde_json::to_string(v).unwrap();
+    assert_eq!(serde_json::from_str::<Outcome>(&text(&before())).unwrap(), now(None));
+    assert_eq!(serde_json::to_string(&now(None)).unwrap(), text(&before()));
+    let tells = serde_json::to_string(&now(Some("c"))).unwrap();
+    assert_eq!(tells, r#"{"arrived":{"line":"l","ended":null,"merged":"c"}}"#);
+    assert_eq!(serde_json::from_str::<Before>(&tells).unwrap(), before());
+    assert_eq!(serde_json::from_str::<Outcome>(&tells).unwrap(), now(Some("c")));
+}

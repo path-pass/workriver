@@ -713,7 +713,7 @@ remote, and the teamlead records what happened.
 - A withdrawal and a result are both the team's, so they cannot cross: a request with a
   result cannot be withdrawn.
 - `merge done` and `merge failed` are keyed by the request: run again after a crash, they
-  record once. workriver does not look into git; it records what the teamlead reports.
+  record once. They do not look into git: workriver records what the teamlead reports.
 - **Not enforced; these are the project's rules**: whether one team merges at a time;
   whether the team waits for CI before or after. The product records each request and each
   result.
@@ -767,6 +767,24 @@ merge gate.** A gate can be made, and counts, on or off; a dropped one is as non
   requested any more; a request made before goes on.
 - **It holds the request, not git.** A team that merges without a request is not stopped: only the
   permissions of the repository's host can do that.
+
+**A merge that went around the request.** While the switch is on, the user is told once when a machine
+finds an open line's last copied change in the line's base ([machines.md](machines.md) 5.5) and the record
+has neither the user's yes to this commit for this repository and base, on whichever line, nor a request of this
+line for it, other than a withdrawn or a failed one; a request taken with the switch off counts as one. It is one
+system message in the intent's channel, once for each line and commit, which "mark read" settles. No agent is
+prompted. It says the line, the commit, the base and the machine, and that there is no yes for this commit. It
+does not say who merged: git does not know.
+- **It is looked at when the machine reports it**, as a rule once for each list it is given
+  ([machines.md](machines.md) 5.2): a switch turned on later, or a request that fails later, is seen with the next
+  report, at the latest after the next list.
+- **It misses** work put straight on the base; a squash or a rebase; a line closed, or a branch
+  deleted or moved on, between the merge and the next look; a merge not fetched on that machine;
+  what was merged before the first copy.
+- **It speaks without need** when the user merged an open line's branch by hand; when the yes is for a later
+  commit, of this line or of another that the change went in with; when the branch was begun on others'
+  commits, which the base then took in; when the base is a branch of the team's own; when it was merged while
+  the switch was off, or before there was one; or when the merge was never pushed, or was taken back since.
 
 ## 6. Permissions
 

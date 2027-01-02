@@ -215,6 +215,7 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   expect([a.length, b.length]).toEqual([1, 2])
   const db = new DatabaseSync(join(c.data, 'workriver.sqlite'), { readOnly: true })
   const [ran, machines] = [db.prepare('SELECT id, role, machine_id AS machine FROM agent ORDER BY role').all(), db.prepare('SELECT id, command_table AS t FROM machine').all()]
+  expect(db.prepare("SELECT text FROM message WHERE record_kind = 'found_merged'").all(), 'a merge the user agreed to is told of').toEqual([])
   db.close()
   for (const x of ran) {
     const there = x.role !== 'manager'

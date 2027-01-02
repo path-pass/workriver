@@ -52,6 +52,8 @@ pub enum RecordKind {
     Rules,
     MergeRequest,
     MergeResult,
+    /// A change was found in its base with no yes of the user's; the record is the line.
+    FoundMerged,
     /// A system message about an agent.
     Agent,
     Approval,

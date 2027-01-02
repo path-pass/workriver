@@ -775,6 +775,11 @@ fn merge_gates_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE line_id = ?1 AND kind = 'gate' AND subkind = 'merge' AND state <> 'dropped' ORDER BY no, id")
 }
 
+/// Whether a commit has the user's yes on any line of a repository and base: a yes is an answer, and a gate
+/// answered is never dropped.
+const AGREED_TO_MERGE: &str = "SELECT EXISTS (SELECT 1 FROM line l JOIN task t ON t.line_id = l.id
+     WHERE l.repository_id = ?1 AND l.base = ?2 AND t.reviewed_sha = ?3 AND t.kind = 'gate' AND t.subkind = 'merge' AND t.result = 'done')";
+
 /// An intent's task by its number.
 fn task_by_no_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND no = ?2")
@@ -1417,6 +1422,10 @@ impl Port for Sqlite {
         all(view, &merge_gates_sql(), [line.as_str()], task_row, task)
     }
 
+    fn agreed_to_merge(&self, _: Own, view: &View<'_>, repository: &RepositoryId, base: &str, commit: &str) -> Result<bool, Fault> {
+        view.conn().query_row(AGREED_TO_MERGE, params![repository.as_str(), base, commit], |r| r.get(0)).map_err(fault)
+    }
+
     fn implementations_of(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault> {
         all(view, IMPLEMENTATIONS_OF, [json(lines)], task_row, task)
     }
@@ -1501,6 +1510,7 @@ mod tests {
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
             ("implementations_of", IMPLEMENTATIONS_OF, vec![&one], false),
             ("merge_gates", &merge_gates, vec![&"l"], false),
+            ("agreed_to_merge", AGREED_TO_MERGE, vec![&"r", &"main", &"c"], false),
             ("intents", INTENTS, vec![&"p", &1], true),
             ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),

@@ -110,7 +110,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
   Claude Code also follows the settings and hooks of the folder it works in.
 - **A merge nobody requested.** workriver refuses the request, not the merge: an agent whose login
   can push to a branch can merge into it without asking. Only the permissions of your git host
-  stop that.
+  stop that. While the switch is on, workriver tells you once when it finds an open line's change
+  in its base and you have not said yes to it. It does not know who merged. It does not see a squash, a
+  rebase, work put straight on the base, or a line closed first.
 - **What Codex keeps.** Codex itself marks the folder it starts in as trusted in your
   `~/.codex/config.toml`, and that stays.
 - **A flood of sign-ins.** Whoever can reach the page's port can keep sign-in busy.

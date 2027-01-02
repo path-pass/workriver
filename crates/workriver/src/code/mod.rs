@@ -75,7 +75,14 @@ pub struct Answer {
 pub enum Outcome {
     /// A look at the line succeeded, and the mirror holds what it found. `ended` is the list's:
     /// a line can have ended again since, on another commit.
-    Arrived { line: String, ended: Option<String> },
+    Arrived {
+        line: String,
+        ended: Option<String>,
+        /// The head of the change the mirror holds, where the look found it in the line's base.
+        /// Left out when there is none to tell of, as a machine service from before it does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        merged: Option<String>,
+    },
     /// There is no mirror to push to; this is the repository's format.
     NoMirror { repository: String, format: Format },
     /// The mirror does not hold what the list said, or that is not known: nothing more is

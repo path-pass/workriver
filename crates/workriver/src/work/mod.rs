@@ -346,7 +346,7 @@ fn acting(p: &Principal<'_>) -> Result<Acting, Error> {
 }
 
 /// workriver itself, the author of a system message: no turn.
-fn system() -> Result<Poster, Error> {
+pub(crate) fn system() -> Result<Poster, Error> {
     Ok(Poster { scope: chat::scope(&Principal::workriver())? })
 }
 
@@ -3406,6 +3406,12 @@ pub fn reviews_of<B: WorkStore>(b: &B, view: &B::View<'_>, commits: &[(LineId, S
 /// The merge gates of `line` that are not dropped, by number, for a module that authorizes its own row.
 pub(crate) fn merge_gates<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
     b.merge_gates(O, view, line)
+}
+
+/// Whether the user said yes to merging `commit` into the base of `line`, there or on any other line of the
+/// same repository and base, for a module that authorizes its own row.
+pub(crate) fn agreed_to_merge<B: WorkStore>(b: &B, view: &B::View<'_>, line: &Line, commit: &str) -> Result<bool, Fault> {
+    b.agreed_to_merge(O, view, &line.repository, &line.base, commit)
 }
 
 /// Those of `gates`, all of one intent, that have an answer, in the order the answers were recorded: by the
