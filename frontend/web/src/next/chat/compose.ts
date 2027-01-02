@@ -21,6 +21,9 @@ export const written = (text: string | undefined) => {
   return showsNothing(said) ? '' : said
 }
 
+/** The question that names a card, for its heading as in a list (the service's `Asked::title`): the first whose title shows something, else the first. */
+export const headingOf = <Q extends { title: string }>(questions: readonly Q[]) => questions.find(q => written(q.title) !== '') ?? questions[0]
+
 export interface Found {
   start: number
   end: number

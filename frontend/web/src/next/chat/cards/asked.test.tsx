@@ -1,6 +1,7 @@
 // A question the agent does not wait for (page.md 8.4), from the card as the service writes it
 // (__fixtures__/cards.json `asked`): answered on the card, by a message of the user's to that
 // agent under the card's own id, in the card's thread.
+import i18n from 'i18next'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -97,6 +98,21 @@ describe('its first question is the heading of the message', () => {
     expect(times('Which colour?')).toBe(1)
     await click('see the choices')
     expect([times('Which colour?'), times('blue')]).toEqual([1, 1])
+  })
+
+  it('the heading is the first title that shows something, as in the list; then each field has its own, in its order', async () => {
+    const card = asking([{ title: '\u200b' }, { title: 'How many?' }])
+    const fields = () => [...host.querySelectorAll('[data-question]')].map(f => f.textContent)
+    await draw(card)
+    expect(host.querySelector('.md-first')!.textContent).toBe('How many?')
+    expect(fields()).toEqual(['⟨U+200B⟩', 'How many?'])
+    await type(0, 'red')
+    await type(1, 'four')
+    await click('Answer')
+    expect(posts[0]!.text).toBe('> \u200b\n\nred\n\n> How many?\n\nfour')
+    await draw(standing(card, { state: 'answered', answer: { ...answered.record!.question!.answer!, text: '> \n\nred\n\n> How many?\n\nfour' } }))
+    expect(host.querySelector('.md-first')!.textContent).toBe('How many?')
+    expect(host.querySelector('[data-text]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('red How many? four')
   })
 
   it('answered at length: not said again in its beginning nor in the whole; the other questions are, and words of another form stay', async () => {
@@ -392,22 +408,30 @@ describe('what is being written', () => {
   })
 })
 
-describe('no longer asked', () => {
+describe.each([
+  ['en', (who: string) => `Settled by ${who}`, 'No longer asked', 'the agent is closed', 'Answer'],
+  ['zh-CN', (who: string) => `已由 ${who} 了结`, '不用回答了', 'agent 已关闭', '回答'],
+  ['ja', (who: string) => `${who} が解決済みにしました`, '回答不要', 'エージェントは閉じています', '回答する'],
+] as const)('no longer asked (%s)', (lang, settled, over, closed, answer) => {
   const ended = () => host.querySelector('[data-ended]')!.textContent
-  const nothing = () => expect([host.querySelector('input'), button('Answer')]).toEqual([null, undefined])
+  const nothing = () => expect([host.querySelector('input'), button(answer)]).toEqual([null, undefined])
+  beforeEach(() => act(async () => void (await i18n.changeLanguage(lang))))
+  afterEach(() => act(async () => void (await i18n.changeLanguage('en'))))
 
   it('settled by its asker: by whom, a worker with its role; what it asked, and nothing to press', async () => {
+    await draw(open)
+    expect(button(answer), 'the word the next lines look for').toBeDefined()
     await draw(standing(open, { state: 'settled' }))
-    expect(ended()).toBe('Settled by worker-2 worker')
+    expect(ended()).toBe(settled('worker-2 worker'))
     expect([times('Which colour?'), times('blue')]).toEqual([1, 1])
     nothing()
     // A closed manager is in no list of agents.
     await draw(standing(open, { state: 'settled' }), null)
-    expect(ended()).toBe(`Settled by ${by.slice(0, 8)}`)
+    expect(ended()).toBe(settled(by.slice(0, 8)))
   })
 
   it('over: it says so, and that its agent is closed, if it is', async () => {
-    for (const [state, said] of [['idle', 'No longer asked'], ['unread', 'No longer asked'], ['closed', 'No longer asked · the agent is closed'], [null, 'No longer asked · the agent is closed']] as const) {
+    for (const [state, said] of [['idle', over], ['unread', over], ['closed', `${over} · ${closed}`], [null, `${over} · ${closed}`]] as const) {
       await draw(standing(open, { state: 'over' }), state)
       expect(ended()).toBe(said)
       expect([times('Which colour?'), times('blue')]).toEqual([1, 1])
@@ -541,6 +565,23 @@ describe('when it was asked', () => {
 })
 
 describe('answered', () => {
+  it.each(['---', '***', '* a  list'])('a choice is drawn as it was in the form (%s), in the channel and in a thread; other words are Markdown', async option => {
+    const card = (text: string, root: string | null = null) => {
+      const m = standing(asking([{ title: 'Which line?', options: [option, 'none'] }]), { state: 'answered', answer: { ...answered.record!.question!.answer!, text } })
+      return { ...m, place: { ...m.place, root } }
+    }
+    const given = `> Which line?\n\n${option}`
+    for (const root of [null, 'r1']) {
+      await draw(card(given, root))
+      expect(host.querySelector('[data-choice]')!.textContent).toBe(option)
+      expect([times('Which line?'), host.querySelectorAll('[data-card] :is(hr, li)').length]).toEqual([1, 0])
+    }
+    await draw(card(`${given} is right`))
+    expect(host.querySelector('[data-choice]')).toBeNull()
+    await draw(card('> Which line?\n\n**none**'))
+    await vi.waitFor(() => expect(host.querySelector('[data-text] strong')!.textContent).toBe('none'))
+  })
+
   it('the answer and what became of it; the choices on asking', async () => {
     await draw(answered)
     await vi.waitFor(() => expect(host.querySelector('[data-card] [data-text]')!.textContent!.trim()).toBe('red'))

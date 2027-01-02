@@ -12,7 +12,7 @@ import type { Message } from '../../api/messages'
 import type { Question } from '../../api/harness'
 import type * as wire from '../../api/wire'
 import { Left } from '../../intents/detail/late'
-import { clean, written } from '../compose'
+import { clean, headingOf, written } from '../compose'
 import { NotSent, MessageText } from '../Message'
 import { CardDraftsContext, useOpened, useOpenedIn } from '../opened'
 import { drawn, useOutboxes, usePending } from '../outbox'
@@ -96,6 +96,11 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
   const { outbox, sent } = mine
   // Sent from a card, its thread may not be open to see it written.
   useEffect(() => outbox.written([answer]), [outbox, sent, answer])
+  // What was sent is stored without the signs that hide.
+  const title = clean(quote(q.questions[0]!))
+  const said = headed(m, q, 0) ? title : undefined
+  // A choice is drawn as the form drew it, not as Markdown.
+  const choice = q.questions.length === 1 ? q.questions[0]!.options?.find(o => title + clean(o) === answer.text) : undefined
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-ink-2">
@@ -105,8 +110,8 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
         </button>
       </div>
       {open && <Choices m={m} q={q} />}
-      {/* What was sent is stored without the signs that hide. */}
-      <MessageText m={answer} said={headed(m, 0) ? clean(quote(q.questions[0]!)) : undefined} />
+      {(choice === undefined || said === undefined) && <MessageText m={choice === undefined ? answer : { ...answer, text: title }} said={said} />}
+      {choice !== undefined && <p className="text-sm wrap-anywhere whitespace-pre-wrap" data-text="" data-choice="">{visible(choice)}</p>}
       <StateLine m={answer} />
       <Unsent m={m} q={q} mine={mine} answer={answer} />
     </>
@@ -139,7 +144,7 @@ function Unsent({ m, q, mine, answer }: { m: Message; q: wire.QuestionCard; mine
 
 /** Its questions as a form's: a choice that shows nothing would answer nothing. */
 const questionsOf = (m: Message, q: wire.QuestionCard): Question[] =>
-  q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.filter(written).map(label => ({ label })), multi: false, other: true }))
+  q.questions.map((x, k) => ({ id: String(k), text: headed(m, q, k) ? '' : x.title, options: x.options?.filter(written).map(label => ({ label })), multi: false, other: true }))
 
 /** The message that answers it: each question over what is given to it. */
 const messageOf = (q: wire.QuestionCard, given: (k: number) => string[]) => q.questions.map((x, k) => quote(x) + given(k).join(', ')).join('\n\n')
@@ -147,14 +152,14 @@ const messageOf = (q: wire.QuestionCard, given: (k: number) => string[]) => q.qu
 /** A question over its answer, in the message that is sent. */
 const quote = (x: wire.QuestionCard['questions'][number]) => `> ${x.title.replaceAll('\n', '\n> ')}\n\n`
 
-/** Its first question is the message's heading (Message.tsx), and not said again. */
-const headed = (m: Message, k: number) => k === 0 && m.place.root === null
+/** Its first question, where it is the message's heading (Message.tsx), is not said again. With a later one there each keeps its own title. */
+const headed = (m: Message, q: wire.QuestionCard, k: number) => k === 0 && m.place.root === null && headingOf(q.questions) === q.questions[0]
 
 /** What was asked, to read only. */
 function Choices({ m, q }: { m: Message; q: wire.QuestionCard }) {
   return q.questions.map((x, k) => (
     <div key={k} className="text-sm wrap-anywhere" data-question={k}>
-      {!headed(m, k) && <p className="whitespace-pre-wrap">{visible(x.title)}</p>}
+      {!headed(m, q, k) && <p className="whitespace-pre-wrap">{visible(x.title)}</p>}
       {x.options && (
         <ul className="list-disc pl-5">
           {x.options.map((o, i) => <li key={i}>{visible(o)}</li>)}
