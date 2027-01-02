@@ -2041,7 +2041,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         let wanted = matches!(decision, FindingState::Accepted | FindingState::Revised);
         said += &match (ended, decision) {
             (Some(intent), _) => format!(
-                "\nNext: {} open the intent again with `workriver intent start-again {intent} --reopen` and post the work to its teamlead, or put it on a to-do with `workriver todo add`.",
+                "\nNext: {} open the intent again with `workriver intent start-again {intent} --reopen`, with `--machine MACHINE` if its machine was removed, and post the work to its teamlead, or put it on a to-do with `workriver todo add`.",
                 if wanted { "this is work to do:" } else { "the work for it is not wanted now: take it off any to-do it is on. If what was done must be taken back," }
             ),
             (None, FindingState::Rejected) => "\nNo work is needed for it; tell whoever waits on it, if anyone does.".into(),

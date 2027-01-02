@@ -1723,7 +1723,7 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
 fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
     use FindingState::{Accepted, Deferred, Rejected, Revised};
     let (lead, both, manager, nobody): (&[&str], &[&str], &[&str], &[&str]) = (&["teamlead"], &["teamlead", "manager"], &["manager"], &[]);
-    for (state, of_work, of_none) in [("working", lead, lead), ("finished", both, lead), ("done", manager, nobody), ("abandoned", nobody, nobody)] {
+    for (state, of_work, of_none) in [("working", lead, lead), ("finished", both, lead), ("its machine removed", both, lead), ("done", manager, nobody), ("abandoned", nobody, nobody)] {
         let w = World::new();
         let t = w.team("one");
         let (review, f, _) = found(&w, &t, &[Level::P1, Level::P1, Level::P2, Level::P2, Level::P3]);
@@ -1742,6 +1742,7 @@ fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
         match state {
             "done" => w.work().done(&w.mc, &t.intent, None).unwrap(),
             "abandoned" => w.work().abandon(&w.mc, &t.intent, None).unwrap(),
+            "its machine removed" => drop(w.n.raw().execute("UPDATE machine SET state = 'removed' WHERE id = ?1", [w.n.me.as_str()]).unwrap()),
             _ => {}
         }
         let mut heard = 0;
@@ -1765,7 +1766,7 @@ fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
             let Some(m) = told.iter().find(|m| m.recipient.as_deref() == Some("manager")) else { continue };
             assert_eq!((m.author.as_str(), m.record.as_deref()), ("system", Some(f[k].as_str())));
             // What it names, where to read it, and the ways on; the user's own words last.
-            for part in [f[k].as_str(), review.as_str(), t.intent.as_str(), "workriver task show", &format!("workriver intent start-again {} --reopen", t.intent), "workriver todo add"] {
+            for part in [f[k].as_str(), review.as_str(), t.intent.as_str(), "workriver task show", &format!("workriver intent start-again {} --reopen", t.intent), "with `--machine MACHINE` if its machine was removed", "workriver todo add"] {
                 assert!(m.text.contains(part), "{state}: {part}\n--\n{}", m.text);
             }
             assert!(words.is_none_or(|n| m.text.ends_with(&format!("\n\n{n}"))), "{}", m.text);
@@ -1778,6 +1779,10 @@ fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
                 Ok::<_, Error>(())
             }).unwrap();
             assert!(task_of(&w, &w.mc, &review).unwrap().findings.iter().any(|x| x.id == f[k]), "the manager reads what it names");
+        }
+        if state == "its machine removed" {
+            invalid(w.work().reopen(&w.mc, &t.intent, None), "was removed");
+            w.work().reopen(&w.mc, &t.intent, Some(&mid(B))).unwrap();
         }
     }
 }
