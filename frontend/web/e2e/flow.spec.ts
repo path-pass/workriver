@@ -476,9 +476,11 @@ test('an answer and a drop in their seconds, their panels closed, are not sent o
   await page.setViewportSize({ width: 1440, height: 900 })
   await openFlow(page, d, i.project, i.id, `&task=${g.id}`)
   // The page's time stands still but for what is run here: less than an answer's three seconds
-  // until the end is seen, however slow the machine is.
+  // until the end is seen, however slow the machine is. All of it, this jump, the steps (2.5 s at
+  // most) and the 10 s at the end, stays under `SILENT_MS` (stream.ts): a byte that comes before
+  // the jump starts that count, and at its end the page would take its connection for lost.
   await page.clock.install()
-  await page.clock.pauseAt(Date.now() + 60_000)
+  await page.clock.pauseAt(Date.now() + 10_000)
   await panel(page, g.id).getByRole('textbox').fill('Saw it')
   await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
   await node(page, t.id).click()
