@@ -4,7 +4,7 @@
 // with an output.
 import { project, signIn, type Daemon } from './daemon'
 import { enter, expect, idleManager, rewrite, test } from './fixtures'
-import { moved, places } from './still'
+import { aim, moved, places } from './still'
 import type { Page } from '@playwright/test'
 import type { ProjectSchedules, ScheduleRule } from '../src/next/api/wire'
 
@@ -139,6 +139,35 @@ test('the first run is in the browser’s time, whatever the rule’s zone; the 
   await page.locator('[data-schedule-form]').getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('[data-schedule-form]')).toBeHidden()
   expect((await read(d, id)).items.map(s => [s.text, s.rule])).toEqual([['over the hills', { kind: 'daily', at: '07:30', zone: 'Etc/GMT+4' }]])
+})
+
+test('while a form is being saved, a press on one of its lists opens nothing', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  let answer = () => {}
+  let held = Promise.resolve()
+  await page.route(u => u.pathname === `/api/projects/${id}/schedules`, async r => {
+    if (r.request().method() === 'POST') await held
+    await r.continue()
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d, { path: `/p/${id}?view=schedules` })
+  const form = page.locator('[data-schedule-form]')
+  for (const [list, kind] of [['Hours', 'Every N hours'], ['Time zone', 'Daily']] as const) {
+    await page.getByRole('button', { name: 'Scheduled instruction' }).click()
+    await form.getByLabel('Instruction to the manager').fill('Look')
+    await form.getByRole('radio', { name: kind }).click()
+    held = new Promise(ok => (answer = ok))
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled()
+    // The mouse itself: a click of Playwright's would wait until the list can be pressed.
+    await aim(page, form.getByLabel(list, { exact: true }))
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(form.getByLabel(list, { exact: true }), list).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    answer()
+    await expect(form).toBeHidden()
+  }
 })
 
 test('an old page’s run is refused in its row, and what another page made or deleted moves nothing', async ({ page, d }) => {

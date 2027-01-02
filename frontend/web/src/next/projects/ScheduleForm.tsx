@@ -74,7 +74,7 @@ export function ScheduleForm({ project, schedule, next, onSaved, onCancel }: { p
   }
   return (
     <form ref={form} onSubmit={submit} className="rounded-md border border-line bg-surface p-3" data-schedule-form={schedule ? 'change' : 'add'}>
-      {/* While it is being saved it is what is saved: no change, no Cancel. */}
+      {/* While it is being saved it is what is saved: no change, no Cancel. The lists ask for it themselves: they open by the pointer going down, which a fieldset does not stop. */}
       <fieldset disabled={act.busy} className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-col gap-1">
           <Field label={t('schedules.text')} value={text} onChange={write} lines={6} required />
@@ -95,10 +95,10 @@ export function ScheduleForm({ project, schedule, next, onSaved, onCancel }: { p
                 <label htmlFor={time} className="text-xs text-ink-2">{t('schedules.time')}</label>
                 <Input id={time} type="time" required value={rule.at} onChange={e => pick({ ...rule, at: e.target.value })} />
               </div>
-              <Choice label={t('schedules.zone')} value={rule.zone} onChange={zone => pick({ ...rule, zone })} options={[...new Set([rule.zone, here(), 'UTC', ...Intl.supportedValuesOf('timeZone')])].map(z => ({ value: z, label: z }))} />
+              <Choice label={t('schedules.zone')} disabled={act.busy} value={rule.zone} onChange={zone => pick({ ...rule, zone })} options={[...new Set([rule.zone, here(), 'UTC', ...Intl.supportedValuesOf('timeZone')])].map(z => ({ value: z, label: z }))} />
             </>
           ) : (
-            <Choice label={t('schedules.hours')} value={String(rule.minutes)} onChange={m => pick({ kind: 'every', minutes: Number(m) })} options={INTERVALS.map(m => ({ value: String(m), label: num(m / 60) }))} />
+            <Choice label={t('schedules.hours')} disabled={act.busy} value={String(rule.minutes)} onChange={m => pick({ kind: 'every', minutes: Number(m) })} options={INTERVALS.map(m => ({ value: String(m), label: num(m / 60) }))} />
           )}
           <div className="col-span-2">{refusal('time')}{refusal('zone')}{refusal('hours')}</div>
         </div>
