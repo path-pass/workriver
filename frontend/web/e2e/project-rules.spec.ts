@@ -1,16 +1,9 @@
 // A project's rules (page.md 4): written, suggested by the manager, read and answered, in
 // real browsers. The manager is the made-up harness's: it suggests by the service's own route.
-import { project, signIn, type Daemon } from './daemon'
-import { enter, expect, idleManager, settled, test } from './fixtures'
+import { project, signIn } from './daemon'
+import { enter, expect, idleManager, settled, suggest, test } from './fixtures'
 import type { Locator, Page } from '@playwright/test'
-import type { Audience, ProjectRules } from '../src/next/api/wire'
-
-/** The manager of `id` suggests `text`, after version `after` of that text. */
-async function suggest(d: Daemon, id: string, audience: Audience, after: number, text: string) {
-  const ask = `call POST /api/projects/${id}/rules/propose ${JSON.stringify({ audience, after, text, why: `because of ${after + 1}` })}`
-  expect((await d.api.post('/api/chat/post', { place: `project:${id}`, to: 'manager', text: ask })).status).toBe(200)
-  await expect.poll(async () => (await d.api.get<ProjectRules>(`/api/projects/${id}/rules`)).items.find(r => r.audience === audience)!.suggestion?.no).toBe(after + 1)
-}
+import type { ProjectRules } from '../src/next/api/wire'
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Rules of harbor' })
 const tab = (page: Page, name: string) => dialog(page).getByRole('tab', { name })
@@ -46,11 +39,15 @@ test('written, suggested, read whole and accepted; a draft in another tab and an
   // A suggestion for another text, longer than the window, its last line with a joiner that makes no emoji.
   const text = [...Array.from({ length: 60 }, (_, k) => `Rule ${k + 1}`), 'Run ©\u200d® only.'].join('\n')
   await suggest(d, id, 'leads', 0, text)
-  const card = page.locator('[data-card="rules"]')
+  // The conversation's: its page has it too, over its thread.
+  const card = page.getByRole('complementary').locator('[data-card="rules"]')
   await expect(card).toContainText('Suggests a change to the project’s rules for running the work')
-  await expect(card).toContainText('waits for you')
+  await expect(card).toContainText('Waits for your answer')
   await expect(card).toContainText('because of 1')
-  await card.getByRole('button', { name: 'open the rules' }).click()
+  await card.getByRole('button', { name: 'answer it' }).click()
+  // On its page it is whole too, and "Edit" is the window's.
+  await expect(page.locator('[data-answer-page] [data-line]')).toHaveCount(61)
+  await page.locator('[data-answer-page]').getByRole('button', { name: 'Edit' }).click()
   await expect(tab(page, 'Running the work')).toHaveAttribute('aria-selected', 'true')
   await expect(lines(page)).toHaveCount(61)
   await expect(lines(page).last()).toHaveText('+Run ©⟨U+200D⟩® only.')
@@ -73,7 +70,7 @@ test('written, suggested, read whole and accepted; a draft in another tab and an
   await tab(page, 'Everyone').click()
   await field(page, 'Rules for everyone').fill('')
   await close(page)
-  await expect(card).not.toContainText('waits for you')
+  await expect(card).not.toContainText('Waits for your answer')
 
   // A second window saves the same text meanwhile.
   const other = await browser.newContext()
@@ -213,15 +210,19 @@ test('closed, the keyboard is back where the window was opened from, but after a
   await expect(menu).toBeFocused()
 
   await suggest(d, id, 'everyone', 0, 'The first.')
-  const card = page.locator('[data-card="rules"]').getByRole('button', { name: 'open the rules' })
+  await page.locator('[data-card="rules"]').getByRole('button', { name: 'answer it' }).click()
+  const card = page.locator('[data-answer-page]').getByRole('button', { name: 'Edit' })
   await byKeys(card)
   await expect(dialog(page)).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(card).toBeFocused()
   await card.click()
   await expect(dialog(page)).toBeVisible()
-  await page.mouse.click(4, 4)
-  await expect(dialog(page)).toBeHidden()
+  // A window hears presses beside it a tick after it is there: one right on its heels is lost.
+  await expect(async () => {
+    await page.mouse.click(4, 4)
+    await expect(dialog(page)).toBeHidden({ timeout: 500 })
+  }).toPass()
   await expect(card).toBeFocused()
 
   await byKeys(card)

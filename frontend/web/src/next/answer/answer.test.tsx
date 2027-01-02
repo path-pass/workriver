@@ -1,4 +1,4 @@
-// The page of one thing (page.md 5.3): what it is called, where it says it is, which buttons it has,
+// The page of one thing (page.md 5.4): what it is called, where it says it is, which buttons it has,
 // and where the keyboard is. The sizes and the thread under it are in e2e/answer.spec.ts.
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

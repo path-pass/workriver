@@ -1069,6 +1069,12 @@ describe('a merge gate', () => {
     expect([...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)).toEqual([`Yes ${says}`, `No ${says}`])
   })
 
+  it('dropped itself, it says nothing of its branch and base: its line may have another since; the commit it was for stays', async () => {
+    await draw(gate({}, { state: 'dropped' }), { commits: copy([commit(asked)]) })
+    expect(fact('merge')).toBeNull()
+    expect(fact('commit')!.textContent).toContain(asked)
+  })
+
   it.each([['done', 'Yes'], ['problem', 'No']] as const)('answered %s, its head, its answer and its output say %s', async (result, word) => {
     const o = version(2, 1, { gate: true, task_no: 6 })
     got.output = { output: o, answer: { result }, text: 'after the release', files: [] }

@@ -1,28 +1,17 @@
-// A gate answered in its panel (page.md 5.1a), in real browsers against the daemon of made-up
-// data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
+// A gate answered on its page (page.md 5.4) and in its panel (5.1a), in real browsers against the
+// daemon of made-up data: from its row in "needs you", with a note and a pasted picture, taken back once and sent
 // again; what the service holds then, and what is left of it on the right.
 import type { Locator, Page } from '@playwright/test'
 import type { Agent, GateAnswer, LineCode, LineDiff, TaskRow } from '../src/next/api/wire'
 import { codeLine, copied, makeRepository } from './code'
 import { signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, rewrite, settled, test, waits, workersStopped } from './fixtures'
 import { moved, places } from './still'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
 interface Whole {
   task: { state: string; result: string | null; thread_root: string; answers: { result: string; text: string | null; files?: { id: string; name: string; mime: string }[]; said?: { agent: string } }[] }
-}
-
-/** A gate that waits, in an intent (`of`, or any) whose teamlead does nothing by itself. */
-async function waits(d: Daemon, asks: { title?: string; [field: string]: unknown } = {}, of?: string) {
-  const { project, intent, line } = await idleTeamlead(d, of)
-  await workersStopped(d, { project, id: intent })
-  const body = JSON.stringify({ kind: 'gate', line, subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```', ...asks })
-  expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
-  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === (asks.title ?? 'try it out'))
-  await expect.poll(async () => (await made())?.state).toBe('waiting')
-  return { project, intent, gate: (await made())!.id }
 }
 
 /** A picture pasted into the note, as the browser hands one over. */
@@ -34,7 +23,7 @@ const paste = (page: Page) =>
     area.dispatchEvent(e)
   }, PNG)
 
-test('from "needs you" to its panel: a note and a pasted picture, taken back, sent again, recorded once', async ({ page, d }) => {
+test('from "needs you" to its page: a note and a pasted picture, taken back, sent again, recorded once', async ({ page, d }) => {
   const g = await waits(d)
   const posts: string[] = []
   page.on('request', r => r.method() === 'POST' && r.url().endsWith('/answer') && posts.push(r.url()))
@@ -44,9 +33,8 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   const row = page.locator(`[data-row="gate"][data-id="${g.gate}"]`)
   await expect(row.getByRole('button')).toHaveCount(1)
   await row.getByRole('button').click()
-  const panel = page.locator(`[data-task-panel="${g.gate}"]`)
-  await expect(panel.locator('[data-io="input"] pre')).toContainText('npm start')
-  await expect(page.locator(`.fnode[data-id="${g.gate}"], .react-flow__node[data-id="${g.gate}"]`).first()).toBeVisible()
+  const panel = page.locator(`[data-answer-page="${g.gate}"]`)
+  await expect(panel.getByRole('region', { name: 'Input' }).locator('pre')).toContainText('npm start')
   await expect(row, 'the list stays beside it').toBeVisible()
 
   const form = panel.locator('[data-gate-form]')
@@ -63,9 +51,10 @@ test('from "needs you" to its panel: a note and a pasted picture, taken back, se
   await panel.getByRole('button', { name: 'Undo' }).click()
   await expect(form.locator('textarea')).toHaveValue('the page is blank')
   await expect(picture).toBeVisible()
-  // Another task's place in between: what was written is kept.
-  await panel.locator('[data-close]').click()
-  await expect(panel).toHaveCount(0)
+  // Its panel in the flow has the same words, and kept them for the page.
+  await panel.locator('[data-back-to]').click()
+  await expect(page.locator(`.react-flow__node[data-id="${g.gate}"]`)).toBeVisible()
+  await expect(page.locator(`[data-task-panel="${g.gate}"] [data-gate-form] textarea`)).toHaveValue('the page is blank')
   await page.goBack()
   await expect(form.locator('textarea')).toHaveValue('the page is blank')
   // once: nothing was sent before the last press.
@@ -419,7 +408,7 @@ test.describe('a merge gate', () => {
       const row = page.locator(`[data-row="gate"][data-id="${g.gate}"]`)
       await expect(row.locator('[data-commit]')).toHaveText(g.head.slice(0, 8))
       await row.getByRole('button').click()
-      const panel = page.locator(`[data-task-panel="${g.gate}"]`), form = panel.locator('[data-gate-form]')
+      const panel = page.locator(`[data-answer-page="${g.gate}"]`), form = panel.locator('[data-gate-form]')
       const fact = (of: string) => panel.locator(`[data-fact="${of}"]`)
       await expect(fact('merge')).toHaveText(`${branch} into main (app)`)
       await expect(fact('commit').locator('[data-commit-link]')).toHaveText(g.head)

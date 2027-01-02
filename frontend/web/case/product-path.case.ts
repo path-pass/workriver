@@ -359,10 +359,10 @@ test('the product path', async ({ page, beside, c }) => {
     const row = right.locator('[data-row="question"]')
     await expect(row).toContainText(/teamlead asks.*Keep the branch after the merge\?/)
     await row.getByRole('button').click()
-    const card = right.locator('[data-card="question"]')
-    await card.getByRole('radio', { name: 'Delete it' }).click()
-    await card.getByRole('button', { name: 'Answer', exact: true }).click()
-    await expect(card.locator('[data-answered]')).toBeVisible()
+    const form = middle.locator('[data-answer-page]').getByRole('region', { name: 'Output' })
+    await form.getByRole('radio', { name: 'Delete it' }).click()
+    await form.getByRole('button', { name: 'Answer', exact: true }).click()
+    await expect(form.locator('[data-answered]')).toBeVisible()
     await expect(number(i1)).toHaveCount(0)
   })
 
@@ -377,7 +377,7 @@ test('the product path', async ({ page, beside, c }) => {
     await expect(row).toContainText(/i1#3\s*Merge\s*Add the second line/)
     commit = await row.locator('[data-commit]').innerText()
     await row.getByRole('button').click()
-    const panel = middle.locator('[data-task-panel]')
+    const panel = middle.locator('[data-answer-page]')
     await expect(panel.locator('[data-fact="merge"]')).toHaveText('feat/second-line into main (notes)')
     await expect(panel.locator('[data-fact="commit"]')).toContainText(new RegExp(`^${commit}[0-9a-f]{32}`))
     // Its machine sends what the worker committed when its turn ends.
@@ -387,7 +387,7 @@ test('the product path', async ({ page, beside, c }) => {
   })
 
   await step(17, 'the user agrees to the merge', PAGE, async () => {
-    const panel = middle.locator('[data-task-panel]')
+    const panel = middle.locator('[data-answer-page]')
     await panel.getByRole('radio', { name: /^Yes/ }).click() // neither is picked at first
     await panel.getByRole('button', { name: 'Answer', exact: true }).click()
     await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Yes')

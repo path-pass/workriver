@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
-import type { Agent, ProjectLine } from '../src/next/api/wire'
+import type { Agent, Audience, ProjectLine, ProjectRules } from '../src/next/api/wire'
 import { daemon, forward, project, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
 import { attachInputs, watchInputs } from './inputState'
 
@@ -157,6 +157,34 @@ export async function asks(d: Daemon, intent: string, title: string, text = '', 
 /** The teamlead of `intent` is told to make this call. */
 export async function says(d: Daemon, intent: string, path: string, body: object) {
   expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+}
+
+/** A gate that waits, in an intent (`of`, or any) whose teamlead does nothing by itself. */
+export async function waits(d: Daemon, asks: { title?: string; [field: string]: unknown } = {}, of?: string) {
+  const { project, intent, line } = await idleTeamlead(d, of)
+  await workersStopped(d, { project, id: intent })
+  const body = JSON.stringify({ kind: 'gate', line, subkind: 'test', title: 'try it out', text: 'Run this:\n\n```\nnpm start\n```', ...asks })
+  expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST /api/intents/${intent}/tasks ${body}` })).status).toBe(200)
+  const made = async () => (await d.api.get<{ items: { id: string; title: string; state: string }[] }>(`/api/intents/${intent}/tasks`)).items.find(t => t.title === (asks.title ?? 'try it out'))
+  await expect.poll(async () => (await made())?.state).toBe('waiting')
+  return { project, intent, gate: (await made())!.id }
+}
+
+/** Has `to` ask the user in `place`, as the harness's `kind` of request; the request, and its card. */
+export async function requests(d: Daemon, place: string, to: string, kind = 'file') {
+  const ids = async () => (await d.api.get<{ approvals: { approval: { id: string } }[] }>('/api/needs')).approvals.map(a => a.approval.id)
+  const before = await ids()
+  expect((await d.api.post('/api/chat/post', { place, to, text: `please ask_${kind}` })).status).toBe(200)
+  let id = ''
+  await expect.poll(async () => (id = (await ids()).find(x => !before.includes(x)) ?? '')).not.toBe('')
+  return { id, card: (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card }
+}
+
+/** The manager of `id` suggests `text`, after version `after` of that text. */
+export async function suggest(d: Daemon, id: string, audience: Audience, after: number, text: string) {
+  const ask = `call POST /api/projects/${id}/rules/propose ${JSON.stringify({ audience, after, text, why: `because of ${after + 1}` })}`
+  expect((await d.api.post('/api/chat/post', { place: `project:${id}`, to: 'manager', text: ask })).status).toBe(200)
+  await expect.poll(async () => (await d.api.get<ProjectRules>(`/api/projects/${id}/rules`)).items.find(r => r.audience === audience)!.suggestion?.no).toBe(after + 1)
 }
 
 export async function idleManager(d: Daemon, project: string) {

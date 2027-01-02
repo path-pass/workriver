@@ -1,4 +1,4 @@
-// The page of one thing to answer or to read (src/next/answer/, page.md 5.3).
+// The page of one thing to answer or to read (src/next/answer/, page.md 5.4).
 const en = {
   // What it is, before its title; a gate has its kind's word.
   kind: { question: 'Question', approval: 'Approval', rules: 'Rules', message: 'Message' },

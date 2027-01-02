@@ -1,4 +1,4 @@
-// The frame of a page of one thing (page.md 5.3): over its title the way back, before it what it is, in a
+// The frame of a page of one thing (page.md 5.4): over its title the way back, before it what it is, in a
 // word of ours; then its Input and its Output, halves of one height where the middle has the room,
 // else one under the other with the Output at the foot; then its thread. What is in the blocks is
 // handed to it.

@@ -1,4 +1,4 @@
-// The page of one thing to answer or to read (page.md 5.3): a gate, by its task; a question, an
+// The page of one thing to answer or to read (page.md 5.4): a gate, by its task; a question, an
 // approval, a suggested change of the rules or a report, by its message. Where it is and what it is
 // called is read, never taken from the address, which is put right by it. What is in a block is what
 // its panel or its card draws.
