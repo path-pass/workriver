@@ -111,6 +111,45 @@ fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
     assert!(!dir.path().join("output.sqlite-wal").exists());
 }
 
+/// A file that has tables and no `format` is no new file: nothing says how its rows are to be
+/// read, so no writer takes it up and nothing in it is changed, its journal mode included. Red: a
+/// file of format 3 that lost the key marked as one of format 4, which no row can be written to.
+#[test]
+fn a_file_with_tables_and_no_format_is_not_touched() {
+    let dir = output_dir();
+    let path = dir.path().join("output.sqlite");
+    old_file(&path)
+        .execute_batch("INSERT INTO event(generation, turn, kind, at, body, raw) VALUES (1, 0, 'message', 't', '{}', '{}');
+                        DELETE FROM meta WHERE key = 'format'; PRAGMA journal_mode = DELETE;")
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let refused = [Writer::open(&path, 2).err(), Reader::open(&path).err()];
+    assert!(std::fs::read(&path).unwrap() == before, "the file was written to");
+    for e in refused {
+        assert_eq!(e.unwrap().to_string(), "the output file has tables and no format");
+    }
+    assert!(!dir.path().join("output.sqlite-wal").exists());
+}
+
+/// A file with nothing in it is made new, as one that is not there: a start that ended before its
+/// first commit leaves such a one, of no bytes or already in its journal mode. To a reader it is
+/// not ready. Red: an agent that can never start again because its first start was cut short.
+#[test]
+fn a_file_with_nothing_in_it_is_made_new() {
+    for left in ["", "PRAGMA journal_mode = WAL"] {
+        let dir = output_dir();
+        let path = dir.path().join("output.sqlite");
+        std::fs::write(&path, "").unwrap();
+        rusqlite::Connection::open(&path).unwrap().execute_batch(left).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len() == 0, left.is_empty());
+        assert!(matches!(Reader::open(&path), Err(OpenError::NotReady)), "{left:?}");
+        let (mut w, _) = Writer::open(&path, 1).unwrap();
+        write(&mut w, vec![row(1, "message", json!({}))]);
+        assert_eq!(sql_of(&path), FORMAT_4, "{left:?}");
+        assert_eq!(Reader::open(&path).unwrap().head().unwrap(), 1, "{left:?}");
+    }
+}
+
 #[test]
 fn pages_are_bounded_and_read_from_either_end() {
     let dir = output_dir();

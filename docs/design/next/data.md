@@ -220,7 +220,8 @@ A change takes four steps for each affected database in this group. N is the new
 The format is `format` in `meta`: 3 or 4 ([sidecar.md](sidecar.md) section 4.1). The sidecar
 crate's `tests/__fixtures__/output/` keeps the SQL of each. Its test `tests/file.rs` compares a
 new file with format 4's, and makes its files of format 3 from format 3's, as no code does any more.
-The next format is 5. Any other is refused by its number, and the file is not changed.
+The next format is 5. Any other is refused by its number, and a file that has tables and no
+`format` is refused too; neither is changed. Only a file with nothing in it is made new.
 
 **A file keeps its format to its end.** Never upgrade one in place. An agent whose file is of an
 older format starts again on that file and writes on in that format. So every later version reads

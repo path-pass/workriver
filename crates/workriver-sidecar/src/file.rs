@@ -40,11 +40,16 @@ enum Format {
 }
 
 impl Format {
-    /// Of the file `conn` is on; none when it has none yet. Asked before anything of the
-    /// file that only one format has.
+    /// Of the file `conn` is on; none when there is nothing in it yet. Asked before anything of
+    /// the file that only one format has.
     fn of(conn: &Connection) -> Result<Option<Format>, OpenError> {
+        // Asked first: a new file gets its tables and its format in one transaction, so one that
+        // has the first by now has the second too.
+        if conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)", [], |r| r.get(0))? {
+            return Ok(None);
+        }
         match format_of(conn)? {
-            None => Ok(None),
+            None => Err(OpenError::NoFormat),
             Some(f) if f == "3" => Ok(Some(Format::Three)),
             Some(f) if f == FORMAT => Ok(Some(Format::Four)),
             Some(f) => Err(OpenError::Format(f)),
@@ -363,6 +368,8 @@ pub enum OpenError {
     NotReady,
     /// A `format` this version does not know: not opened for writing, and not written to.
     Format(String),
+    /// Tables and no `format`: no new file, and nothing says how to read it. Not written to.
+    NoFormat,
     Sqlite(rusqlite::Error),
 }
 
@@ -371,6 +378,7 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::NotReady => f.write_str("the output file has no format yet"),
             OpenError::Format(v) => write!(f, "the output file has format {v}, which this version does not know"),
+            OpenError::NoFormat => f.write_str("the output file has tables and no format"),
             OpenError::Sqlite(e) => write!(f, "the output file cannot be opened: {e}"),
         }
     }
@@ -427,8 +435,8 @@ impl Writer {
 
     /// Opens (or makes) the file and reads what the sidecar of `generation` needs of it,
     /// `resume` the session it resumes, if any. An existing file's `format` is read first, on
-    /// a read-only connection: one this version does not know is refused before anything is
-    /// done to the file, its journal mode included (4.1).
+    /// a read-only connection: one this version does not know, or none in a file with tables, is
+    /// refused before anything is done to the file, its journal mode included (4.1).
     pub fn resuming(path: &Path, generation: u32, resume: Option<&str>) -> Result<(Writer, Loaded), OpenError> {
         if path.exists() {
             let ro = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;

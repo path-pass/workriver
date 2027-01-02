@@ -907,9 +907,11 @@ only one of the two has. A file of any other format is not opened for writing (b
 every reader meets it as unreadable. So a workriver that knows format 3 alone cannot start an
 agent whose file is of format 4 ([data.md](data.md) section 5).
 
-A file whose `format` this version does not know is not opened for writing, and nothing
-is written to it: the format is read before anything else is done to the file, the
-journal mode included. The sidecar logs the reason and exits with a status of its own
+**A file is made new only when there is nothing in it**, no table (a start cut short before its
+first commit leaves one). A file whose `format` this version does not know, or that has tables
+and no `format`, is not opened for writing, and nothing is written to it: the format is read
+before anything else is done to the file, the journal mode included. Every reader meets either
+as unreadable, and a file with nothing in it as one that is not ready. The sidecar logs the reason and exits with a status of its own
 (74, **[two-way]**). **It does not report `stopped`**: that notice is a row of this file
 first (3.3), and this is the file it may not write. (The text had both; the check of
 slice N2.1 found that they cannot both hold.) The machine service learns of it as of any sidecar
