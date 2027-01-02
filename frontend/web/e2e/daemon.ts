@@ -54,6 +54,8 @@ export interface Daemon {
   port: number
   origin: string
   account: { name: string; password: string }
+  /** When its present run was started. */
+  readonly startedAt: number
   restart(): Promise<void>
   /** The data service alone is ended, `meanwhile` runs, and it is started again; the machine services run on. */
   bounce(meanwhile?: () => void | Promise<void>): Promise<void>
@@ -63,6 +65,9 @@ export interface Daemon {
   /** Rejects when one of its services ends unasked. */
   readonly exited: Promise<never>
 }
+
+/** This process's daemons, each until it is stopped. */
+export const live = new Set<Daemon>()
 
 /** The instance locks of `data`'s agents (`<data>/agents/<id>/lock`): an agent is a folder
  *  there; a file beside them (the machine's record of its hosts, `machine.sqlite`) is none. */
@@ -362,6 +367,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
   const origin = `http://127.0.0.1:${port}`
   let run: Served
   let start: () => Promise<Served>
+  let startedAt: number
   let client: Awaited<ReturnType<typeof pageClient>> | undefined
   let log: number | undefined
   const remove = () => {
@@ -384,8 +390,11 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
       writeFileSync(service.SHELL, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 })
     }
     log = openSync(join(dir, 'serve.log'), 'a')
-    start = () => served(BINARY, data, port, service, log!, 30_000, older,
-      async failed => onStop?.(dir, failed || !client, client?.account.password), machineAt)
+    start = () => {
+      startedAt = Date.now()
+      return served(BINARY, data, port, service, log!, 30_000, older,
+        async failed => onStop?.(dir, failed || !client, client?.account.password), machineAt)
+    }
     run = await start()
   } catch (e) {
     remove()
@@ -411,7 +420,13 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}, onStop?
     await run.stop()
     run = await start()
   }
-  return { dir, data, machineAt, port, ...client, restart, bounce: m => run.bounce(m), stop: end, get exited() { return run.exited } }
+  const stop = () => {
+    live.delete(d)
+    return end()
+  }
+  const d: Daemon = { dir, data, machineAt, port, ...client, restart, bounce: m => run.bounce(m), stop, get startedAt() { return startedAt }, get exited() { return run.exited } }
+  live.add(d)
+  return d
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */
