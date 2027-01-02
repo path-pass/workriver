@@ -9,12 +9,14 @@ import { isNotHere } from '../api/client'
 import { useLive } from '../api/useLive'
 import { useEscape } from '../lib/escape'
 import { FailedRead, NotHere, Placeholder } from '../app/frames'
-import type { Agents } from './agents'
+import { useMarkdown } from '../app/MarkdownView'
+import { useWaited } from '../lib/waited'
+import { useAgents, type Agents } from './agents'
 import { CardPlace } from './cards/Card'
 import { Channel, type ChannelOf } from './Channel'
 import { Composer } from './Composer'
 import { Opened } from './opened'
-import type { Outboxes } from './outbox'
+import { useOutboxes, type Outboxes } from './outbox'
 import { TaskHead } from './TaskHead'
 import { useChatText } from './text'
 
@@ -33,6 +35,16 @@ export interface Talk {
   open: boolean
   /** Whether the list can draw with its names and formatting, or the wait has ended. */
   ready: boolean
+}
+
+/** What the list and the box of `of` share. */
+export function useTalk({ project, intent }: ChannelOf, open: boolean): Talk {
+  const agents = useAgents(project, intent)
+  const outboxes = useOutboxes()
+  // Late names and formatting can both change row heights under a reader at the end.
+  const [markdown] = useMarkdown()
+  const waited = useWaited()
+  return { agents, outboxes, open, ready: waited || ((agents.byId !== undefined || agents.error !== undefined) && markdown !== undefined) }
 }
 
 /** A conversation's list and, when it takes messages, its input box under it. */

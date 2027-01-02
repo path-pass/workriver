@@ -33,7 +33,7 @@ describe('the rule', () => {
 })
 
 describe('the watch', () => {
-  let observers: { cb: IntersectionObserverCallback; rows: Set<Element> }[]
+  let observers: { cb: IntersectionObserverCallback; rows: Set<Element>; root?: Element | Document | null }[]
   let visibility: DocumentVisibilityState
   let focus: boolean
   beforeEach(() => {
@@ -46,8 +46,8 @@ describe('the watch', () => {
       'IntersectionObserver',
       class {
         rows = new Set<Element>()
-        constructor(cb: IntersectionObserverCallback) {
-          observers.push({ cb, rows: this.rows })
+        constructor(cb: IntersectionObserverCallback, o?: IntersectionObserverInit) {
+          observers.push({ cb, rows: this.rows, root: o?.root })
         }
         observe(r: Element) {
           this.rows.add(r)
@@ -212,6 +212,42 @@ describe('the watch', () => {
     await settle()
     expect(marks).toEqual([])
     tell({ target: top, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box(30, 0) })
+    await settle()
+    expect(marks).toEqual([1])
+    s.close()
+  })
+  it('two views of one place know what was seen in either: the newest opened on its own marks nothing, until the older one was seen in the list', async () => {
+    const marks: number[] = [], seen = new Set<string>()
+    const two = [0, 1].map(() => new Seen({ channel: 'intent', id: 'i' }, () => {}, async (_, upto) => void marks.push(upto), seen)) as [Seen, Seen]
+    for (const s of two) {
+      s.open()
+      s.setUnread([m('older', 1), m('newest', 2)])
+    }
+    const [page, conversation] = two
+    const own = watched(page, 'newest')
+    show(own, true)
+    await settle()
+    expect(marks).toEqual([])
+    const row = watched(conversation, 'older')
+    show(row, true)
+    await settle()
+    expect(marks).toEqual([2])
+    two.forEach(s => s.close())
+  })
+
+  it('in the page of one thing a row is on screen inside both its list and the page; taller than its list, its top edge is enough', async () => {
+    const marks: number[] = []
+    const s = new Seen({ channel: 'intent', id: 'i' }, () => {}, async (_, upto) => void marks.push(upto))
+    const page = document.createElement('div'), inner = page.appendChild(document.createElement('div'))
+    page.dataset.answerPage = inner.dataset.conversationList = ''
+    Object.defineProperty(inner, 'clientHeight', { value: 200 })
+    const { row, top } = made()
+    inner.append(row)
+    s.watch(row, top, 'a')
+    s.setUnread([m('a', 1)])
+    expect(observers.at(-1)!.root).toBe(page)
+    tell({ target: row, isIntersecting: true, intersectionRatio: 0.6, boundingClientRect: box(250, 300) })
+    tell({ target: top, isIntersecting: true, intersectionRatio: 1, boundingClientRect: box(250, 0) })
     await settle()
     expect(marks).toEqual([1])
     s.close()
