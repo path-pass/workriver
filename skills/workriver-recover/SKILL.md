@@ -68,22 +68,30 @@ Without a newer copy, this keeps the records that remain. Missing records
 stay missing. This choice is unavailable for the always-on machine.
 
 **A removed machine never comes back under its old id.** The same computer
-joins again as a new machine, with a new and empty data directory. First step
-1 for every machine that gave proof, then the others for each:
+joins again as a new machine, with a new and empty data directory. These steps,
+and those of (c), are for a workriver its installer put in. First step 1 for
+every machine that gave proof, then the others for each:
 
 1. In **Machines** the user opens the menu of its card, clicks **Remove** and
    reads what it says. Its agents are marked closed, running turns are lost
    and pending starts fail. When the last machine that gave proof is removed,
    work can be assigned again. Until then no machine can be added.
-2. On a Mac the user presses Ctrl+C in workriver's terminal there, starts
-   `machine` once more with the old directory and stops it: that ends the
-   agents the removal left running. On Linux step 3 ends them.
+2. The removal ends nothing on that computer. There the user stops workriver,
+   OLD being its data directory:
+   - Linux services: `systemctl --user disable --now workriver-machine`.
+   - In a terminal: Ctrl+C in the window of `machine`. They start it once more
+     with OLD and stop it again: that ends the agents.
+   - Then `~/workriver/bin/workriver check-data --data OLD --stopped` must end
+     with status 0. If it does not, **stop here**: an agent may still run. The
+     user restarts the computer and it is asked again. 0.2.0 and 0.2.1 lack
+     the command (`unrecognized subcommand`): there the restart takes its
+     place.
 3. The user clicks **＋ machine**, enters a name and the ssh name, clicks
    **Add** and **Copy the command that joins it**. They paste it on that
    computer with ` --data /a/new/directory` at its end: an absolute path that
-   does not exist yet, in a folder that does. Without it the command finds
-   the old directory and refuses. If it asks whether the agents may start
-   again, the answer is `y`. On a Mac the user runs the command it prints.
+   does not exist yet, in a folder that does. In a command that begins with
+   `workriver init` the new path replaces the one after its `--data`. If it
+   prints a command to start, they run that.
 4. The new card says **connected**. The user clicks **Add harness** on it.
 
 The old directory stays where it is, and nobody deletes it: its `repos/` holds
@@ -93,26 +101,29 @@ longer knows.
 Nothing of the old machine starts by itself on the new one:
 
 - An intent under way there: the user or the manager supersedes it and
-  delegates its successor. If its team had finished, it can be opened again
-  on another machine instead:
-  `workriver intent start-again INTENT --reopen --machine MACHINE`.
+  delegates its successor. If its team had finished, the user clicks
+  **Reopen** on the page and picks another machine. The manager's command for
+  it is `workriver intent start-again INTENT --reopen --machine MACHINE`.
 - A manager that ran there: in **Project settings** the user clicks **Change
   machine** and, if the page says so, starts the manager again.
 
 ### (c) Start with new data
 
-Only if the user accepts losing **every record**. The old directory stays: its
-`repos/` holds the work not pushed.
+Only if the user accepts losing **every record**. The old directories stay:
+their `repos/` hold the work not pushed.
 
-1. Stop workriver on every machine and end the agents, as in step 1 of the
-   last part. Services started on another directory neither end nor show
-   agents that still run.
-2. On the always-on machine, or the one Mac, the user runs the installed
-   version's installer with a directory that does not exist yet, in a folder
-   that does: `~/workriver/VERSION/install.sh --data /a/new/directory`. On a
-   Mac they then run the two start commands it prints.
-3. They set the page's password with the `account password` command it
-   prints, and sign in.
+1. The user stops workriver everywhere, the data service first, so that it
+   starts no agent again. It is on the always-on machine, or the one Mac,
+   alone: `systemctl --user disable --now workriver-data`, or Ctrl+C in the
+   window of `serve`. Then `machine` on every computer, this one too, with the
+   check of its old directory, all as in step 2 of (b). New data neither end
+   nor show an agent that still runs.
+2. Where the data service was, they run the installed version's installer with
+   a directory that does not exist yet, in a folder that does:
+   `~/workriver/VERSION/install.sh --data /a/new/directory`. If it prints
+   commands to start, they run those.
+3. They set the page's password: the installer asks for it, or prints the
+   `account password` command for it. Then they sign in.
 4. They join every other machine again, as in step 3 of (b), each with a new
    directory too, and add the harnesses and every project.
 
