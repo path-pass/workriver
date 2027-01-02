@@ -14,6 +14,8 @@ test.use({ timezoneId: 'Asia/Tokyo' })
 const view = (page: Page) => page.locator('[data-schedules]')
 const row = (page: Page, words: string) => page.locator('[data-schedule]').filter({ hasText: words })
 const box = (page: Page, id: string) => page.locator(`[data-suggestion="${id}"]`)
+/** The suggestions are drawn whole: also whose they are, which is a read of its own and moves the link after it. */
+const named = (page: Page, ids: string[]) => Promise.all(ids.map(id => expect(box(page, id)).toContainText('By managerSee its message')))
 /** The project's schedules on a narrow page, where the middle is a place of its own. */
 async function narrow(page: Page, d: Daemon, id: string) {
   await page.setViewportSize({ width: 420, height: 860 })
@@ -215,6 +217,7 @@ test('a suggestion is opened by its card, read whole and accepted; one that come
   // 08:00 four hours west of Greenwich, in this browser's time.
   await expect(box(page, one.id)).toContainText(/Daily at 08:00 \(Etc\/GMT\+4\).*First run if you accept now: .* 9:00/)
 
+  await named(page, [one.id])
   const placed = await places(view(page))
   const two = await suggest(d, id, 'Count the open requests')
   await expect(view(page).getByRole('button', { name: '1 new' })).toBeVisible()
@@ -250,7 +253,7 @@ test('a suggestion answered in another window says so in its place', async ({ pa
   const one = await suggest(d, id, 'the one')
   const two = await suggest(d, id, 'the two')
   await signIn(page, d, { path: `/p/${id}?view=schedules` })
-  await expect(page.locator('[data-suggestion]')).toHaveCount(2)
+  await named(page, [one.id, two.id])
   const before = await places(view(page))
   const other = await browser.newContext()
   try {
@@ -276,6 +279,7 @@ test('suggestions accepted and rewritten elsewhere move nothing on a narrow page
   const last = await suggest(d, id, 'the last')
   await narrow(page, d, id)
   await expect(box(page, day.id)).toContainText('First run if you accept now')
+  await named(page, [hours.id, day.id, last.id])
   const before = await places(view(page))
   for (const s of [hours, day]) {
     expect((await d.api.post(`/api/schedules/${s.id}/accept`, {})).status).toBe(200)
