@@ -3,6 +3,7 @@
 // goes back. A task's thread has a head (TaskHead.tsx): the task's name, whose facts are in its
 // panel in the middle (intents/detail/); any other thread has none.
 import { useMemo, type ReactNode } from 'react'
+import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
 import { isNotHere } from '../api/client'
 import { useLive } from '../api/useLive'
@@ -43,9 +44,11 @@ export function Conversation({ of, at, head, talk, intentNo, task, footer }: { o
   const opened = useMemo(() => new Opened(), [of.project, of.intent, of.root])
   return (
     <CardPlace.Provider value={{ intentNo }}>
-      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} ready={talk.ready} outbox={outbox} opened={opened} />
+      <div className={cn('flex min-h-0 flex-1 flex-col', of.root === undefined && 'talk-ground')}>
+        <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} ready={talk.ready} outbox={outbox} opened={opened} />
+      </div>
       {(footer || talk.open) && (
-        <div className="mt-auto flex-none">
+        <div className="flex-none">
           {footer}
           {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
         </div>

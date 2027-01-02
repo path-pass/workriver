@@ -6,7 +6,6 @@ const en = {
   less: 'less',
   handoff: { line: 'What the line was closed with', team: 'What the team finished with' },
   key: {
-    label: 'Lines',
     fold: 'fold',
     folded_one: '{{count}} line',
     folded_other: '{{count}} lines',
@@ -15,7 +14,6 @@ const en = {
     more_other: '+ {{count}} more',
     filter: 'Filter by branch',
     close: 'close',
-    none: 'No lines yet.',
     state: { working: 'working', waiting: 'waiting', ready: 'ready to merge', readyClose: 'ready to close', closed: 'closed', dropped: 'dropped' },
     merged: 'merged {{sha}}',
     failed: 'failed',
@@ -203,6 +201,7 @@ const en = {
   graph: {
     label: 'Flow',
     unregistered: 'Unregistered',
+    commit: 'Commit',
     empty: 'No tasks yet.',
     blind: 'blind',
     waits: 'waiting for you',

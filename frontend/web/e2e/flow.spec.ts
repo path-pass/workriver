@@ -716,6 +716,26 @@ test("with the intent's tasks not read, a narrow page's review says so and reads
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
+test("with the intent's tasks not read, a narrow page's commit says so and reads them again", async ({ page, d }) => {
+  const c = codeLine(d.data)
+  let fail = true
+  await page.route(`**/api/intents/${c.intent}/tasks`, r => (fail ? r.fulfill({ status: 500, json: {} }) : r.continue()))
+  await signIn(page, d)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=flow&commit=${'a'.repeat(40)}`)
+  await page.getByRole('navigation', { name: 'Places' }).getByRole('button', { name: 'Work' }).click()
+  const at = page.locator('[data-loose]')
+  const again = at.locator('[data-failed]').getByRole('button', { name: 'try again' })
+  await expect(again).toBeVisible()
+  await expect(at.locator('[data-placeholder]')).toHaveCount(0)
+  fail = false
+  await again.click()
+  await expect(at.locator('[data-failed]')).toHaveCount(0)
+  // No line has that commit, or no code has arrived: either way it was read.
+  await expect(at.locator('[data-not-here]').or(at.getByText('No code has arrived yet.'))).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('the line of the finding that caused a task opens its review with that finding unfolded', async ({ page, d }) => {
   const i = await reviewed(d)
   const t = i.tasks.find(t => (t as Task & { kind: string }).kind === 'implement')!
@@ -970,6 +990,16 @@ for (const [lang, words] of Object.entries(REVIEWERS)) {
   })
 }
 
+/** A role of the page's colours, as it is computed. */
+const role = (page: Page, name: string) =>
+  page.evaluate(name => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.color = `var(${name})`
+    const is = getComputedStyle(probe).color
+    probe.remove()
+    return is
+  }, name)
+
 test("a commit that names no task has a node of its own once its code arrives, takes its task there, and stands in that task's Output until it is let go", async ({ page, d }) => {
   const c = codeLine(d.data)
   makeRepository(d.data)
@@ -980,15 +1010,22 @@ test("a commit that names no task has a node of its own once its code arrives, t
   const t = tasks.find(t => t.line === c.line && t.kind === 'implement')!
   await page.setViewportSize({ width: 1440, height: 1600 })
   await openFlow(page, d, c.project, c.intent)
-  const loose = page.locator('.fnode[data-look="loose"]')
+  // A task of its line is under way: no gap to close yet.
+  const loose = page.locator('.fnode[data-look="quiet"]')
   await expect(loose).toHaveCount(2)
-  await expect(loose.first()).toContainText('Unregistered')
+  await expect(page.locator('.fnode[data-look="loose"], .mini-loose')).toHaveCount(0)
+  await expect(page.locator('.mini-quiet')).toHaveCount(2)
+  await expect(loose.first()).toHaveCSS('border-style', 'dashed')
+  await expect(loose.first()).toHaveCSS('border-color', await role(page, '--flow-line'))
+  await expect(page.locator('.mini-quiet').first()).toHaveCSS('fill', await role(page, '--line-2'))
+  await expect(loose.first()).toContainText('Commit')
   await expect(loose.first()).toContainText('the app now')
-  const places = () => page.locator('.fnode:not([data-look="loose"])').evaluateAll(ns => ns.map(n => (n.closest('.react-flow__node') as HTMLElement).style.transform))
+  const places = () => page.locator('.fnode:not([data-look="quiet"])').evaluateAll(ns => ns.map(n => (n.closest('.react-flow__node') as HTMLElement).style.transform))
   const before = await places()
   await loose.first().click()
   await expect(page).toHaveURL(/[?&]commit=[0-9a-f]{40}$/)
   const at = page.locator('[data-loose]')
+  await expect(at.locator('[data-panel-head]')).toContainText('Commit · ')
   await expect(at).toContainText('the app now · 5 files')
   // Its conversation is the channel's: it has no thread.
   await expect(page.locator('[data-box]')).toBeVisible()
@@ -1003,6 +1040,32 @@ test("a commit that names no task has a node of its own once its code arrives, t
   await output.getByRole('button', { name: 'Unlink' }).click()
   await expect(output.locator('[data-commit]')).toHaveCount(0)
   await expect(loose).toHaveCount(2)
+})
+
+test.describe('with a task of its line handed in and none under way', () => {
+  test.use({ seeded: { profile: 'small', options: { before: makeRepository, edit: "update task set state = 'delivered' where state = 'doing';" } } })
+  test('a commit that names no task is a gap to close: red in the flow and the small map, and its panel says so', async ({ page, d }) => {
+    const c = codeLine(d.data)
+    await copied(d, c)
+    await page.setViewportSize({ width: 1440, height: 1600 })
+    await openFlow(page, d, c.project, c.intent)
+    const loose = page.locator('.fnode[data-look="loose"]')
+    await expect(loose).toHaveCount(2)
+    await expect(page.locator('.mini-loose')).toHaveCount(2)
+    await expect(loose.first()).toHaveCSS('border-color', await role(page, '--del'))
+    await expect(page.locator('.mini-loose').first()).toHaveCSS('fill', await role(page, '--del'))
+    await expect(page.locator('.fnode[data-look="quiet"]')).toHaveCount(0)
+    await loose.first().click()
+    const at = page.locator('[data-loose]')
+    await expect(at.locator('[data-panel-head]')).toContainText('Unregistered · ')
+    // Given to a task here, it is no gap any more.
+    await page.getByRole('combobox', { name: 'It belongs to task' }).click()
+    await page.getByRole('option').first().click()
+    await expect(at.locator('[data-owner]')).toBeVisible()
+    await expect(at.locator('[data-panel-head]')).toContainText('Commit · ')
+    await expect(at).not.toContainText('names no task')
+    await expect(loose).toHaveCount(1)
+  })
 })
 
 test('before any code arrives a task says what the code page says; a commit linked as soon as it is made is there once its code arrives', async ({ page, d }) => {
@@ -1021,7 +1084,7 @@ test('before any code arrives a task says what the code page says; a commit link
 
   // Its machine is given its lines again, and looks: the page reads what has arrived by itself.
   await d.bounce(() => makeRepository(d.data))
-  const loose = page.locator('.fnode[data-look="loose"]')
+  const loose = page.locator('.fnode[data-look="quiet"]')
   await expect(loose).toHaveCount(2, { timeout: 30_000 })
   const hash = commitMore(c, 'later.ts', 'export const later = 1\n')
   const link = (commit: string) => d.api.post(`/api/tasks/${t.id}/commits`, { commit })
@@ -1302,13 +1365,55 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await drawn(gate, three, dashes, '3px', /, not its main prerequisite$/)
   await drawn(two, three, 'none', '3px', /, its main prerequisite$/)
   await expect(page.locator(`.fnode[data-task="${three}"]`)).toContainText('waiting for you')
-  const violet = await page.evaluate(() => {
-    const probe = document.body.appendChild(document.createElement('i'))
-    probe.style.color = 'var(--you)'
-    const is = getComputedStyle(probe).color
-    probe.remove()
-    return is
-  })
+  const violet = await role(page, '--you')
   await expect(edge(gate, three).locator('path.react-flow__edge-path')).toHaveCSS('stroke', violet)
   await expect(edge(two, three).locator('path.react-flow__edge-path')).not.toHaveCSS('stroke', violet)
+})
+
+for (const from of ["a task's node", "its delivery's card in the chat"])
+test(`a document's window opened from ${from} stays at its version when the next one comes, until a press`, async ({ page, d }) => {
+  const i = await busiest(d)
+  const t = i.tasks.find(t => t.state === 'delivered' && (t as Task & { kind: string }).kind === 'implement')!
+  const doc = (version: number) => ({ id: `0193a000-0000-7000-8000-00000000000${version}`, doc: 1, version, title: `Take ${version}`, task: i.tasks[0]!.id, task_no: i.tasks[0]!.no, gate: false })
+  let newest = 2
+  await page.route(`**/api/tasks/${t.id}`, r => rewrite(r, b => { b.task.given = [{ id: 'g1', used: 'input', output: doc(1), newer: doc(newest) }] }))
+  await page.route('**/api/outputs/*', r => {
+    const v = Number(new URL(r.request().url()).pathname.at(-1))
+    return r.fulfill({ json: { output: doc(v), text: Array.from({ length: 80 }, (_, k) => `Paragraph ${k + 1} of take ${v}.`).join('\n\n'), files: [{ id: `f${v}`, name: `take-${v}.txt`, mime: 'text/plain', size: 4 }] } })
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFlow(page, d, i.project, i.id)
+  if (from === "a task's node") await node(page, t.id).click()
+  else {
+    // Shown, for it is to the teamlead.
+    await page.evaluate(() => localStorage.setItem('workriver.next.agent-notices', 'show'))
+    await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=agents&task=${t.id}`)
+    await page.locator('aside').last().locator('[data-card="delivered"]').getByRole('button', { name: 'see the result' }).click()
+  }
+  await panel(page, t.id).getByRole('button', { name: 'v2 exists' }).click()
+  const w = page.locator('[data-viewer]')
+  const title = w.locator('[data-slot="dialog-title"]')
+  const body = w.locator('[tabindex="0"]').filter({ has: page.locator('[data-output-body]') })
+  await expect(w.getByText('Paragraph 40 of take 2.')).toBeAttached()
+  await body.evaluate(e => (e.scrollTop = 700))
+  const next = w.getByRole('button', { name: 'v3 exists' })
+  await expect(next).toHaveCount(0)
+  const at = () => w.evaluate(e => ({ title: e.querySelector('[data-slot="dialog-title"]')!.textContent, wide: e.querySelector('[data-slot="dialog-title"]')!.getBoundingClientRect().width, top: e.querySelector('[data-output-body]')!.parentElement!.scrollTop, text: e.querySelector('[data-output-body]')!.textContent }))
+  // once: as it stood before the next version came.
+  const was = await at()
+  expect([was.title, was.top, was.text!.includes('take-2.txt')]).toEqual(['d1 v2 Take 2', 700, true])
+  // Version 3 is handed in: the page reads the task again.
+  newest = 3
+  expect((await d.api.post(`/api/intents/${i.id}/edit`, { goal: `A goal changed, ${Math.random()}.` })).status).toBe(200)
+  await expect(next).toBeVisible()
+  await expect(next).toHaveText('v3')
+  await settled(page)
+  await expect.poll(at).toEqual(was)
+  await next.click()
+  await expect(title).toHaveText('d1 v3 Take 3')
+  await expect(w.getByText('Paragraph 40 of take 3.')).toBeAttached()
+  await expect(w.getByText('take-3.txt')).toBeAttached()
+  await expect(next).toHaveCount(0)
+  await expect(w).toBeFocused()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

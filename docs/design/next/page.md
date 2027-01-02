@@ -194,6 +194,9 @@ reader may not read, is drawn as "不在这里"** (the id's first 8 characters i
 no title, no link): an id carries no right, and its name and title come only through the
 reader's scope, the one `access` builds for the reader ([permissions.md](permissions.md)
 rules 3 and 4; chat.md section 5).
+**A chip stays in its sentence**: its number never breaks, and a title is cut at 12 em with
+an ellipsis, whole on hover and on focus. Only a thread's head, which has the line to
+itself, has the title whole.
 
 **One rule for code** (the user, 2026-12-03, answering PROPOSED 21: «行，按你的»): **an id in
 a message's prose is drawn as its name; an id inside code (a fenced block or inline
@@ -692,7 +695,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
 - **What a task was given** is under its text, what it is to change with the rest, a link each, by its number and title, to its text; beside one whose document
-  has a newer version, "v2 exists", a link to that; what a review reads apart, above its text. With none: "Given no output: the text alone."
+  has a newer version, "v2 exists", a link to that, whose window stays at the version it was opened with: when the next one
+  comes it offers "v3" in its head, in room kept for it, and only a press goes there; what a review reads apart, above its text. With none: "Given no output: the text alone."
 - **A gate shows what it asks about**: the versions it was given (task-panel.md 2.15), before it waits, while it does
   and once it is answered; the answer never waits for one to be opened or read. With none it is a plain question, and nothing is said of it.
 - **A gate is answered here and nowhere else** (W26). A manual test and a design confirmation
@@ -797,7 +801,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   for the flow, the link is taken as it is); else the one its message's trailer names, `Task: i14#9`, in the
   line's own intent; else no task's. A merge that names no task is not counted among those: git writes its message, and
   each merge of the base would be one. The page works it out from the tasks' rows (`linked`) and the
-  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow, the panels and "Unregistered".
+  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow and the panels.
 - **In the panel**, at the head of Output, the oldest first: its subject, how many files, lines added and removed; "linked by hand" and
   "Unlink" of one that was. In the Input of a review, the files the reviewed task's commits changed, each once, merges aside; none
   while the review is open: "No changes yet", said by the counts of what was read last, whatever waits behind "list changed" or
@@ -805,10 +809,12 @@ the present page's panel: the same order, words and marks, on what the new recor
   the panel of a commit of no task too. One with more commits than are listed says so under its task's. A commit linked to a review stands in that review's own Output.
 - **They move nothing** (10): the panel waits for them, 2 s at most, before it is drawn. One that comes after that, over what was handed in or in a
   review's Input, waits behind "list changed" (10), in a place that was there.
-- **A commit of no task has a node** in the flow: dashed, red, its id's first 8 digits, "Unregistered", its subject, its branch. It has no
+- **A commit of no task has a node** in the flow: dashed, its id's first 8 digits, its subject, its branch, and what it is (the user, 2027-01-01). **Red, "Unregistered"**,
+  a gap to close, only once a task of its line was handed in (`delivered`) and none is under way (`doing`); **before that grey, "Commit"**: where nothing is handed in it stays so.
+  A review and a gate hand in no commits and do not count. The node, the small map and the panel's head read one answer (`intents/commits.ts` `looseOf`); before the tasks are read the head has no word. It has no
   line to a task and is not laid out with them: these nodes stand under the tasks, or at their right when the graph is higher than wide,
   and no task moves when they come. Picked, its panel says that its input is unknown and has the choice of a task of its line,
-  gates aside (W40); once it is one's, that task stands there, a link. Its conversation is the channel's.
+  gates aside (W40); once it is one's, that task stands there, a link, its head is "Commit" and no gap is named. Its conversation is the channel's.
 - **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line, one after another, when the flow opens,
   on a notice of `code` or `projects` (14.3), and when a line comes or changes its branch or base; of a closed line, by the panel of a task
   on it. It is the data service's copy, as in the code view, whatever machine the line is on ([machines.md](machines.md) 5): a commit
@@ -819,7 +825,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   what was read last ("No changes yet", or nothing).
 - **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the repository's copy does not have it, unchecked, and
   the command says so. One the copy has, by whatever line, is checked, though the task's own line has no code yet. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
-  meant stays "Unregistered".
+  meant stays of no task.
 
 ### 5.2 Code (decision 128)
 
@@ -1484,6 +1490,17 @@ conversation stays the one that was open.
   (`replies_shown`, counted by the service by the same rule, chat.md 3.4). The root of a
   task's own thread is not drawn in it, its head saying the same, unless an address names it.
   This changes neither "needs you" nor what counts as read nor what is delivered.
+- **In a channel a topic is a block** (`--talk-block` on `--talk-ground`), its replies line in
+  it; so is a card the user answers: a request, a question, a gate. What workriver says and a
+  run of folded messages lie on the ground between them, without one. A thread is one topic and
+  has no blocks.
+- **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
+  and in its thread; a question's card has its first question there. It ends at `。？！`, or at `.?!` before a space or
+  the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
+  code or emphasis ends it, and one that ends within 12 columns (a full-width character is two, a reference twelve)
+  goes on to the next. Without an end the paragraph is the heading whole, up to 160 characters, and above that there is none.
+  A heading or a wholly bold line at the start is it; a list, a table or code at the start: none. The source is never cut:
+  the parser's tree is (`content/first.ts`), so a link in it works wherever in what was read its address stands.
 - **Messages** are real rows: each message shown is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
   it is turned off: with it a jump to an old message ended out of view in Chromium). They are
@@ -1994,7 +2011,8 @@ One that waits already says so and is still answerable.
 
 **A question the agent does not wait for** (record `question`, chat.md 7; the user,
 2026-12-13 and 2026-12-29). There is no request and no approval (sidecar.md 5.5); the agent
-works on, and the card says so beside "send": "it goes on without waiting".
+works on, and the card says so beside "send": "it goes on without waiting". Its first question
+is the message's heading (7.1) and is not said again in the card; asked in a thread, it is in the form.
 
 - **Not answered**: the form below, its choices always one of several, with "another answer".
   "Send", once all are answered and the agents are read (before, a closed one is not known to
@@ -2002,7 +2020,7 @@ works on, and the card says so beside "send": "it goes on without waiting".
   each question its title as a quote, an empty line, the answer. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft: a card
   has one answer. A change of mind is written in the box.
-- **Answered**: "answered · You · <when>", the message sent with its state line (section 9),
+- **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
   is in (delivery.md section 5), so it takes effect while the agent works on.
 - **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
