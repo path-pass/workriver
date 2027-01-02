@@ -382,6 +382,9 @@ describe('a schedule’s cards', () => {
     expect(text()).not.toContain('Answer once')
     await draw(card_({ id: 'm2' }))
     expect(text()).toContain('Read the issues. The instruction: again')
+    // Without the line that ends workriver's words, all of it as it came.
+    await draw(card_({ id: 'm3', text: 'Scheduled instruction put in force by the user', long: true }))
+    expect(text()).toContain('Scheduled instruction put in force by the user')
   })
 
   it.each([
