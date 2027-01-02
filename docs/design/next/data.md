@@ -295,21 +295,6 @@ the manager suggests: (new) --> proposed --> in_force             (the user acce
                                          --> outdated             (another text came in force, or a newer suggestion)
 ```
 
-**`schedule`** `+u` — an instruction to the project's manager and when it is due
-([runtime.md](runtime.md) 6.1). Since version 4.
-
-| Column | |
-|---|---|
-| `project_id` | |
-| `text` | The instruction, in the one normal form of a rule's text, not blank, at most 8 KiB of UTF-8 |
-| `daily_at?`, `zone?` | Every day at `HH:MM` in that zone, by its IANA name |
-| `every_minutes?` | Or every so many minutes of real time: a multiple of 30 from 30 to 1440. The page shows hours. The table holds a row to one of the two shapes, whole |
-| `counts_from?` | UTC: when the rule was put in force, or the schedule resumed. None exactly in a suggestion's states |
-| `state` | `active` / `paused` / `deleted`; of a suggestion `proposed` / `declined` / `outdated` |
-| `agent_id?`, `message_id?` | The manager that suggested it, and the message that carries the suggestion: both or neither |
-| `next_at?` | UTC: when the next run is due. There exactly while it is `active` |
-| `last_message_id?` | The last run. Whether it has ended, and how, is its delivery's |
-
 - **The three are apart**: each has its own numbers, its own version in force and its own open
   suggestion. A change is to one of them, so moving a rule from one to another is two.
 - **Version 0** means that the text was never in force, and nothing else. A text the user emptied
@@ -334,6 +319,37 @@ the manager suggests: (new) --> proposed --> in_force             (the user acce
   a change it draws ([page.md](page.md) 4).
 - The row in force is ended before the next one takes its place; it is in force since its
   `updated_at`. The history is kept. The page does not show it.
+
+**`schedule`** `+u` — an instruction to the project's manager and when it is due
+([runtime.md](runtime.md) 6.1). Since version 4.
+
+| Column | |
+|---|---|
+| `project_id` | |
+| `text` | The instruction, in the one normal form of a rule's text, not blank, at most 8 KiB of UTF-8 |
+| `daily_at?`, `zone?` | Every day at `HH:MM` in that zone, by its IANA name |
+| `every_minutes?` | Or every so many minutes of real time: a multiple of 30 from 30 to 1440. The page shows hours. The table holds a row to one of the two shapes, whole |
+| `counts_from?` | UTC: when the rule was put in force, or the schedule resumed. None exactly in a suggestion's states |
+| `state` | `active` / `paused` / `deleted`; of a suggestion `proposed` / `declined` / `outdated` |
+| `agent_id?`, `message_id?` | The manager that suggested it, and the message that carries the suggestion: both or neither |
+| `next_at?` | UTC: when the next run is due. There exactly while it is `active` |
+| `last_message_id?` | The last run. Whether it has ended, and how, is its delivery's |
+
+```
+the user makes one:   (new) --> active <--> paused --> deleted   (also from active)
+the manager suggests: (new) --> proposed --> active              (the user accepts)
+                                         --> declined            (the user declines)
+                                         --> outdated            (the manager's correction took its place)
+```
+
+- **A suggestion's text and rule never change**, so an answer names the suggestion alone, and what
+  comes in force is what the user was shown. Its time counts from the acceptance, however late.
+- **Bounds.** A suggested text takes at most 2 KiB, for the user reads it whole, and at most five of
+  a project are `proposed` at once. W43 holds both in its unit, the table neither.
+- **A suggestion retires no other** but the one its `--replaces` names, while that one is `proposed`.
+  So one that a machine kept in a cut, and hands in late, takes nothing newer away.
+- An accepted one keeps `agent_id` and `message_id`: where it came from. Its words are the user's
+  from then on, and the page no longer gives them as the manager's.
 
 **`repository`** `+u` — one of a project's repositories. **A project has a list of them**; a
 project with one repository is a list of one, with no special case. **[one-way]**

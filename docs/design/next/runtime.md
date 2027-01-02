@@ -349,6 +349,11 @@ The user puts an instruction to a project's manager in force with a rule of when
 ([data.md](data.md) 6.1, `schedule`; W42). Each sending of it is a **run**: a message to the
 manager, signed by workriver, its record the schedule.
 
+**The manager may suggest one** (W43) and does no more: it sends no run and is in no brief as a
+schedule before the user has accepted it (W44), and then counts from that moment, however long it
+waited. From then on it is the user's, as if the user had written it. The manager is told only that
+it was accepted or declined.
+
 **When it is due.** `next` of a rule after a time is the first due time strictly after it.
 
 - *Every day at a time*: in the rule's zone. A local time that the clock leaves out is as much

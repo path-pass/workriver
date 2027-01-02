@@ -101,7 +101,7 @@ One term per concept, used in every file.
 | cut off | Of a machine: its connection to the data service is down. Nothing new is known of it and nothing can be given to it ([services.md](services.md) section 6.3) | — |
 | project | One or more repositories and their goal | `project` |
 | project's rules | Three texts the user writes on how the project's work is run: **for everyone** (what holds for whoever writes, runs or commits something), **for running the work** (branches, reviews, merges, when the user is asked) and **for the manager** (what comes first, what it may decide, how it reports). Each role's brief has its own ([agents-cli.md](agents-cli.md) 6.1) | `project_rules` |
-| schedule | An instruction to a project's manager and when it is due: every day at a time of a zone, or every so many hours. Only the user puts one in force; the page calls it a scheduled instruction ([runtime.md](runtime.md) 6.1) | `schedule` |
+| schedule | An instruction to a project's manager and when it is due: every day at a time of a zone, or every so many hours. Only the user puts one in force; the manager can suggest one, which is nothing before the user accepts it. The page calls it a scheduled instruction ([runtime.md](runtime.md) 6.1) | `schedule` |
 | run | One sending of a schedule's instruction to the manager: a message that workriver signs, with its delivery | `message`, `delivery` |
 | repository | One of a project's repositories: a name and a code source. A project with one is a list of one | `repository` |
 | code source | Where a repository's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/<repository name>/` (remote) or at that path (local) | `repository.source` |
