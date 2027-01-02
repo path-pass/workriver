@@ -2,7 +2,7 @@
 // its result fills the field. Only an edit supplies a path to execute.
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
-import { visible, visibleStrict } from '@/content/visible'
+import { editedStrict, visible, visibleStrict } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { Input } from '@/ui/primitives/input'
@@ -72,6 +72,7 @@ function Programs({ machine, onAdded, close }: { machine: Machine; onAdded: (har
           {(['claude', 'codex'] as const).map(harness => {
             const selected = choices.find(p => p.harness === harness)
             const result = found?.programs.find(p => p.harness === harness)
+            const path = (result ?? selected)?.path ?? ''
             return (
               <div key={harness} className="flex flex-col gap-2 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -85,8 +86,8 @@ function Programs({ machine, onAdded, close }: { machine: Machine; onAdded: (har
                 {selected && (
                   <Input aria-label={t('programPath', { program: t(harness) })} data-path={harness} disabled={act.busy}
                     className="font-mono text-xs" spellCheck={false} placeholder={t('pathHint')}
-                    value={result ? visibleStrict(result.path ?? '') : selected.path ?? ''}
-                    onChange={e => choose(choices.map(p => p === selected ? { harness, path: e.target.value } : p), harness)} />
+                    value={visibleStrict(path)}
+                    onChange={e => choose(choices.map(p => p === selected ? { harness, path: editedStrict(path, e.target.value) } : p), harness)} />
                 )}
                 {result?.reason && <p className="text-xs text-ink-2" data-reason={result.reason}>{t(`reason.${result.reason}`)}</p>}
               </div>

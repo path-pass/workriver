@@ -2321,7 +2321,8 @@ on the page. The user asks the teamlead in its channel.
   refusal's words and copied details) and at each other place that draws one itself
   (`src/next/shown.test.tsx` reads the source for a `.name` or `.title` drawn without it).
   Ids, form values, addresses and what is sent back (a download's name, a copy) stay as they
-  are. Commands, folders and paths use its strict form (5.2, 5.3, 8.3).
+  are. Commands, folders and paths use its strict form (5.2, 5.3, 8.3); a path in a field that is
+  edited is shown by it, and what is sent is the path (`editedStrict`).
 - Times: relative under a day, then the date; the full time on hover.
 - Layout holds in all three languages (DESIGN.md).
 

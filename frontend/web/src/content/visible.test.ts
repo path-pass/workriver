@@ -3,7 +3,7 @@
 // the word joiner, a byte order mark, a filler, the tags) as its code point, so two texts that
 // differ never look the same. One class: Unicode's Default_Ignorable_Code_Point (security.md).
 import { describe, expect, it } from 'vitest'
-import { visible, visibleStrict } from './visible'
+import { editedStrict, visible, visibleStrict } from './visible'
 
 describe('visible', () => {
   it('a zero-width joiner between two letters is shown, as the direction controls are (P1-5)', () => {
@@ -48,6 +48,28 @@ describe('visible', () => {
   it('a line or paragraph separator is its code point: WebKit starts a line at one, and a title would read as several', () => {
     expect(visible('one\u2028d9 v8 two\u2029three')).toBe('one⟨U+2028⟩d9 v8 two⟨U+2029⟩three')
   })
+})
+
+describe('editedStrict: the text, once what visibleStrict shows of it was edited', () => {
+  const s = '/a\u202e\u200b b\u00a0c\u{1f600}'
+  const shown = visibleStrict(s)
+  it.each([
+    ['nothing changed', shown, s],
+    ['put in before', `~${shown}`, `~${s}`],
+    ['put in between two marks', shown.replace('⟩⟨', '⟩x⟨'), s.replace('\u202e', '\u202ex')],
+    ['put in after', `${shown}!`, `${s}!`],
+    ['one mark of two taken out, the first', shown.replace('⟨U+202E⟩', ''), s.replace('\u202e', '')],
+    ['and the second', shown.replace('⟨U+200B⟩', ''), s.replace('\u200b', '')],
+    ['a mark that lost its end', shown.replace('⟨U+00A0⟩', '⟨U+00A0'), s.replace('\u00a0', '')],
+    ['its beginning', shown.replace('⟨U+00A0⟩', 'U+00A0⟩'), s.replace('\u00a0', '')],
+    ['a letter within', shown.replace('⟨U+00A0⟩', '⟨U+0A0⟩'), s.replace('\u00a0', '')],
+    ['a mark written over with as many letters', shown.replace('⟨U+00A0⟩', 'letters'), s.replace('\u00a0', 'letters')],
+    ['an emoji changed for one that begins alike', shown.replace('\u{1f600}', '\u{1f601}'), s.replace('\u{1f600}', '\u{1f601}')],
+    ['all of it', '/x', '/x'],
+    ['emptied', '', ''],
+  ])('%s', (_, now, text) => expect(editedStrict(s, now)).toBe(text))
+
+  it('the letters of a mark that the text itself has are its own', () => expect(editedStrict('/⟨U+202E⟩', '/⟨U+202E⟩x')).toBe('/⟨U+202E⟩x'))
 })
 
 describe('visibleStrict: for a command, a folder, a path (no emoji exception)', () => {
