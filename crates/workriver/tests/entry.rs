@@ -3025,11 +3025,12 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let new = json!({"name": "reviewer-two", "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T6a");
     // A name is read by a person, beside workriver's own words: by either way in it is one short
-    // line that hides nothing, a space at its ends neither, and is nobody else's. A joiner alone is none; one within a name stays.
+    // line, its words with a single space between them, and is nobody else's, in the page's three
+    // languages. A joiner alone is none; one within a name stays.
     let long = "n".repeat(41);
     for path in [path.clone(), format!("/api/intents/{i}/agents")] {
-        for name in ["", " ", "\u{200d}", "two\nlines", "two\u{2028}lines", "a\tb", "fire\u{202e}xof", "user\u{200b}", long.as_str(), "workriver", "User", "YOU", "human", "Manager", "teamlead", "builder ", " builder", "builder\u{a0}"] {
-            refused_in_state(post(s.port, &path, tl, &json!({"name": name, "harness": "claude"})), "A worker's name is one line of 1 to 40 characters with nothing hidden in it and no space at its ends, and not workriver, user, you, human, manager or teamlead.");
+        for name in ["", " ", "\u{200d}", "two\nlines", "two\u{2028}lines", "two\u{2029}lines", "a\tb", "fire\u{202e}xof", "user\u{200b}", long.as_str(), "workriver", "User", "YOU", "human", "Manager", "teamlead", "builder ", " builder", "builder\u{a0}", "two  words", "two\u{a0}words", "two\u{3000}words", "你", "あなた", "マネージャー", "チームリード"] {
+            refused_in_state(post(s.port, &path, tl, &json!({"name": name, "harness": "claude"})), "A worker's name is one line of 1 to 40 characters with something to read in it: words with a single space between them, none of the signs workriver takes out of a message (zero-width spaces, direction marks), and not workriver, user, you, human, manager, teamlead, 你, あなた, マネージャー or チームリード.");
         }
     }
     let a = ok(post(s.port, &path, tl, &new));
@@ -3277,10 +3278,12 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     refused_but(&fx, &s, &user, &finish, &json!({"handoff": "all done"}), &["the other intent's teamlead"], "T1");
     // T14 agent start: a worker of the intent, with a harness installed here.
     let path = format!("/api/intents/{i}/agents");
-    let new = json!({"name": "second", "harness": "claude"});
+    let name = format!("second 名\u{200d}{}", "名".repeat(31));
+    assert_eq!((name.chars().count(), name.len() > 90), (40, true), "characters count, not bytes");
+    let new = json!({"name": name, "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T14");
     let a = ok(post(s.port, &path, tl, &new));
-    assert_eq!((a["agent"]["role"].clone(), a["agent"]["intent"].clone(), a["agent"]["name"].clone(), a["agent"]["blind"].clone()), (json!("worker"), json!(i), json!("second"), Value::Null), "{a}");
+    assert_eq!((a["agent"]["role"].clone(), a["agent"]["intent"].clone(), a["agent"]["name"].clone(), a["agent"]["blind"].clone()), (json!("worker"), json!(i), json!(name), Value::Null), "{a}");
     refused_in_state(post(s.port, &path, tl, &new), "is taken");
     refused_in_state(post(s.port, &path, tl, &json!({"name": "third", "harness": "nothing-here"})), r#"Harness "nothing-here" has not been added on this machine. Harnesses available: claude, codex"#);
     // T15 agent stop: a turn of a worker of the intent.

@@ -912,13 +912,15 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
 
 /// The most characters of a worker's name.
 const NAME: usize = 40;
-/// What the page and the agents call somebody else: no worker's name, whatever its case.
-const NOT_A_WORKER: [&str; 6] = ["workriver", "user", "you", "human", "manager", "teamlead"];
+/// What the page, in its three languages (`i18n/next`), and the agents call somebody else: no
+/// worker's name, whatever its case.
+const NOT_A_WORKER: &[&str] = &["workriver", "user", "you", "human", "manager", "teamlead", "你", "あなた", "マネージャー", "チームリード"];
 
 /// Whether `name` may be a new worker's (the page says "NAME asks" in its own sentences). One that
 /// is there stays as it is.
 fn may_be_named(name: &str) -> bool {
-    workriver_chat::one_line(name, NAME) && workriver_chat::clean(name) == name && name.trim() == name && !NOT_A_WORKER.contains(&name.to_lowercase().as_str())
+    let words: Vec<&str> = name.split_whitespace().collect();
+    workriver_chat::one_line(name, NAME) && workriver_chat::clean(name) == name && words.join(" ") == name && !NOT_A_WORKER.contains(&name.to_lowercase().as_str())
 }
 
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
@@ -931,7 +933,8 @@ fn may_be_named(name: &str) -> bool {
 pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
     if !may_be_named(&new.name) {
-        return Err(Error::Invalid(format!("A worker's name is one line of 1 to {NAME} characters with nothing hidden in it and no space at its ends, and not {} or {}.", NOT_A_WORKER[..5].join(", "), NOT_A_WORKER[5]).into()));
+        let (last, others) = NOT_A_WORKER.split_last().expect("there are some");
+        return Err(Error::Invalid(format!("A worker's name is one line of 1 to {NAME} characters with something to read in it: words with a single space between them, none of the signs workriver takes out of a message (zero-width spaces, direction marks), and not {} or {last}.", others.join(", ")).into()));
     }
     nonempty("the harness", &new.harness)?;
     let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();
