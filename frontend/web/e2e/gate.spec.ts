@@ -464,8 +464,11 @@ test.describe('a merge gate', () => {
       // once: an answer recorded does not change.
       expect((await d.api.get<Whole>(`/api/tasks/${g.gate}`)).task.answers.map(a => [a.result, a.text])).toEqual([['problem', 'not before the holidays']])
 
+      const thread = page.locator('aside').last().locator(`[data-task-head="${g.gate}"]`)
+      if (width === 1440) await page.getByRole('tab', { name: 'Conversation' }).click().then(() => thread.waitFor())
       await fact('commit').locator('[data-commit-link]').click()
       await expect(page).toHaveURL(new RegExp(`view=code.*commit=${g.head}`))
+      if (width === 1440) await expect(thread, "the gate's thread stays").toBeVisible()
       await expect(page.locator('[data-commit-picker]')).toHaveValue(g.head)
       await expect.poll(() => page.locator('[data-file-row]').evaluateAll(rs => rs.map(r => r.getAttribute('data-file-row')))).toEqual(['docs/gone.md', 'img.bin'])
       await page.unrouteAll({ behavior: 'ignoreErrors' })

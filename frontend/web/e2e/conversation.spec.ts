@@ -2,9 +2,10 @@
 // on a daemon of made-up data: W22 post, W25 take back, W32 attach, W24 what counts as read;
 // threads in place of the channel; a name typed sent as its id and drawn as its chip. The
 // reader moves the view by real input (the wheel), never by a set scrollTop.
+import { rmSync, utimesSync, writeFileSync } from 'node:fs'
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { asks, atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, says, settled, test } from './fixtures'
+import { asks, atFirstMeasured, expect, fixedTest, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, says, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -436,6 +437,123 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
   // once: what the script would have left for good, had it run at any time.
   expect(await page.evaluate(() => 'ran' in window)).toBe(false)
   expect(opened).toEqual([])
+})
+
+for (const became of ['changed', 'deleted'])
+  test(`a file ${became} on the disk after it was attached: its message is refused by its name, with its words, and nothing is sent without it`, async ({ page, d }, info) => {
+    const b = await idleTeamlead(d)
+    await open(page, d, `/p/${b.project}/i/${b.intent}`)
+    const path = info.outputPath('note.txt')
+    writeFileSync(path, 'as it was')
+    await page.locator('[data-attach]').setInputFiles(path)
+    await expect(page.locator('[data-attached]')).toContainText('note.txt')
+    if (became === 'deleted') rmSync(path)
+    else {
+      writeFileSync(path, 'as it is now, and longer')
+      // A browser tells by the time of the change, in whole seconds.
+      utimesSync(path, new Date(), new Date(Date.now() + 5_000))
+    }
+    await box(page).fill('see the file')
+    await box(page).press('ControlOrMeta+Enter')
+    const sent = page.locator('[data-message^="draft:"]')
+    await expect(sent.locator('[data-not-sent="refused"]')).toContainText('note.txt was changed or deleted')
+    await expect(sent).toContainText('see the file')
+    await sent.getByRole('button', { name: 'send again' }).click()
+    await expect(sent.locator('[data-not-sent="refused"]')).toBeVisible()
+    // once: two posts were refused before they left the page.
+    expect((await d.api.get<{ messages: { text: string }[] }>(`/api/chat?place=intent:${b.intent}`)).messages.filter(m => m.text === 'see the file')).toEqual([])
+  })
+
+test('files attached and not sent stay with the draft of their conversation, whatever is opened in between, and are in no other', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  const id = await asks(d, b.intent, 'Drop the old format?')
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  const talk = page.locator('aside').last(), files = talk.locator('[data-attached] > *')
+  const attach = (name: string) => talk.locator('[data-attach]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('small') })
+  const warns = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  // once: nothing is attached, and nothing asks.
+  expect(await warns()).toBe(false)
+  await box(page).fill('two files')
+  await attach('one.txt')
+  await attach('two.txt')
+  await expect(files).toHaveCount(2)
+  expect(await warns()).toBe(true)
+  const stays = (way: string, away: () => Promise<unknown>, back: () => Promise<unknown>) => test.step(way, async () => {
+    await away()
+    await expect(files.filter({ hasText: 'one.txt' })).toHaveCount(0)
+    await back()
+    await expect(files).toHaveText([/^one\.txt/, /^two\.txt/])
+    await expect(talk.locator('[data-box]')).toHaveValue('two files')
+  })
+  await stays('a thread, which has its own', async () => {
+    await talk.locator(`[data-message="${id}"]`).hover()
+    await talk.locator(`[data-message="${id}"] [data-reply]`).click()
+    await expect(talk.locator('[data-back]')).toBeVisible()
+    await attach('three.txt')
+    await expect(files).toHaveText([/^three\.txt/])
+  }, () => talk.locator('[data-back]').click())
+  await stays('"needs you", and a page to answer, whose Talk has its own', async () => {
+    await page.getByRole('tab', { name: 'Needs you' }).click()
+    await page.locator(`[data-row="question"][data-id="${id}"] .irow`).click()
+    await expect(page.locator('[data-talk] [data-box]')).toBeVisible()
+    await expect(page.locator('[data-talk] [data-attached]')).toHaveCount(0)
+  }, () => page.getByRole('tab', { name: 'Conversation' }).click())
+  await stays('the column folded', () => page.keyboard.press('Control+\\'), () => page.keyboard.press('Control+\\'))
+  await stays('another project', async () => {
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.keyboard.type('lantern')
+    await page.getByRole('option', { name: 'lantern', exact: true }).getByRole('button').click()
+    await expect(page).not.toHaveURL(new RegExp(b.project))
+  }, async () => {
+    await page.goBack()
+    await expect(page).toHaveURL(new RegExp(b.intent))
+  })
+  await files.first().getByRole('button').click()
+  await expect(files).toHaveText([/^two\.txt/])
+  await box(page).first().focus()
+  await talk.locator('[data-send]').click()
+  await expect(talk.locator('[data-back]')).toBeVisible()
+  await expect(talk.locator('[data-message] [data-files]')).toContainText('two.txt')
+  await talk.locator('[data-back]').click()
+  await expect(files).toHaveCount(0)
+})
+
+fixedTest("the right column stays as it is while the middle goes through the intent's views and back: the same list at the same place, not read again", async ({ page, d }) => {
+  const { id: harbor, intents } = await project(d, 'harbor')
+  const at = (await Promise.all(intents.map(async i => ({ intent: i.id, task: (await d.api.get<{ items: { id: string; kind: string }[] }>(`/api/intents/${i.id}/tasks`)).items.find(t => t.kind === 'implement')?.id })))).find(i => i.task)!
+  const task = at.task!
+  const root = (await d.api.get<{ task: { thread_root: string } }>(`/api/tasks/${task}`)).task.thread_root
+  const place = `intent:${at.intent}`
+  const say = async (text: string, root?: string) => (await d.api.post<{ message: { id: string } }>('/api/chat/post', { place, root, text })).body.message.id
+  const topic = await say('A topic of its own')
+  for (const r of [root, topic, undefined]) for (let k = 1; k <= 12; k++) await say(`${k}\n\nof\n\ntwelve`, r)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, d, `/p/${harbor}/i/${at.intent}`)
+  const reads: string[] = []
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/chat') reads.push(r.url()) })
+  const list = page.locator('aside').last().locator('[data-scroller]'), panel = page.locator(`[data-task-panel="${task}"]`)
+  const view = (name: string) => page.getByRole('tab', { name, exact: true })
+  for (const beside of ['', '&talk=channel', `&talk=channel&thread=${topic}`]) await test.step(beside || 'its own thread', async () => {
+    await page.goto(new URL(`/p/${harbor}/i/${at.intent}?task=${task}${beside}`, page.url()).href)
+    await expect(panel).toBeVisible()
+    await settled(page)
+    await list.hover()
+    await page.mouse.wheel(0, -300)
+    await settled(page)
+    const was = await list.evaluateHandle(e => ({ e, top: e.scrollTop }))
+    reads.length = 0
+    const same = () => list.evaluate((e, was) => e === was.e && Math.abs(e.scrollTop - was.top) < 1 && e.scrollTop + e.clientHeight < e.scrollHeight - 1, was)
+    for (const [name, go] of [['Code', () => view('Code').click()], ['Agents', () => page.keyboard.press('3')], ['Flow', () => view('Flow').click()]] as const) {
+      await go()
+      await expect(view(name)).toHaveAttribute('aria-selected', 'true')
+      await expect(panel).toBeVisible({ visible: name === 'Flow' })
+      await settled(page)
+      // once: a list drawn anew would be another.
+      expect(await same(), name).toBe(true)
+    }
+    // once: nothing was read from the press to now.
+    expect(reads).toEqual([])
+  })
 })
 
 test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => {
