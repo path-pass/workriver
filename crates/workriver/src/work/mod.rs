@@ -1919,13 +1919,14 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             // It names other tasks and their states, and a blind review's thread is read by its reviewer.
             let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
+            let work = [Some(decision), before].iter().any(|s| matches!(s, Some(Accepted | Revised)));
+            let finished = work && !takes_work(&intent, self.b.teams_of(O, B::view(unit), std::slice::from_ref(&intent.id))?.first());
             if intent.state == IntentState::Delegated {
-                let text = self.user_decided(B::view(unit), &finding, decision, note, before, None)?;
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before, Told::Teamlead { finished })?;
                 self.posts.finding_decided(unit, &system()?, &place, Recipient::Teamlead, id, &text)?;
             }
-            let work = [Some(decision), before].iter().any(|s| matches!(s, Some(Accepted | Revised)));
-            if work && !takes_work(&intent, self.b.teams_of(O, B::view(unit), std::slice::from_ref(&intent.id))?.first()) {
-                let text = self.user_decided(B::view(unit), &finding, decision, note, before, Some(&intent.id))?;
+            if finished {
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before, Told::Manager(&intent.id))?;
                 self.posts.finding_decided(unit, &system()?, &place, Recipient::Manager, id, &text)?;
             }
             Ok(())
@@ -2017,16 +2018,15 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// What the teamlead is told of the user's decision: the decision, what it changes and what
     /// was made for the earlier one, what is next, then the user's note. Or what the manager is,
-    /// once the team of the intent `ended` has finished: also where the finding is, and the ways
-    /// to have work done there.
-    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>, ended: Option<&IntentId>) -> Result<String, Error> {
+    /// once the team has finished: also where the finding is, and the ways to have work done there.
+    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>, to: Told<'_>) -> Result<String, Error> {
         let (name, id) = (f.name(), &f.id);
         let word = |s: FindingState| format!("{s:?}").to_lowercase();
         let mut said = match decision {
             FindingState::Revised => format!("The user wants finding {name} fixed their way: follow what the user wrote below, not the finding's suggestion."),
             d => format!("The user {} finding {name}.", word(d)),
         };
-        if let Some(intent) = ended {
+        if let Told::Manager(intent) = to {
             said += &format!("\nIt is finding {id} of task {} in intent {intent}, whose team has finished. Read it with `workriver task show {} --full`.", f.task, f.task);
         }
         if let Some(was) = before {
@@ -2035,20 +2035,21 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let made: Vec<String> = self.b.tasks_in(O, view, &caused)?.iter().map(|t| format!("{} ({})", t.id, format!("{:?}", t.state).to_lowercase())).collect();
             if !made.is_empty() {
                 said += &format!(" Work already handed out for it: {}.", made.join(", "));
-                if ended.is_none() {
+                if matches!(to, Told::Teamlead { .. }) {
                     said += " Stop or adjust what is still open, and tell its agents.";
                 }
             }
         }
         let wanted = matches!(decision, FindingState::Accepted | FindingState::Revised);
-        said += &match (ended, decision) {
-            (Some(intent), _) => format!(
+        said += &match (to, decision) {
+            (Told::Manager(intent), _) => format!(
                 "\nNext: {} open the intent again with `workriver intent start-again {intent} --reopen`, with `--machine MACHINE` if its machine was removed, and post the work to its teamlead, or put it on a to-do with `workriver todo add`.",
                 if wanted { "this is work to do:" } else { "the work for it is not wanted now: take it off any to-do it is on. If what was done must be taken back," }
             ),
-            (None, FindingState::Rejected) => "\nNo work is needed for it; tell whoever waits on it, if anyone does.".into(),
-            (None, FindingState::Deferred) => "\nLeave it for now, until the user picks it.".into(),
-            (None, _) => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.".into(),
+            (_, FindingState::Rejected) => "\nNo work is needed for it; tell whoever waits on it, if anyone does.".into(),
+            (_, FindingState::Deferred) => "\nLeave it for now, until the user picks it.".into(),
+            (Told::Teamlead { finished: true }, _) => "\nNext: the manager was told too, for your team had finished when the user decided this. Add no task for it before the intent is open again; once it is, make one with `workriver task add`, this finding its `--cause`, and assign it, unless the manager put the work elsewhere. See `workriver guide review`.".into(),
+            (Told::Teamlead { finished: false }, _) => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.".into(),
         };
         Ok(note.map_or(said.clone(), |n| format!("{said}\n\n{n}")))
     }
@@ -2348,6 +2349,13 @@ pub(crate) fn starts_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &Mach
 /// The most bytes the texts of one command add to a task, as JSON; a request's own bound is the
 /// same (`http::answer::BODY_MOST`).
 pub const TEXTS_MOST: usize = 1 << 20;
+
+/// Who is told of the user's decision on a finding. A team that has `finished` takes no task.
+#[derive(Clone, Copy)]
+enum Told<'a> {
+    Teamlead { finished: bool },
+    Manager(&'a IntentId),
+}
 
 /// Findings picked to be settled, and the intents they are of.
 #[derive(Default)]

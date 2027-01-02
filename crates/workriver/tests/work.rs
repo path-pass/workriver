@@ -1717,13 +1717,14 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
 
 /// W36 once the team has finished, or the intent is done: nobody of the team acts on a decision,
 /// so the manager is told of one that makes work or calls it off, beside what the teamlead is told
-/// while the intent is delegated. Nobody new is told while the team is at work, and nobody at all
-/// of an abandoned intent.
+/// while the intent is delegated. The teamlead, which may still be open, can add no task then: its
+/// text says so, and when it can. Nobody new is told while the team is at work, and nobody at all of
+/// an abandoned intent.
 #[test]
 fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
     use FindingState::{Accepted, Deferred, Rejected, Revised};
     let (lead, both, manager, nobody): (&[&str], &[&str], &[&str], &[&str]) = (&["teamlead"], &["teamlead", "manager"], &["manager"], &[]);
-    for (state, of_work, of_none) in [("working", lead, lead), ("finished", both, lead), ("its machine removed", both, lead), ("done", manager, nobody), ("abandoned", nobody, nobody)] {
+    for (state, of_work, of_none) in [("working", lead, lead), ("finished", both, lead), ("finished, its teamlead open", both, lead), ("its machine removed", both, lead), ("done", manager, nobody), ("abandoned", nobody, nobody)] {
         let w = World::new();
         let t = w.team("one");
         let (review, f, _) = found(&w, &t, &[Level::P1, Level::P1, Level::P2, Level::P2, Level::P3]);
@@ -1737,7 +1738,9 @@ fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
             w.n.set_life(&reviewer, "closed", false);
             w.work().close_line(&t.tl, &w.own_line(&t), "the line's handoff").unwrap();
             w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
-            w.n.set_life(&t.lead.id, "closed", false);
+            if state != "finished, its teamlead open" {
+                w.n.set_life(&t.lead.id, "closed", false);
+            }
         }
         match state {
             "done" => w.work().done(&w.mc, &t.intent, None).unwrap(),
@@ -1763,6 +1766,15 @@ fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
             heard += told.len();
             let who: Vec<_> = told.iter().map(|m| m.recipient.as_deref().unwrap()).collect();
             assert_eq!(who, if makes_work { of_work } else { of_none }, "{state}: finding {k} {to:?}");
+            if let Some(m) = told.iter().find(|m| m.recipient.as_deref() == Some("teamlead")) {
+                let next = match to {
+                    Rejected => "\nNo work is needed for it;",
+                    Deferred => "\nLeave it for now,",
+                    _ if state == "working" => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it.",
+                    _ => "\nNext: the manager was told too, for your team had finished when the user decided this. Add no task for it before the intent is open again; once it is, make one with `workriver task add`, this finding its `--cause`, and assign it, unless the manager put the work elsewhere.",
+                };
+                assert!(m.text.contains(next), "{state}: finding {k} {to:?}: {next}\n--\n{}", m.text);
+            }
             let Some(m) = told.iter().find(|m| m.recipient.as_deref() == Some("manager")) else { continue };
             assert_eq!((m.author.as_str(), m.record.as_deref()), ("system", Some(f[k].as_str())));
             // What it names, where to read it, and the ways on; the user's own words last.
@@ -1779,6 +1791,13 @@ fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
                 Ok::<_, Error>(())
             }).unwrap();
             assert!(task_of(&w, &w.mc, &review).unwrap().findings.iter().any(|x| x.id == f[k]), "the manager reads what it names");
+        }
+        if state == "finished, its teamlead open" {
+            let add = || w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..w.new_task(&t, Kind::Research, "more") });
+            assert_eq!(add().unwrap_err().code(), "work.team_not_working");
+            w.work().reopen(&w.mc, &t.intent, None).unwrap();
+            w.work().reopen_line(&t.tl, &w.own_line(&t)).unwrap();
+            add().unwrap();
         }
         if state == "its machine removed" {
             invalid(w.work().reopen(&w.mc, &t.intent, None), "was removed");
