@@ -144,7 +144,7 @@ pub enum Command {
 /// What a decide gate offers.
 #[derive(clap::Args)]
 pub struct Choice {
-    #[arg(long,value_name="ID=LABEL",help="For --gate decide: an option the user picks from (ID: 1 to 32 of a-z, 0-9, -); 2 to 8, in the order shown. workriver adds Other. A pick starts no new work")] option: Vec<String>,
+    #[arg(long,value_name="ID=LABEL",help="For --gate decide: an option the user picks from (ID: 1 to 32 of a-z, 0-9, -); 2 to 8, in the order shown. workriver adds \"None of these\". A pick starts no new work")] option: Vec<String>,
     #[arg(long,value_name="ID",help="An option whose answer needs the user's note (why)")] require_note: Vec<String>,
 }
 
@@ -445,7 +445,7 @@ impl Detail {
         if !self.options.is_empty() {
             out += "\nChoices (the user picks one):";
             for o in &self.options { out += &format!("\n  {} {}{}",o.id,quoted(o.label.clone()),if o.needs_note { " (a note required)" } else { "" }); }
-            out += &format!("\n  {OTHER} Other: what the note says instead (added by workriver; a note required)");
+            out += &format!("\n  {OTHER} None of these: what the note says instead (added by workriver; a note required)");
         }
         if let Some(p) = self.picked {
             let label = self.options.iter().find(|o| o.id == p).map_or("(the note says what to do)".into(),|o| quoted(o.label.clone()));

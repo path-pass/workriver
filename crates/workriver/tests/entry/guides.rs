@@ -427,6 +427,10 @@ fn the_users_yes_comes_after_the_checks_and_before_the_request() {
     assert!(at.is_sorted(),"{at:?}: {merge}");
     let plan = run(&mut cli(&["guide","plan"]),0);
     assert!(plan.contains("decide confirms a design or another choice, merge allows one."),"{plan}");
+    // The row that ends every list, by the words the user sees it under.
+    for text in [plan.to_string(), run(&mut cli(&["task","add","--help"]),0)] {
+        assert!(text.contains("workriver adds \"None of these\".") && !text.contains("Other"),"{text}");
+    }
     let manager = run(&mut cli(&["guide","manager"]),0);
     assert!(manager.contains("Put any check the user asks for before merge in the brief."),"{manager}");
 }
