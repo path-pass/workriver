@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use workriver_chat::{Author, Channel, Chat, Message, Passed, Sought, Words};
+use workriver_chat::{Author, Channel, Chat, Message, Passed, Sought, Words, beginning, clean};
 use workriver_unit::{Fault, FaultKind};
 
 use super::{Records, View, heads};
@@ -44,7 +44,7 @@ pub struct Found {
 pub struct Hit {
     pub message: String,
     pub created_at: String,
-    /// The title of its intent.
+    /// The title of its intent. Of this and of every other name an answer holds the beginning.
     pub intent: Option<String>,
     pub excerpt: String,
     pub of: Of,
@@ -74,11 +74,14 @@ pub enum Of {
 /// proof of who wrote.
 const TOLD: [RecordKind; 6] = [RecordKind::GateAnswered, RecordKind::FindingDecided, RecordKind::FindingNoted, RecordKind::TaskNoted, RecordKind::TaskDropped, RecordKind::Intent];
 
-/// A hit as it was passed.
+/// What is kept of a hit while the rest is read: no text, which may be of any length.
 struct Seen {
-    at: Passed,
-    gate: Option<Task>,
+    id: MessageId,
+    intent: Option<IntentId>,
+    created_at: String,
     excerpt: String,
+    /// What is shown of the gate, if that is the hit.
+    gate: Option<Of>,
 }
 
 /// R29. `time` says after each message whether to read on: the answer is what was found by then.
@@ -99,7 +102,7 @@ pub fn find(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sql
             Some(task) => gate_made(b, view, &at, task)?,
             None => None,
         };
-        let asked = at.asks.as_deref().and_then(Asked::of);
+        let asked = at.asks.as_deref().map(|a| asked(a).ok_or_else(|| broken(&at.id))).transpose()?;
         let message: Vec<&str> = at.text.as_deref().into_iter().chain(asked.iter().flat_map(|a| &a.questions).flat_map(parts)).collect();
         let of_gate: Vec<&str> = gate.iter().flat_map(|g| [g.title.as_str(), &g.text].into_iter().chain(g.options.iter().map(|o| o.label.as_str()))).collect();
         read += usize::from(at.text.is_some()) + usize::from(gate.is_some());
@@ -109,17 +112,28 @@ pub fn find(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sql
             found += 1;
             if shown.len() < s.limit {
                 let excerpt = s.words.excerpt(if gate_found { &of_gate } else { &message });
-                shown.push(Seen { excerpt, gate: gate.filter(|_| gate_found), at: at.clone() });
+                let gate = gate.filter(|_| gate_found).map(|g| gate_shown(&g));
+                shown.push(Seen { id: at.id.clone(), intent: at.intent.clone(), created_at: at.created_at.clone(), excerpt, gate });
             }
         }
         let more = time();
         if !more {
-            stopped = Some(at);
+            stopped = Some((at.id, at.created_at));
         }
         Ok(more)
     })?;
-    let before = if found > shown.len() { shown.last().map(|h| h.at.id.to_string()) } else { stopped.as_ref().map(|at| at.id.to_string()) };
-    Ok(Found { hits: hits(b, view, chat, c, shown)?, found, read, back_to: stopped.map(|at| at.created_at), before })
+    let before = if found > shown.len() { shown.last().map(|h| h.id.to_string()) } else { stopped.as_ref().map(|(id, _)| id.to_string()) };
+    Ok(Found { hits: hits(b, view, chat, c, shown)?, found, read, back_to: stopped.map(|(_, at)| at), before })
+}
+
+/// What a card asks, as a post's text is kept: without what hides or turns the order of reading.
+fn asked(stored: &str) -> Option<Asked> {
+    let mut asked = Asked::of(stored)?;
+    for q in &mut asked.questions {
+        q.title = clean(&q.title);
+        q.options.iter_mut().for_each(|o| *o = clean(o));
+    }
+    Some(asked)
 }
 
 /// What a question of a card says.
@@ -128,10 +142,23 @@ fn parts(q: &Question) -> impl Iterator<Item = &str> {
 }
 
 /// The gate whose making the message tells of, if it is one's: of its intent, and its thread's root.
+/// Its words come as a post's text is kept.
 fn gate_made(b: &Sqlite, view: &View<'_>, at: &Passed, task: &str) -> Result<Option<Task>, Fault> {
     let id = TaskId::parse(task).map_err(|_| broken(&at.id))?;
-    let task = work::tasks_in(b, view, &[id])?.pop();
-    Ok(task.filter(|t| t.kind == Kind::Gate && Some(&t.intent) == at.intent.as_ref() && t.thread_root == at.id))
+    let mut task = work::tasks_in(b, view, &[id])?.pop().ok_or_else(|| broken(&at.id))?;
+    if task.kind != Kind::Gate || Some(&task.intent) != at.intent.as_ref() || task.thread_root != at.id {
+        return Ok(None);
+    }
+    task.title = clean(&task.title);
+    task.text = clean(&task.text);
+    task.options.iter_mut().for_each(|o| o.label = clean(&o.label));
+    Ok(Some(task))
+}
+
+/// What is shown of a gate.
+fn gate_shown(g: &Task) -> Of {
+    let (stands, picked) = stands(g);
+    Of::Gate { id: g.id.to_string(), title: beginning(&g.title), stands: stands.into(), picked: picked.map(beginning) }
 }
 
 fn broken(message: &MessageId) -> Fault {
@@ -140,26 +167,23 @@ fn broken(message: &MessageId) -> Fault {
 
 /// What is said of each hit, read for those shown alone.
 fn hits(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, shown: Vec<Seen>) -> Result<Vec<Hit>, Error> {
-    let ids: Vec<MessageId> = shown.iter().filter(|h| h.gate.is_none()).map(|h| h.at.id.clone()).collect();
+    let ids: Vec<MessageId> = shown.iter().filter(|h| h.gate.is_none()).map(|h| h.id.clone()).collect();
     let messages: BTreeMap<MessageId, Message> = chat.beginnings(view, &access_chat::scope(&c.principal(view)?)?, &ids)?.into_iter().map(|m| (m.id.clone(), m)).collect();
     let heads = heads(b, view, messages.values(), false)?;
     let files = files::of_messages(b, view, &ids)?;
     // The card a post of the user's answers is in its draft, also once the question is open again.
     let card = |m: &Message| m.draft.as_deref().filter(|_| m.author == Author::Human).and_then(|d| DraftId::parse(d).ok()).map(|d| d.opening().0);
     let questions = question::of_cards(b, view, &messages.values().filter_map(card).collect::<Vec<_>>())?;
-    let intents: BTreeSet<IntentId> = shown.iter().filter_map(|h| h.at.intent.clone()).collect();
-    let titles: BTreeMap<IntentId, String> = work::named_intents(b, view, c, &intents.into_iter().collect::<Vec<_>>())?.into_iter().map(|(i, _)| (i.id, i.title)).collect();
+    let intents: BTreeSet<IntentId> = shown.iter().filter_map(|h| h.intent.clone()).collect();
+    let titles: BTreeMap<IntentId, String> = work::named_intents(b, view, c, &intents.into_iter().collect::<Vec<_>>())?.into_iter().map(|(i, _)| (i.id, beginning(&i.title))).collect();
     let mut records = Records::default();
     shown
         .into_iter()
-        .map(|Seen { at, gate, excerpt }| {
+        .map(|Seen { id, intent, created_at, excerpt, gate }| {
             let of = match gate {
-                Some(g) => {
-                    let (stands, picked) = stands(&g);
-                    Of::Gate { id: g.id.to_string(), stands: stands.into(), picked, title: g.title }
-                }
+                Some(gate) => gate,
                 None => {
-                    let m = messages.get(&at.id).ok_or_else(|| broken(&at.id))?;
+                    let m = messages.get(&id).ok_or_else(|| broken(&id))?;
                     let kind = m.record.as_ref().and_then(|r| RecordKind::of(&r.kind));
                     let marks = [
                         (m.author == Author::System && kind.is_some_and(|k| TOLD.contains(&k)), "a notice, which may hold the user's words"),
@@ -174,20 +198,20 @@ fn hits(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>
                     }
                 }
             };
-            Ok(Hit { intent: at.intent.as_ref().and_then(|i| titles.get(i).cloned()), message: at.id.to_string(), created_at: at.created_at, excerpt, of })
+            Ok(Hit { intent: intent.and_then(|i| titles.get(&i).cloned()), message: id.to_string(), created_at, excerpt, of })
         })
         .collect()
 }
 
 /// How a gate was answered, and the option picked.
-fn stands(g: &Task) -> (&'static str, Option<String>) {
+fn stands(g: &Task) -> (&'static str, Option<&str>) {
     match (g.state, g.result) {
         (TaskState::Dropped, _) => ("dropped", None),
         (_, None) => ("not answered", None),
         (_, Some(GateResult::Done)) => ("answered: done", None),
         (_, Some(GateResult::Problem)) => ("answered: a problem", None),
         (_, Some(GateResult::Answered)) => match g.options.iter().find(|o| Some(&o.id) == g.picked.as_ref()) {
-            Some(o) => ("answered with the option (an agent's words)", Some(o.label.clone())),
+            Some(o) => ("answered with the option (an agent's words)", Some(&o.label)),
             None => ("answered with none of its options: its note says what", None),
         },
     }
@@ -206,5 +230,5 @@ fn about(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, records: &mut Reco
     } else {
         records.tasks.get(&r.id).and_then(Option::as_ref).map(|t| (if t.kind == Kind::Gate { "gate" } else { "task" }, t.title.clone()))
     };
-    Ok(named.map(|(what, name)| (what.to_string(), name)))
+    Ok(named.map(|(what, name)| (what.to_string(), beginning(&name))))
 }

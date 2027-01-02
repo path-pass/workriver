@@ -6,6 +6,7 @@ mod node;
 use node::deliver::{Crew, Keeper};
 use node::world::*;
 use node::*;
+use serde_json::json;
 use workriver::access::{Error, Role};
 use workriver::ids::{DraftId, IntentId, MessageId, ProjectId, TaskId};
 use workriver::inputs::{self, Post, Question};
@@ -14,7 +15,7 @@ use workriver::store::rusqlite::params;
 use workriver::views::find::{Found, Of, Search, find};
 use workriver::work::{GateOption, Kind, NewTask, Verdict};
 use workriver_chat::{Author, Channel, Place, Recipient, Sought, Words};
-use workriver_unit::Backend;
+use workriver_unit::{Backend, FaultKind};
 
 /// The kinds of notice that may hold the user's words (chat.md 10).
 const TOLD: [&str; 6] = ["gate_answered", "finding_decided", "finding_noted", "task_noted", "task_dropped", "intent"];
@@ -296,6 +297,86 @@ fn a_question_is_found_by_its_choices() {
     assert_eq!(a.find(&a.w().mc, &by_user(&["colour"])).found, 0);
     let lead = Search { sought: Sought { by: Some(Author::Agent(a.c.team.lead.id.clone())), ..Sought::default() }, ..search(&["colour"]) };
     assert_eq!(a.find(&a.w().mc, &lead).found, 1);
+}
+
+/// A gate's fields and a question's are kept as they were given; they are matched and shown as a
+/// post is, without what hides in a word or turns the order of reading.
+#[test]
+fn what_hides_or_turns_letters_is_neither_matched_nor_shown() {
+    let a = chats();
+    let gate = a.gate("备\u{200b}份 plan", "每天\u{202e}一次", ["红\u{2060}色", "b"]);
+    let ask = Some(Question { title: "x".into(), options: vec![] });
+    let card = a.post(&a.c.team.tl, Post { place: Place::main(a.intent()), to: None, text: String::new(), draft: None, files: vec![], ask });
+    let said = json!({ "questions": [{ "title": "颜\u{200b}色", "options": ["深\u{202e}蓝"] }], "at": AT }).to_string();
+    a.w().n.raw().execute("UPDATE message SET said = ?1 WHERE id = ?2", params![said, card.as_str()]).unwrap();
+    for (words, found, excerpt) in [("备份", gate.to_string(), "备份 plan"), ("每天一次", gate.to_string(), "每天一次"), ("红色", gate.to_string(), "红色"), ("颜色", card.to_string(), "颜色"), ("深蓝", card.to_string(), "深蓝")] {
+        let f = a.find(&a.w().mc, &search(&[words]));
+        assert_eq!((ids(&f), f.hits.first().map(|h| h.excerpt.as_str())), (vec![found], Some(excerpt)), "{words}");
+    }
+}
+
+/// A title of any length is matched whole and shown by its beginning: fifty hits that name it make
+/// no answer larger than the command line reads.
+#[test]
+fn a_long_title_is_matched_whole_and_shown_by_its_beginning() {
+    let a = chats();
+    let w = a.w();
+    let long = format!("{}needle", "long ".repeat(22_000));
+    let gate = a.gate("x", "x", ["first", "b"]);
+    w.answer(&gate, Verdict::Answered { option: "one".into(), note: None });
+    w.n.raw().execute("UPDATE task SET title = ?1, options = replace(options, 'first', ?1) WHERE id = ?2", params![long, gate.as_str()]).unwrap();
+    w.n.raw().execute("UPDATE intent SET title = ?1 WHERE id = ?2", params![long, a.c.team.intent.as_str()]).unwrap();
+    for _ in 0..49 {
+        a.row(&w.project, Some(&a.c.team.intent), "system", Some(("gate_answered", gate.as_str())), AT, "a needle");
+    }
+    let f = a.find(&w.mc, &search(&["needle"]));
+    assert!(f.hits.len() == 50 && ids(&f).contains(&gate.to_string()), "{}", f.found);
+    let shown = workriver_chat::beginning(&long);
+    for h in &f.hits {
+        assert_eq!(h.intent.as_ref(), Some(&shown));
+        match &h.of {
+            Of::Gate { title, picked, .. } => assert_eq!((title, picked.as_ref()), (&shown, Some(&shown))),
+            Of::Message { about, .. } => assert_eq!(about.as_ref().map(|(_, name)| name), Some(&shown)),
+        }
+    }
+    assert!(serde_json::to_vec(&f).unwrap().len() < 1024 * 1024);
+}
+
+/// A search that could not read all it says it read is no answer.
+#[test]
+fn a_gate_or_a_question_that_cannot_be_read_is_a_fault() {
+    let a = chats();
+    let w = a.w();
+    let broken = |s: &Search| match a.within(&w.mc, s, ALL).unwrap_err() {
+        Error::Fault(f) => assert_eq!(f.kind, FaultKind::Broken, "{f:?}"),
+        e => panic!("{e:?}"),
+    };
+    let card = a.post(&a.c.team.tl, Post { place: Place::main(a.intent()), to: None, text: String::new(), draft: None, files: vec![], ask: Some(Question { title: "x".into(), options: vec![] }) });
+    w.n.raw().execute("UPDATE message SET said = '{}' WHERE id = ?1", [card.as_str()]).unwrap();
+    broken(&search(&["marker"]));
+    w.n.raw().execute("UPDATE message SET said = ?1 WHERE id = ?2", params![json!({ "questions": [], "at": AT }).to_string(), card.as_str()]).unwrap();
+    a.find(&w.mc, &search(&["marker"]));
+    a.row(&w.project, None, "system", Some(("task", TaskId::new().as_str())), AT, "A task was created.");
+    broken(&search(&["marker"]));
+    a.find(&w.mc, &by_user(&["marker"]));
+}
+
+/// How many texts were read is said also when nothing was found: a post and a gate's words, and with
+/// `--all` a delivery and the sentence of the gate's making too.
+#[test]
+fn the_texts_read_are_counted() {
+    let a = chats();
+    let w = a.w();
+    const LATER: &str = "2030-01-01T00:00:00.000Z";
+    a.row(&w.project, Some(&a.c.team.intent), "human", None, LATER, "a post");
+    a.row(&w.project, Some(&a.c.team.intent), "system", Some(("delivered", a.gate("How many", "x", ["a", "b"]).as_str())), LATER, "a delivery");
+    w.n.raw().execute("UPDATE message SET created_at = ?1 WHERE record_kind = 'task'", [LATER]).unwrap();
+    let read = |all| {
+        let f = a.find(&w.mc, &Search { sought: Sought { all, since: Some("2030-01-01".into()), ..Sought::default() }, ..search(&["x-y-z"]) });
+        assert_eq!(f.found, 0);
+        f.read
+    };
+    assert_eq!((read(false), read(true)), (2, 4));
 }
 
 /// Neither is an instruction of the user's: what they asked back, whatever became of it, and the
