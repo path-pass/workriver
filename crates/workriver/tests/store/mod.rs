@@ -142,3 +142,56 @@ pub fn thread_replies(c: &Connection, root: &str, roots: u32, each: u32, top: i6
 pub fn tables(c: &Connection) -> Vec<String> {
     c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
 }
+
+// --- jobs ---
+
+/// Every value that lets someone in, as the file has it: sessions, tokens, the password's hash.
+pub fn ways_in(c: &Connection) -> Vec<String> {
+    let mut st = c.prepare("SELECT id FROM session UNION ALL SELECT secret FROM token UNION ALL SELECT password_hash FROM account").unwrap();
+    st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+/// An account with a password's hash, as `workriver account` makes one.
+pub fn account(c: &Connection, hash: &str) {
+    c.execute(&format!("INSERT INTO account(id, created_at, name, password_hash) VALUES ('user', {NOW}, 'user', ?1)"), [hash]).unwrap();
+}
+
+/// The backup is due at `at`, and by the clock of `zone`, whatever it is.
+pub fn backup_due(c: &Connection, at: &str, zone: &str) {
+    assert_eq!(c.execute("UPDATE job SET next_at = ?1, zone = ?2 WHERE state = 'active'", [at, zone]).unwrap(), 1);
+}
+
+/// Whether the tables of jobs take a job, and a run of job `j`, of these values (each in SQL).
+pub fn job_taken(c: &Connection, kind: &str, state: &str, daily_at: &str, next_at: &str) -> bool {
+    c.execute_batch(&format!(
+        "INSERT INTO job(id, created_at, updated_at, kind, state, daily_at, zone, next_at, what)
+         VALUES (lower(hex(randomblob(16))), 't', 't', {kind}, {state}, {daily_at}, 'UTC', {next_at}, '{{}}')"
+    ))
+    .is_ok()
+}
+
+pub fn job_run_taken(c: &Connection, no: u32, state: &str, begun_at: &str, ended_at: &str, said: &str) -> bool {
+    c.execute_batch(&format!(
+        "INSERT INTO job_run(id, created_at, updated_at, job_id, no, due_at, \"by\", what, state, begun_at, ended_at, said)
+         VALUES (lower(hex(randomblob(16))), 't', 't', 'j', {no}, 't', 'time', '{{}}', {state}, {begun_at}, {ended_at}, {said})"
+    ))
+    .is_ok()
+}
+
+/// What a copy in a backup's folder is: whether SQLite finds it whole, how many rows each of the
+/// tables that let someone in has, and its attachments, each with its size.
+pub fn copy_of_backup(path: &std::path::Path) -> (String, i64, Vec<(String, u64)>) {
+    let c = Connection::open_with_flags(path, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let whole = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+    let ways = c.query_row("SELECT (SELECT count(*) FROM session) + (SELECT count(*) FROM token) + (SELECT count(*) FROM account)", [], |r| r.get(0)).unwrap();
+    let mut st = c.prepare("SELECT DISTINCT sha256, size FROM attachment ORDER BY sha256").unwrap();
+    let named = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    (whole, ways, named)
+}
+
+/// The names of the attachments of a copy, in the order of their rows.
+pub fn names_in_copy(path: &std::path::Path) -> Vec<String> {
+    let c = Connection::open_with_flags(path, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut st = c.prepare("SELECT name FROM attachment ORDER BY rowid").unwrap();
+    st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}

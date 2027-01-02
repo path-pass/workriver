@@ -30,6 +30,7 @@ mod guides;
 pub mod http;
 pub mod ids;
 pub mod inputs;
+pub mod jobs;
 pub mod link;
 pub mod machine;
 pub mod merges;

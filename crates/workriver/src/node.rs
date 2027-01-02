@@ -7,9 +7,9 @@
 //! daemon that cannot have its port starts nothing that could act); the queue's handle; the
 //! runtime, made by its caller's function from that handle and the port bound (`node` has no
 //! default runtime); the store's change notice into the handle; the
-//! consumer's thread; then `http` serves (frames that come before the consumer takes them
-//! wait in the queue). A stop closes the listener, joins the thread and closes the writers. No child is
-//! signalled.
+//! consumer's thread and that of the jobs; then `http` serves (frames that come before the consumer
+//! takes them wait in the queue). A stop closes the listener, joins both threads and closes the writers.
+//! No child is signalled.
 //!
 //! The product starts the services from `main.rs`. The machine starts the
 //! hidden `host --lock-fd N <dir>` of that same executable (sidecar.md 2.2).
@@ -34,6 +34,7 @@ use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Runtime, Timings, WorkFacts};
 use crate::delivery::{self, Deliveries};
 use crate::ids::MachineId;
+use crate::jobs;
 use crate::projects::Here;
 use crate::merges::Merges;
 use crate::work::{self, Work};
@@ -66,6 +67,7 @@ pub struct Parts {
     pub facts: &'static AccessFacts<'static, Sqlite>,
     pub work: &'static Work<'static, Sqlite>,
     pub merges: &'static Merges<'static, Sqlite>,
+    pub jobs: &'static jobs::Runner<Sqlite>,
 }
 
 enum Service {
@@ -323,7 +325,7 @@ impl Node {
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
         let socket = leak(socket_dir.join("api.sock"));
         let package = std::env::current_exe().ok().and_then(|p| crate::settings::package(&p)).map(|p| &*leak(p));
-        let parts = Parts { b, output, me, data, socket, package, here, chat, agents, deliveries, facts, work, merges };
+        let parts = Parts { b, output, me, data, socket, package, here, chat, agents, deliveries, facts, work, merges, jobs: leak(jobs::Runner::new(b, jobs::Place { data, me })) };
         match &service {
             Service::Data(server) => server.connect(parts, handle.clone()),
             #[cfg(feature = "stand-in")]
@@ -383,6 +385,7 @@ impl Opened {
         };
         let addr = listener.local_addr()?;
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
+        parts.jobs.start().context("the jobs' thread cannot start")?;
         let load = Arc::new(crate::metrics::Load::default());
         #[cfg(feature = "stand-in")]
         if matches!(&service, Service::Local(_)) {
@@ -445,7 +448,7 @@ impl Node {
         self.daemon.join()
     }
 
-    /// Close the listener, stop and join the consumer, then close both writers.
+    /// Close the listener, stop and join the consumer and the jobs, then close both writers.
     /// No child is signalled.
     pub fn stop(&mut self) {
         if let Some(shutdown) = self.shutdown.take() {
@@ -455,6 +458,7 @@ impl Node {
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
         }
         let _ = self.daemon.stop();
+        self.parts.jobs.stop();
         self.writers.take();
     }
 }

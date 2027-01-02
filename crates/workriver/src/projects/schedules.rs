@@ -54,7 +54,7 @@ impl fmt::Display for ScheduleRule {
 
 impl ScheduleRule {
     /// The rule as it is stored, its zone by the name's own spelling; or why it is none.
-    fn checked(self) -> Result<ScheduleRule, Error> {
+    pub(crate) fn checked(self) -> Result<ScheduleRule, Error> {
         match self {
             ScheduleRule::Daily { at, zone } => {
                 if !Time::strptime("%H:%M", &at).is_ok_and(|t| t.strftime("%H:%M").to_string() == at) {
@@ -71,7 +71,7 @@ impl ScheduleRule {
 
     /// The first time after `t` at which a checked rule is due, in force since `from`; or why it
     /// cannot be told.
-    fn next(&self, from: SystemTime, t: SystemTime) -> Result<SystemTime, String> {
+    pub(crate) fn next(&self, from: SystemTime, t: SystemTime) -> Result<SystemTime, String> {
         match self {
             ScheduleRule::Daily { at, zone } => daily(at, zone, t).map_err(|e| e.to_string()),
             ScheduleRule::Every { minutes } => {
@@ -109,7 +109,7 @@ fn instruction(text: &str, most: usize) -> Result<String, Error> {
 }
 
 /// The first run of a rule put in force `now`, or the refusal of a rule that has none.
-fn first(rule: &ScheduleRule, now: SystemTime) -> Result<SystemTime, Error> {
+pub(crate) fn first(rule: &ScheduleRule, now: SystemTime) -> Result<SystemTime, Error> {
     rule.next(now, now).map_err(|why| Error::Invalid(Why::new("projects.schedule_no_next", format!("the next run of this schedule cannot be told: {why}")).with("why", &why)))
 }
 

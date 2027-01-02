@@ -1,6 +1,6 @@
 //! Kept commands through the data service's real socket, without a consumer pass.
 #[path = "../node/mod.rs"]
-mod node;
+pub(crate) mod node;
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

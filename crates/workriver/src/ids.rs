@@ -75,6 +75,14 @@ id!(
     ScheduleId: "schedule id"
 );
 id!(
+    /// A standing order of the user's to workriver itself (data.md 6.1).
+    JobId: "job id"
+);
+id!(
+    /// One carrying out of a job (data.md 6.1).
+    JobRunId: "job run id"
+);
+id!(
     /// A request of an agent's start, asked of the user (inputs.md 2.3).
     ApprovalId: "approval id"
 );

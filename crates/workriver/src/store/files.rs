@@ -78,6 +78,12 @@ fn attachment((id, of, owner_id, no, sha256, name, mime, size): AttachmentRow) -
     })
 }
 
+/// Every file the rows of `copy`, a backup's copy of the main file, name: each once.
+pub(super) fn all(copy: &Connection) -> SqlResult<Vec<crate::jobs::store::Named>> {
+    let mut st = copy.prepare("SELECT sha256, size, min(name) FROM attachment GROUP BY sha256 ORDER BY sha256")?;
+    st.query_map([], |r| Ok(crate::jobs::store::Named { sha256: r.get(0)?, size: r.get(1)?, name: r.get(2)? }))?.collect()
+}
+
 impl Port for Sqlite {
     fn insert(&self, _: Own, unit: &mut Unit<'_>, a: &Attachment) -> Result<(), Fault> {
         let size = i64::try_from(a.size).map_err(|_| Fault::new(FaultKind::Broken, format!("attachment {} is larger than a row holds", a.id)))?;
