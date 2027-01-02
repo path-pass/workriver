@@ -460,6 +460,8 @@ test('a question waits in the list until it is answered or settled, in every win
   const first = await asks(d, b.intent, 'Drop the old format?', 'It takes 2 GB.', ['yes, and reply', 'no, and reply'])
   const second = await asks(d, b.intent, 'Which name?')
   const row = (p: Page, id: string) => p.locator(`[data-row="question"][data-id="${id}"]`)
+  // One that left while the list was open, or before this window had read it, is still there, grey.
+  const waits = (p: Page, id: string) => row(p, id).filter({ hasNotText: 'no longer waits' })
   await open(page, d)
   await expect(row(page, first)).toContainText('teamlead asks')
   await expect(row(page, first)).toContainText('Drop the old format?')
@@ -486,7 +488,7 @@ test('a question waits in the list until it is answered or settled, in every win
   await expect(row(other, first)).toContainText('no longer waits')
   await list.click()
   await expect(row(page, second)).toBeVisible()
-  await expect(row(page, first)).toHaveCount(0)
+  await expect(waits(page, first)).toHaveCount(0)
 
   await row(page, second).getByRole('button').click()
   await card(second).getByRole('textbox').fill('river')
@@ -498,7 +500,7 @@ test('a question waits in the list until it is answered or settled, in every win
   await expect(card(second).locator('[data-left]')).toContainText('river')
   await expect(row(other, second)).toContainText('no longer waits')
   await list.click()
-  await expect(row(page, second)).toHaveCount(0)
+  await expect(waits(page, second)).toHaveCount(0)
 })
 
 interface Candidate {
