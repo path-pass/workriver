@@ -6,6 +6,8 @@
 mod node;
 #[path = "projects/rules.rs"]
 mod rules;
+#[path = "projects/schedules.rs"]
+mod schedules;
 
 use std::path::Path;
 

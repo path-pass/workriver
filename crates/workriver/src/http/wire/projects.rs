@@ -1,12 +1,13 @@
-//! Projects, their repositories, rules and machines, and to-dos, as the API answers them (R1 to
-//! R3, R21).
+//! Projects, their repositories, rules, schedules and machines, and to-dos, as the API answers
+//! them (R1 to R3, R21, R28).
 
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::chat::Said;
 use super::ms;
-use crate::ids::{RepositoryId, RulesId, TodoId};
-use crate::projects::{self, Audience, MachineState, MergeYes, ProjectState, RepositoryState, Size, TodoState};
+use crate::ids::{RepositoryId, RulesId, ScheduleId, TodoId};
+use crate::projects::{self, Audience, MachineState, MergeYes, ProjectState, RepositoryState, ScheduleRule, ScheduleState, Size, TodoState};
 use crate::views::{self, needs};
 
 /// What an agent runs: its harness, and the model if one was named.
@@ -103,6 +104,39 @@ impl From<&projects::TextRules> for Rules {
             Some(RulesSuggestion { id: p.id.clone(), no: p.no, text: p.text.clone(), agent: by.agent.to_string(), message: by.message.to_string() })
         });
         Rules { audience: r.audience, version: r.version(), text: r.text().to_string(), since: r.in_force.as_ref().map(|f| f.updated_at.clone()), suggestion }
+    }
+}
+
+/// A schedule of a project (R28).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Schedule {
+    pub id: ScheduleId,
+    /// The instruction, whole.
+    pub text: String,
+    pub rule: ScheduleRule,
+    pub state: ScheduleState,
+    /// When the next run is due; none while it is paused. Past: it waits for the last run to
+    /// end, or is about to be sent.
+    pub next_at_ms: Option<u64>,
+    pub last: Option<LastRun>,
+}
+
+/// A schedule's last run: its message, when it was sent, and what became of it. `said.word` says
+/// whether it has ended, `said.take_back` that it was asked back.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct LastRun {
+    pub message: String,
+    pub sent_at: String,
+    pub said: Said,
+}
+
+impl From<&views::ScheduleParts> for Schedule {
+    fn from(p: &views::ScheduleParts) -> Schedule {
+        let s = &p.schedule;
+        let last = p.last.as_ref().map(|(m, said)| LastRun { message: m.id.to_string(), sent_at: m.created_at.clone(), said: said.into() });
+        Schedule { id: s.id.clone(), text: s.text.clone(), rule: s.rule.clone(), state: s.state, next_at_ms: s.next_at.as_ref().map(ms), last }
     }
 }
 

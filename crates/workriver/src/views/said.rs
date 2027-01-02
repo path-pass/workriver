@@ -139,11 +139,12 @@ pub fn said(t: &Timed, place: Option<u32>, agent: &Agent, away: Option<Away>, ow
     Ok(Said { kind: d.kind, agent: d.agent.clone(), word, reason: d.reason.clone(), beside, since, take_back })
 }
 
-/// "Take back" on a delivery (7.1), for the reader: only of its own message (`own`), offered
-/// while it waits, "asked" once asked (`void`); asked, and begun or ended before the take-back
-/// arrived: "came too late". None once taken back, and for anything else.
+/// "Take back" on a delivery (7.1), for the reader: offered on its own message (`own`) alone,
+/// while it waits; "asked" once asked (`void`), which a schedule's run is too, by its schedule;
+/// asked, and begun or ended before the take-back arrived: "came too late". None once taken
+/// back, and for anything else.
 pub fn take_back(d: &Delivery, own: bool, void: bool) -> Option<TakeBack> {
-    if !own || d.kind != Kind::Message {
+    if !(own || void) || d.kind != Kind::Message {
         return None;
     }
     match d.state {

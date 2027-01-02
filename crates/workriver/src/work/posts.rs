@@ -50,6 +50,8 @@ pub enum RecordKind {
     /// A text of the project's rules: the manager suggests it, or it came in force, or was
     /// declined.
     Rules,
+    /// A run of a schedule: workriver's message to the manager, with the instruction.
+    Schedule,
     MergeRequest,
     MergeResult,
     /// A system message about an agent.
@@ -81,6 +83,13 @@ impl RecordKind {
     pub fn is_task(self) -> bool {
         matches!(self, RecordKind::Task | RecordKind::Assigned | RecordKind::Delivered | RecordKind::Gate | RecordKind::GateAnswered | RecordKind::TaskNoted | RecordKind::TaskDropped | RecordKind::TaskHeld)
     }
+}
+
+/// What an agent reads under the head of a run that the user asked back: never in the run's own
+/// text, which can be cut. Nobody asks back another message on that record.
+pub(crate) fn asked_back(m: &workriver_chat::Message) -> Option<&'static str> {
+    let run = m.record.as_ref().is_some_and(|r| RecordKind::of(&r.kind) == Some(RecordKind::Schedule));
+    (run && m.void_requested).then_some("The user asked this run back: start nothing from it.")
 }
 
 /// `work`'s posts written through `chat`. `node` puts it together.

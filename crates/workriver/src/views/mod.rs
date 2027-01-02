@@ -34,7 +34,7 @@ use crate::files::{self, Attachment, Owner};
 use crate::ids::{AgentId, ApprovalId, AttachmentId, FindingId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
-use crate::projects::{self, Audience, Machine, ProjectView, Repository, Todo};
+use crate::projects::{self, Audience, Machine, ProjectView, Repository, Schedule, Todo};
 use intent::Again;
 use crate::work::{self, Intent, Line, RecordKind, Standing, TaskDetail, TaskState, Team};
 
@@ -133,6 +133,34 @@ pub fn project_merges(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, proje
         .collect::<Result<Vec<_>, Error>>()?;
     named.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.merge.request.id.cmp(&y.merge.request.id)));
     Ok(named.into_iter().map(|(_, m)| m).collect())
+}
+
+/// A schedule (R28), with its last run: when it was sent, and what became of it (section 9).
+pub struct ScheduleParts {
+    pub schedule: Schedule,
+    pub last: Option<(Message, said::Said)>,
+}
+
+/// `projects/{id}/schedules` (R28, the user's): the active and the paused, in the order made.
+pub fn schedules(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, project: &ProjectId) -> Result<Vec<ScheduleParts>, Error> {
+    let all = projects::project_schedules(b, view, c, project)?;
+    let ids: Vec<MessageId> = all.iter().filter_map(|s| s.last.clone()).collect();
+    let scope = access_chat::scope(&c.principal(view)?)?;
+    let mut runs = Vec::new();
+    for batch in ids.chunks(workriver_chat::MOST_PER_PAGE as usize) {
+        runs.extend(chat.beginnings(view, &scope, batch)?);
+    }
+    let mut said = deliveries(b, view, c, runs.iter().map(|m| (&m.id, false, m.void_requested)))?;
+    let mut runs: HashMap<MessageId, Message> = runs.into_iter().map(|m| (m.id.clone(), m)).collect();
+    all.into_iter()
+        .map(|schedule| {
+            let last = schedule.last.as_ref().map(|run| {
+                let missing = || Fault::new(FaultKind::Broken, format!("the last run {run} of schedule {} is not there with its delivery", schedule.id));
+                Ok::<_, Error>((runs.remove(run).ok_or_else(missing)?, said.remove(run.as_str()).ok_or_else(missing)?))
+            });
+            Ok(ScheduleParts { last: last.transpose()?, schedule })
+        })
+        .collect()
 }
 
 /// `projects/{id}/sidebar` (R1, R4: the user's): the intents under way in rank order, each
@@ -554,7 +582,11 @@ impl Heads {
             Author::Agent(id) => Some(*self.roles.get(id).ok_or_else(|| Fault::new(FaultKind::Broken, "message author is missing"))?),
             _ => None,
         };
-        Ok(m.head(role, self.blind))
+        let head = m.head(role, self.blind);
+        Ok(match work::asked_back(m) {
+            Some(line) => format!("{head}\n[workriver] {line}"),
+            None => head,
+        })
     }
 }
 

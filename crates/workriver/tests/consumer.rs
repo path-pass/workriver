@@ -8,6 +8,8 @@
 
 mod alone;
 mod node;
+#[path = "consumer/schedules.rs"]
+mod schedules;
 
 use node::daemon::*;
 use node::deliver::thing;

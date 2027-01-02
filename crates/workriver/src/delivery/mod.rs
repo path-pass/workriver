@@ -68,10 +68,14 @@ pub trait Things<B: Backend>: Send + Sync {
     fn files(&self, view: &B::View<'_>, message: &MessageId) -> Result<usize, Fault>;
 }
 
-/// Section 9: decide whom to tell of a delivery that ended `not_done` or `unknown`.
-/// Chat posts the notice, if any, in the unit that records the end.
+/// What follows from a statement, in the unit that records it.
 pub trait Notices<B: Backend>: Send + Sync {
+    /// Section 9: whom to tell of a delivery that ended `not_done` or `unknown`. Chat posts the
+    /// notice, if any.
     fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
+    /// The delivery began, or its begin was told again: a schedule's run covers the times that
+    /// passed (runtime.md 6.1).
+    fn begun(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
 }
 
 fn chat_fault(e: workriver_chat::Error) -> Fault {
@@ -475,9 +479,11 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             tracing::info!(%agent, %thing, other = row.agent != *agent, ended = row.state.ended(), "delivery left unchanged");
             return Ok(None);
         }
-        if matches!(s.state, State::NotDone | State::Unknown) {
-            let d = self.b.get(O, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} just changed is not there")))?;
-            self.notices.failed(unit, &d)?;
+        let changed = |unit: &B::Unit<'_>| self.b.get(O, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} just changed is not there")));
+        match s.state {
+            State::NotDone | State::Unknown => self.notices.failed(unit, &changed(unit)?)?,
+            State::Begun => self.notices.begun(unit, &changed(unit)?)?,
+            State::Waiting | State::Effect | State::TakenBack => {}
         }
         Ok(None)
     }

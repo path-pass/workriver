@@ -158,6 +158,7 @@ const ja: OneForm<typeof en> = {
       intent: 'インテントの終了',
       todo: 'ToDo の開始',
       rules: 'ルールの変更',
+      schedule: '定期指示',
       merge_request: 'マージの依頼',
       merge_result: 'マージの終了',
       agent: 'エージェント',

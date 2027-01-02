@@ -110,7 +110,8 @@ pub struct Handled {
     /// The pass could not read its rows, or a reaction of its own failed: one more "rows
     /// changed" after a pause, coalesced with any already waiting.
     pub pass_again: bool,
-    /// When the next idle reminder (X14) or start again of a role (X10) is due, if one is.
+    /// When the next idle reminder (X14), start again of a role (X10) or run of a schedule (X27)
+    /// is due, if one is.
     pub remind_at: Option<SystemTime>,
     /// What failed in this handling (logged, and left for the next event).
     pub failures: Vec<String>,
@@ -750,7 +751,7 @@ impl Consumer {
 
     /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: every reaction
     /// of permissions.md 7.3 that is the pass's, in inventory order (X1, X2, X3, X10, X12,
-    /// X17, X14), once per connected machine, each target in a unit
+    /// X17, X14), once per connected machine, and X27 once, each target in a unit
     /// of its own (a claim among them checks its conditions in its own unit, `may_claim`);
     /// then each agent's step, which orders the starts they claimed. The match over the reactions
     /// has no wildcard: a reaction added to the table does not compile until it is placed, in
@@ -789,6 +790,14 @@ impl Consumer {
             }
             if let Some(ids) = self.pass_on(&target, out) { open.extend(ids) } else { complete = false }
         }
+        // X27 is no machine's: once a pass, also with none connected.
+        let failed_before = out.failures.len();
+        let sent = ag.send_runs(crate::ids::now()).map(|(each, next)| {
+            out.remind_at = out.remind_at.into_iter().chain(next).min();
+            each
+        });
+        report(access::Reaction::SendRun.name(), sent, out);
+        out.pass_again |= out.failures.len() > failed_before;
         if complete {
             let gone: Vec<_> = self.agents.iter().filter(|(id, e)| e.idle() && !open.contains(*id)).map(|(id, _)| id.clone()).collect();
             for id in gone { self.forget(&id); }
@@ -833,7 +842,7 @@ impl Consumer {
                 }
                 // Not the pass's. In the unit that writes their record: X5, X9, X16, X19, X23.
                 // At a frame or an event of this consumer: X6, X7, X11, X18; X25 at an agent's
-                // step below. At a machine service's report: X13, X22. Once a pass, for no machine: X27.
+                // step below. At a machine service's report: X13, X22. Once a pass, by `pass`: X27.
                 AcceptInput | Dispatch | Reconcile | PostForRecord | CompleteLaunch | DetectHarnesses | MarkRequestsGone | RecordSidecarNotice | OpenSettleApproval | RecordCheck | CarryOutTeamleadOrder | SpawnLaunch | SendRun => {}
             }
         }

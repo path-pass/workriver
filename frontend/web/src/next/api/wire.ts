@@ -553,6 +553,11 @@ suggested: number,
 finding: FindingId, since: string, };
 
 /**
+ * When a daily rule's first run is, were it put in force now.
+ */
+export type FirstRun = { at_ms: number, };
+
+/**
  * How an entry of the list was found (sidecar.md 6.3): one field, two forms.
  */
 export type Found = { "marker": string } | "record";
@@ -736,6 +741,12 @@ export type Items<T> = { items: Array<T>, };
  * The sizes of a row too large for a page: its body and its frame, in bytes.
  */
 export type LargeSizes = { body: number, raw: number, };
+
+/**
+ * A schedule's last run: its message, when it was sent, and what became of it. `said.word` says
+ * whether it has ended, `said.take_back` that it was asked back.
+ */
+export type LastRun = { message: string, sent_at: string, said: Said, };
 
 export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
@@ -1257,6 +1268,15 @@ export type ProjectRules = { items: Array<Rules>,
  */
 most: number, };
 
+/**
+ * R28: a project's schedules, active and paused, in the order made.
+ */
+export type ProjectSchedules = { items: Array<Schedule>, 
+/**
+ * The most bytes an instruction takes, as UTF-8.
+ */
+most: number, };
+
 export type ProjectState = "open" | "archived";
 
 /**
@@ -1329,7 +1349,7 @@ notice?: AgentNotice, question?: QuestionCard, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "schedule" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
@@ -1490,6 +1510,12 @@ agent: string,
  */
 message: string, };
 
+export type RunNowIn = { 
+/**
+ * The message of the last run that the page shows; null when it shows none.
+ */
+last: string | null, };
+
 /**
  * What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
  */
@@ -1507,6 +1533,42 @@ export type Sample = {
  * When, in milliseconds since 1970.
  */
 at: number, cpu: number | null, mem_used: number, mem_total: number, swap_used: number, swap_total: number, disks: Array<Disk>, };
+
+/**
+ * A schedule of a project (R28).
+ */
+export type Schedule = { id: ScheduleId, 
+/**
+ * The instruction, whole.
+ */
+text: string, rule: ScheduleRule, state: ScheduleState, 
+/**
+ * When the next run is due; none while it is paused. Past: it waits for the last run to
+ * end, or is about to be sent.
+ */
+next_at_ms: number | null, last: LastRun | null, };
+
+/**
+ * A project's schedule, a suggested one too (data.md 6.1).
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type ScheduleId = string;
+
+/**
+ * A schedule as the user puts it in force: one made, or one changed.
+ */
+export type ScheduleIn = { text: string, 
+/**
+ * The rule it has already keeps the next time; another counts from now.
+ */
+rule: ScheduleRule, };
+
+/**
+ * When a schedule is due: in one of two shapes, which the table holds too.
+ */
+export type ScheduleRule = { "kind": "daily", at: string, zone: string, } | { "kind": "every", minutes: number, };
+
+export type ScheduleState = "active" | "paused" | "deleted" | "proposed" | "declined" | "outdated";
 
 /**
  * The session: it is the user's, on this machine, of this version.

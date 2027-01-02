@@ -24,6 +24,7 @@ mod outputs;
 mod projects;
 mod put_off;
 mod rules;
+mod schedules;
 pub(crate) mod session;
 mod shell;
 pub(crate) mod sidecar;
@@ -240,6 +241,7 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(session::routes())
         .merge(projects::routes())
         .merge(rules::routes())
+        .merge(schedules::routes())
         .merge(inputs::routes())
         .merge(agents::routes())
         .merge(chat::routes())

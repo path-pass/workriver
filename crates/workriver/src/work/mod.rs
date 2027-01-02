@@ -36,6 +36,7 @@ mod cause;
 pub(crate) mod store;
 
 pub use posts::{ChatPosts, RecordKind};
+pub(crate) use posts::asked_back;
 pub use cause::Cause;
 pub use options::{GateOption, OTHER};
 pub use outputs::{Given, Handed, NotGiven, answered_with, awaited, not_given, output, outputs};

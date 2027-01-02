@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use jiff::Timestamp;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
-use workriver_unit::{Backend, Fault};
+use workriver_unit::Fault;
 
 use super::rules::normal;
 use super::store::{Schedule, ScheduleRule, ScheduleState};
@@ -27,8 +27,8 @@ pub enum ScheduleOrder {
     Change { text: String, rule: ScheduleRule },
     Pause,
     Resume,
-    /// Due at once.
-    RunNow,
+    /// Due at once. `last`: the last run the user knows of, or none.
+    RunNow { last: Option<MessageId> },
     Delete,
 }
 
@@ -134,9 +134,10 @@ pub(crate) fn schedule_to_write<B: ProjectsStore>(b: &B, view: &B::View<'_>, p: 
     Ok((row, s))
 }
 
-/// W42: carries `order` out on the schedule [`schedule_to_write`] gave, in the same unit. False:
-/// it is so already, and nothing was written.
-pub(crate) fn change_schedule<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, row: &Row, was: &Schedule, order: &ScheduleOrder, now: SystemTime) -> Result<bool, Error> {
+/// W42: carries `order` out on the schedule [`schedule_to_write`] gave, in the same unit;
+/// `running`, that its last run has not ended. False: it is so already, and nothing was written.
+pub(crate) fn change_schedule<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, row: &Row, was: &Schedule, order: &ScheduleOrder, running: bool, now: SystemTime) -> Result<bool, Error> {
+    let refused = |code, what: &str| Err(Error::Invalid(Why::new(code, format!("{row}: schedule {} {what}", was.id)).with("row", row.id)));
     let mut s = was.clone();
     let active = s.state == ScheduleState::Active;
     match order {
@@ -152,8 +153,10 @@ pub(crate) fn change_schedule<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, r
         ScheduleOrder::Pause => (s.state, s.next_at) = (ScheduleState::Paused, None),
         ScheduleOrder::Resume if active => {}
         ScheduleOrder::Resume => (s.state, s.counts_from, s.next_at) = (ScheduleState::Active, Some(now), Some(first(&s.rule, now)?)),
-        ScheduleOrder::RunNow if active => s.next_at = s.next_at.map(|t| t.min(now)),
-        ScheduleOrder::RunNow => return Err(Error::Invalid(Why::new("projects.schedule_paused", format!("{row}: schedule {} is paused", s.id)).with("row", row.id))),
+        ScheduleOrder::RunNow { .. } if !active => return refused("projects.schedule_paused", "is paused"),
+        ScheduleOrder::RunNow { last } if *last != s.last => return refused("projects.schedule_ran", "has a newer run"),
+        ScheduleOrder::RunNow { .. } if running => return refused("projects.schedule_running", "has a run that has not ended"),
+        ScheduleOrder::RunNow { .. } => s.next_at = s.next_at.map(|t| t.min(now)),
         ScheduleOrder::Delete => (s.state, s.next_at) = (ScheduleState::Deleted, None),
     }
     if s == *was {

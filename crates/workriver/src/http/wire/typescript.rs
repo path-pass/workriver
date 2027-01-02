@@ -19,7 +19,7 @@ fn committed() -> PathBuf {
 /// Every type of the wire, each with what it names (ts-rs follows those into the same file):
 /// what each route answers, what each route takes, and the states the page reads by name.
 fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
-    use super::super::{agents as a, answer, changes, chat, inputs as i, intents, needs, outputs, projects as p, put_off, rules, session, team, todos};
+    use super::super::{agents as a, answer, changes, chat, inputs as i, intents, needs, outputs, projects as p, put_off, rules, schedules, session, team, todos};
     use super::{Items, Page, agents::*, chat::*, code::*, projects::*, work::*};
     use crate::{delivery, inputs, merges, projects, views, work};
     // What the routes answer.
@@ -80,6 +80,8 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     todos::Todos::export_all(cfg)?;
     todos::TodoNow::export_all(cfg)?;
     rules::ProjectRules::export_all(cfg)?;
+    schedules::ProjectSchedules::export_all(cfg)?;
+    schedules::FirstRun::export_all(cfg)?;
     projects::Proposed::export_all(cfg)?;
     // What the routes take.
     chat::MarkIn::export_all(cfg)?;
@@ -127,6 +129,8 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     todos::EditIn::export_all(cfg)?;
     rules::RulesIn::export_all(cfg)?;
     rules::RulesProposeIn::export_all(cfg)?;
+    schedules::ScheduleIn::export_all(cfg)?;
+    schedules::RunNowIn::export_all(cfg)?;
     todos::RankIn::export_all(cfg)?;
     // The states, each read by name.
     projects::ProjectState::export_all(cfg)?;
