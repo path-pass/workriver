@@ -105,6 +105,20 @@ const key = async (on: Element, k: string, more: KeyboardEventInit = {}) => {
 const alert = () => el.querySelector('[role=alert]')?.textContent
 const note = () => el.querySelector('textarea')?.value
 
+it.each<[string, () => Task, string, string]>([
+  ['a test', () => gateOf(), 'OK', 'OK'],
+  ['a merge', () => gateOf({ its: { kind: 'gate', subkind: 'merge' } }), 'Yes', 'Yes'],
+  ['an option', () => question(), 'Long', 'Long'],
+  ['none of the options', () => question(), 'None of these', 'None of these'],
+  ['a problem', () => question(), 'Problem', 'Problem'],
+])('the strip gets the title and the words of what was picked: %s', async (_, of, row, words) => {
+  await open(of())
+  await pick(row)
+  typeText('And so on')
+  await send()
+  expect(held.sent.g1).toMatchObject({ title: 'Try it', words, note: 'And so on', delivery: { step: 'pending' } })
+})
+
 describe('an unsent gate draft', () => {
   // Its intent ended elsewhere: an answer is always refused then, so none can be written or sent; what was written is there.
   const over = (g: Task = gate) => show(<GateOutput key={g.id} unit={{ ...unit, abandoned: true }} gate={g} />)

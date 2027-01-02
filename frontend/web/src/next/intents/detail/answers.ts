@@ -35,6 +35,9 @@ export type Delivery = { step: 'pending' | 'sending' } | { step: 'unknown'; erro
 export interface Sent {
   /** The gate's intent. */
   intent: string
+  /** The gate's title, and the words of what was picked, as the form had them. */
+  title: string
+  words: string
   result: GateResult
   /** The option picked, of an answer to a question. */
   picked?: string
@@ -62,7 +65,7 @@ export interface Answers {
   drafts: GateDrafts
   sent: Record<string, Sent & { delivery: Delivery }>
   /** `known`: the gate's answers as the form saw them, none of which is this one. */
-  submit(task: string, intent: string, draft: Picked, known: readonly string[]): void
+  submit(task: string, intent: string, draft: Picked, known: readonly string[], says: Pick<Sent, 'title' | 'words'>): void
   /** Takes back an answer still in its seconds; one on its way is not. */
   undo(task: string): void
   /** Reads the gate again to see whether it has the answer (`unknown`). */
@@ -97,11 +100,11 @@ export function useAnswers(): Answers {
       setSent(all => { const { [task]: _gone, ...rest } = all; return rest })
     }
     return {
-      submit(task: string, intent: string, draft: Picked, known: readonly string[]) {
+      submit(task: string, intent: string, draft: Picked, known: readonly string[], says: Pick<Sent, 'title' | 'words'>) {
         if (cancels.current.has(task)) return
         // What was written stays until the service has accepted it: taken back, not taken or
         // refused, the form is there again with all of it.
-        const r: Sent = { intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: written(draft.note), files: draft.files, at: new Date().toISOString() }
+        const r: Sent = { ...says, intent, result: draft.result, picked: draft.result === 'answered' ? draft.picked : undefined, note: written(draft.note), files: draft.files, at: new Date().toISOString() }
         let on = true
         let timer: ReturnType<typeof setTimeout>
         const unread = () => {

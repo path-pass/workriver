@@ -11,6 +11,7 @@ import { Middle, intentView } from './Middle'
 import { Right, type Conversation } from './Right'
 import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { AnswersContext, useAnswers } from '../intents/detail/answers'
+import { HeldAnswers } from '../intents/detail/Held'
 import { DecisionsContext, useDecisions } from '../intents/detail/decisions'
 import { GateDraftsContext } from '../intents/detail/drafts'
 import { RulesHome } from '../projects/RulesWindow'
@@ -76,6 +77,8 @@ export function App() {
     setFoldsState(f)
     remember(FOLDS, JSON.stringify({ left: f.left, right: f.right }))
   }
+  // The gate whose form is on the screen: its panel's, or its page's.
+  const form = address.kind === 'intent' && (width !== 'narrow' || folds.part === 'work') && ['flow', 'answer'].includes(intentView(address)) ? address.task : undefined
   const showConversation = () => setFolds({ ...folds, right: false, part: 'conversation' })
   const showWork = () => setFolds({ ...folds, part: 'work' })
   useNeedsNews(needs, showConversation, showWork)
@@ -179,7 +182,7 @@ export function App() {
                 </OrderContext.Provider>
               </SharedNeeds.Provider>
             </SharedProjects.Provider>
-            <ConnectionStrip older={projects.data?.older} />
+            <ConnectionStrip older={projects.data?.older}><HeldAnswers open={form} /></ConnectionStrip>
           </DecisionsContext.Provider>
         </GateDraftsContext.Provider>
       </AnswersContext.Provider>

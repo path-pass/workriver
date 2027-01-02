@@ -5,7 +5,7 @@ import { useContext, useEffect, useRef, useState, type ClipboardEvent, type Drag
 import { Button } from '@/ui/primitives/button'
 import { DraftTextarea } from '@/ui/DraftField'
 import { Chose, ChoiceSurface, PickList } from '@/content/choice/Choice'
-import { noteWords, OTHER, PROBLEM } from '@/content/choice/surface'
+import { labelOf, noteWords, OTHER, PROBLEM } from '@/content/choice/surface'
 import { visible } from '@/content/visible'
 import { useT } from '@/i18n'
 import { sendKeys } from '@/lib/keys'
@@ -82,6 +82,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const [over, setOver] = useState<ReturnType<typeof tooMuch>>(null)
   const update = (change: Partial<GateDraft>, render = true) => save({ ...current(), ...change }, render)
   const failed = sent[gate.id]?.delivery
+  const said = (r: 'done' | 'problem') => gateResult(t, gate.its, r)
   /** The row a draft has picked. */
   const rowOf = (d: GateDraft) => (d.result === 'problem' ? PROBLEM : d.picked ?? d.result)
   /** The words of the note that a row needs, if it needs one. */
@@ -105,7 +106,8 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
     }
     const much = tooMuch(readNote(), now.files.map(f => f.file))
     if (much) return setOver(much)
-    send(gate.id, intent, { ...now, result }, answers.flatMap(a => a.id ?? []))
+    const words = result === 'answered' ? labelOf(choice!, now.picked!) ?? shared('choice.other') : said(result)
+    send(gate.id, intent, { ...now, result }, answers.flatMap(a => a.id ?? []), { title: gate.title, words })
   }
   const pick = (row: string) => {
     update(row === PROBLEM ? { result: 'problem', picked: undefined } : choice ? { result: 'answered', picked: row } : { result: 'done' })
@@ -123,7 +125,6 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const lacks = missing && !late && words !== undefined
   const prompt = words?.prompt ?? (choice ? shared('choice.addNote') : t('gate.note'))
   const picks = { picked: row, onPick: pick, disabled: late !== undefined, missing: !late && row === undefined && written(draft?.note) !== '' }
-  const said = (r: 'done' | 'problem') => gateResult(t, gate.its, r)
   return (
     <form
       className="flex flex-col gap-2"

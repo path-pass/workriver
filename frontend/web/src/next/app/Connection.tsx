@@ -8,10 +8,13 @@
 // veil ends above it (next.css), and a press on it is not one outside the dialog, which would
 // close it (Radix's `Branch`, as its toasts are). A press leaves the focus where it was.
 //
+// **What can still be taken back** (`children`) has a place of its own beside it; on a narrow screen
+// one under the other, and only a second one makes the strip higher.
+//
 // The page's stop (build.ts): once the service is another build, the strip says so, with the
 // control that loads the page again. The page never does that on its own.
 import { DismissableLayer } from 'radix-ui/internal'
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
 import { Tip } from '@/ui/Tip'
@@ -23,7 +26,7 @@ import { useRefusalWords } from './frames'
 import { Placed } from './Placed'
 import { useAppText } from './text'
 
-export function ConnectionStrip({ older, stop = STOP, reload = () => window.location.reload() }: { older?: Older | null; stop?: Stop; reload?: () => void }) {
+export function ConnectionStrip({ older, stop = STOP, reload = () => window.location.reload(), children }: { older?: Older | null; stop?: Stop; reload?: () => void; children?: ReactNode }) {
   const { t, when } = useAppText()
   const live = useLiveContext()
   const c = useConnection()
@@ -45,15 +48,16 @@ export function ConnectionStrip({ older, stop = STOP, reload = () => window.loca
   const quiet = state === 'connected' || state === 'connecting'
   return (
     <DismissableLayer.Branch
-      className={cn('pointer-events-auto flex h-8 flex-none items-center gap-3 border-t px-4 text-xs', quiet ? 'border-line text-ink-2' : 'border-transparent bg-hold-bg text-hold-ink')}
+      className={cn('pointer-events-auto flex min-h-8 flex-none items-center gap-3 border-t px-4 text-xs', quiet ? 'border-line text-ink-2' : 'border-transparent bg-hold-bg text-hold-ink')}
       onMouseDown={e => e.preventDefault()}
       data-connection={state}
     >
-      <p role="status" className="flex min-w-0 flex-1">
+      <p role="status" className="flex min-w-16 flex-1">
         <Tip text={quiet ? null : text}>
           <span tabIndex={quiet ? -1 : 0} className="min-w-0 truncate">{text}</span>
         </Tip>
       </p>
+      {children}
       <Placed name="tryAgain" offered={state === 'failed'} target={null} onAct={() => live.readAgain()} className="flex-none">
         {t('tryAgain')}
       </Placed>

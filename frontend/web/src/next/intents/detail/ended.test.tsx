@@ -38,7 +38,7 @@ beforeEach(async () => {
   await act(async () => {
     const draft = { result: 'done' as const, note: 'Saw it', files: [] }
     answers.drafts.set('g', draft)
-    answers.submit('g', 'i1', draft, [])
+    answers.submit('g', 'i1', draft, [], { title: 'Look at it', words: 'OK' })
     decisions.notes.set('t', 'superseded')
     decisions.drop('t', 'i1')
   })
@@ -78,7 +78,7 @@ describe('what is still in its seconds', () => {
     await act(async () => {
       const draft = { result: 'answered' as const, picked: 'a', note: 'why', files: [] }
       answers.drafts.set('q', draft)
-      answers.submit('q', 'i1', draft, [])
+      answers.submit('q', 'i1', draft, [], { title: 'Which?', words: 'a' })
     })
     await act(async () => see(['i1', { ...on, intent: 'abandoned' }]))
     await pass(HOLD_MS + 50)
