@@ -581,8 +581,9 @@ record that stays unfinished is no proof. Only `no-machine` and `no-machine-agai
 
 When neither got a machine the run is red, and the first line of `result`'s summary, and an error on
 the run's page, say so: `no macOS machine was given, no test failed` (or, when a Linux job did not
-pass, that no macOS test ran). When it is not proven, that line gives the reason. In the list of jobs `macos` stays cancelled also when `macos-again`
-passed: read `whole-suite`.
+pass, that no macOS test ran). When it is not proven, that line gives the reason. When `macos-again`
+passed, `macos` stays cancelled in the list of jobs and GitHub shows the run as failed: `whole-suite`
+is what counts.
 
 **Merge only when green, and only what the user said yes to.** This repository's own steps:
 
@@ -610,18 +611,18 @@ A change under `.github/` or `packaging/` has a security review, and its gate sa
 in what is checked and in the jobs' rights: whoever changes the workflow changes what the check
 means.
 
-Nothing on GitHub enforces the check yet. For GitHub to hold it, the repository's owner would set
-the following rule for both `main` and `release/**`:
+**GitHub holds the check** for `main` and `release/**`, by a ruleset nobody bypasses: only a pull
+request, by a merge commit, with a green `whole-suite` from GitHub Actions; no approval counted, no
+push forced. No other job is asked for: GitHub takes a skipped check for a passed one, and a draft's
+`result` is green. A new `release/x.y` is pushed without it (not tried yet). The merge deletes the
+head branch; `main` cannot be deleted.
 
-- a pull request is required, merged by a merge commit, and no direct or forced push;
-- the check `whole-suite` is required, with GitHub Actions as its source. Not `result` and no
-  other job: GitHub takes a skipped check for a passed one, and a draft's `result` is green;
-- nobody bypasses the rule, administrators included.
+A branch need not be up to date with its base: each merge before it would make a new commit to ask
+the user for. So two changes git joins by itself are first tested together by the run on the push.
+While that is red nothing else is merged: the team whose merge it was mends or reverts it.
 
-The rule does not ask for a branch up to date with its base: each merge before it would then make a
-new commit, and the user would be asked again. The price is that two changes git joins by itself are
-first tested together by the run on the push. While that run is red nothing else is merged: the team
-whose merge it was mends it or takes the merge back.
+Agents have the owner's sign-in, which can change these settings, push a tag and delete a
+`release/` branch. And GitHub does not know whether the user said yes.
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
