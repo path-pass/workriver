@@ -4320,6 +4320,11 @@ fn a_typed_name_resolves_through_the_readers_rows() {
 /// none, and one closed; and on this one a `codex` with a message waiting, whose process the
 /// service finds ended.
 fn waiting_for_the_user() -> Fx {
+    waiting_for_the_user_and(|_, _| ())
+}
+
+/// [`waiting_for_the_user`], with `extra` written to the records after it.
+fn waiting_for_the_user_and(extra: impl FnOnce(&World, &Team)) -> Fx {
     Fx::with(|w, team, _| {
         let scope_post = |text: &str| {
             w.n.b
@@ -4351,6 +4356,7 @@ fn waiting_for_the_user() -> Fx {
             sent_to(w, &place, &a.id, messages);
             w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2, state = ?3 WHERE id = ?4", workriver::store::rusqlite::params![reason, since, state, a.id.as_str()]).unwrap();
         }
+        extra(w, team);
     })
 }
 
@@ -4726,19 +4732,27 @@ fn a_project_s_reads_carry_its_manager_and_its_ended_count() {
 /// leaves when its source settles).
 #[test]
 fn a_gate_of_an_abandoned_intent_needs_nobody() {
-    let (fx, s, user) = serve_fx(waiting_for_the_user());
-    let p = fx.w.project.as_str();
-    let gates = || ok(get(s.port, "/api/needs", &user))["gates"].as_array().unwrap().len();
+    // The intent's teamlead is closed from the start. To one that lives the abandoning is a message,
+    // and the user may be told that it did not take effect, at any moment after it or never: one
+    // unread more, between two of the reads here.
+    let (fx, s, user) = serve_fx(waiting_for_the_user_and(|w, team| w.n.set_life(&team.lead.id, "closed", true)));
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    // The gates, and whether this intent is there as one without a teamlead.
+    let needs = || {
+        let needs = ok(get(s.port, "/api/needs", &user));
+        let leads = needs["leads"].as_array().unwrap().iter().map(|l| l["intent"].clone()).collect::<Vec<_>>();
+        (needs["gates"].as_array().unwrap().len(), leads)
+    };
     let number = || ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].clone();
     let unread = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(p)).count() as u64;
     let counted = || {
         let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["under_way"].as_u64().unwrap();
         (row, ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user))["ended"].as_u64().unwrap())
     };
-    assert_eq!((gates(), number()), (1, json!(unread() + 1)));
+    assert_eq!((needs(), number()), ((1, vec![json!(i)]), json!(unread() + 2)));
     let (under_way, ended) = counted();
-    ok(post(s.port, &format!("/api/intents/{}/abandon", fx.team.intent.as_str()), &user, &json!({})));
-    assert_eq!((gates(), number()), (0, json!(unread())), "the gate needs nobody now");
+    ok(post(s.port, &format!("/api/intents/{i}/abandon"), &user, &json!({})));
+    assert_eq!((needs(), number()), ((0, vec![]), json!(unread())), "the gate needs nobody now");
     // The intent is counted as ended now, not as under way.
     assert_eq!(counted(), (under_way - 1, ended + 1));
     assert_eq!(ended + 1, whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len() as u64);
