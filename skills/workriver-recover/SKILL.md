@@ -76,16 +76,13 @@ every machine that gave proof, then the others for each:
    reads what it says. Its agents are marked closed, running turns are lost
    and pending starts fail. When the last machine that gave proof is removed,
    work can be assigned again. Until then no machine can be added.
-2. The removal ends nothing on that computer. There the user stops workriver,
-   OLD being its data directory:
-   - Linux services: `systemctl --user disable --now workriver-machine`.
-   - In a terminal: Ctrl+C in the window of `machine`. They start it once more
-     with OLD and stop it again: that ends the agents.
-   - Then `~/workriver/bin/workriver check-data --data OLD --stopped` must end
-     with status 0. If it does not, **stop here**: an agent may still run. The
-     user restarts the computer and it is asked again. 0.2.0 and 0.2.1 lack
-     the command (`unrecognized subcommand`): there the restart takes its
-     place.
+2. The removal ends nothing on that computer. There the user stops workriver:
+   - Linux services: `systemctl --user disable --now workriver-machine`. This
+     ends the agents too.
+   - In a terminal: Ctrl+C in the window of `machine`, then they **restart the
+     computer**, which ends every old agent. If anything there starts workriver
+     by itself, such as a login item, they take it out first. The restart ends
+     you too if you run there: first give the user the steps that are left.
 3. The user clicks **＋ machine**, enters a name and the ssh name, clicks
    **Add** and **Copy the command that joins it**. They paste it on that
    computer with ` --data /a/new/directory` at its end: an absolute path that
@@ -115,9 +112,9 @@ their `repos/` hold the work not pushed.
 1. The user stops workriver everywhere, the data service first, so that it
    starts no agent again. It is on the always-on machine, or the one Mac,
    alone: `systemctl --user disable --now workriver-data`, or Ctrl+C in the
-   window of `serve`. Then `machine` on every computer, this one too, with the
-   check of its old directory, all as in step 2 of (b). New data neither end
-   nor show an agent that still runs.
+   window of `serve`. Then `machine` on every computer, this one too, as in
+   step 2 of (b), with the restart where it ran in a terminal. New data neither
+   end nor show an agent that still runs.
 2. Where the data service was, they run the installed version's installer with
    a directory that does not exist yet, in a folder that does:
    `~/workriver/VERSION/install.sh --data /a/new/directory`. If it prints
