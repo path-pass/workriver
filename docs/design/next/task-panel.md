@@ -195,7 +195,7 @@ addition" in a place kept for it.
 then the note ("Note (paste screenshots here)"), "Add files" with its hint, the files each with
 ✕, "Answer". For a gate without options the first result allows a note and the second requires one.
 Pictures alone do not say what needs changing or what failed. Files are
-pasted, dropped or picked, with the limits and rows of the conversation's input box. **It is in the gate's panel and nowhere else**; "needs you" links to it (3.3).
+pasted, dropped or picked, with the limits and rows of the conversation's input box. **It is in the gate's panel and on its page** (page.md 5.4), with one draft, and nowhere else; "needs you" links to the page (3.3).
 
 **What is written is kept by task**, as now, while the page is open: closing the panel, or picking another task, loses neither the
 note nor the files; a refused answer leaves it as written, and so does a gate answered elsewhere or dropped: it stays under the answer that stands, until "Discard". A press turns the form off until the answer is read again, so that one is sent.
@@ -413,7 +413,7 @@ asked of them: one with nothing left is refused, and no file of it stored. The a
 its cause the id alone.
 
 **The user adds to what a task or a gate asks. PRESENT**, by the same table: "Add to what it asks" at the
-panel's foot, while the task is not done; text and files. `note.by` is the user or an agent. The
+panel's foot, and on a gate's page at the foot of its Input (page.md 5.4), while the task is not done; text and files. `note.by` is the user or an agent. The
 task's agent is told when it is at work on it, whoever added it, a blind one too, since it is part of its own
 task; else it reads it at `task show`. On the panel: "You added to what it asks · time".
 
@@ -681,12 +681,12 @@ is answered; so a request's card in the conversation is the same thing in the ne
 
 | Row | Present: opens | Here: opens |
 |---|---|---|
-| A gate that waits | Its task, picked | **The flow, its node picked, its panel**, where it is answered |
+| A gate that waits | Its task, picked | **Its page** (page.md 5.4), where it is answered; its node in the flow opens its panel, which has the same form |
 | Findings that wait for the user (2.11): the review, the counts by level, how many have a suggestion | Its task, at the highest open finding | The review's node and panel, that finding unfolded |
-| An agent's request (an approval, a model's question, a denial) | The dialog with its question; a button for its terminal | Its card in the conversation; with a task, that task's panel in the middle |
+| An agent's request (an approval, a model's question, a denial) | The dialog with its question; a button for its terminal | Its page (page.md 5.4), its card beside it in the conversation |
 | A worker that stopped without delivering, when the reminder did not help or it is gone | Its task | Its task's node and panel |
 | No manager runs and work is under way | The choice of a manager | By item (1), the intent's teamlead does not run: the intent's agents |
-| A message to the user; an answer in a task's discussion | The conversation; the task | The message in its place |
+| A message to the user; an answer in a task's discussion | The conversation; the task | Its page, the message beside it in its place |
 | A commit of no task (2.14) | Its node | Later (2.14): its node and panel |
 | A line ready for long, or merged by a squash, with no manager running | The unit | **Not carried** (the user, 2026-12-29; 2.16): the line's entry says "can be merged", and its merge's result how |
 | A chore | Unfolds, "done" | Item (2): a message to the user, or a gate |
@@ -696,12 +696,10 @@ is answered; so a request's card in the conversation is the same thing in the ne
   channel when it has none. Two changes, PROPOSED: a settled card's line also names the agent and the command (today it says only
   "answered: accept"); and while an answer waits to be delivered the head no longer says "waiting" and the violet frame goes, for nothing is left for the user to do there.
 - The rows stand in the present list's groups and order: stuck (requests, gates, stopped workers), teamleads, machines, to decide, messages. PROPOSED.
-- The right column **stays on "needs you"** when a row opens something in the middle, so that several can be gone through. A request's
-  and a message's row go to the conversation, as today. PROPOSED.
+- The right column **stays on "needs you"** when a row opens something in the middle, so that several can be gone through. PROPOSED.
 - "Pass" and "fail…" leave the gate's row, and with them "answered here": a gate's row that is settled says "no longer waits", as the
   others do. "Mark read" on a message stays as it is. That the open list changes only by the reader's act stays too (page.md 7.2).
-- See page.md 7.2 for the list of rows and their destinations. A gate goes to its
-  task panel. An approval goes to its card in the thread.
+- See page.md 7.2 for the list of rows and their destinations.
 
 ### 3.4 Messages to agents
 

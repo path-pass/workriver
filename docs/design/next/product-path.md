@@ -234,16 +234,16 @@ the design only in Chinese, or not at all, is marked [O8].
     presses; so also in steps 16 and 22) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
-15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
+15. **User** · `i1#2`'s page, from its row: "OK" (page.md 5.1a, 5.4) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
 15a. **Teamlead** · rule L3 · `i1`: "Needs you" and the number 1; "needs you": "teamlead asks" and the
-    question (page.md 7.2). **User** · the row, which opens its card with the two options; "Delete it",
-    "Answer" (page.md 8.4) · the card is the answer; the row and the number gone. That the answer reached the teamlead is step 16: rule L3a starts from it · 60 s.
+    question (page.md 7.2). **User** · the row, which opens its page with the two options; "Delete it",
+    "Answer" (page.md 5.4, 8.4) · the page has the answer; the row and the number gone. That the answer reached the teamlead is step 16: rule L3a starts from it · 60 s.
 16. **Teamlead** · rule L3a · `i1`: "Needs you" and the number 1; "needs you": `i1#3`, "Merge",
-    its commit; its panel: `feat/second-line` into `main`, the whole commit, "the head of its
+    its commit; its page: `feat/second-line` into `main`, the whole commit, "the head of its
     branch, as last copied", "no review of this commit", and apart the teamlead's words
-    (page.md 5.1a, 7.2) · 60 s · C2 slice 4.
-17. **User** · `i1#3`'s panel: "Yes" (page.md 5.1a) · the answer "Yes"; the number gone ·
+    (page.md 5.1a, 5.4, 7.2) · 60 s · C2 slice 4.
+17. **User** · `i1#3`'s page: "Yes" (page.md 5.1a) · the answer "Yes"; the number gone ·
     10 s · page W26.
 18. **Teamlead** · rule L4 · the project's "merges": one request, `notes`,
     `feat/second-line`, its commit, "no review of this commit"; then `i1`'s flow, opened
