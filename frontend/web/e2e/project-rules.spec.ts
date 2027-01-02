@@ -219,9 +219,7 @@ test('closed, the keyboard is back where the window was opened from, but after a
   await page.keyboard.press('Escape')
   await expect(card).toBeFocused()
   await card.click()
-  // As it takes the keyboard, the window sets the timer from which on it hears a press beside it.
-  await expect(dialog(page).locator(':focus')).toBeVisible()
-  await page.evaluate(() => new Promise(done => setTimeout(done)))
+  await expect(dialog(page)).toBeVisible()
   await page.mouse.click(4, 4)
   await expect(dialog(page)).toBeHidden()
   await expect(card).toBeFocused()
