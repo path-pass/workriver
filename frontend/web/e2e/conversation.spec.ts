@@ -247,12 +247,16 @@ test('a question the agent does not wait for is answered on its card, once, whil
   // Asked in one long word each, in the narrowest column: they break, and nothing is wider than the column.
   const inLongWords = async (shown: () => Promise<void>) => {
     const word = 'unbroken'.repeat(20)
-    await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question?.questions.forEach(q => (q.title = word)))))
+    await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string; options: string[] | null }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question?.questions.forEach(q => {
+      q.title = word
+      q.options &&= q.options.map(o => o + word)
+    }))))
     await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
     await page.reload()
     await shown()
     await expect(asked.locator('.md-first')).toHaveText(word)
     await expect(card.locator('[data-question]').nth(1)).toContainText(word)
+    await expect(card.locator('[data-question]').first()).toContainText(`blue${word}`)
     await expect.poll(() => page.locator('[data-conversation-list] [data-scroller]').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await page.evaluate(() => localStorage.removeItem('workriver.next.right'))
