@@ -27,6 +27,8 @@ pub enum Action {
     RulesPropose,
     /// A suggestion accepted or declined.
     RulesAnswer,
+    /// A schedule made, changed, paused, resumed, run now or deleted.
+    ScheduleWrite,
     ProjectRepository,
     ProjectArchive,
     ProjectStartManager,
@@ -88,6 +90,7 @@ pub enum Action {
     ReadProject,
     ReadRepositories,
     ReadRules,
+    ReadSchedules,
     ReadMachines,
     ReadIntent,
     ReadTeam,
@@ -132,6 +135,7 @@ impl Action {
             RulesSave => "rules.save",
             RulesPropose => "rules.propose",
             RulesAnswer => "rules.answer",
+            ScheduleWrite => "schedule.write",
             ProjectRepository => "project.repository",
             ProjectArchive => "project.archive",
             ProjectStartManager => "project.start_manager",
@@ -188,6 +192,7 @@ impl Action {
             ReadProject => "read a project",
             ReadRepositories => "read a project's repositories",
             ReadRules => "read a project's rules",
+            ReadSchedules => "read a project's schedules",
             ReadMachines => "read machines, harnesses and quota",
             ReadIntent => "read an intent",
             ReadTeam => "read a team",
@@ -252,6 +257,7 @@ pub enum Reaction {
     RecordCheck,
     CarryOutTeamleadOrder,
     SpawnLaunch,
+    SendRun,
 }
 
 /// One run of a reaction over its targets: each target's outcome, its fault or refusal leaving
@@ -288,6 +294,7 @@ impl Reaction {
             RecordCheck => "record a behaviour test",
             CarryOutTeamleadOrder => "carry out a teamlead's stop or close",
             SpawnLaunch => "spawn a claimed launch",
+            SendRun => "send a scheduled run",
         }
     }
 }
@@ -582,6 +589,7 @@ static INVENTORY: &[Row] = &[
     row("W39", UserAndManagers, &[A::TaskNote], USER),
     row("W40", UserAndManagers, &[A::TaskCommit], USER),
     row("W41", UserAndManagers, &[A::LineDrop], USER),
+    row("W42", UserAndManagers, &[A::ScheduleWrite], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
@@ -643,6 +651,7 @@ static INVENTORY: &[Row] = &[
     row("R24", Read, &[A::ReadReceipt], USER),
     row("R26", Read, &[A::ListOutputs], OUTPUTS_READ),
     row("R27", Read, &[A::ShowOutput], OUTPUT_READ),
+    row("R28", Read, &[A::ReadSchedules], USER),
     // Section 7.1: sidecar notices.
     row("S1", Section::Sidecar, &[A::SidecarHello], SIDECAR),
     row("S2", Section::Sidecar, &[A::SidecarState], SIDECAR),
@@ -674,4 +683,5 @@ static INVENTORY: &[Row] = &[
     reaction("X22", R::RecordCheck),
     reaction("X23", R::CarryOutTeamleadOrder),
     reaction("X25", R::SpawnLaunch),
+    reaction("X27", R::SendRun),
 ];

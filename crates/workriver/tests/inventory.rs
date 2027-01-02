@@ -60,6 +60,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W39", &[A::TaskNote], "user"),
     ("W40", &[A::TaskCommit], "user"),
     ("W41", &[A::LineDrop], "user"),
+    ("W42", &[A::ScheduleWrite], "user"),
     ("T1", &[A::TeamFinish], "teamlead:intent"),
     ("T2", &[A::LineWrite], "teamlead:intent; second:project"),
     ("T3", &[A::LineEnd, A::LineDrop], "teamlead:intent"),
@@ -112,6 +113,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("R24", &[A::ReadReceipt], "user"),
     ("R26", &[A::ListOutputs], "user; manager:channels; teamlead:channels; worker:channels"),
     ("R27", &[A::ShowOutput], "user; manager:channels; teamlead:channels; worker:channels; blind:blind-task"),
+    ("R28", &[A::ReadSchedules], "user"),
     ("S1", &[A::SidecarHello], "sidecar:its-agent"),
     ("S2", &[A::SidecarState], "sidecar:its-agent"),
     ("S3", &[A::SidecarPendingAdded], "sidecar:its-agent"),
@@ -144,6 +146,7 @@ const REACTIONS: &[(&str, Reaction)] = &[
     ("X22", R::RecordCheck),
     ("X23", R::CarryOutTeamleadOrder),
     ("X25", R::SpawnLaunch),
+    ("X27", R::SendRun),
 ];
 
 fn who(word: &str) -> Who {
