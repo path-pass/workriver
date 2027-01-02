@@ -3024,9 +3024,13 @@ fn t2_to_t7_a_teamleads_lines_and_tasks_through_http() {
     let path = format!("/api/tasks/{review}/assign-new");
     let new = json!({"name": "reviewer-two", "harness": "claude"});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T6a");
-    // A name is read by a person: a joiner alone is none, by either way in; one within a name stays.
+    // A name is read by a person, beside workriver's own words: by either way in it is one short
+    // line that hides nothing and is nobody else's. A joiner alone is none; one within a name stays.
+    let long = "n".repeat(41);
     for path in [path.clone(), format!("/api/intents/{i}/agents")] {
-        refused_in_state(post(s.port, &path, tl, &json!({"name": "\u{200d}", "harness": "claude"})), "the name is empty");
+        for name in ["", " ", "\u{200d}", "two\nlines", "two\u{2028}lines", "a\tb", "fire\u{202e}xof", "user\u{200b}", long.as_str(), "workriver", "User", "YOU", "human", "Manager", " teamlead "] {
+            refused_in_state(post(s.port, &path, tl, &json!({"name": name, "harness": "claude"})), "A worker's name is one line of 1 to 40 characters with nothing hidden in it, and not workriver, user, you, human, manager or teamlead.");
+        }
     }
     let a = ok(post(s.port, &path, tl, &new));
     let made = a["agent"].as_str().unwrap().to_string();
@@ -3255,6 +3259,10 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     let mut stopped = None;
     let fx = Fx::with(|w, team, _| {
         let (a, _) = w.worker(team, &model("claude", None));
+        // Of before a worker's name had a rule: it keeps the one it has.
+        let mut row = w.n.row_of(&a.id);
+        row.name = "User".into();
+        w.n.put_row(&row);
         w.n.set_life(&a.id, "stopped", false);
         stopped = Some(a.id);
     });
@@ -3290,7 +3298,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
     refused_but(&fx, &s, &user, &path, &json!({}), &lead, "T17");
     let before = agent_row(&s, &user, &stopped)["generation"].as_u64().unwrap();
     let a = ok(post(s.port, &path, tl, &json!({})));
-    assert_eq!((a["generation"].as_u64(), a["agent"]["id"].clone()), (Some(before + 1), json!(stopped)), "{a}");
+    assert_eq!((a["generation"].as_u64(), a["agent"]["id"].clone(), a["agent"]["name"].clone()), (Some(before + 1), json!(stopped), json!("User")), "{a}");
     refused_in_state(post(s.port, &path, tl, &json!({})), "not stopped");
     // T16 agent close: the generation named, then its close is told to the sidecar, which
     // carries it out.

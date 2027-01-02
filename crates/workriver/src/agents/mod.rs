@@ -910,17 +910,28 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
     Ok(new_generation(b, unit, a).map_err(fault_of)?.id)
 }
 
+/// The most characters of a worker's name.
+const NAME: usize = 40;
+/// What the page and the agents call somebody else: no worker's name, whatever its case.
+const NOT_A_WORKER: [&str; 6] = ["workriver", "user", "you", "human", "manager", "teamlead"];
+
+/// Whether `name` may be a new worker's (the page says "NAME asks" in its own sentences). One that
+/// is there stays as it is.
+fn may_be_named(name: &str) -> bool {
+    workriver_chat::one_line(name, NAME) && workriver_chat::clean(name) == name && !NOT_A_WORKER.contains(&name.trim().to_lowercase().as_str())
+}
+
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
 /// authorized it and found the team working: `agent start` (T14), and `task assign --new`
 /// (T6a) through `work`, which names the blind task `blind` the worker is made for (written
 /// with the row, never changed after). The harness registered on this machine (else refused
-/// with the list of what is); the name free in the intent. Its row `starting`, started by
+/// with the list of what is); the name one it may have, and free in the intent. Its row `starting`, started by
 /// `by`; X25 spawns it. The model is passed to the harness as it is.
 #[allow(clippy::too_many_arguments)]
 pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
-    if workriver_chat::shows_nothing(&new.name) {
-        return Err(Error::Invalid("the name is empty".into()));
+    if !may_be_named(&new.name) {
+        return Err(Error::Invalid(format!("A worker's name is one line of 1 to {NAME} characters with nothing hidden in it, and not {} or {}.", NOT_A_WORKER[..5].join(", "), NOT_A_WORKER[5]).into()));
     }
     nonempty("the harness", &new.harness)?;
     let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();

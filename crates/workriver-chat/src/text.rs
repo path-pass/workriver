@@ -25,6 +25,12 @@ pub fn shows_nothing(text: &str) -> bool {
     text.chars().all(|c| c.is_whitespace() || c.is_control() || hides(c) || matches!(c, '\u{200C}' | '\u{200D}'))
 }
 
+/// Whether `text` is one line of 1 to `most` characters that shows something: what a person reads
+/// in one place, beside workriver's own words (a name).
+pub fn one_line(text: &str, most: usize) -> bool {
+    !shows_nothing(text) && text.chars().count() <= most && !text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
 fn hides(c: char) -> bool {
     matches!(c,
         // Bidirectional embeddings, overrides, isolates and marks.

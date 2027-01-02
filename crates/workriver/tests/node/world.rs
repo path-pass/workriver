@@ -197,7 +197,7 @@ impl World {
         // Its working directory made here, so that a daemon that starts it finds it.
         let place = self.n.dir.path().join("place");
         std::fs::create_dir_all(&place).unwrap();
-        let new = NewWorker { name: format!("reviewer-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
+        let new = NewWorker { name: format!("r-{task}"), harness: m.harness.clone(), model: m.model.clone(), dir: Some(place.display().to_string()) };
         let id = self.work().assign_new(&t.tl, task, &new).unwrap();
         self.n.set_life(&id, "running", false);
         let a = self.n.stand_agent(&id);
