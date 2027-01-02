@@ -744,6 +744,41 @@ fn three_blocks_of_one_message_are_three_items() {
     assert!(!x.frames().iter().any(|f| f["event"]["type"] == "content_block_delta"));
 }
 
+/// A delta of the open block loses its frame only for a piece that is kept (4.1): one of a kind
+/// that gives none, or of a known kind without its text, is the frame, whole. The kinds are the
+/// vendor's schema's (`RawContentBlockDelta` of its SDK) and one nobody knows. A signature alone
+/// leaves nothing: the block's `assistant` frame has it. Red: every delta of the open block said
+/// to be streamed, so that one with no piece left no row and no frame.
+#[test]
+fn a_delta_with_no_piece_is_kept_whole() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    x.prompt("p1", "go");
+    x.begins();
+    x.message_start("msg_1");
+    x.line(ev(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})));
+    let of = |delta: Value| ev(json!({"type": "content_block_delta", "index": 0, "delta": delta}));
+    let strange = [
+        json!({"type": "citations_delta", "citation": {"type": "char_location", "cited_text": "a"}}),
+        json!({"type": "compaction_delta", "content": "the summary", "encrypted_content": null}),
+        json!({"type": "later_delta", "text": "a kind nobody knows", "more": 1}),
+        json!({"type": "text_delta", "text": null}),
+        json!({"type": "thinking_delta", "text": "not its field"}),
+        json!({"text": "of no kind"}),
+    ]
+    .map(of);
+    for frame in &strange {
+        x.line(frame.clone());
+    }
+    x.line(of(json!({"type": "signature_delta", "signature": "sig"})));
+    x.line(of(json!({"type": "text_delta", "text": "kept"})));
+    let others = x.rows("other");
+    assert_eq!(others.iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), strange);
+    assert_eq!(others.iter().map(|r| r.raw.clone().unwrap()).collect::<Vec<_>>(), strange.iter().map(|f| f.to_string().into_bytes()).collect::<Vec<_>>());
+    assert_eq!(x.rows("delta").into_iter().map(|r| r.body).collect::<Vec<_>>(), [json!({"item": "msg_1:0", "of": "message", "text": "kept"})]);
+    assert!(!x.frames().iter().any(|f| f["event"]["type"] == "content_block_delta"));
+}
+
 /// A tool's kind by its name (5B.3): `Bash` a command, the file tools a file, `mcp__*` mcp, the
 /// web tools web. Red: a command shown as another kind.
 #[test]

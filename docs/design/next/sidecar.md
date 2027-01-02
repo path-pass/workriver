@@ -920,7 +920,9 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   an event, and they do not change.
 - **A streamed delta keeps its mapped text and no `raw`** (decision 99, the former
   OPEN 12). A delta is a frame that carries one piece of an item's text or output while
-  it streams, and gives `delta` rows only. What the user wants kept is the complete
+  it streams, and gives `delta` rows only. **Only a piece that is kept loses its frame**: a
+  delta of a kind the adapter does not know, or with no text or no item to name, is an
+  `other` row with its frame, whole. What the user wants kept is the complete
   output, and that is the frame of the **completed item**, which is kept whole and holds
   the whole text and output. So a `delta` row's `raw` is always NULL, and **an adapter
   may join the pieces of several delta frames into one `delta` row** (4.3). What is not
@@ -2253,10 +2255,14 @@ An item is one content block of a turn of ours, named `<message id>:<index>`
 items hold (the message, the block open, the tool uses started) belongs to the turn and ends
 with it at its `result`.
 
-- **Deltas**: `content_block_delta`: `Streamed`, and a `delta` row `{item, text}` of
+- **Deltas**: `content_block_delta`: `Streamed`, and a `delta` row `{item, of, text}` of
   `text_delta`'s `text`, `thinking_delta`'s `thinking` or `input_json_delta`'s
-  `partial_json`, of the block open; a delta keeps no frame (4.1). A block's deltas join to
-  its `assistant` frame's text (s1, l1). `content_block_stop` closes the block.
+  `partial_json`, of the block open; a delta keeps no frame (4.1). `signature_delta` alone is
+  `Streamed` with no row: the thinking block in its `assistant` frame has the signature (the
+  vendor's schema; no case compares the two). Any other kind (the schema has `citations_delta`
+  and `compaction_delta` too; neither was seen) is an `other` row, whole, and so is one of
+  these without its text. A block's deltas join to its `assistant` frame's text (s1, l1).
+  `content_block_stop` closes the block.
 - **Blocks**: each `assistant` frame holds the block that is open (s1): `text` a `message`
   row, `thinking` a `reasoning` row, `tool_use` a `tool` row `{item, call: the block's id,
   tool, phase: "started", title: the tool's name, input}`. The kind of `tool` by the name:

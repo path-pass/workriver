@@ -65,12 +65,12 @@ impl Commands {
     }
 }
 
-/// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other.
+/// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other,
+/// and for one with no piece or that names no item: it keeps its frame.
 pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
-    DELTAS.iter().find(|(m, _)| *m == method).map(|(_, of)| {
-        let body = json!({"item": params.get("itemId"), "of": of, "text": params.get("delta")});
-        vec![Fact::Streamed, row("delta", body)]
-    })
+    let (_, of) = DELTAS.iter().find(|(m, _)| *m == method)?;
+    let (item, text) = (params.get("itemId")?.as_str()?, params.get("delta")?.as_str()?);
+    Some(vec![Fact::Streamed, row("delta", json!({"item": item, "of": of, "text": text}))])
 }
 
 /// A file change's changes as one unified diff (4.3): each file under its header, an update's

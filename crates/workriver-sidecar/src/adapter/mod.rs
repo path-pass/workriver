@@ -196,8 +196,9 @@ pub enum Fact {
     Notice { text: String, level: String, show: bool },
     Compacted,
     /// The line is a streamed delta (4.1, decision 99): it keeps no frame, whether its piece is
-    /// given now as a `delta` row or joined with a later one's. An adapter says it of every
-    /// delta line; a line it is not said of keeps its frame (a `delta` row never takes it).
+    /// given now as a `delta` row or joined with a later one's. An adapter says it only of a
+    /// line whose piece it has, or whose content comes again whole in the completed item's
+    /// frame; a line it is not said of keeps its frame (a `delta` row never takes it).
     Streamed,
 }
 

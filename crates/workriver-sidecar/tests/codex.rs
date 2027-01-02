@@ -1414,6 +1414,31 @@ fn t9_a_delta_names_the_kind_of_its_item() {
     assert!(got.iter().all(|(_, of)| page.contains(of)), "{got:?} against the page's DeltaOf {page:?}");
 }
 
+/// T9 (Lines; frames the binary was not made to send). A delta loses its frame only for a piece
+/// that is kept (4.1): one that names no item, or whose text is missing or no string, is the
+/// frame, whole. Evidence of the adapter's rule, never of Codex. Red: a `delta` row of no item or
+/// with a null text, and the frame gone.
+#[test]
+fn t9_a_delta_with_no_piece_is_kept_whole() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let strange = [
+        json!({"threadId": "th1", "turnId": "t1", "delta": "of no item"}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": 7, "delta": "of no name"}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": "msg_1"}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": "msg_1", "delta": {"text": "no string"}}),
+    ]
+    .map(|params| nf("item/agentMessage/delta", params));
+    for frame in &strange {
+        l.line(frame.clone());
+    }
+    l.flush();
+    let others = l.rows("other");
+    assert_eq!(others.iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), strange);
+    assert_eq!(others.iter().map(|r| r.raw.clone().unwrap()).collect::<Vec<_>>(), strange.iter().map(|f| f.to_string().into_bytes()).collect::<Vec<_>>());
+    assert!(l.rows("delta").is_empty());
+}
+
 /// T9 (Lines; a file change's item as Codex's schema has it: each change its `path`, `kind` and
 /// `diff`, the update's diff its hunks, an added or deleted file's its content). The tool row's
 /// `diff` is one unified text (4.3), each file under its own header, so a reader parses every
