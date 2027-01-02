@@ -240,15 +240,10 @@ function List(props: ListProps) {
 
 function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: ListProps) {
   const { t } = useChatText()
-  const messages = items.filter(r => !isFold(r))
-  const ids = new Set(messages.map(m => m.id))
-  // A message sent from here is one row from its draft on: the row drawn for it becomes the written
-  // one, so the reader's row is not lost with the change. Another window's answer to a question
-  // stands beside the one sent from here, under the same draft: a row of its own.
-  const keyOf = ({ id, draft }: Message) => {
-    const from = draft === null ? id : pendingId(draft)
-    return ids.has(from) ? id : from
-  }
+  const messages = items.filter((r): r is Message => !isFold(r))
+  const was = useRef<ReadonlyMap<string, string>>(new Map())
+  const keys = keysOf(messages, was.current)
+  useLayoutEffect(() => void (was.current = keys))
   const { scrollToMessage } = useMessageScroller()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false })
@@ -357,7 +352,7 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
               </button>
             </MessageScrollerItem>
           ) : (
-            <MessageScrollerItem key={keyOf(m)} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
+            <MessageScrollerItem key={keys.get(m.id)} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
               <Row m={m} at={m.id === at} />
             </MessageScrollerItem>
           ))}
@@ -372,6 +367,27 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
       )}
     </MessageScroller>
   )
+}
+
+/**
+ * The keys of the rows, by their messages' ids; `was` those drawn last. A row keeps its key as long
+ * as it is drawn, so the reader's place in it is never lost. A message sent from here is one row
+ * from its draft on: the written one takes the key of the row drawn for it, once that is gone.
+ * Another window's answer to a question, under the same draft, is a row of its own.
+ */
+function keysOf(messages: readonly Message[], was: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const ids = new Set(messages.map(m => m.id))
+  const keys = new Map(messages.flatMap(m => (was.has(m.id) ? [[m.id, was.get(m.id)!]] : [])))
+  const used = new Set(keys.values())
+  for (const { id, draft } of messages) {
+    if (keys.has(id)) continue
+    const from = draft === null ? id : pendingId(draft)
+    let key = (!ids.has(from) && was.get(from)) || id
+    while (used.has(key)) key += '+'
+    keys.set(id, key)
+    used.add(key)
+  }
+  return keys
 }
 
 /** The rows (indexes among the rows in `box`) that hold an end of the selection. */
