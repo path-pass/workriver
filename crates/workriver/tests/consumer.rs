@@ -1872,6 +1872,11 @@ fn a_worker_idle_on_its_task_after_its_teamlead_was_told_needs_the_user() {
         w.n.raw().execute("UPDATE agent SET state = ?1, unusable_reason = ?2, unusable_since = state_since WHERE id = ?3", [state, reason, x.as_str()]).unwrap();
         assert_eq!(stopped_rows(&t).0, rows, "{state}, {reason}");
     }
+    // Gone while its question waits, it is that row still, in the list and in the numbers.
+    w.n.raw().execute("UPDATE agent SET unusable_reason = NULL, unusable_since = NULL WHERE id = ?1", [x.as_str()]).unwrap();
+    assert_eq!(stopped_rows(&t), (vec![(id.to_string(), true)], 1, 1));
+    asks_the_user(&t, &x, "Which size?");
+    assert_eq!(stopped_rows(&t), (vec![], 1, 1));
 }
 
 /// `a`'s question to the user in its team's channel.
