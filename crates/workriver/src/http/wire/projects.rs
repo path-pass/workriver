@@ -1,12 +1,12 @@
-//! Projects, their repositories and machines, and to-dos, as the API answers them (R1 to R3,
-//! R21).
+//! Projects, their repositories, rules and machines, and to-dos, as the API answers them (R1 to
+//! R3, R21).
 
 use serde::Serialize;
 use ts_rs::TS;
 
 use super::ms;
-use crate::ids::{RepositoryId, TodoId};
-use crate::projects::{self, MachineState, ProjectState, RepositoryState, Size, TodoState};
+use crate::ids::{RepositoryId, RulesId, TodoId};
+use crate::projects::{self, Audience, MachineState, ProjectState, RepositoryState, Size, TodoState};
 use crate::views::{self, needs};
 
 /// What an agent runs: its harness, and the model if one was named.
@@ -65,6 +65,43 @@ impl From<&projects::Repository> for Repository {
             projects::Source::Local { path, machine } => Source::Local { path: path.clone(), machine: machine.to_string() },
         };
         Repository { id: r.id.clone(), project: r.project.to_string(), name: r.name.clone(), source, state: r.state }
+    }
+}
+
+/// One of a project's three texts of rules (R2b): the version in force, and the suggestion that
+/// waits for the user.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Rules {
+    pub audience: Audience,
+    /// 0: this text was never in force. A text the user emptied keeps its number.
+    pub version: i64,
+    pub text: String,
+    /// When that version came in force; none at version 0.
+    pub since: Option<String>,
+    pub suggestion: Option<RulesSuggestion>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct RulesSuggestion {
+    pub id: RulesId,
+    /// The version it becomes when it is accepted.
+    pub no: i64,
+    pub text: String,
+    /// Who suggested it.
+    pub agent: String,
+    /// Its message, with the reason, in the project's channel.
+    pub message: String,
+}
+
+impl From<&projects::TextRules> for Rules {
+    fn from(r: &projects::TextRules) -> Rules {
+        let suggestion = r.proposed.as_ref().and_then(|p| {
+            let by = p.suggested.as_ref()?;
+            Some(RulesSuggestion { id: p.id.clone(), no: p.no, text: p.text.clone(), agent: by.agent.to_string(), message: by.message.to_string() })
+        });
+        Rules { audience: r.audience, version: r.version(), text: r.text().to_string(), since: r.in_force.as_ref().map(|f| f.updated_at.clone()), suggestion }
     }
 }
 

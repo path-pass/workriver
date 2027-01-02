@@ -1,4 +1,4 @@
-//! Project to-dos and intents. The service checks the caller on each request.
+//! Project to-dos, intents and suggested rules. The service checks the caller on each request.
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -148,6 +148,39 @@ pub enum Intent {
         #[command(flatten)]
         body: Text,
     },
+}
+
+#[derive(clap::Subcommand)]
+pub enum Rules {
+    /// Suggest a whole new text of one of the project's rules: the user accepts or declines it
+    Propose {
+        #[arg(value_parser = ProjectId::parse)]
+        project: ProjectId,
+        /// Which text: for everyone, for running the work, or the manager's own
+        #[arg(long = "for", value_name = "AUDIENCE", value_parser = ["everyone", "leads", "manager"])]
+        audience: String,
+        /// The number `workriver brief` gives for that text
+        // Its id is not `after`, which names a task in the other commands (the guides' test).
+        #[arg(long = "after", value_name = "NUMBER", value_parser = clap::value_parser!(i64).range(0..))]
+        number: i64,
+        /// The whole new text; an empty one takes the rules away
+        #[arg(long)]
+        file: PathBuf,
+        /// What the user reads with it
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        why: String,
+    },
+}
+
+impl Rules {
+    pub(super) fn run(self, out: &mut impl Write) -> Result<(), Failure> {
+        let Self::Propose { project, audience, number, file, why } = self;
+        let body = json!({"audience":audience,"after":number,"text":read(&file)?,"why":why});
+        let r = post(&format!("/api/projects/{project}/rules/propose"), body)?;
+        let text = |key: &str| r[key].as_str().ok_or_else(client::failed);
+        let no = r["no"].as_i64().ok_or_else(client::failed)?;
+        writeln!(out, "rules {} number {no} proposed; message {}", text("id")?, text("message")?).or_else(output_error)
+    }
 }
 
 #[derive(clap::Args)]

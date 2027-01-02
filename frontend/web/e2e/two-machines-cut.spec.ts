@@ -136,6 +136,7 @@ test('its service stops, then the data service restarts: what waited is done, pr
   await write.locator('main [data-act="close"]').first().click()
   await write.getByRole('dialog').getByRole('button', { name: 'Close it', exact: true }).click()
   await expect.poll(async () => (await manager()).state).toBe('closed')
+  await write.getByRole('button', { name: 'Project menu' }).click()
   await write.getByRole('button', { name: 'Project settings' }).click()
   await write.getByRole('button', { name: 'Change machine' }).click()
   const move = write.getByRole('dialog', { name: 'Manager’s machine' })

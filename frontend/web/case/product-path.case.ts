@@ -241,7 +241,8 @@ test('the product path', async ({ page, beside, c }) => {
   })
 
   await step(7, 'add the repository', PAGE, async () => {
-    await left.getByRole('button', { name: 'Project settings' }).click()
+    await left.getByRole('button', { name: 'Project menu' }).click()
+    await page.getByRole('button', { name: 'Project settings' }).click()
     const settings = dialog('Settings of Case notes')
     await settings.getByRole('region', { name: 'Repositories' }).getByRole('button', { name: 'Add' }).click()
     const add = dialog('Add a repository')

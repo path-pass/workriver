@@ -353,6 +353,9 @@ begins by itself when such a command ends ([sidecar.md](sidecar.md) 5B.1). The s
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
 
+After a compaction too an agent is told to run `workriver brief`, by one fixed sentence in the
+turn that goes on: a reminder, no delivery and no turn of its own (sidecar.md 5.4).
+
 How the guide reaches a resumed session is sidecar.md 5.1. It is also given in the resume
 itself, which holds from the session's next compaction on (sidecar.md 5.1, 5B.1).
 
@@ -467,6 +470,8 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   machine. This says what was connected at that instant. A cut just afterwards
   will show on the next read. The manager also limited merge requests to
   intents under way. [agents-cli.md](agents-cli.md) section 6 gives the limits.
+  Besides what the table names, a manager's, a teamlead's and an ordinary worker's brief has the
+  project's rules for its role (section 6.1 there); a blind worker's has none.
 
   | Role | Holds |
   |---|---|
@@ -480,9 +485,10 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 - A manager does not stop with the page service: it runs on through the data service's
   restart, and is started again after its machine service's restart by X10, from the row
   as it then is ([services.md](services.md) 5.3).
-- The user chose to leave where long-term rules are kept out of the guide.
-  The machine service writes each role's start guide and the SHA-256 of its exact
-  bytes to `launch.json`. The manager puts the team's rules in the intent brief.
+- The machine service writes each role's start guide and the SHA-256 of its exact
+  bytes to `launch.json`. **The project's rules are in neither the guide nor the intent's
+  brief.** The user writes them on the page, workriver keeps them, and `workriver brief` gives
+  each role its own, the newest each time it is run ([agents-cli.md](agents-cli.md) 6.1).
   A blind reviewer gets the worker guide. Its brief gives the restriction.
 
 ## 8. Claude and Codex (direction, N3)
@@ -491,10 +497,10 @@ Kept from revision 2, with the review's narrowing (P2-7):
 
 - The command (sidecar.md 5B.1): `claude -p --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --replay-user-messages
-  --permission-prompt-tool stdio --permission-mode auto [--model …]
-  [--append-system-prompt <guide>]`, then at a start `--session-id <a UUID of the
-  adapter's>`, at a resume `--resume <session>`; the user's own `claude` and login. The
-  mode is `auto` always.
+  --permission-prompt-tool stdio --permission-mode auto --settings <the hook that prints the
+  sentence after a compaction> [--model …] [--append-system-prompt <guide>]`, then at a
+  start `--session-id <a UUID of the adapter's>`, at a resume `--resume <session>`; the
+  user's own `claude` and login. The mode is `auto` always.
 - **What the handshake can check** (sidecar.md 5B.1): `initialize` succeeds, before any
   input. Its answer gives the version and a list that resolves a model named by the
   launch. With none named, "up" gives the session and version alone. With an input,
@@ -678,8 +684,9 @@ workriver kept [N]                                                           # l
   and the sender's role from workriver's records, then its text as it is
   ([chat.md](chat.md) section 3.2).
 - workriver's built-in guides teach the mechanism only: these commands and what follows
-  from them. How the work is run comes from the project's own rules, which the manager
-  writes into the delegation note.
+  from them. How the work is run comes from the project's rules, which the user writes and
+  each role's brief prints ([agents-cli.md](agents-cli.md) 6.1), and from what the intent's own
+  brief adds.
 
 The processes and the one command that is not an agent's ([services.md](services.md)
 section 10):

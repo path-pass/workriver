@@ -117,5 +117,5 @@ it("level two: each intent's number, the other projects' sum and the ended count
   // Nothing waits in the other projects: no sum beside "all projects".
   expect(answers.sidebar.others_need).toBe(0)
   expect(host.querySelector('[data-level="two"] > div:first-child [data-need]')).toBeNull()
-  expect(text(host.querySelector('[aria-expanded]'))).toContain(`(${answers.sidebar.ended})`)
+  expect(text(host.querySelector('[data-intents] [aria-expanded]'))).toContain(`(${answers.sidebar.ended})`)
 })

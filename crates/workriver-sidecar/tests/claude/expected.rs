@@ -7,13 +7,13 @@ use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 pub type Entry = (&'static str, &'static str, Verdict);
 
 /// All three versions gave the same verdicts on the original 31 scripted cases on macOS.
-/// Automatic compaction, the session file at start, a resume with another model and the list of
-/// background tasks were measured only on 2.1.354, the guide after a resume and a compaction on
-/// 2.1.346 too.
+/// Automatic compaction, the sentence after one, the session file at start, a resume with another
+/// model and the list of background tasks were measured only on 2.1.354, the guide after a resume
+/// and a compaction on 2.1.346 too.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("2.1.340", &[V2_1_340]),
     ("2.1.346", &[V2_1_340, RESUMED_GUIDE]),
-    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE, RESUMED_MODEL, RESUMED_GUIDE, BACKGROUND]),
+    ("2.1.354", &[V2_1_340, COMPACTION, REMINDER, SESSION_FILE, RESUMED_MODEL, RESUMED_GUIDE, BACKGROUND]),
 ];
 
 const BACKGROUND: &[Entry] = &[
@@ -53,6 +53,15 @@ const COMPACTION: &[Entry] = &[
     ("compaction_at_the_automatic_limit", "/compact below a delivery head is chat and does not compact", Found),
     ("compaction_at_the_automatic_limit", "every request: a key sent is the made-up one", Found),
     ("compaction_at_the_automatic_limit", "every request: no Authorization header", Found),
+];
+
+const REMINDER: &[Entry] = &[
+    ("p10_the_sentence_after_a_compaction", "P10 a session started, compacted before a turn's first request: the turn's next request holds the sentence, the guide and both other hooks' words", Found),
+    ("p10_the_sentence_after_a_compaction", "P10 a session started, compacted between two tool calls: the turn's next request holds the sentence, the guide and both other hooks' words", Found),
+    ("p10_the_sentence_after_a_compaction", "P10 a session resumed, compacted before a turn's first request: the turn's next request holds the sentence, the guide and both other hooks' words", Found),
+    ("p10_the_sentence_after_a_compaction", "P10 a session resumed, compacted between two tool calls: the turn's next request holds the sentence, the guide and both other hooks' words", Found),
+    ("p10_the_sentence_after_a_compaction", "every request: a key sent is the made-up one", Found),
+    ("p10_the_sentence_after_a_compaction", "every request: no Authorization header", Found),
 ];
 
 /// The points `case` expects of `version`, in order, from the scripted list and the live one;

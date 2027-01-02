@@ -10,7 +10,7 @@ use workriver_chat::{Channel, Chat, ChatStore, Quiet, RecordRef};
 use super::{Finding, Posts, WorkStore, team_of};
 use crate::access::chat::{self, Place, PlaceFacts, Poster, Recipient};
 use crate::access::{AgentRef, Error};
-use crate::ids::{FindingId, IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
+use crate::ids::{FindingId, IntentId, LineId, MessageId, RulesId, TaskId, TeamId, TodoId};
 use crate::projects::ProjectsStore;
 
 /// The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -47,6 +47,9 @@ pub enum RecordKind {
     Intent,
     /// A to-do started.
     Todo,
+    /// A text of the project's rules: the manager suggests it, or it came in force, or was
+    /// declined.
+    Rules,
     MergeRequest,
     MergeResult,
     /// A system message about an agent.
@@ -192,5 +195,9 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
 
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
         self.card(unit, by, Post { place: channel, agent: None, text, kind: RecordKind::Todo, id: todo.to_string() })
+    }
+
+    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, to, Post { place, agent: None, text, kind: RecordKind::Rules, id: rules.to_string() })
     }
 }

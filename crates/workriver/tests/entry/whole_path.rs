@@ -16,10 +16,12 @@ fn whole_path_dry() {
     let d = made(&manager(&["todo","add",p,"--title","Export","--text","Write a report and document it"]),"todo ");
     let i = made(&manager(&["todo","start",&d]),&format!("todo {d} started; intent "));
     let intent = || ok(get(s.port,&format!("/api/intents/{i}"),&user));
-    let rules_dir = TempDir::new().unwrap();
-    let rules = rules_dir.path().join("rules");
-    std::fs::write(&rules,"Keep the heading.").unwrap();
-    manager(&["intent","delegate",&i,"--machine",me,"--brief-file",rules.to_str().unwrap()]);
+    // The project's rules are the user's, written before this team is.
+    let rules = format!("/api/projects/{p}/rules");
+    ok(post(s.port,&rules,&user,&json!({"audience":"everyone","on":0,"text":"Keep a changelog."})));
+    let files = TempDir::new().unwrap();
+    let written = |name: &str,text: &str| { let path = files.path().join(name); std::fs::write(&path,text).unwrap(); path.to_str().unwrap().to_owned() };
+    manager(&["intent","delegate",&i,"--machine",me,"--brief-file",&written("brief","Keep the heading.")]);
     assert_eq!(ok(get(s.port,&format!("/api/todos/{d}"),&user))["todo"]["intent"],i);
 
     let until = Instant::now()+workriver::agents::sidecars::Bounds::default().launch+Duration::from_secs(3);
@@ -35,7 +37,7 @@ fn whole_path_dry() {
     let channel = ["chat","read","--intent",&i];
     assert!(lead(&channel).contains("This intent is delegated to you."));
     let brief = lead(&["brief"]);
-    assert!(brief.contains("Keep the heading."));
+    assert!(brief.contains("\nBrief (for this intent):\n  | Keep the heading.\n") && brief.contains("\n  | Keep a changelog.\n"),"{brief}");
 
     // The remote repository's base is made locally. Nothing contacts its example URL.
     let app = project.join("app");
@@ -69,6 +71,18 @@ fn whole_path_dry() {
     assert!(lead(&thread).contains("Which format?"));
     lead(&["chat","post","--intent",&i,"--thread",root,"--to",&format!("agent:{a}"),"--text","Use CSV."]);
     assert!(worker(&thread).contains("Use CSV."));
+    // The rules change while the team works: the manager suggests it and the user accepts. The
+    // teamlead is told, and tells its worker, whose brief has the newest.
+    assert!(worker(&["brief"]).contains("\n  | Keep a changelog.\nTasks: "));
+    let suggested = made(&manager(&["rules","propose",p,"--for","everyone","--after","1","--file",&written("rules","Keep a changelog in English."),
+        "--why","The manual is in English."]),"rules ");
+    ok(post(s.port,&format!("/api/rules/{suggested}/accept"),&user,&json!({})));
+    assert!(lead(&channel).contains("The user changed this project's rules for everyone: they are version 2 now."));
+    lead(&["task","note",&task,"--text","The project's rules changed: run workriver brief."]);
+    assert!(worker(&["task","show",&task,"--full"]).contains("run workriver brief"));
+    for now in [worker(&["brief"]),lead(&["brief"])] {
+        assert!(now.contains("\n  | Keep a changelog in English.\n") && !now.contains("Keep a changelog.\n"),"{now}");
+    }
     let first = commit(&tree,"report.csv","data\n","export");
     worker(&["task","evidence",&task,"--command","git rev-parse HEAD","--result",&first,"--passed"]);
     worker(&["task","deliver",&task,"--text","CSV exported"]);
@@ -82,6 +96,7 @@ fn whole_path_dry() {
         &format!("task {review} assigned to agent "));
     let reader = settled(&s,&user,&AgentId::parse(&b).unwrap(),0);
     let inspect = |args: &[&str]| run(&mut agent(port,&reader,args),0);
+    assert!(!inspect(&["brief"]).contains("changelog"),"a blind reviewer reads no rules");
     inspect(&["task","start",&review]);
     let receipt = inspect(&["task","deliver",&review,"--reviewed",&first,"--text","Checked CSV",
         "--findings",&findings_file(&fx,&[("P1","No heading"),("P2","Use JSON"),("P3","Add examples")])]);

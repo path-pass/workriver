@@ -196,7 +196,7 @@ the design only in Chinese, or not at all, is marked [O8].
    checks that Add will start the manager, then chooses Add. The new project
    `Case notes` is selected. Level two shows the manager's line and "no intents
    started yet" (page.md 6.1) · 10 s · page W1.
-7. **User** · the project's "⋯" → settings → repositories → add (page.md 4, 10 W3; [O9]):
+7. **User** · the project's "⋯" → project settings → repositories → add (page.md 4, 10 W3; [O9]):
    name `notes`, a folder on `case-host`, `T/src/notes` · listed with its folder · 10 s ·
    page W3 · uses the local row made at step 2.
 8. **workriver** · the manager started at step 6 is running (X12, O10) · its line, on level

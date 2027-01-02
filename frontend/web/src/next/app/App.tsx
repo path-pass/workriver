@@ -13,6 +13,7 @@ import { SharedAgents, useAgentsRead } from '../chat/agents'
 import { AnswersContext, useAnswers } from '../intents/detail/answers'
 import { DecisionsContext, useDecisions } from '../intents/detail/decisions'
 import { GateDraftsContext } from '../intents/detail/drafts'
+import { RulesHome } from '../projects/RulesWindow'
 import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/shared'
 import { ShowConversation, ShowWork } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
@@ -162,7 +163,9 @@ export function App() {
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
             <ShowConversation.Provider value={showConversation}>
               <ShowWork.Provider value={() => setFolds({ ...folds, part: 'work' })}>
-                <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={decisions}><Middle address={address} /></DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+                <RulesHome>
+                  <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={decisions}><Middle address={address} /></DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+                </RulesHome>
               </ShowWork.Provider>
             </ShowConversation.Provider>
           </SharedAgents.Provider>

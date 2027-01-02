@@ -1,13 +1,13 @@
 //! The SQLite adapter of `projects`' port, in the store (code.md 4.1 rule 2): what of
 //! `projects` names SQL, a table or a column. It creates and registers the project stream's tables `machine`,
-//! `project`, `repository` and `todo` (data.md 6.1).
+//! `project`, `repository`, `todo` and `project_rules` (data.md 6.1).
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::Fault;
 
-use crate::projects::store::{AddedBy, Machine, MachineState, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
+use crate::projects::store::{AddedBy, Audience, Machine, MachineState, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TodoId};
 
 const MACHINE: Table = Table {
     name: "machine",
@@ -40,9 +40,33 @@ const TODO: Table = Table {
     columns: &["id", "created_at", "updated_at", "project_id", "title", "text", "size", "rank", "added_by", "state", "intent_id"],
     key: &["id"],
 };
+const PROJECT_RULES: Table = Table {
+    name: "project_rules",
+    columns: &["id", "created_at", "updated_at", "project_id", "audience", "no", "text", "state", "agent_id", "message_id"],
+    key: &["id"],
+};
 
 /// The tables `projects` registers at schema version 1.
 pub const V1: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO];
+
+/// The tables as they are now, at schema version 2: whose commits [`Port::watch`] tells of.
+pub const TABLES: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES];
+
+/// Schema version 2 of `projects`' tables: a project's rules.
+pub fn v2(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE project_rules(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            project_id TEXT NOT NULL, audience TEXT NOT NULL CHECK (audience IN ('everyone', 'leads', 'manager')),
+            no INTEGER NOT NULL, text TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('proposed', 'in_force', 'past', 'declined', 'outdated')),
+            agent_id TEXT, message_id TEXT,
+            UNIQUE (project_id, audience, no),
+            CHECK ((agent_id IS NULL) = (message_id IS NULL)));
+         CREATE UNIQUE INDEX project_rules_in_force ON project_rules(project_id, audience) WHERE state = 'in_force';
+         CREATE UNIQUE INDEX project_rules_proposed ON project_rules(project_id, audience) WHERE state = 'proposed';",
+    )
+}
 
 /// Schema version 1 of `projects`' tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
@@ -109,6 +133,64 @@ fn project_state(s: ProjectState) -> &'static str {
     match s {
         ProjectState::Open => "open",
         ProjectState::Archived => "archived",
+    }
+}
+
+// --- project_rules ---
+
+const RULES_COLUMNS: &str = "id, project_id, audience, no, text, state, agent_id, message_id, updated_at";
+
+/// The texts that stand, in force and suggested. One read for each state: `state IN (…)` takes
+/// neither state's index and goes through the project's whole history.
+fn standing_sql() -> String {
+    let of = |state| format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE project_id = ?1 AND state = '{state}'");
+    format!("{} UNION ALL {}", of("in_force"), of("proposed"))
+}
+
+type RulesRow = (String, String, String, i64, String, String, Option<String>, Option<String>, String);
+
+fn rules_row(r: &Row<'_>) -> SqlResult<RulesRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+}
+
+fn rules(row: RulesRow) -> Result<Rules, Fault> {
+    let (id_, project, of, no, text, state, agent, message, updated_at) = row;
+    let of = match of.as_str() {
+        "everyone" => Audience::Everyone,
+        "leads" => Audience::Leads,
+        "manager" => Audience::Manager,
+        _ => return Err(broken("project_rules", "an audience")),
+    };
+    let state = match state.as_str() {
+        "proposed" => RulesState::Proposed,
+        "in_force" => RulesState::InForce,
+        "past" => RulesState::Past,
+        "declined" => RulesState::Declined,
+        "outdated" => RulesState::Outdated,
+        _ => return Err(broken("project_rules", "a state")),
+    };
+    let suggested = agent
+        .zip(message)
+        .map(|(a, m)| Ok::<_, Fault>(Suggested { agent: id("project_rules", &a, AgentId::parse)?, message: id("project_rules", &m, MessageId::parse)? }))
+        .transpose()?;
+    Ok(Rules { id: id("project_rules", &id_, RulesId::parse)?, project: id("project_rules", &project, ProjectId::parse)?, audience: of, no, text, state, suggested, updated_at })
+}
+
+fn audience(a: Audience) -> &'static str {
+    match a {
+        Audience::Everyone => "everyone",
+        Audience::Leads => "leads",
+        Audience::Manager => "manager",
+    }
+}
+
+fn rules_state(s: RulesState) -> &'static str {
+    match s {
+        RulesState::Proposed => "proposed",
+        RulesState::InForce => "in_force",
+        RulesState::Past => "past",
+        RulesState::Declined => "declined",
+        RulesState::Outdated => "outdated",
     }
 }
 
@@ -420,9 +502,40 @@ impl Port for Sqlite {
         view.conn().query_row("SELECT count(*) FROM todo WHERE project_id = ?1 AND state = 'archived'", [project.as_str()], |r| r.get(0)).map_err(fault)
     }
 
+    fn insert_rules(&self, _: Own, unit: &mut Unit<'_>, r: &Rules) -> Result<(), Fault> {
+        let (agent, message) = r.suggested.as_ref().map(|s| (s.agent.as_str(), s.message.as_str())).unzip();
+        unit.conn()
+            .execute(
+                &format!("INSERT INTO project_rules(id, created_at, updated_at, project_id, audience, no, text, state, agent_id, message_id) VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
+                params![r.id.as_str(), r.project.as_str(), audience(r.audience), r.no, r.text, rules_state(r.state), agent, message],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn set_rules_state(&self, _: Own, unit: &mut Unit<'_>, id: &RulesId, state: RulesState) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE project_rules SET updated_at = {NOW}, state = ?2 WHERE id = ?1"), params![id.as_str(), rules_state(state)]).map_err(fault)?;
+        one(n, "project_rules")
+    }
+
+    fn rules(&self, _: Own, view: &View<'_>, id: &RulesId) -> Result<Option<Rules>, Fault> {
+        let row = view.conn().query_row(&format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE id = ?1"), [id.as_str()], rules_row).optional().map_err(fault)?;
+        row.map(rules).transpose()
+    }
+
+    fn standing_rules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault> {
+        let mut st = view.conn().prepare_cached(&standing_sql()).map_err(fault)?;
+        let rows = st.query_map([project.as_str()], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(rules).collect()
+    }
+
+    fn last_rules(&self, _: Own, view: &View<'_>, project: &ProjectId, of: Audience) -> Result<i64, Fault> {
+        view.conn().query_row("SELECT coalesce(max(no), 0) FROM project_rules WHERE project_id = ?1 AND audience = ?2", [project.as_str(), audience(of)], |r| r.get(0)).map_err(fault)
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, raised| {
-            if Table::any_changed(V1, tables) || raised.of::<crate::access::store::Change>().next().is_some() {
+            if Table::any_changed(TABLES, tables) || raised.of::<crate::access::store::Change>().next().is_some() {
                 f();
             }
         });
@@ -472,6 +585,17 @@ mod tests {
         db.close_writer();
         assert_eq!(advance(&db).unwrap_err().kind, FaultKind::Unavailable);
         assert_eq!(read(&open()).unwrap(), (2, Some("second".into()), Some("refused".into())));
+    }
+
+    /// The texts of the rules that stand are searched on the index of each state, so their
+    /// history, which is kept whole, costs such a read nothing.
+    #[test]
+    fn the_standing_rules_are_searched_on_their_indexes() {
+        let c = Connection::open_in_memory().unwrap();
+        v2(&c).unwrap();
+        let plan: Vec<String> = c.prepare(&format!("EXPLAIN QUERY PLAN {}", standing_sql())).unwrap().query_map(["p"], |r| r.get(3)).unwrap().collect::<SqlResult<_>>().unwrap();
+        let reads: Vec<&String> = plan.iter().filter(|l| l.contains("project_rules")).collect();
+        assert_eq!(reads, ["SEARCH project_rules USING INDEX project_rules_in_force (project_id=?)", "SEARCH project_rules USING INDEX project_rules_proposed (project_id=?)"], "{plan:?}");
     }
 
     /// Decision 185 (data.md 2): a project is on no machine; the machine is its manager's.

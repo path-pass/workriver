@@ -124,7 +124,7 @@ the machine service starts again and names this start as one it could not end (M
 
 **The machine's agent entry (L3).** Besides the sidecar upgrade
 (`GET /api/sidecar`), the machine's listener admits in both builds only
-the reads below and the 41 writes listed here. The shared check requires a single loopback
+the reads below and the 44 writes listed here. The shared check requires a single loopback
 `Host`, one bearer and a request target without an authority. Reads take
 no body and writes take no query. The machine identifies the sender by
 the current child's agent token in memory. A sidecar token or a page session
@@ -154,7 +154,7 @@ Only the machine socket can supply this binding. The server checks the
 agent's machine before dispatch, in the write and before giving an earlier
 answer. The handler receives the command in a request extension made by
 the server. No ordinary header or parameter can supply it. M6 cannot bind
-the user. It shares 41 POST routes with the ordinary listener. Each uses
+the user. It shares 44 POST routes with the ordinary listener. Each uses
 the scope and state checks of its row in sections 3 and 5.
 The ordinary listener still takes an agent's token on these routes,
 unkept and outside the machine's order; the agent's command line never
@@ -164,6 +164,7 @@ uses it (agents-cli.md 4).
 |---|---|---|
 | Intent add, edit, lead model, rank, delegate, start again, abandon, supersede, split, done | Project manager | W8–W17 |
 | To-do add, edit, rank, archive, restore, start | Project manager | W18, W18a |
+| Suggest a change of the project's rules | Project manager | W2c |
 | Finish the team and hand off | Teamlead | T1 |
 | Line add, edit, close, reopen | Teamlead | T2–T4 |
 | End a line, with a reason | Teamlead; the user | T3, W41 |
@@ -197,6 +198,9 @@ Agents here are managers.
 | W1 | `project add` | project.make · the new project | user | — | —. The same unit makes its manager's agent row, `closed` with start number 0 ([data.md](data.md) 6.1) |
 | W2 | `project edit` (title, models) | project.edit · the project | user | — | not archived |
 | W2a | Move the project's manager | agent.machine · the project's manager | user | — | Open project, manager stopped with no close owed or closed through, different active machine connected with the manager's configured harness. In one write, set its destination, clear its session, end its credentials and record the boundary ([data.md](data.md) section 2). No start is requested or claimed. |
+| W2b | Save one of the project's three texts of rules (page alone) | rules.save · the project | user | — | project open; `on`, the version the user started from, is the one in force of that text, else `projects.rules_changed` with the version that is. At most 16 KiB as JSON (`projects.rules_too_long`), after the one normal form ([data.md](data.md) 6.1). The same text as in force writes nothing, tells nobody and leaves an open suggestion open. Who is told: [chat.md](chat.md) section 7 |
+| W2c | `rules propose`: a suggestion of a whole new text, and why | rules.propose · the project | manager | its project | project open; `after`, the newest number of that text the manager knows of, suggestions included, is the highest there is, 0 with no row, else `projects.rules_changed` with the highest. Bound and form as W2b's; refused when the text is the one in force (`projects.rules_same`). An open suggestion for the same text no longer stands. Kept while the machine is cut off as any command: its `after` refuses it when a newer text came first |
+| W2d | Accept or decline a suggestion (page alone) | rules.answer · the suggestion | user | — | project open; the suggestion is open, else `projects.rules_answered` or `projects.rules_outdated`. The answer names the suggestion and no text: a suggestion's text never changes, so what comes in force is what that one held |
 | W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open |
 | W5 | `project archive` | project.archive · the project | user | — | open |
 | W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped. **Refused when the manager's machine is `removed`**, with the reason, the way out (W2a: another machine for the manager) and that work not pushed stays on the removed machine ([services.md](services.md) 6.5) |
@@ -288,6 +292,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R1 | The sidebar | Open projects; intents under way (drafts too) with state, machine, size, needs-you and unread counts | user | — |
 | R2 | A project | Title, state, model settings | user; manager | its project |
 | R2a | A project's repositories | Each one's name, source kind, source, its machine for a local path, state | user; manager; teamlead; worker | its project / the project of its intent (blind worker: refused) |
+| R2b | A project's rules | Of each of the three texts the version in force, its text and since when; the open suggestion with its text, its agent and its message. Of a message that shows a suggestion or a version, open or past: which text it is of | user | — |
 | R3 | Machines, harnesses and quota | Readers get name, state, version, `connected`, `ever_connected`, `heard_at_ms` and registered `machine_harness` rows with a path, while only the user gets the data service's socket path (`socket`), the last opening and command order refusals (`connection_refused`, `command_refused`) and expired sign-ins per harness (`sign_in`, as in R1) | user; manager; teamlead; worker | — (blind worker: refused) |
 | R4 | An intent (`intent show`, `intent list`) | The `intent` row. The user and the project's manager also have `intent list` for the project, under way or ended. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |
 | R5 | A team (`intent show`) | The `team` row | user; manager; teamlead; worker | its project / its intent |
@@ -303,7 +308,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R15 | Unread counts, and which messages those are, in pages; each is then read by R14 | Per channel | user | — |
 | R16 | An attachment: its row, its bytes (a message's: `chat show`) | The row; the bytes, kept at the data service ([services.md](services.md) 6.4); an agent gets the path of its own copy ([machines.md](machines.md) section 6) | whoever may read **the record it belongs to**, by that record's own read: a message (R14), evidence, a finding or a note (R7; R8: a blind worker's own; of notes, those on its own task and those it added to its own findings) | Its id and the hash give nothing alone; the same bytes on another record need that record's right |
 | R17 | A code diff | For a line or a commit of it, **in that line's repository**, read on the data service's computer, from the mirror in L5 | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
-| R18 | `GET /api/brief` for `workriver brief` | The caller's own brief ([agents-cli.md](agents-cli.md) section 6). R18 grants a non-blind caller its unfinished message deliveries, read under R14. The manager gets gate and approval summaries under R7 and R10. The user alone has R1, R11 and R24. This row also grants a teamlead its project title and the handoff message of the intent it supersedes or was split from (that one message only). A blind worker sees its task and its thread only | manager, teamlead, worker and blind worker | itself |
+| R18 | `GET /api/brief` for `workriver brief` | The caller's own brief ([agents-cli.md](agents-cli.md) section 6). R18 grants a non-blind caller its unfinished message deliveries, read under R14. The manager gets gate and approval summaries under R7 and R10. The user alone has R1, R11 and R24. This row also grants a teamlead its project title and the handoff message of the intent it supersedes or was split from (that one message only). It gives each its project's rules in force by its role alone: the manager the three texts, with the message of a suggestion that waits; a teamlead those for everyone and for running the work; a worker those for everyone; never the text of a suggestion. A blind worker sees its task and its thread only | manager, teamlead, worker and blind worker | itself |
 | R19 | Leftover processes (the close outcome in `agent show` and `agent list` replies) | Per machine: process, start, the agent its marker names, kind; answered by that machine (O6) | user; teamlead | teamlead: those whose marker names an agent of its intent |
 | R20 | Machine load | Samples of the last hour, answered by that machine (O6) | user; manager | — |
 | R21 | To-dos (`todo list`, `todo show`) | The project's `open` `todo` rows in rank order; its `archived` rows, newest first, and their count (decision 135); its findings put off (`deferred`, `scheduled`); each list whole ([services.md](services.md) U8); one `todo` row in any state | user; manager | its project |
@@ -470,6 +475,9 @@ Each calls its own module's write, reads the present state, and is safe to run a
   refused); a manager starting, or reading, a to-do of another project; a teamlead calling
   W18 or R21; `line add` with its base as its branch, with `main`, with `feat/` and no
   name (each refused with its sentence); `merge request` on a closed `spike/` line.
+- **The project's rules**: a refusal of W2b to W2d and R2b by role or scope is the same with rules
+  and without, a kept command's too: for a teamlead, a worker, a blind worker and another
+  project's manager. Only what the user and the project's own manager are refused names a number.
 - **Blind**: every row of sections 5 and 6 as a blind worker, **once before its review is
   delivered and once after: the same answers**; T6 naming a blind review; T6 naming a blind
   worker for another task; T6a on a task that is not blind or a review already assigned (even to a closed worker); T6a with a harness that is not

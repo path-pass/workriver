@@ -10,10 +10,11 @@ import { TONE } from '../../app/roles'
 import { go, goToMessage, goToTask } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
-import type { RecordKind, Said, TaskCard } from '../../api/wire'
+import type { Audience, RecordKind, Said, TaskCard } from '../../api/wire'
 import { useNotice } from '../../agents/text'
 import { asksForApproval, gateResult, kindName } from '../../intents/kinds'
 import { useIntentText } from '../../intents/text'
+import { RulesContext, useWaits } from '../../projects/rules'
 import { MessageText } from '../Message'
 import { NotHere, RefsContext, Unnamed } from '../refs'
 import { SaidLine } from '../StateLine'
@@ -43,13 +44,35 @@ function Head({ children }: { children: ReactNode }) {
 function Link({ to, work = true, children }: { to: Address | (() => void); work?: boolean; children: ReactNode }) {
   const show = useContext(ShowWork)
   return (
-    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={() => {
+    <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={e => {
+      // WebKit gives a button that is pressed no focus, and a window it opens could not give it back.
+      e.currentTarget.focus()
       if (typeof to === 'function') to()
       else go(to)
       if (work) show()
     }}>
       {children}
     </button>
+  )
+}
+
+/**
+ * A suggested change of the project's rules: for which text, whether it still waits, and why. It is
+ * answered in the window alone, where the whole change is shown.
+ */
+function Suggested({ m, audience }: { m: Carded; audience: Audience }) {
+  const { t } = useChatText()
+  const { open } = useContext(RulesContext)
+  const waits = useWaits(m.project, m.record.id)
+  return (
+    <>
+      <Head>
+        <span className="text-ink">{t(`card.rules.${audience}`)}</span>
+        {waits && <span className={TONE.you}>· {t('card.rules.waits')}</span>}
+      </Head>
+      <MessageText m={m} />
+      <Link work={false} to={() => open(m.project, audience)}>{t('card.rules.open')}</Link>
+    </>
   )
 }
 
@@ -95,6 +118,9 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     // One line each, the service's sentence: its ids (the successor, the agent) are chips.
     case 'intent':
       return <MessageText m={m} />
+    // The manager's suggestion to the user; workriver's own word on a version is its sentence.
+    case 'rules':
+      return r.rules && m.author.kind === 'agent' ? <Suggested m={m} audience={r.rules.audience} /> : <MessageText m={m} />
     case 'todo':
       return (
         <>
