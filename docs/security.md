@@ -43,7 +43,7 @@ account can run it too.
 | Agent | Can | Cannot |
 |---|---|---|
 | **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Suggest a change of the project's rules, and a scheduled instruction. Write in its channels | Read the code view or an agent's live output |
-| **Teamlead** | Run its own intent: lines, tasks, findings, merges, and its workers | Reach another intent, except to read one that its own replaces or was split from |
+| **Teamlead** | Run its own intent: lines, tasks, findings, merges, and its workers | Reach another intent, except to read one that its own replaces or was split from, or one that was split from its own |
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
 | **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |
 

@@ -162,12 +162,20 @@ fn ours(name: &str) -> bool {
     name.starts_with(TMP) || (name.len() == 64 && name.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+/// Whether `name` is one macOS gives a file it writes by itself, unasked, into a folder somebody
+/// opens: the Finder's `.DS_Store`, and `._NAME`, what a volume without extended attributes
+/// cannot keep of NAME.
+fn the_systems(name: &str) -> bool {
+    name == ".DS_Store" || name.starts_with("._")
+}
+
 /// Removes every file of `dir` that no row names (a post refused or lost, a temporary file a
 /// stop left), at a start, before anything could post: page.md 21.2, "the next start
 /// removes". A directory not there holds nothing. `dir` is a directory of its own, never a
-/// link, and holds only files [`store`] makes: anything else there (a link, a directory, a
-/// file of another name) refuses the start, naming it, before anything is removed. Returns
-/// how many it removed.
+/// link, and holds only files [`store`] makes, beside which a file of the system's own
+/// ([`the_systems`]) is passed over and left: anything else there (a link, a directory, a file
+/// of another name) refuses the start, naming it, before anything is removed. Returns how many
+/// it removed.
 pub fn remove_unnamed<B: FilesStore>(b: &B, dir: &Path) -> Result<u32, Fault> {
     let io = |what: &str, e: std::io::Error| Fault::new(FaultKind::Unavailable, format!("{what} {}: {e}", dir.display()));
     let refused = |why: String| Fault::new(FaultKind::Refused, format!("the attachments' directory {} {why}: workriver keeps only its own files there", dir.display()));
@@ -183,6 +191,7 @@ pub fn remove_unnamed<B: FilesStore>(b: &B, dir: &Path) -> Result<u32, Fault> {
         let kind = entry.file_type().map_err(|e| io("an entry cannot be read in", e))?;
         match entry.file_name().to_str() {
             Some(name) if kind.is_file() && ours(name) => mine.push((name.to_string(), entry.path())),
+            Some(name) if kind.is_file() && the_systems(name) => {}
             _ => other.push(entry.file_name().to_string_lossy().into_owned()),
         }
     }
@@ -315,6 +324,42 @@ mod tests {
         refused_with(&bytes, &s, &"AB".repeat(32));
         std::fs::remove_file(bytes.join("AB".repeat(32))).unwrap();
         assert_eq!(remove_unnamed(&s, &bytes).unwrap(), 1, "what is its own, once nothing else is there");
+    }
+
+    /// A file the system writes by itself into a folder somebody opened keeps no service from
+    /// starting, and is left as it is. Only a regular file of exactly such a name is passed over.
+    #[test]
+    fn the_start_passes_over_a_systems_own_files_and_leaves_them() {
+        let (d, s) = store_with_files();
+        let bytes = d.path().join("attachments");
+        let lost = store(&bytes, b"lost").unwrap();
+        let system = [".DS_Store".to_string(), "._.DS_Store".to_string(), format!("._{}", lost.sha256())];
+        for name in &system {
+            std::fs::write(bytes.join(name), b"the system's").unwrap();
+        }
+        assert_eq!(remove_unnamed(&s, &bytes).unwrap(), 1, "what is its own");
+        assert!(!bytes.join(lost.sha256()).exists());
+        for name in &system {
+            assert_eq!(std::fs::read(bytes.join(name)).unwrap(), b"the system's", "{name}");
+        }
+        // Beside them, another file is refused as ever, and it alone is named.
+        store(&bytes, b"lost").unwrap();
+        for name in [".DS_Store.txt", ".hidden", "_.DS_Store"] {
+            std::fs::write(bytes.join(name), b"x").unwrap();
+            refused_with(&bytes, &s, &format!("write there: {name}:"));
+            std::fs::remove_file(bytes.join(name)).unwrap();
+        }
+        // So is a directory or a link of such a name.
+        for name in [".DS_Store", "._.DS_Store"] {
+            let at = bytes.join(name);
+            std::fs::remove_file(&at).unwrap();
+            std::fs::create_dir(&at).unwrap();
+            refused_with(&bytes, &s, &format!("write there: {name}:"));
+            std::fs::remove_dir(&at).unwrap();
+            std::os::unix::fs::symlink(d.path().join("elsewhere"), &at).unwrap();
+            refused_with(&bytes, &s, &format!("write there: {name}:"));
+            std::fs::remove_file(&at).unwrap();
+        }
     }
 
     #[test]

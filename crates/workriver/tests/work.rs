@@ -360,6 +360,74 @@ fn w16_split_needs_a_delegated_source() {
     not_allowed(w.work().split(&t.tl, &t.intent, &new_intent("x")));
 }
 
+#[test]
+fn w16_the_teamlead_of_the_source_is_told_while_it_takes_work() {
+    for (state, is_told) in [("not started", true), ("working", true), ("finished", false)] {
+        let w = World::new();
+        let source = match state {
+            "not started" => {
+                let id = w.intent("one");
+                w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
+                id
+            }
+            "working" => w.team("one").intent,
+            _ => {
+                let t = w.team("one");
+                w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+                t.intent
+            }
+        };
+        let before = w.n.messages().len();
+        let new = NewIntent { goal: "words of the manager".into(), ..new_intent("name by the manager") };
+        let part = w.work().split(&w.mc, &source, &new).unwrap();
+        let told = w.n.messages().split_off(before);
+        assert_eq!(told.len(), usize::from(is_told), "{state}: {told:?}");
+        let Some(m) = told.first() else { continue };
+        assert_eq!((m.author.as_str(), m.recipient.as_deref(), m.intent.as_ref(), &m.root, m.record.as_deref()), ("system", Some("teamlead"), Some(&source), &None, Some(source.as_str())), "{state}");
+        for said in [&format!("`workriver intent show {part}`") as &str, "title and goal", "Stop", "begin none of it", "ask the manager"] {
+            assert!(m.text.contains(said), "{said}\n--\n{}", m.text);
+        }
+        assert!(![&new.title, &new.goal].iter().any(|t| m.text.contains(t.as_str())), "it quotes nobody: {}", m.text);
+    }
+}
+
+#[test]
+fn r4_a_teamlead_reads_the_intents_split_from_its_own_and_nothing_else_of_them() {
+    let w = World::new();
+    let t = w.team("source");
+    let (_, worker) = w.worker(&t, &model("codex", None));
+    let other = w.team("unrelated");
+    let part = w.work().split(&w.mc, &t.intent, &new_intent("part")).unwrap();
+    let show = |c: &Caller<'static, _>, id: &IntentId| w.n.b.read(|v| work::show_intent(w.n.b, v, c, id));
+    let named = |c: &Caller<'static, _>, id: &IntentId| w.n.b.read(|v| work::named_intents(w.n.b, v, c, std::slice::from_ref(id))).unwrap().len();
+    assert_eq!(show(&t.tl, &part).unwrap().goal, "the goal of part");
+    assert_eq!(named(&t.tl, &part), 1);
+    for (who, c) in [("its worker", &worker), ("an unrelated teamlead", &other.tl)] {
+        assert!(matches!(show(c, &part), Err(Error::NotAllowed(_))), "{who}");
+        assert_eq!(named(c, &part), 0, "{who}");
+    }
+    // What the part's own team has is not the source's to read.
+    w.work().delegate(&w.mc, &part, &w.n.me, None, None).unwrap();
+    w.pass();
+    w.launched(&part, Ok(()));
+    not_allowed(w.n.b.read(|v| work::show_team(w.n.b, v, &t.tl, &part)));
+    not_allowed(w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &part)));
+    not_allowed(w.n.b.read(|v| work::tasks(w.n.b, v, &t.tl, &part)));
+    not_allowed(w.n.b.read(|v| workriver::merges::of_intent(w.n.b, v, &t.tl, &part)));
+    w.n.b.read(|v| {
+        let scope = workriver::access::chat::scope(&t.tl.principal(v)?)?;
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(part.clone()));
+        assert!(w.n.chat.read(v, &scope, place, None, 50).is_err(), "its channel");
+        Ok::<_, Error>(())
+    }).unwrap();
+    // Nor an intent split from the part, or one that supersedes it.
+    let further = w.work().split(&w.mc, &part, &new_intent("further")).unwrap();
+    let instead = w.work().supersede(&w.mc, &part, &new_intent("instead"), None).unwrap();
+    for id in [&further, &instead] {
+        not_allowed(show(&t.tl, id));
+    }
+}
+
 // --- the team (X1, X2, X11, W13) ---
 
 #[test]
@@ -1001,6 +1069,52 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
     invalid(w.work().assign(&t.tl, &gate, &worker.id), "gate");
 }
 
+/// T6 on a task that another agent has: that one is told, before the new one and once, that it is
+/// no longer its own, and nothing of it is stopped or undone. Nobody is told it who is closed, has
+/// the task still, or gave it away itself.
+#[test]
+fn t6_a_task_given_to_another_agent_is_told_the_one_that_had_it() {
+    for (had_by, started) in [("nobody", false), ("a worker", false), ("a worker", true), ("a closed worker", true), ("the same worker", true), ("the teamlead", true)] {
+        let w = World::new();
+        let t = w.team("one");
+        let (first, fc) = w.worker(&t, &model("codex", None));
+        let (second, _) = w.worker(&t, &model("codex", None));
+        let task = w.task(&t, Kind::Implement, None);
+        match had_by {
+            "nobody" => {}
+            "the teamlead" => w.work().start_task(&t.tl, &task).unwrap(),
+            _ => {
+                w.work().assign(&t.tl, &task, &first.id).unwrap();
+                if started {
+                    w.work().start_task(&fc, &task).unwrap();
+                }
+            }
+        }
+        if had_by == "a closed worker" {
+            w.n.set_life(&first.id, "closed", false);
+        }
+        let new = if had_by == "the same worker" { &first } else { &second };
+        let before = w.n.messages().len();
+        w.work().assign(&t.tl, &task, &new.id).unwrap();
+        let told = w.n.messages().split_off(before);
+        let d = task_of(&w, &w.user, &task).unwrap().task;
+        assert!(told.iter().all(|m| m.root.as_ref() == Some(&d.thread_root)), "in the task's thread");
+        let to: Vec<_> = told.iter().map(|m| (m.kind.as_str(), m.recipient.as_deref().unwrap())).collect();
+        let is_told = had_by == "a worker";
+        let both = [("agent", first.id.as_str()), ("assigned", new.id.as_str())];
+        assert_eq!(to, both[usize::from(!is_told)..], "{had_by}, started: {started}");
+        assert_eq!((d.agent.as_ref(), d.state), (Some(&new.id), if started { TaskState::Doing } else { TaskState::Todo }));
+        if is_told {
+            let text = &told[0].text;
+            for part in [task.as_str(), "no longer yours", "given to another agent", "Stop", "neither commit nor discard", "in this thread", "directory", "branch"] {
+                assert!(text.contains(part), "{part}\n--\n{text}");
+            }
+            assert_eq!(told[0].record.as_deref(), Some(first.id.as_str()));
+            not_allowed(w.work().deliver(&fc, &task, &note("done all the same")));
+        }
+    }
+}
+
 #[test]
 fn a_review_names_a_full_lowercase_commit() {
     let w = World::new();
@@ -1599,6 +1713,97 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
     }
     let g = w.n.b.read(|v| work::show_finding(w.n.b, v, &w.user, &g[0])).unwrap();
     assert_eq!((g.decided_by, g.decided_before), (Some(By::Human), Some(FindingState::Revised)));
+}
+
+/// W36 once the team has finished, or the intent is done: nobody of the team acts on a decision,
+/// so the manager is told of one that makes work or calls it off, beside what the teamlead is told
+/// while the intent is delegated. The teamlead, which may still be open, can add no task then: its
+/// text says so, and when it can. Nobody new is told while the team is at work, and nobody at all of
+/// an abandoned intent.
+#[test]
+fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
+    use FindingState::{Accepted, Deferred, Rejected, Revised};
+    let (lead, both, manager, nobody): (&[&str], &[&str], &[&str], &[&str]) = (&["teamlead"], &["teamlead", "manager"], &["manager"], &[]);
+    for (state, of_work, of_none) in [("working", lead, lead), ("finished", both, lead), ("finished, its teamlead open", both, lead), ("its machine removed", both, lead), ("done", manager, nobody), ("abandoned", nobody, nobody)] {
+        let w = World::new();
+        let t = w.team("one");
+        let (review, f, _) = found(&w, &t, &[Level::P1, Level::P1, Level::P2, Level::P2, Level::P3]);
+        w.work().decide(&t.tl, &f[2], Accepted, Some("real")).unwrap();
+        w.work().decide(&t.tl, &f[3], Deferred, Some("later")).unwrap();
+        let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[2].clone()], ..w.new_task(&t, Kind::Research, "fix") }).unwrap();
+        w.work().start_task(&t.tl, &fix).unwrap();
+        w.work().deliver(&t.tl, &fix, &note("fixed")).unwrap();
+        if state != "working" {
+            let reviewer = task_of(&w, &w.user, &review).unwrap().task.agent.unwrap();
+            w.n.set_life(&reviewer, "closed", false);
+            w.work().close_line(&t.tl, &w.own_line(&t), "the line's handoff").unwrap();
+            w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+            if state != "finished, its teamlead open" {
+                w.n.set_life(&t.lead.id, "closed", false);
+            }
+        }
+        match state {
+            "done" => w.work().done(&w.mc, &t.intent, None).unwrap(),
+            "abandoned" => w.work().abandon(&w.mc, &t.intent, None).unwrap(),
+            "its machine removed" => drop(w.n.raw().execute("UPDATE machine SET state = 'removed' WHERE id = ?1", [w.n.me.as_str()]).unwrap()),
+            _ => {}
+        }
+        let mut heard = 0;
+        for (k, to, words, makes_work) in [
+            (0, Accepted, None, true),
+            (1, Rejected, Some("no harm"), false),
+            // What was to be done is called off; what was not to be done stays so.
+            (2, Rejected, Some("not needed after all"), true),
+            (3, Rejected, None, false),
+            (4, Deferred, None, false),
+            (4, Revised, Some("Use a set"), true),
+        ] {
+            // Sent again after a lost answer, it is told once.
+            for _ in 0..2 {
+                w.work().decide(&w.user, &f[k], to, words).unwrap();
+            }
+            let told = w.n.posted("finding_decided").split_off(heard);
+            heard += told.len();
+            let who: Vec<_> = told.iter().map(|m| m.recipient.as_deref().unwrap()).collect();
+            assert_eq!(who, if makes_work { of_work } else { of_none }, "{state}: finding {k} {to:?}");
+            if let Some(m) = told.iter().find(|m| m.recipient.as_deref() == Some("teamlead")) {
+                let next = match to {
+                    Rejected => "\nNo work is needed for it;",
+                    Deferred => "\nLeave it for now,",
+                    _ if state == "working" => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it.",
+                    _ => "\nNext: the manager was told too, for your team had finished when the user decided this. Add no task for it before the intent is open again; once it is, make one with `workriver task add`, this finding its `--cause`, and assign it, unless the manager put the work elsewhere.",
+                };
+                assert!(m.text.contains(next), "{state}: finding {k} {to:?}: {next}\n--\n{}", m.text);
+            }
+            let Some(m) = told.iter().find(|m| m.recipient.as_deref() == Some("manager")) else { continue };
+            assert_eq!((m.author.as_str(), m.record.as_deref()), ("system", Some(f[k].as_str())));
+            // What it names, where to read it, and the ways on; the user's own words last.
+            for part in [f[k].as_str(), review.as_str(), t.intent.as_str(), "workriver task show", &format!("workriver intent start-again {} --reopen", t.intent), "with `--machine MACHINE` if its machine was removed", "workriver todo add"] {
+                assert!(m.text.contains(part), "{state}: {part}\n--\n{}", m.text);
+            }
+            assert!(words.is_none_or(|n| m.text.ends_with(&format!("\n\n{n}"))), "{}", m.text);
+            if k == 2 {
+                assert!(m.text.contains("it was accepted") && m.text.contains(&format!("{fix} (delivered)")), "{}", m.text);
+            }
+            w.n.b.read(|v| {
+                let scope = workriver::access::chat::scope(&w.mc.principal(v)?)?;
+                assert_eq!(w.n.chat.full(v, &scope, m.id.clone())?.text, m.text);
+                Ok::<_, Error>(())
+            }).unwrap();
+            assert!(task_of(&w, &w.mc, &review).unwrap().findings.iter().any(|x| x.id == f[k]), "the manager reads what it names");
+        }
+        if state == "finished, its teamlead open" {
+            let add = || w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[0].clone()], ..w.new_task(&t, Kind::Research, "more") });
+            assert_eq!(add().unwrap_err().code(), "work.team_not_working");
+            w.work().reopen(&w.mc, &t.intent, None).unwrap();
+            w.work().reopen_line(&t.tl, &w.own_line(&t)).unwrap();
+            add().unwrap();
+        }
+        if state == "its machine removed" {
+            invalid(w.work().reopen(&w.mc, &t.intent, None), "was removed");
+            w.work().reopen(&w.mc, &t.intent, Some(&mid(B))).unwrap();
+        }
+    }
 }
 
 /// Findings put off, as the present version has them (its `deferred_batches`): several done

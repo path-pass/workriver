@@ -97,7 +97,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("R2a", &[A::ReadRepositories], "user; manager:project; teamlead:project; worker:project"),
     ("R2b", &[A::ReadRules], "user"),
     ("R3", &[A::ReadMachines], "user; manager; teamlead; worker"),
-    ("R4", &[A::ReadIntent], "user; manager:project; teamlead:intent|source; worker:intent"),
+    ("R4", &[A::ReadIntent], "user; manager:project; teamlead:intent|source|split; worker:intent"),
     ("R5", &[A::ReadTeam], "user; manager:project; teamlead:intent; worker:intent"),
     ("R6", &[A::ReadLines], "user; manager:project; teamlead:intent; worker:intent"),
     ("R7", &[A::ReadTasks], "user; manager:project; teamlead:intent; worker:intent"),
@@ -264,6 +264,7 @@ impl World {
             "worker" | "agent-of-intent" | "agent-of-project" => Target::agent(self.worker.clone()),
             "raised" | "itself" => Target::agent(self.own(p)),
             "source" => Target { followed_by: vec![i], ..Target::intent(&self.p1, &self.i0) },
+            "split" => Target { split_from: Some(i), ..Target::intent(&self.p1, &self.i0) },
             "blind-task" => Target::task(&self.p1, &self.i1, TaskRef { id: self.blind.task.clone(), agent: Some(self.blind_agent.id.clone()) }),
             "channels" => place_target(&self.p1, p.intent().cloned(), None),
             "thread" => place_target(&self.p1, Some(self.i1.clone()), Some(self.blind.thread_root.clone())),
@@ -286,6 +287,7 @@ impl World {
             // Another agent's brief.
             "itself" => Target::agent(self.other_worker.clone()),
             "source" => Target { followed_by: vec![self.i2.clone()], ..Target::intent(&self.p1, &self.i0) },
+            "split" => Target { split_from: Some(self.i2.clone()), ..Target::intent(&self.p1, &self.i0) },
             "blind-task" => Target::task(&self.p1, &self.i1, TaskRef { id: TaskId::new(), agent: Some(self.blind_agent.id.clone()) }),
             "channels" => match p.who() {
                 Who::Manager => place_target(&self.p2, None, None),
@@ -392,6 +394,23 @@ fn each_row_allows_its_principals_within_their_scope_and_refuses_every_other() {
             }
         }
         assert!(cases > 1000, "{cases}");
+    });
+}
+
+/// What naming the intent it was split from opens of an intent: its row, to that one's teamlead.
+#[test]
+fn an_intent_split_from_ones_own_opens_its_row_to_the_teamlead_alone() {
+    let w = world();
+    w.run(|principals| {
+        for t in [Target::intent(&w.p1, &w.i0), place_target(&w.p1, Some(w.i0.clone()), None)] {
+            let part = Target { split_from: Some(w.i1.clone()), ..t.clone() };
+            for p in principals {
+                let opened: Vec<_> = CASES.iter().flat_map(|(_, actions, _)| *actions)
+                    .filter(|a| access::authorize(p, **a, &part).is_ok() && access::authorize(p, **a, &t).is_err()).collect();
+                let row: &[&A] = if p.who() == Who::Teamlead { &[&A::ReadIntent] } else { &[] };
+                assert_eq!(opened, row, "as {}", p.who());
+            }
+        }
     });
 }
 

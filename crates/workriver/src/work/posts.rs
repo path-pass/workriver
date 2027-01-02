@@ -38,7 +38,7 @@ pub enum RecordKind {
     TaskHeld,
     /// Something was added to a finding.
     FindingNoted,
-    /// The user decided a finding, to the teamlead.
+    /// The user decided a finding, to the teamlead; once its team has finished, to the manager too.
     FindingDecided,
     /// A line closed, with its handoff.
     Line,
@@ -144,6 +144,12 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text, kind: RecordKind::Assigned, id: task.to_string() })
     }
 
+    fn given_away(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, former: &AgentRef) -> Result<MessageId, Error> {
+        let text = format!("Task {task} is no longer yours: it was given to another agent. Stop work on it. Leave everything in place, \
+                            work not committed too: neither commit nor discard it. Say in this thread which directory and which branch it is in.");
+        self.post(unit, by, Recipient::Agent(former.id.clone()), Post { place: thread, agent: Some(former), text: &text, kind: RecordKind::Agent, id: former.id.to_string() })
+    }
+
     fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
         self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::Delivered, id: task.to_string() })
     }
@@ -160,8 +166,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingNoted, id: finding.to_string() })
     }
 
-    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingDecided, id: finding.to_string() })
+    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, to: Recipient, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, to, Post { place: thread, agent: None, text, kind: RecordKind::FindingDecided, id: finding.to_string() })
     }
 
     fn task_told(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, kind: RecordKind, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error> {

@@ -200,6 +200,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// The record card announcing a task in its intent's channel; its thread is the task's.
     /// No recipient.
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error>;
+    /// That `task` was given to another agent, in its thread, to the one that had it. Its record is
+    /// that agent: a card of the task would say that what it asks has changed.
+    fn given_away(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, former: &AgentRef) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// What a delivery hands in, in the task's thread, to the teamlead.
@@ -210,8 +213,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
-    /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead.
-    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
+    /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead or the manager.
+    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, to: Recipient, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
     /// What was added to a task, that it was dropped, or of a gate put before one (`kind`), in `thread`, to `agent` or, with none, the teamlead.
     fn task_told(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, kind: RecordKind, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error>;
     /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
@@ -854,7 +857,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// W16 `intent split`: a new intent made in the source's project with `split_from`; the
-    /// source delegated. Nothing more is recorded or checked (README 7.2).
+    /// source delegated. While the source takes work its teamlead is told that the part is the
+    /// new one's, which it may read (R4). Nothing is checked of its letting go (README 7.2).
     pub fn split(&self, c: &Caller<'_, B>, source: &IntentId, new: &NewIntent) -> Result<IntentId, Error> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
@@ -867,6 +871,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             intent.split_from = Some(source.clone());
             self.b.insert_intent(O, unit, &intent)?;
             self.others.make_teamlead(unit, &intent.project, &intent.id)?;
+            if takes_work(&from, self.b.teams_of(O, B::view(unit), std::slice::from_ref(source))?.first()) {
+                let new = &intent.id;
+                let text = format!("A part of this intent is now that of intent {new}, which was split from this one. Read its title and goal with `workriver intent show {new}`. Stop what you and your workers have begun of that part, and begin none of it. If it is unclear where the part ends, ask the manager.");
+                self.posts.lead_told(unit, &system()?, &channel(&from), source, &text)?;
+            }
             Ok(intent.id)
         })
     }
@@ -1389,7 +1398,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T6 `task assign`: the teamlead; the task and the agent both of its intent; the team
     /// working; the agent not closed and on this machine; the task `todo` or `doing` and not
     /// a gate; neither is blind (a blind task's worker is made for it by T6a, and a blind
-    /// worker has its one task). Posts "assigned to you" in the task's thread to the agent.
+    /// worker has its one task). Posts "assigned to you" in the task's thread to the agent; before
+    /// it, when another agent had the task, to that one that it is no longer its own, unless it is
+    /// closed or gives it away itself. Nothing of that agent is stopped.
     pub fn assign(&self, c: &Caller<'_, B>, id: &TaskId, agent: &AgentId) -> Result<(), Error> {
         let target = |view: &B::View<'_>, intent: &Intent, task: &Task| -> Result<Target, Error> {
             let a = found("agent", agent, self.others.agent(view, agent)?)?;
@@ -1417,9 +1428,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if a.blind.is_some() {
                 return Err(Error::Invalid(format!("{row}: agent {agent} is a blind worker; it has its one task").into()));
             }
-            task.agent = Some(agent.clone());
+            let former = match task.agent.replace(agent.clone()).filter(|f| f != agent && Some(f) != by.agent.as_ref()) {
+                Some(f) => Some(found("agent", &f, self.others.agent(view, &f)?)?).filter(|f| !f.closed()),
+                None => None,
+            };
             self.b.update_task(O, unit, &task)?;
-            self.posts.assigned(unit, by.poster()?, &thread(&intent, &task), &task.id, &a.agent)?;
+            let place = thread(&intent, &task);
+            if let Some(former) = former {
+                self.posts.given_away(unit, by.poster()?, &place, &task.id, &former.agent)?;
+            }
+            self.posts.assigned(unit, by.poster()?, &place, &task.id, &a.agent)?;
             Ok(())
         })
     }
@@ -1853,8 +1871,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T11 `finding decide`: the teamlead, once, with its reason, while the intent's findings
     /// are its to decide. W36: the user, any finding, and again after a decision, the
-    /// teamlead's or their own; the teamlead is told while the intent is under way. A fix is a
-    /// task added with the finding as its cause.
+    /// teamlead's or their own; the teamlead is told while the intent is under way, and the
+    /// manager once the team has finished, done or not, of what makes work or calls it off. A fix
+    /// is a task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
         use FindingState::{Accepted, Deferred, Done, Dropped, Open, Rejected, Revised, Scheduled};
         c.write(self.b, |unit| {
@@ -1895,11 +1914,20 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: a decision needs its reason").into()));
             }
             self.b.decide_finding(O, unit, id, decision, &by, note, before)?;
-            if user && intent.state == IntentState::Delegated {
-                let text = self.user_decided(B::view(unit), &finding, decision, note, before)?;
-                // It names other tasks and their states, and a blind review's thread is read by its reviewer.
-                let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
-                self.posts.finding_decided(unit, &system()?, &place, id, &text)?;
+            if !user || !matches!(intent.state, IntentState::Delegated | IntentState::Done) {
+                return Ok(());
+            }
+            // It names other tasks and their states, and a blind review's thread is read by its reviewer.
+            let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
+            let work = [Some(decision), before].iter().any(|s| matches!(s, Some(Accepted | Revised)));
+            let finished = work && !takes_work(&intent, self.b.teams_of(O, B::view(unit), std::slice::from_ref(&intent.id))?.first());
+            if intent.state == IntentState::Delegated {
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before, Told::Teamlead { finished })?;
+                self.posts.finding_decided(unit, &system()?, &place, Recipient::Teamlead, id, &text)?;
+            }
+            if finished {
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before, Told::Manager(&intent.id))?;
+                self.posts.finding_decided(unit, &system()?, &place, Recipient::Manager, id, &text)?;
             }
             Ok(())
         })
@@ -1989,26 +2017,39 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// What the teamlead is told of the user's decision: the decision, what it changes and what
-    /// was made for the earlier one, what is next, then the user's note.
-    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>) -> Result<String, Error> {
+    /// was made for the earlier one, what is next, then the user's note. Or what the manager is,
+    /// once the team has finished: also where the finding is, and the ways to have work done there.
+    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>, to: Told<'_>) -> Result<String, Error> {
         let (name, id) = (f.name(), &f.id);
         let word = |s: FindingState| format!("{s:?}").to_lowercase();
         let mut said = match decision {
             FindingState::Revised => format!("The user wants finding {name} fixed their way: follow what the user wrote below, not the finding's suggestion."),
             d => format!("The user {} finding {name}.", word(d)),
         };
+        if let Told::Manager(intent) = to {
+            said += &format!("\nIt is finding {id} of task {} in intent {intent}, whose team has finished. Read it with `workriver task show {} --full`.", f.task, f.task);
+        }
         if let Some(was) = before {
             said += &format!("\nThis changes the earlier decision (it was {}); the user's decision stands.", word(was));
             let caused: Vec<TaskId> = self.b.caused_by(O, view, std::slice::from_ref(id))?.into_iter().map(|(_, task)| task).collect();
             let made: Vec<String> = self.b.tasks_in(O, view, &caused)?.iter().map(|t| format!("{} ({})", t.id, format!("{:?}", t.state).to_lowercase())).collect();
             if !made.is_empty() {
-                said += &format!(" Work already handed out for it: {}. Stop or adjust what is still open, and tell its agents.", made.join(", "));
+                said += &format!(" Work already handed out for it: {}.", made.join(", "));
+                if matches!(to, Told::Teamlead { .. }) {
+                    said += " Stop or adjust what is still open, and tell its agents.";
+                }
             }
         }
-        said += match decision {
-            FindingState::Rejected => "\nNo work is needed for it; tell whoever waits on it, if anyone does.",
-            FindingState::Deferred => "\nLeave it for now, until the user picks it.",
-            _ => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.",
+        let wanted = matches!(decision, FindingState::Accepted | FindingState::Revised);
+        said += &match (to, decision) {
+            (Told::Manager(intent), _) => format!(
+                "\nNext: {} open the intent again with `workriver intent start-again {intent} --reopen`, with `--machine MACHINE` if its machine was removed, and post the work to its teamlead, or put it on a to-do with `workriver todo add`.",
+                if wanted { "this is work to do:" } else { "the work for it is not wanted now: take it off any to-do it is on. If what was done must be taken back," }
+            ),
+            (_, FindingState::Rejected) => "\nNo work is needed for it; tell whoever waits on it, if anyone does.".into(),
+            (_, FindingState::Deferred) => "\nLeave it for now, until the user picks it.".into(),
+            (Told::Teamlead { finished: true }, _) => "\nNext: the manager was told too, for your team had finished when the user decided this. Add no task for it before the intent is open again; once it is, make one with `workriver task add`, this finding its `--cause`, and assign it, unless the manager put the work elsewhere. See `workriver guide review`.".into(),
+            (Told::Teamlead { finished: false }, _) => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.".into(),
         };
         Ok(note.map_or(said.clone(), |n| format!("{said}\n\n{n}")))
     }
@@ -2309,6 +2350,13 @@ pub(crate) fn starts_due<B: WorkStore>(b: &B, view: &B::View<'_>, machine: &Mach
 /// same (`http::answer::BODY_MOST`).
 pub const TEXTS_MOST: usize = 1 << 20;
 
+/// Who is told of the user's decision on a finding. A team that has `finished` takes no task.
+#[derive(Clone, Copy)]
+enum Told<'a> {
+    Teamlead { finished: bool },
+    Manager(&'a IntentId),
+}
+
 /// Findings picked to be settled, and the intents they are of.
 #[derive(Default)]
 struct PickedUp {
@@ -2544,13 +2592,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> SchedulePosts<B> for Work<'_, B
 }
 
 /// R4 an intent: the user; its project's manager; its teamlead and workers; and a teamlead,
-/// the intent its own supersedes or was split from.
+/// the intent its own supersedes or was split from, and those split from its own.
 pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &IntentId) -> Result<Intent, Error> {
     let p = c.principal(view)?;
     let intent = found("intent", id, b.intent(O, view, id)?)?;
     let (followed_by, _) = followers(b, view, std::slice::from_ref(id))?.remove(id).unwrap_or_default();
-    let target = Target { followed_by, ..Target::intent(&intent.project, id) };
-    authorize(&p, Action::ReadIntent, &target)?;
+    authorize(&p, Action::ReadIntent, &to_read(&intent, followed_by))?;
     Ok(intent)
 }
 
@@ -2992,12 +3039,16 @@ fn followers<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Resul
     Ok(out)
 }
 
+/// R4's target: an intent, with what follows it ([`followers`]) and what it was split from.
+fn to_read(intent: &Intent, followed_by: Vec<IntentId>) -> Target {
+    Target { followed_by, split_from: intent.split_from.clone(), ..Target::intent(&intent.project, &intent.id) }
+}
+
 /// An intent the caller may read (R4), given what follows it ([`followers`]), with whether it
 /// is an earlier attempt; none when R4 refuses it, as for an intent that is not here (page.md
 /// 3.4: an id carries no right).
 fn readable_intent(p: &Principal<'_>, intent: Intent, (followed_by, earlier): (Vec<IntentId>, bool)) -> Result<Option<(Intent, bool)>, Error> {
-    let target = Target { followed_by, ..Target::intent(&intent.project, &intent.id) };
-    match authorize(p, Action::ReadIntent, &target) {
+    match authorize(p, Action::ReadIntent, &to_read(&intent, followed_by)) {
         Ok(_) => Ok(Some((intent, earlier))),
         Err(Error::NotAllowed(_)) => Ok(None),
         Err(e) => Err(e),
