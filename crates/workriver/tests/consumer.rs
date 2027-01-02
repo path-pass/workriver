@@ -15,7 +15,7 @@ use node::stand::RESTART;
 use serde_json::json;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, SystemTime};
-use workriver::access::Role;
+use workriver::access::{Error, Role};
 use workriver::agents::{self, AgentState, Event};
 use workriver::delivery::{self, Order, State, reason};
 use workriver::ids::{AgentId, ThingId};
@@ -1887,6 +1887,14 @@ fn asks_the_user(t: &T, a: &AgentId, title: &str) -> workriver::ids::MessageId {
     workriver::inputs::post(n.b, n.chat, &n.caller_of(&workriver::agents::reference(&t.agent(a))), &workriver::inputs::Post { place, to: None, text: String::new(), draft: None, files: vec![], ask }).unwrap()
 }
 
+/// The user's answer to the question of `card`, asked by `a` in its team's channel.
+fn answers_card(t: &T, a: &AgentId, card: &workriver::ids::MessageId, text: &str) -> workriver::ids::MessageId {
+    let n = &t.k.w.n;
+    let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(t.crew.team.intent.clone()), card.clone());
+    let draft = Some(workriver::ids::DraftId::parse(card.as_str()).unwrap());
+    workriver::inputs::post(n.b, n.chat, &t.k.w.user, &workriver::inputs::Post { place, to: Some(Recipient::Agent(a.clone())), text: text.into(), draft, files: vec![], ask: None }).unwrap()
+}
+
 /// An agent that asked the user and is idle on its task waits for them, as one whose request is
 /// pending: neither it nor its teamlead is reminded, until it settled what it asked.
 #[test]
@@ -2175,7 +2183,6 @@ fn a_worker_that_waits_on_its_tasks_is_reminded_once_of_each_and_its_teamlead_to
 #[test]
 fn a_message_after_a_reminder_begins_a_new_wait() {
     use workriver::agents::question::{Row, cards};
-    use workriver_chat::{Channel, Place};
     for joins in [false, true] {
         let (t, lead) = lead_up();
         let n = &t.k.w.n;
@@ -2187,11 +2194,7 @@ fn a_message_after_a_reminder_begins_a_new_wait() {
             let body = r#"{"text":"Which colour?","questions":[{"title":"Which colour?","options":["red"]}]}"#;
             cards(n.b, n.chat, &lead, "0123456789abcdef0123456789abcdef", 1, std::iter::once(Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body })).unwrap();
             let card = n.messages().into_iter().rfind(|m| m.kind == "question").unwrap().id;
-            let card = workriver::ids::MessageId::parse(card.as_str()).unwrap();
-            let draft = workriver::ids::DraftId::parse(card.as_str()).unwrap();
-            let place = Place::thread(Channel::Intent(t.crew.team.intent.clone()), card);
-            let answer = workriver::inputs::Post { place, to: Some(Recipient::Agent(lead.clone())), text: "red".into(), draft: Some(draft), files: vec![], ask: None };
-            let m = workriver::inputs::post(n.b, n.chat, &t.k.w.user, &answer).unwrap();
+            let m = answers_card(&t, &lead, &workriver::ids::MessageId::parse(card.as_str()).unwrap(), "red");
             t.run();
             assert_eq!((t.row(&thing(&m)).state, t.row(&thing(&m)).turn), (State::Begun, Some(2)), "in the turn the reminder began");
             let id = t.cars.borrow().get(&lead).unwrap().r.written.iter().rev().find(|(v, _)| v["t"] == "prompt").unwrap().0["id"].clone();
@@ -4231,25 +4234,43 @@ fn x3_s_notice_is_written_when_the_teamlead_s_close_is_accounted_not_when_it_is_
 }
 
 /// X3 leaves a finished team's teamlead open while a question of its own waits for the user: closed,
-/// it would take the question off the user's list. Settled, it is closed.
+/// it would take the question off the user's list. Until then the intent is not done, which says why
+/// and names the question. Settled, or answered and the answer read, it is closed.
 #[test]
 fn x3_leaves_a_teamlead_whose_question_waits_open() {
-    let t = up();
-    let lead = t.crew.team.lead.id.clone();
-    t.sidecar(&lead, t.agent(&lead).generation);
-    t.run();
-    t.turn_done(&lead, "h0");
-    let card = asks_the_user(&t, &lead, "Who deletes the old rows?");
-    finish(&t);
-    t.handle(Event::Changed);
-    t.run();
-    assert!(closes_by(&t, &lead).is_empty(), "its question waits");
-    let n = &t.k.w.n;
-    workriver::inputs::question::settle(n.b, n.chat, &n.caller_of(&workriver::agents::reference(&t.agent(&lead))), &card).unwrap();
-    t.handle(Event::Changed);
-    t.run();
-    assert_eq!(closes_by(&t, &lead), ["workriver"]);
-    t.no_failures();
+    for answered in [false, true] {
+        let t = up();
+        let w = &t.k.w;
+        let (n, intent, lead) = (&w.n, &t.crew.team.intent, t.crew.team.lead.id.clone());
+        t.sidecar(&lead, t.agent(&lead).generation);
+        t.run();
+        t.turn_done(&lead, "h0");
+        let card = asks_the_user(&t, &lead, "Who deletes the old rows?");
+        finish(&t);
+        t.handle(Event::Changed);
+        t.run();
+        assert!(closes_by(&t, &lead).is_empty(), "its question waits");
+        let done = || w.work().done(&w.mc, intent, None).unwrap_err();
+        let named = |e: &Error| match e { Error::Invalid(why) => why.params().iter().find(|p| p.0 == "question").map(|p| p.1.to_string()), _ => None };
+        let caller = n.caller_of(&workriver::agents::reference(&t.agent(&lead)));
+        let brief = n.b.read(|v| workriver::views::brief::read(n.b, v, n.chat, &caller, false)).unwrap();
+        let workriver::views::brief::Brief::Lead(brief) = brief else { panic!("not the teamlead's") };
+        assert_eq!(brief.questions.iter().map(|q| &q.0.card).collect::<Vec<_>>(), [&card], "its brief has it, as before the team finished");
+        assert_eq!((done().code(), named(&done())), ("work.question_waits", Some(card.to_string())));
+        if answered {
+            answers_card(&t, &lead, &card, "You do");
+            t.run();
+            assert!(closes_by(&t, &lead).is_empty(), "it has the answer to read");
+            assert_eq!(done().code(), "work.agent_not_closed");
+            answers(&t, &lead);
+        } else {
+            workriver::inputs::question::settle(n.b, n.chat, &caller, &card).unwrap();
+            t.handle(Event::Changed);
+        }
+        t.run();
+        assert_eq!(closes_by(&t, &lead), ["workriver"], "answered: {answered}");
+        t.no_failures();
+    }
 }
 
 /// X3 leaves open a finished team's teamlead that a request of its own waits on (an approval

@@ -507,8 +507,11 @@ fn what_codex_asks_has_its_state_and_is_settled_by_nobody() {
     let root = a.message(&card).place.root.expect("in its task's thread");
     assert_eq!(a.say(&a.xc, &root, Recipient::Human, "there").map(drop).map_err(|e| e.to_string()), Ok(()));
     assert_eq!(refusal(a.settle(&by, &card)), "access.no_row");
-    a.answer(&card, 1, "red").unwrap();
-    assert_eq!(a.stands(&card), "answered 1");
+    // Its review delivered, it reads its thread still: the answer waits for it, as for any asker.
+    w.work().start_task(&by, &review).unwrap();
+    let _ = w.work().deliver(&by, &review, &work::Delivery { outputs: vec!["n".into()], findings: vec![], reviewed_sha: Some("a".repeat(40)) }).unwrap();
+    let m = a.answer(&card, 1, "red").unwrap();
+    assert_eq!((a.stands(&card).as_str(), a.k.row(&thing(&m)).state), ("answered 1", Delivered::Waiting));
 }
 
 /// A change of a question's state is heard as any change of `inputs`.

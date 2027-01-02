@@ -20,6 +20,7 @@ const ja: OneForm<typeof en> = {
     work_project_not_open: 'このプロジェクトはアーカイブ済みです。',
     work_team_not_finished: 'チームはまだ完了していません。',
     work_team_ended: 'チームは終了しています。',
+    work_question_waits: 'teamlead からの質問にまだ回答していません。先に回答してください。',
     work_teamlead_not_ended: 'teamlead はまだ動いています。',
     work_teamlead_still_closing: 'teamlead はまだ終了していません。終了してからマシンを変更してください。',
     work_lead_not_closed: 'teamlead はまだ動いています。先に終了してから、harness とモデルを変更してください。',

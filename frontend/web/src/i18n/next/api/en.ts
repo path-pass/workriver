@@ -18,6 +18,7 @@ const en = {
     work_project_not_open: 'This project is archived.',
     work_team_not_finished: 'The team has not finished.',
     work_team_ended: 'The team has ended.',
+    work_question_waits: 'The teamlead asked you a question and waits for the answer. Answer it first.',
     work_teamlead_not_ended: 'The teamlead is still running.',
     work_teamlead_still_closing: 'The teamlead has not closed yet. Change the machine after it closes.',
     work_lead_not_closed: 'The teamlead is still running. Close it first, then change its harness and model.',

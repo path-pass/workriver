@@ -152,6 +152,8 @@ pub trait Others<B: Backend>: Send + Sync {
     fn news(&self, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
     /// `inputs`: a request has yet to settle.
     fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
+    /// `inputs`: the first question of the agent that waits for the user.
+    fn waiting_question(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<MessageId>, Fault>;
     /// `inputs`: a request still needs the user's answer.
     fn unanswered_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
     /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
@@ -2397,12 +2399,16 @@ pub(crate) fn finished<'t>(row: &Row, id: &IntentId, team: Option<&'t Team>) -> 
         .ok_or_else(|| Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)))
 }
 
-/// W17. Only a finished team needs the agent and approval reads.
+/// W17. Only a finished team needs the agent, question and approval reads. A question of the
+/// teamlead keeps it open (X3), so it is named first.
 pub(crate) fn finishable<B: Backend>(row: &Row, id: &IntentId, team: Option<&Team>, others: &dyn Others<B>, view: &B::View<'_>) -> Result<(), Error> {
     let team = finished(row, id, team)?;
     team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
     let agents = others.agents_of(view, id)?;
     if let Some(a) = agents.iter().find(|a| !a.closed()) {
+        if let Some(q) = others.waiting_question(view, &a.agent.id)? {
+            return Err(Error::Invalid(Why::new("work.question_waits", format!("{row}: question {q} of the intent's agent {} waits for the user", a.agent.id)).with("row", row.id).with("agent", &a.agent.id).with("question", &q)));
+        }
         return Err(Error::Invalid(Why::new("work.agent_not_closed", format!("{row}: agent {} of the intent is not closed", a.agent.id)).with("row", row.id).with("agent", &a.agent.id)));
     }
     for a in &agents {

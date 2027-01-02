@@ -993,8 +993,9 @@ each port method takes its owner's witness and, where it leans on the backend, h
     Find a gate ready to wait, then abandon its intent before X17 writes. The gate stays
     `todo` and no message asks the user to answer it.
 11. `intent done`: refused before the team is finished; before the handoff's message is
-    written; while an agent is not closed; while an approval is pending (the
-    card of a denial: for at most its 1 minute, decision 100).
+    written; while an agent is not closed (the refusal names the question of it that waits
+    for the user, if one does); while an approval is pending (the card of a denial: for at
+    most its 1 minute, decision 100).
 12. Merging. **Asserted: the binary's command tree, its help, every built-in guide and
     the API contain no `merge queue`, `merge turn` or `merge return`, and no table
     holds an order or a turn.** The path: request (the manager is prompted) → the

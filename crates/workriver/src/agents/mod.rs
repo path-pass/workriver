@@ -174,7 +174,7 @@ fn worker_link(runtime: Option<&dyn Runtime>, machine: &MachineId) -> Result<(),
     Ok(())
 }
 
-impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
     fn ready(&self, view: &B::View<'_>, m: &projects::Machine, harness: &str) -> Result<(), Error> {
         let Some(link) = self.runtime.and_then(Runtime::machines) else { return Ok(()) };
         if !link.connected().contains(&m.id) {
@@ -204,6 +204,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
 
     fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
         inputs::pending_of(self.b, view, agent)
+    }
+
+    fn waiting_question(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<MessageId>, Fault> {
+        Ok(inputs::question::waiting(self.b, view, Some(agent))?.into_iter().next().map(|q| q.card))
     }
 
     fn unanswered_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
