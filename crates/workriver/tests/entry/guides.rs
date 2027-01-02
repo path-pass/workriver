@@ -3,7 +3,7 @@ use super::*;
 use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
-    ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
+    ("manager", 260, 0), ("teamlead", 240, 0), ("worker", 240, 0),
     ("chat", 250, 5), ("task", 385, 10), ("manager-work", 400, 7),
     ("plan", 540, 13), ("review", 300, 6), ("merge", 350, 9),
 ];
@@ -188,7 +188,7 @@ fn all_guides_parse() {
             _ => (),
         }
     }
-    assert!(total <= 2700,"{total}");
+    assert!(total <= 2740,"{total}");
 }
 
 #[test]
@@ -243,6 +243,22 @@ fn the_user_is_asked_with_a_question_or_a_gate() {
         ("task","Say what to do and when done, and send no message beside it."),
         ("plan","A task's text begins with what matters."),
     ] { assert!(guide(name).contains(says),"{name}: {says}"); }
+}
+
+/// A manager looks up what was decided before it proposes or asks. The recipe names the command; what
+/// is found, and what is not, is in its help.
+#[test]
+fn what_was_decided_is_looked_up_by_its_words() {
+    let manager = run(&mut cli(&["guide","manager"]),0);
+    assert!(manager.contains("Before you propose or ask, find what was decided: `workriver chat find WORDS`, then read it whole."),"{manager}");
+    let chat = run(&mut cli(&["guide","chat"]),0);
+    assert!(chat.contains("A manager and a teamlead find what was said by its words: `workriver chat find WORDS` (--help has the filters)."),"{chat}");
+    let help = run(&mut cli(&["chat","find","--help"]),0).split_whitespace().collect::<Vec<_>>().join(" ");
+    for says in ["All phrases must stand in the same message or gate, as written.", "other words of the same meaning are not found, nor traditional characters for simplified ones",
+        "1 to 5 phrases of at most 100 characters", "agent:ID: what it posted and asked the user, and with --all its deliveries, findings and handoffs too",
+        "Search deliveries, findings, handoffs, notes and notices too", "in UTC"] {
+        assert!(help.contains(says),"{says}: {help}");
+    }
 }
 
 /// What the words saved must not cost: when a recipe is read, what a note is on, and that a commit is not
