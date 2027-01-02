@@ -38,6 +38,7 @@ test('W1: add a project', async ({ page, d }) => {
 
 test('W2: edit a project', async ({ page, d }) => {
   await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project menu' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   const dialog = page.getByRole('dialog')
   const general = dialog.getByRole('region', { name: 'General' })
@@ -63,11 +64,12 @@ for (const width of [1440, 420])
     await projects()
     await page.locator('[data-level="one"] [data-project="harbor"] .row-main').click()
     await projects()
-    const settings = page.getByRole('button', { name: 'Project settings' })
+    const menu = page.getByRole('button', { name: 'Project menu' })
     await expect(page.locator('[data-level="two"]')).toBeVisible()
-    await expect(settings).toHaveCount(0)
+    await expect(menu).toHaveCount(0)
     letGo()
-    await settings.click()
+    await menu.click()
+    await page.getByRole('button', { name: 'Project settings' }).click()
     const yes = page.getByRole('region', { name: 'General' }).getByRole('switch', { name: 'Merges need your yes' })
     const ask = page.getByRole('dialog', { name: 'Turn off "Merges need your yes"?' })
     await expect(yes).toBeChecked()
@@ -91,6 +93,7 @@ for (const width of [1440, 420])
 
 test('W3: add, edit and remove a repository', async ({ page, d }) => {
   await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project menu' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   const repos = page.getByRole('region', { name: 'Repositories' })
   await repos.getByRole('button', { name: 'Add', exact: true }).click()
@@ -113,6 +116,7 @@ test('W3: add, edit and remove a repository', async ({ page, d }) => {
 
 test('W5: archive a project', async ({ page, d }) => {
   await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project menu' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Archive' }).click()
   await page.getByRole('dialog', { name: 'Archive harbor?' }).getByRole('button', { name: 'Archive' }).click()
@@ -568,6 +572,7 @@ for (const state of ['removed', 'natural', 'stopped']) {
         )
       }))
       await enter(page, d, 'harbor')
+      await page.getByRole('button', { name: 'Project menu' }).click()
       await page.getByRole('button', { name: 'Project settings' }).click()
       const open = page.getByRole('button', { name: 'Change machine' })
       await open.click()

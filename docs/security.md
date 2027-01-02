@@ -75,8 +75,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
 
 - Raw HTML in a message is not rendered. A picture it links to is not fetched, only linked.
 - Control characters, and characters that are invisible or change the reading order, are
-  drawn as visible marks such as `⟨U+202E⟩`. A command you are asked to approve reads as it
-  will run.
+  drawn as visible marks such as `⟨U+202E⟩`. In a command you are asked to approve, the
+  code view's file paths and a change of a project's rules, so is a space that could pass
+  for the ordinary one. A command you are asked to approve reads as it will run.
 - Diagrams are shown as images. An attached file opened on its own runs no script.
 - A message signed by workriver is a fixed sentence and quotes no agent.
 
@@ -94,6 +95,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
 - **Who reads a project's rules.** workriver gives each of the three texts to certain agents
   only, but that is no secrecy: an agent can pass a rule on to any other, in a task. Put no
   password or token in them.
+- **Whether an agent keeps the rules.** Agents are given a project's rules to work by, and
+  nothing stops one that does not keep them: what workriver does enforce is in the table
+  under [What agents can do](#what-agents-can-do).
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
 - **A merge nobody requested.** workriver refuses the request, not the merge: an agent whose login

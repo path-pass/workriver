@@ -782,8 +782,8 @@ specification: units, commits, drafts and drops come back. It was checked again,
 present panel was copied into `next/`, cut, and fed from `GET /api/tasks/{id}` through an adapter. It compiled; 18 of
 the present test cases, kept or trimmed, and 3 new ones through the adapter passed (unit tests only: it was not looked at in a browser).
 
-**Carried means copied and adapted, never imported**: what is kept may import nothing of the old page, and the old folders
-go at the cutover (page.md 21.4). What is kept already (`ui/`, `lib/`, `content/`, `attachments/`, `agents/Mark`) is used where it is.
+**Carried means copied and adapted, never imported**: the old page's folders are removed (page.md 21.4). What is kept
+(`ui/`, `lib/`, `content/`, `agents/Mark`) is used where it is.
 
 ### 5.1 The page's components
 

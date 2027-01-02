@@ -22,8 +22,8 @@ an inversion of the light one.
   screen already shows. One thing has one place.
 - **Layout holds in English, Chinese and Japanese.** English labels are longer, Chinese and
   Japanese ones are denser.
-- **Every commit is accounted for.** One that names no task is shown as such, a gap to close,
-  not a kind of work.
+- **Every commit is accounted for.** One that names no task is shown as such, not as a kind of
+  work: quiet while work on its line goes on, a gap to close once that was handed in.
 - **Code is a file tree**, folder by folder, beside its diff. It is not a dependency graph and
   has no lines between files.
 - **A finding's reason is three fields**: the problem, what happens if it is left, and where
@@ -39,6 +39,3 @@ an inversion of the light one.
 | [docs/design/next/client.md](docs/design/next/client.md) | The desktop client |
 | [docs/design/ui/presentation.md](docs/design/ui/presentation.md) | Colour, type, space and shape, the lines of the flow, picked and focused |
 | [docs/design/ui/content.md](docs/design/ui/content.md) | Markdown, diagrams and options, as `frontend/web/src/content/` draws them |
-
-The old page (`frontend/web/src/` outside `next/` and the shared folders) is to be removed
-and has no rules here. Nothing is added to it.

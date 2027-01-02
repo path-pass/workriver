@@ -641,13 +641,15 @@ fn compactions_in_different_turns_count_even_when_the_form_changes() {
     check_compactions(&mut l, 2);
 }
 
-/// Red if the adapter pairs by turn id alone.
+/// Red if a compaction of another thread, a sub-agent's, counts as ours or cancels one of ours.
 #[test]
-fn compactions_in_distinct_threads_do_not_pair_on_turn_id_alone() {
+fn a_compaction_of_another_thread_neither_counts_nor_pairs_with_ours() {
     let mut l = compacting();
-    l.line(nf("thread/compacted", json!({"threadId": "th2", "turnId": "t1"})));
+    l.line(sub(compacted("t1")));
+    l.line(sub(compaction("completed", "t1", "c0")));
+    check_compactions(&mut l, 0);
     l.line(compaction("completed", "t1", "c1"));
-    check_compactions(&mut l, 2);
+    check_compactions(&mut l, 1);
 }
 
 /// Red if a flag per turn loses the second item or the notification counts a third time.
@@ -659,6 +661,86 @@ fn compaction_items_in_one_turn_count_separately_despite_a_legacy_report() {
     }
     l.line(compacted("t1"));
     check_compactions(&mut l, 2);
+}
+
+// The sentence after a compaction (5.4, Lines). The echo's shape is from codex_real's t14 on
+// 0.179.0, the refusal's words too.
+const REMINDER: &str = "Your context was compacted. Before you go on, run `workriver brief`: what it says holds now, not what the summary kept of it.";
+
+/// The reminders written: the parameters of each `turn/steer`.
+fn reminders(l: &Lines) -> Vec<Value> {
+    l.calls("turn/steer").into_iter().map(|mut v| v["params"].take()).collect()
+}
+
+fn reminder(turn: &str) -> Value {
+    json!({"threadId": "th1", "expectedTurnId": turn, "input": [{"type": "text", "text": REMINDER}]})
+}
+
+/// One reminder for each compaction, with the line that makes it count, naming its turn. Red:
+/// written at the item's start, so before there is a summary; for a turn of its own
+/// (`turn/start`); twice for the two forms of one compaction, or not at all when the
+/// notification came first and the item no longer counts; with an id, as a message of ours.
+#[test]
+fn a_compaction_is_followed_by_one_reminder() {
+    let item = |stage| compaction(stage, "t1", "c1");
+    for (order, lines) in [
+        ("the item", vec![(item("started"), 0), (item("completed"), 1), (compaction("completed", "t1", "c2"), 2)]),
+        ("the item first", vec![(item("completed"), 1), (compacted("t1"), 1)]),
+        ("the notification first", vec![(item("started"), 0), (compacted("t1"), 1), (item("completed"), 1)]),
+    ] {
+        let mut l = compacting();
+        for (line, count) in lines {
+            l.line(line);
+            assert_eq!(reminders(&l), vec![reminder("t1"); count], "{order}");
+        }
+        assert_eq!(l.calls("turn/start").len(), 1, "{order}");
+    }
+}
+
+/// A compaction of another thread, a sub-agent's, is not followed by one, in either form; ours
+/// beside it still is. Red: the entrance that takes no notice of the thread (5.2).
+#[test]
+fn a_compaction_of_another_thread_is_followed_by_no_reminder() {
+    let mut l = compacting();
+    for f in [started("s1"), compaction("started", "s1", "c1"), compaction("completed", "s1", "c1"), started("s2"), compacted("s2")] {
+        l.line(sub(f));
+        assert_eq!(reminders(&l), [json!(null); 0]);
+    }
+    l.line(compaction("completed", "t1", "c2"));
+    assert_eq!(reminders(&l), [reminder("t1")]);
+}
+
+/// A reminder is no delivery. Codex's reply to it, a success or the refusal once the turn has
+/// ended, gives nothing but its frame and is not answered by another write; its echo, which has
+/// no id, ends no message and is none's evidence; the message under way ends as it would
+/// have. Red: the refusal shown, or taken for the message's; the reminder written again; the
+/// echo taken for the message's effect; a frame lost.
+#[test]
+fn a_reminder_changes_nothing_else() {
+    for refused in [false, true] {
+        let mut l = compacting();
+        l.line(compaction("completed", "t1", "c1"));
+        assert_eq!(reminders(&l).len(), 1);
+        l.flush();
+        let (written, from) = (l.methods(), l.r.rows().len());
+        if refused {
+            l.error("turn/steer", "no active turn to steer");
+        } else {
+            l.reply("turn/steer", json!({"turnId": "t1"}));
+            for stage in ["started", "completed"] {
+                l.line(item(stage, "t1", json!({"type": "userMessage", "id": "u-steer", "clientId": null, "content": [{"type": "text", "text": REMINDER}]})));
+            }
+        }
+        l.flush();
+        let rows = l.r.rows().split_off(from);
+        assert_eq!(rows.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), vec![FRAME; if refused { 1 } else { 3 }], "refused {refused}: their frames and no other row");
+        assert_eq!((l.state("p1").as_str(), l.methods()), ("begun", written.clone()), "refused {refused}");
+        l.line(spoke("t1"));
+        assert_eq!(l.state("p1"), "effect", "refused {refused}");
+        l.line(completed("t1", "completed"));
+        assert_eq!(l.methods(), written, "refused {refused}");
+        assert!(l.notices().is_empty(), "refused {refused}");
+    }
 }
 
 // ---- T7 ---------------------------------------------------------------------------------
@@ -917,8 +999,9 @@ fn a_try_that_fails_the_same_way_is_reverted_and_leaves_the_message_to_do() {
     assert_eq!(l.rows("unusable").len(), 1, "the same reason again is no news");
 }
 
-/// The model's first output in a try ends the note: the message `effect`, `usable`. Red: the
-/// note left standing after the model answered.
+/// The model's first output in a try ends the note: the message `effect`, `usable`. The failed
+/// turn leaves the agent idle and the try's is said to be working (4.5). Red: the note left
+/// standing after the model answered; the turn that works shown as idle.
 #[test]
 fn the_model_s_first_output_in_a_try_ends_the_note() {
     let mut l = rig(launch(None, None));
@@ -934,7 +1017,7 @@ fn the_model_s_first_output_in_a_try_ends_the_note() {
     assert_eq!(l.state("p1"), "effect");
     assert_eq!(l.rows("usable").len(), 1);
     l.line(completed("t2", "completed"));
-    assert_eq!(state_rows(&l).last().map(String::as_str), Some("idle"));
+    assert_eq!(state_rows(&l), ["idle", "working", "idle", "working", "idle"]);
 }
 
 /// Row 1a of delivery.md section 10: a turn that failed "cannot be used now" with no output of
@@ -2196,4 +2279,203 @@ fn at_most_256_open_commands_are_kept() {
     }
     l.line(completed("t1", "completed"));
     assert_eq!(shown(&mut l), Some(("sleep 2".into(), 256)));
+}
+
+// ---- a sub-agent's frames ---------------------------------------------------------------
+
+/// `frame` as a sub-agent's: of its own thread `th2` (M26: on our connection, each with its own
+/// `threadId`).
+fn sub(mut frame: Value) -> Value {
+    frame["params"]["threadId"] = json!("th2");
+    frame
+}
+
+fn ended(l: &Lines) -> Vec<Value> {
+    l.rows("turn").into_iter().map(|r| r.body).filter(|b| b["phase"] == "ended").collect()
+}
+
+/// 5.2 (Lines; M26). A sub-agent that ends first ends nothing of ours: the agent works on, and a
+/// message that waits is written at our own turn's end, not into the running turn. Red: its
+/// `turn/completed` read as ours.
+#[test]
+fn a_sub_agent_that_ends_first_leaves_our_turn_running() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(spoke("t1"));
+    l.prompt("m2", "next");
+    l.line(sub(started("s1")));
+    l.line(sub(spoke("s1")));
+    l.line(sub(completed("s1", "completed")));
+    assert_eq!(l.calls("turn/start").len(), 1, "the message waits for our turn");
+    assert_eq!((l.last_state().as_str(), ended(&l).len()), ("working", 0));
+    l.line(completed("t1", "completed"));
+    assert_eq!((l.calls("turn/start").len(), ended(&l).len()), (2, 1));
+}
+
+/// 5.2 (Lines; M26). The agent that ends first is idle at its own end, whatever its sub-agent does
+/// then: what it says is still a row, and begins and ends no turn. Red: `working` up to the
+/// sub-agent's end; a turn of ours begun by its frames.
+#[test]
+fn an_agent_that_ends_before_its_sub_agent_is_idle_at_its_own_end() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(spoke("t1"));
+    l.line(sub(started("s1")));
+    l.line(completed("t1", "completed"));
+    assert_eq!((l.last_state().as_str(), ended(&l).len()), ("idle", 1));
+    let before = (state_rows(&l), l.rows("turn").len());
+    l.line(sub(spoke("s1")));
+    l.line(sub(item("completed", "s1", json!({"type": "agentMessage", "id": "msg-s1", "text": "found it"}))));
+    l.line(sub(nf("item/agentMessage/delta", json!({"turnId": "s1", "itemId": "msg-s1", "delta": "found"}))));
+    l.line(sub(completed("s1", "completed")));
+    l.line(sub(started("s2")));
+    l.flush();
+    assert_eq!((state_rows(&l), l.rows("turn").len()), before);
+    assert_eq!((l.rows("message").len(), l.rows("delta").len(), l.rows("other").len()), (1, 1, 0), "its words stay in the output");
+    l.prompt("m2", "next");
+    assert_eq!(l.calls("turn/start").len(), 2, "free");
+}
+
+/// 5.2 (Lines; M26). A stop names our own turn while a sub-agent's runs, and when it has ended.
+/// Red: an interrupt of our thread that names the sub-agent's turn; a stop that finds no turn.
+#[test]
+fn a_stop_beside_a_sub_agent_s_turn_names_our_own() {
+    for over in [false, true] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        l.line(spoke("t1"));
+        l.line(sub(started("s1")));
+        if over {
+            l.line(sub(completed("s1", "completed")));
+        }
+        l.r.give(vec![workriver_sidecar::testing::stop("st", 1, 1)]);
+        let stops: Vec<Value> = l.calls("turn/interrupt").into_iter().map(|c| c["params"].clone()).collect();
+        assert_eq!(stops, [json!({"threadId": "th1", "turnId": "t1"})], "the sub-agent's over: {over}");
+        l.line(completed("t1", "interrupted"));
+        assert_eq!((ended(&l)[0]["how"].as_str(), l.last_state().as_str()), (Some("interrupted"), "idle"), "the sub-agent's over: {over}");
+    }
+}
+
+/// 5.2, 8.2 (Lines; the shapes of M12 and of Codex's schema). What a sub-agent's turn used, changed
+/// and compacted, and how it failed, is not said of ours. Red: its usage or diff in our `turn`
+/// row; `why: failed`, a notice, "cannot be used now" or a compaction of ours from it.
+#[test]
+fn a_sub_agent_s_usage_diff_failure_and_compaction_are_not_ours() {
+    let usage = |turn: &str, n: u32| nf("thread/tokenUsage/updated", json!({"threadId": "th1", "turnId": turn, "tokenUsage": {"total": {"totalTokens": n}}}));
+    let diff = |turn: &str, d: &str| nf("turn/diff/updated", json!({"threadId": "th1", "turnId": turn, "diff": d}));
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(usage("t1", 1));
+    l.line(diff("t1", "ours"));
+    l.line(completed("t1", "completed"));
+    l.line(started("t2"));
+    l.line(usage("t2", 2));
+    l.line(diff("t2", "ours too"));
+    for f in [started("s1"), usage("s1", 99), diff("s1", "theirs"), compaction("started", "s1", "c1"), compaction("completed", "s1", "c1"), compacted("s1"), compacted("s1"), error_of("s1", usage_limit())] {
+        l.line(sub(f));
+    }
+    l.line(completed("t2", "completed"));
+    l.line(sub(failed_with("s1", usage_limit())));
+    l.flush();
+    let end = ended(&l).pop().unwrap();
+    assert_eq!((&end["usage"]["total"]["totalTokens"], end["diff"].as_str(), end["how"].as_str(), end.get("why")), (&json!(2), Some("ours too"), Some("finished"), None));
+    assert_eq!(ended(&l).len(), 2);
+    assert!(l.notices().is_empty(), "{:?}", l.notices());
+    assert_eq!((l.rows("unusable").len(), l.rows("compacted").len(), l.rows("other").len()), (0, 0, 0), "(unusable, compacted, other)");
+    assert!(l.calls("thread/revert").is_empty());
+    assert_eq!(l.last_state(), "idle");
+}
+
+/// Section 10 (Lines; M12's shapes). A sub-agent's turn is not on our thread: our own failed turn is
+/// still its tip, and is reverted. Red: the last turn named on the connection taken for the tip.
+#[test]
+fn a_sub_agent_s_turn_is_not_the_tip_of_our_thread() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    l.prompt("m1", "go");
+    l.started_as("t1");
+    l.line(echo("started", "m1", "t1"));
+    l.line(sub(started("s1")));
+    l.line(error_of("t1", usage_limit()));
+    l.line(failed_with("t1", usage_limit()));
+    assert_eq!(l.calls("thread/revert").pop().map(|c| c["params"].clone()), Some(json!({"threadId": "th1", "beforeTurnId": "t1"})));
+}
+
+/// 5.2, 5.5 (Lines; M26). A sub-agent waits for its approvals and its questions as ours does: each
+/// is a card, blocks and takes its answer, and Codex's word on it is read. It names no turn: with
+/// our own over, the agent is idle once it is settled. Red: a request of another thread refused
+/// or left out; the sub-agent's turn taken as running from its request, and never ended.
+#[test]
+fn a_sub_agent_s_request_is_answered_and_runs_no_turn() {
+    let file = rq(3, "item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": "s1", "itemId": "call_3", "reason": "write"}));
+    let permissions = rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "s1", "itemId": "call_4", "cwd": "/work", "permissions": {}}));
+    for (n, (id, frame, option)) in [(2, command_rq(2, "s1", Some(offered())), Some("accept")), (3, file, Some("accept")), (4, permissions, Some("deny")), (5, question_rq(5, "s1", false), None)].into_iter().enumerate() {
+        for ours in [true, false] {
+            let mut l = rig(launch(None, None));
+            l.running("t1");
+            l.line(spoke("t1"));
+            l.line(sub(started("s1")));
+            if !ours {
+                l.line(completed("t1", "completed"));
+            }
+            let what = format!("request {n}, our turn runs: {ours}");
+            l.line(sub(frame.clone()));
+            assert_eq!((l.requests().len(), l.last_state().as_str()), (1, "blocked"), "{what}");
+            assert_eq!(l.requests()[0]["native"]["params"]["turnId"], "s1", "{what}: the request whole");
+            let seq = l.seq(0);
+            match option {
+                Some(o) => l.answer("a1", seq, o),
+                None => l.answer_form("a1", seq, json!({"shade": ["Blue"]})),
+            };
+            l.r.wrote("a1");
+            assert_eq!(l.replies().last().map(|r| r["id"].clone()), Some(json!(id)), "{what}");
+            assert_eq!(l.settled(), [(seq, "answered".to_owned())], "{what}");
+            l.line(sub(resolved_of(id)));
+            assert_eq!(l.last_state(), if ours { "working" } else { "idle" }, "{what}");
+            l.line(sub(completed("s1", "completed")));
+            if ours {
+                assert_eq!(l.last_state(), "working", "{what}");
+                l.line(completed("t1", "completed"));
+            }
+            assert_eq!(l.last_state(), "idle", "{what}");
+        }
+    }
+    // One nobody answers is withdrawn at Codex's own word.
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(sub(command_rq(2, "s1", Some(offered()))));
+    l.line(sub(resolved_of(2)));
+    assert_eq!(l.settled(), [(l.seq(0), "withdrawn".to_owned())]);
+}
+
+/// 5.5 (Lines; M20's shape). A denial inside a sub-agent is a card, and its retry names the
+/// sub-agent's thread and turn. Red: the card left out; a retry of our own thread.
+#[test]
+fn a_denial_in_a_sub_agent_is_a_card_for_its_own_thread() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(sub(review("denied", "s1")));
+    assert_eq!((l.requests().len(), l.last_state().as_str()), (1, "working"));
+    let seq = l.seq(0);
+    l.answer("a1", seq, "approve_retry");
+    let call = l.calls("thread/approveGuardianDeniedAction").pop().unwrap();
+    assert_eq!((call["params"]["threadId"].as_str(), call["params"]["event"]["turn_id"].as_str()), (Some("th2"), Some("s1")));
+}
+
+/// 5.2 (Lines). What the adapter itself makes of a sub-agent's frames: an item its row, a request
+/// that names no harness turn, and never the model's output of a turn. Red: `ModelOutput` of
+/// the sub-agent's turn from its item or its question; that turn named by the request.
+#[test]
+fn a_sub_agent_s_frames_name_no_turn_to_the_core() {
+    use workriver_sidecar::adapter::{Adapter, Fact, Out};
+    let mut a = Codex::new(&launch(None, None), &environment());
+    let mut out = Out::default();
+    a.begin(&mut out);
+    let mut read = |v: Value| a.read(v.to_string().as_bytes(), &mut out);
+    read(json!({"id": 1, "result": {"userAgent": "workriver/0.179.0 (x)"}}));
+    assert!(matches!(read(json!({"id": 2, "result": thread("th1")}))[..], [Fact::Up { .. }]));
+    assert_eq!(read(spoke("t1")), [Fact::ModelOutput { turn: "t1".into() }], "ours");
+    assert_eq!(read(sub(spoke("s1"))), []);
+    assert!(matches!(&read(sub(item("started", "s1", command("c1", &["ls"]))))[..], [Fact::Output(e)] if e.kind == "tool"));
+    assert!(matches!(&read(sub(question_rq(5, "s1", false)))[..], [Fact::Request(q)] if q.turn.is_none() && q.holds));
 }

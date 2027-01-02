@@ -192,6 +192,13 @@ const en = {
       decided: 'You decided on {{name}}',
       see: 'see the finding',
     },
+    rules: {
+      everyone: 'Suggests a change to the project’s rules for everyone',
+      leads: 'Suggests a change to the project’s rules for running the work',
+      manager: 'Suggests a change to the project’s rules for the manager',
+      waits: 'waits for you',
+      open: 'open the rules',
+    },
     gate: { answered: 'Other', done: 'done', problem: 'problem', answer: 'answer it', see: 'see it' },
     line: 'A line closed; its handoff:',
     team: 'The team finished; its handoff:',

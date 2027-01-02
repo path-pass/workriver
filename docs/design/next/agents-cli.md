@@ -518,13 +518,16 @@ A restarted agent is told by the restart message (decision 90); an upgraded bina
 guide goes before the next prompt (sidecar.md 5.1). A resumed session, Claude's or Codex's,
 is given the guide again at the resume: without it no guide is sent after its next
 compaction (sidecar.md 5A.3, row 17; 5.1). **Whether a session still follows its start
-guide after a compaction is not measured** (sidecar.md 5A.5).
+guide after a compaction is not measured** (sidecar.md 5A.5). One fixed sentence in the turn that
+goes on after a compaction says to run `workriver brief`: a reminder, which can come late or not at
+all (sidecar.md 5.4).
 `workriver guide manager|teamlead|worker` prints the file the start gave.
 
-What the user changed while an agent was not running needs no notice of its own: the guide has it
-run `workriver brief`, and the brief has the rules as they are then. So a manager that takes over
-on another harness or machine has the newest, as does a teamlead started for an intent the user
-delegated with no brief.
+An agent that was not running while the user changed something needs no notice to have the newest:
+the guide has it run `workriver brief`, and the brief has the rules as they are then. That holds for
+a manager that takes over on another harness or machine, and for a teamlead started for an intent
+the user delegated with no brief. A stopped teamlead whose intent takes work gets the notice of the
+rules all the same ([chat.md](chat.md) section 7).
 
 ## 6. The brief
 
@@ -734,8 +737,27 @@ worker's too, so any rule can reach any worker. No password or token belongs in 
 page says so beside the field.
 
 A program from before the rules, on another machine, prints a brief without them, for it ignores a
-field it does not know ([services.md](services.md) 4.1): upgrade every machine. The other way round,
-an answer without the field prints no section and no command to suggest.
+field it does not know ([services.md](services.md) 4.1): upgrade every machine. The text of the
+release has to say so. The other way round, an answer without the field prints no section and no
+command to suggest.
+
+**Turned down**, each for what it would lose:
+
+- **A `CLAUDE.md` or `AGENTS.md` that workriver writes** into the folders agents start in. A harness
+  would load it by itself, and again after a compaction. But any agent can write that file, so it
+  would not be the user's alone; the folder above the worktrees is read by one harness and not by the
+  other; a blind worker would be given it; and it must be kept in step on every machine.
+- **The rules in the start guide.** It is given when the process starts, so it cannot follow a change
+  of the rules, and a resumed session can go on with its old one until a compaction (sidecar.md 5.1).
+- **The whole text in the notice of a change.** A second copy, which is old after the next change.
+- **A cut when a long text is read.** A rule would be lost in silence; so it is refused when saved.
+- **The other two texts for a worker, or one for all.** A worker that read "merge by pull request, ask
+  the user first" might open one or ask itself.
+- **Any number of texts, of which an agent picks by their descriptions.** A wrong pick loses a rule in
+  silence. What holds for one repository or one intent has its place: the repository's agent
+  instructions, the intent's goal and brief.
+- **Notes an agent keeps for itself, among the rules.** The rules are the user's text. Such notes
+  would be another thing, with another owner.
 
 ## 7. The guides in the binary
 

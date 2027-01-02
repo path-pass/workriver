@@ -1,6 +1,7 @@
-// The draggable edge, as the Activity graph's bottom edge uses it: with no height set the
-// panel sizes itself; a drag or a key sets one, between the least and the most, and it is
-// remembered; double-click goes back to sizing itself.
+// The draggable edge, as the task panel under the flow uses it (next/intents/Flow.tsx): at its
+// top, so up makes it taller. With no height set the panel sizes itself; a drag or a key sets
+// one, between the least and the most, and it is remembered; double-click goes back to sizing
+// itself.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -8,12 +9,11 @@ import { useResize } from './useResize'
 
 const KEY = 'test.height', VAR = '--test-h'
 let seen = 0
-// The window's height, as the Activity graph bounds its canvas by it; it can change between
-// renders without one.
+// What bounds the panel; it can change between renders without one.
 let viewport = 800
 
-function Panel({ auto = 300, edge = 'bottom' }: { auto?: number; edge?: 'bottom' | 'top' }) {
-  const size = useResize({ key: KEY, variable: VAR, min: 160, max: () => viewport, edge })
+function Panel({ auto = 300 }: { auto?: number }) {
+  const size = useResize({ key: KEY, variable: VAR, min: 160, max: () => viewport, edge: 'top' })
   seen = size.size
   return (
     <div id="panel" ref={el => { if (el) Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => auto }) }}>
@@ -25,7 +25,7 @@ function Panel({ auto = 300, edge = 'bottom' }: { auto?: number; edge?: 'bottom'
 let root: Root, host: HTMLDivElement
 const edge = () => host.querySelector<HTMLElement>('#edge')!
 const shown = () => document.documentElement.style.getPropertyValue(VAR)
-const show = (auto?: number, at?: 'bottom' | 'top') => act(() => root.render(<Panel auto={auto} edge={at} />))
+const show = (auto?: number) => act(() => root.render(<Panel auto={auto} />))
 const pointer = (type: string, y: number) => act(() => { edge().dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientY: y, pointerId: 1 })) })
 const key = (k: string) => act(() => { edge().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: k })) })
 
@@ -52,12 +52,12 @@ describe('a height the user drags', () => {
     expect(edge().getAttribute('aria-orientation')).toBe('horizontal')
   })
 
-  it('starts a drag from the height the panel has, follows it down, and is remembered', () => {
+  it('starts a drag from the height the panel has, follows it up, and is remembered', () => {
     show(300)
     pointer('pointerdown', 500)
-    pointer('pointermove', 620)
+    pointer('pointermove', 380)
     expect(shown()).toBe('420px')
-    pointer('pointerup', 620)
+    pointer('pointerup', 380)
     expect(seen).toBe(420)
     expect(localStorage.getItem(KEY)).toBe('420')
   })
@@ -65,19 +65,19 @@ describe('a height the user drags', () => {
   it('stays between the least and the most', () => {
     show(300)
     pointer('pointerdown', 500)
-    pointer('pointermove', 100)
+    pointer('pointermove', 900)
     expect(shown()).toBe('160px')
-    pointer('pointermove', 5000)
-    pointer('pointerup', 5000)
+    pointer('pointermove', -4000)
+    pointer('pointerup', -4000)
     expect(seen).toBe(800)
   })
 
   it('moves with the arrow keys from the automatic height, Home and End to the ends', () => {
     show(300)
-    key('ArrowDown')
+    key('ArrowUp')
     expect(seen).toBe(316)
-    key('ArrowUp')
-    key('ArrowUp')
+    key('ArrowDown')
+    key('ArrowDown')
     expect(seen).toBe(284)
     key('End')
     expect(seen).toBe(800)
@@ -128,20 +128,20 @@ describe('a height the user drags', () => {
     viewport = 600
     act(() => root.render(<Panel auto={600} />))
     pointer('pointerdown', 500)
-    pointer('pointermove', 460)
+    pointer('pointermove', 540)
     expect(shown()).toBe('560px')
-    pointer('pointerup', 460)
+    pointer('pointerup', 540)
     expect(seen).toBe(560)
     expect(localStorage.getItem(KEY)).toBe('560')
   })
 
-  it('after the window shrinks, a drag down stops at the window as it is now', () => {
+  it('after the window shrinks, a drag up stops at the window as it is now', () => {
     localStorage.setItem(KEY, '800')
     show(600)
     viewport = 600
     pointer('pointerdown', 500)
-    pointer('pointermove', 700)
-    pointer('pointerup', 700)
+    pointer('pointermove', 300)
+    pointer('pointerup', 300)
     expect(seen).toBe(600)
   })
 
@@ -149,22 +149,20 @@ describe('a height the user drags', () => {
     localStorage.setItem(KEY, '800')
     show(600)
     viewport = 600
-    key('ArrowUp')
+    key('ArrowDown')
     expect(seen).toBe(584)
     key('End')
     expect(seen).toBe(600)
   })
 
-  it('at the top (the dock of the terminal view): dragging up and ArrowUp make it taller', () => {
-    show(300, 'top')
-    expect(edge().getAttribute('aria-orientation')).toBe('horizontal')
+  it('steps with the keys right after a drag, from the height the panel then has', () => {
+    show(300)
     pointer('pointerdown', 500)
     pointer('pointermove', 380)
-    expect(shown()).toBe('420px')
     pointer('pointerup', 380)
     expect(seen).toBe(420)
     // The panel now shows the height set; the keys step from it.
-    show(420, 'top')
+    show(420)
     key('ArrowUp')
     expect(seen).toBe(436)
     key('ArrowDown')

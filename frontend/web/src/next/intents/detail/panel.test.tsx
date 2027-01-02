@@ -15,7 +15,8 @@ import type { Address } from '../../app/address'
 import { ShowConversation } from '../../app/showConversation'
 import { SharedNeeds, type AllNeeds } from '../../attention/shared'
 import { SharedAgents } from '../../chat/agents'
-import type { Commits } from '../commits'
+import { looseOf, type Commits } from '../commits'
+import { looseNodes } from '../nodes'
 import { AnswersContext, HOLD_MS, useAnswers } from './answers'
 import { DecisionsContext, useDecisions } from './decisions'
 import { GateDraftsContext } from './drafts'
@@ -710,6 +711,29 @@ describe('its output', () => {
       await settle()
     }
     expect(got.asked).toEqual([two.id, 'o9'])
+  })
+
+  it('a window opened at a newer version stays at it when the next one comes, which it offers in its head; only a press changes it', async () => {
+    const newer = (version_: number) => ({ ...version(1, 3), id: `v${version_}`, version: version_, title: `take ${version_}` })
+    const given = (n: number) => whole({ given: [{ id: 'g1', used: 'input', output: version(1, 2), newer: newer(n) }] } as unknown as Partial<TaskDetail>)
+    got.output = { output: newer(2), text: 'the second', files: [] }
+    await draw(given(2))
+    got.asked = []
+    await press(input().querySelectorAll('[data-output]')[1]!)
+    await settle()
+    const head = () => shown()!.querySelector('[data-slot="dialog-title"]')!.textContent
+    const next = () => shown()!.querySelector<HTMLElement>('[data-next-version]')!
+    expect([head(), next().className.includes('invisible')]).toEqual(['d1 v2 take 2', true])
+    await again(given(3))
+    await settle()
+    expect(input().querySelector('[data-given]')!.textContent).toContain('v3 exists')
+    expect([head(), shown()!.textContent!.includes('the second'), got.asked]).toEqual(['d1 v2 take 2', true, ['v2']])
+    expect([next().textContent, next().getAttribute('aria-label'), next().className.includes('invisible')]).toEqual(['v3', 'v3 exists', false])
+    got.output = { output: newer(3), text: 'the third', files: [] }
+    await press(next())
+    await settle()
+    expect([head(), shown()!.textContent!.includes('the third'), got.asked, next().className.includes('invisible')]).toEqual(['d1 v3 take 3', true, ['v2', 'v3'], true])
+    expect(document.activeElement, 'the button is gone, the focus is not').toBe(shown())
   })
 
   it.each(['implement', 'design', 'research', 'review', 'tests'] as const)('of %s: each document of one delivery has its line and what it was made from, a short one its text, a long one only its link', async kind => {
@@ -1479,8 +1503,8 @@ describe('its commits', () => {
   })
 
   describe('of no task', () => {
-    const loose = (o: { commits?: Commits; list?: TaskRow[] } = {}) =>
-      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash="c9" intentNo={14} lines={[on]} rows={o.list ?? [row(1), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4)]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} narrow={false} />
+    const loose = (o: { commits?: Commits; list?: TaskRow[]; hash?: string; failed?: { error: unknown; retry: () => void } } = {}) =>
+      <LoosePanel address={{ kind: 'intent', project: 'p', intent: 'i1', commit: 'c9' }} hash={o.hash ?? 'c9'} intentNo={14} lines={[on]} rows={'list' in o ? o.list : [row(1, { state: 'delivered' }), row(2, { kind: 'gate' }), row(3, { line: 'l2' }), row(4, { state: 'todo' })]} commits={'commits' in o ? o.commits : given([commit('c9', { task: null })])} failed={o.failed} narrow={false} />
 
     it('says what it is, that no task is named, and takes the task it belongs to', async () => {
       await draw(done, { node: loose() })
@@ -1498,6 +1522,42 @@ describe('its commits', () => {
       expect(host.querySelector('[role="combobox"]')).toBeNull()
       await press(host.querySelector('[data-owner]'))
       expect(got.went.pop()).toEqual({ kind: 'intent', project: 'p', intent: 'i1', task: ID(1) })
+    })
+
+    it('its head says what its node says, by the tasks of its own line, and no word before they are read', async () => {
+      const commits: Commits = new Map([['l1', { items: [commit('c8', { task: null })], more: false }], ['l2', { items: [commit('c9', { task: null })], more: false }]])
+      const list = [row(1, { state: 'delivered' }), row(2, { line: 'l2', state: 'delivered' }), row(3, { line: 'l2' })]
+      const head = () => host.querySelector('[data-panel-head]')!
+      const nodes = looseNodes(looseOf(commits, () => null, list), new Map([[ID(1), { x: 0, y: 0 }]]), { intentNo: 14, branchOf: () => null, agents: new Map(), picked: null, pickedLine: null, nodeRole: 'task' }, new Map())
+      expect(nodes.map(n => [n.id, n.data.look])).toEqual([['c8', 'loose'], ['c9', 'quiet']])
+      for (const [hash, word] of [['c8', 'Unregistered'], ['c9', 'Commit']] as const) {
+        act(() => root.render(null))
+        await draw(done, { node: loose({ commits, hash, list: undefined }) })
+        expect(head().textContent).toBe(` · ${hash}`)
+        expect(head().querySelector('[data-placeholder]')).not.toBeNull()
+        await draw(done, { node: loose({ commits, hash, list }) })
+        expect(head().textContent).toBe(`${word} · ${hash}`)
+      }
+    })
+
+    it('once it is a task’s it is a commit, no gap, whether that is said or taken back while it is open', async () => {
+      const handed = (linked: string[]) => loose({ list: [row(1, { state: 'delivered', linked })] })
+      const said = () => [host.querySelector('[data-panel-head]')!.textContent, host.textContent!.includes('The commit names no task'), host.querySelector('[data-owner]')?.textContent]
+      await draw(done, { node: handed([]) })
+      expect(said()).toEqual(['Unregistered · c9', true, undefined])
+      await draw(done, { node: handed(['c9']) })
+      expect(said()).toEqual(['Commit · c9', false, 'i14#1 task 1'])
+      await draw(done, { node: handed([]) })
+      expect(said()).toEqual(['Unregistered · c9', true, undefined])
+    })
+
+    it('the tasks could not be read: says so, and reads them again', async () => {
+      const retry = vi.fn()
+      await draw(done, { node: loose({ commits: undefined, list: undefined, failed: { error: new Error('no'), retry } }) })
+      expect(host.querySelector('[data-placeholder]')).toBeNull()
+      expect(host.querySelector('[data-panel-head]')!.textContent).toBe('Commit · c9')
+      await press(host.querySelector('[data-failed] button'))
+      expect(retry).toHaveBeenCalledOnce()
     })
 
     it('one the lines do not have is not here; it closes to the flow', async () => {

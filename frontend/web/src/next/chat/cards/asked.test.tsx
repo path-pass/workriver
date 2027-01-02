@@ -17,6 +17,9 @@ import { Outboxes, OutboxesContext } from '../outbox'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 
+const full = vi.fn()
+vi.mock('../../api/calls', () => ({ message: (id: string) => full(id) }))
+
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const { open, answered } = (fx as unknown as { asked: Record<'open' | 'answered', Message> }).asked
@@ -64,7 +67,8 @@ async function draw(m: Message, state: Agent['state'] | null | 'unread' = 'worki
     )
   })
 }
-const text = () => host.querySelector('[data-card="question"]')!.textContent!
+const text = () => host.querySelector('[data-message]')!.textContent!
+const times = (words: string) => text().split(words).length - 1
 const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)
 const click = (label: string) => act(async () => button(label)!.click())
 const pick = (label: string) => act(async () => [...host.querySelectorAll('label')].find(l => l.textContent === label)!.click())
@@ -74,6 +78,67 @@ const type = (k: number, value: string) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, value)
     box.dispatchEvent(new Event('input', { bubbles: true }))
   })
+
+describe('its first question is the heading of the message', () => {
+  it('said once, with its answers under it: open, its agent closed, and answered', async () => {
+    const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
+    for (const state of ['working', 'closed'] as const) {
+      await draw(two, state)
+      expect(host.querySelector('.md-first')!.textContent).toBe('Which colour?')
+      expect([times('Which colour?'), times('Why?'), times('blue')]).toEqual([1, 1, 1])
+    }
+    await draw(answered)
+    expect(host.querySelector('.md-first')!.textContent).toBe('Which colour?')
+    expect(times('Which colour?')).toBe(1)
+    await click('see the choices')
+    expect([times('Which colour?'), times('blue')]).toEqual([1, 1])
+  })
+
+  it('answered at length: not said again in its beginning nor in the whole; the other questions are, and words of another form stay', async () => {
+    const title = 'Which colour?\nOne of the two.'
+    const whole = '> Which colour?\n> One of the two.\n\nblue\n\n> Why?\n\nIt is calm.'
+    const said = (o: Partial<Message>): Message => {
+      const card = asking([{ title, options: ['red', 'blue'] }, { title: 'Why?' }])
+      return { ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, ...o } } } }
+    }
+    const body = () => host.querySelector('[data-text]')!.textContent!.replace(/\s+/g, ' ').trim()
+    full.mockResolvedValue({ message: said({ text: whole, long: false }).record!.question!.answer!, names: {} })
+    for (const [beginning, left] of [[whole.slice(0, 37), 'blshow all'], ['> Which colour?\n> One', 'show all']] as const) {
+      opened = new Opened()
+      await draw(said({ text: beginning, long: true }))
+      expect(body()).toBe(left)
+      await click('show all')
+      await vi.waitFor(() => expect(body()).toBe('blue Why? It is calm.'))
+      expect(times('Which colour?')).toBe(1)
+    }
+    opened = new Opened()
+    for (const [own, drawn] of [['As I said: blue.', 'As I said: blue.'], ['> Which colour', 'Which colour']] as const) {
+      await draw(said({ text: own }))
+      expect(body(), 'a whole answer is never left out').toBe(drawn)
+    }
+    const thread = said({ text: whole })
+    await draw({ ...thread, place: { ...thread.place, root: 'r1' } })
+    expect(body()).toBe('Which colour? One of the two. blue Why? It is calm.')
+  })
+
+  it('a sign that nobody sees in the question: marked in the heading, sent as it is, and the answer as it is stored without it still begins after the question', async () => {
+    const title = 'Which\u200b colour?'
+    const card = asking([{ title, options: ['red', 'blue'] }])
+    await draw(card)
+    await pick('blue')
+    await click('send')
+    expect(posts[0]!.text).toBe(`> ${title}\n\nblue`)
+    await draw({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, text: '> Which colour?\n\nblue' } } } })
+    expect(host.querySelector('.md-first')!.textContent).toBe('Which⟨U+200B⟩ colour?')
+    expect(host.querySelector('[data-text]')!.textContent!.trim()).toBe('blue')
+  })
+
+  it('asked in a thread it is a reply: no heading, its question in the form', async () => {
+    await draw({ ...open, place: { ...open.place, root: 'r1' } })
+    expect(host.querySelector('.md-first')).toBeNull()
+    expect(times('Which colour?')).toBe(1)
+  })
+})
 
 describe('not answered', () => {
   it('a choice sent is a message to the agent in the card’s own thread, once', async () => {
@@ -167,11 +232,10 @@ describe('when it was asked', () => {
 })
 
 describe('answered', () => {
-  it('the answer with its question and what became of it; the choices on asking', async () => {
+  it('the answer and what became of it; the choices on asking', async () => {
     await draw(answered)
-    await vi.waitFor(() => expect(host.querySelector('[data-card] blockquote')).not.toBeNull())
+    await vi.waitFor(() => expect(host.querySelector('[data-card] [data-text]')!.textContent!.trim()).toBe('red'))
     expect(host.querySelector('[data-answered]')!.textContent).toMatch(/^answered · You · /)
-    expect(host.querySelector('[data-card] [data-text]')!.textContent).toMatch(/Which colour\?\s*red/)
     expect(host.querySelector('[data-card] [data-state="not_delivered"]')).not.toBeNull()
     expect(button('send')).toBeUndefined()
     expect(text()).not.toContain('blue')

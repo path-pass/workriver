@@ -45,8 +45,11 @@ use codex::client::{Codex, thread_params, turn_params};
 use codex::home::Home;
 use codex::stream::{self, Call, Reply, Script, Stream};
 use codex::point::{self, Frames, Point, Seen};
-use codex::{Case, STEP, Verdict, WINDOW};
+use codex::rig::{self, Got, Product};
+use codex::{Case, STEP, Verdict, WINDOW, product};
 use serde_json::{Value, json};
+use workriver_sidecar::protocol::{Live, ToDaemon, TurnHow};
+use workriver_sidecar::testing::prompt;
 
 // ---- what the cases share ---------------------------------------------------------------
 
@@ -2651,6 +2654,330 @@ fn counter_m25() -> Vec<Counter> {
     rows
 }
 
+// ---- M26 --------------------------------------------------------------------------------
+
+/// The message that has the model open a sub-agent. Only our own thread's requests to the model
+/// hold it: the sub-agent is opened without our thread's history.
+const M26_ASKED: &str = "MEASURED-M26: open a helper";
+
+/// M26. Given: the model opens a sub-agent (`collaboration/spawn_agent`), the product's adapter and
+/// core reading the frames. The sub-agent ends first, a second message waiting; the user stops,
+/// beside the sub-agent's turn and after it; the agent ends first, and the sub-agent then asks for
+/// an approval, is answered and ends, the second message 2 s later. And a command sent to the
+/// automatic review, with no sub-agent. Expected (sidecar.md 5.2): a sub-agent's frames come on our
+/// connection under its own thread, and no turn of ours starts or ends by them. 0.179.0: as
+/// expected. A stop of our turn leaves the sub-agent's running, the sub-agent's end starts no turn
+/// of ours, and the review sends nothing of a thread of its own.
+fn m26_a_sub_agent_beside_our_turn(case: &Case) {
+    let said = || vec![stream::message("msg_sub", "said")];
+    let over = |p: &mut Product, sub: &stream::Gate| {
+        sub.release();
+        p.needs("the sub-agent's end", |g| m26(g).is_some_and(|i| i.its_end.is_some()));
+    };
+    let spans = |p: &mut Product, n: usize| p.needs(&format!("{n} spans ended"), |g| m26_hows(g).len() == n);
+
+    let g = m26_run(case, said(), |p, ours, sub| {
+        over(p, sub);
+        p.give(prompt("act-b", 2, "next"));
+        ours.release();
+        spans(p, 2);
+    });
+    case.point(judge_m26_frames(&g));
+    case.point(judge_m26_first(&g));
+
+    for after in [false, true] {
+        let g = m26_run(case, said(), |p, ours, sub| {
+            if after {
+                over(p, sub);
+            }
+            if !ours.wait_held(STEP) {
+                point::broken("our turn's second request did not reach the stream");
+            }
+            p.give(workriver_sidecar::testing::stop("stop-m26", 1, 1));
+            spans(p, 1);
+            over(p, sub);
+        });
+        case.point(judge_m26_stop(after, &g));
+    }
+
+    let g = m26_run(case, vec![stream::escalated("call_sub", "/bin/echo m26")], |p, ours, sub| {
+        ours.release();
+        spans(p, 1);
+        sub.release();
+        p.needs("the sub-agent's request", |g| g.rows.iter().any(|r| r.kind == "request"));
+        let request = p.got.rows.iter().find(|r| r.kind == "request").and_then(|r| r.body["request"].as_u64());
+        p.give(workriver_sidecar::testing::answer("ans-m26", 1, request.unwrap_or_else(|| point::broken("a request row with no id")), "accept"));
+        over(p, sub);
+        // Long enough for what Codex does of itself at that end.
+        p.until(Duration::from_secs(2), |_| false);
+        p.give(prompt("act-b", 2, "next"));
+        // Our first turn, the request outside it, and the second message's turn.
+        spans(p, 3);
+    });
+    case.point(judge_m26_last(&g));
+    case.point(judge_m26_asks(&g));
+    case.point(judge_m26_no_turn(&g));
+
+    let (_s, home) = product::run_stream(case, once(vec![stream::escalated("call_rev", "/bin/echo m26")]), "", "", "");
+    let mut p = Product::start(case, &home, rig::launch(case, &home, 1, None, None), &home.root.join("output.sqlite"));
+    p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+    product::prompted(&mut p, "act-a", "go");
+    case.point(judge_m26_review(&p.close()));
+}
+
+/// The model opens a sub-agent; our turn's next request waits at the first gate and the
+/// sub-agent's first, which is answered `its`, at the second. The approvals go to the user.
+fn m26_run(case: &Case, its: Vec<Value>, act: impl FnOnce(&mut Product, &stream::Gate, &stream::Gate)) -> Got {
+    let (ours, sub) = (stream::Queue::new(), stream::Queue::new());
+    let (go_ours, go_sub) = (stream::Gate::new(), stream::Gate::new());
+    let args = json!({"task_name": "helper", "message": "help", "fork_turns": "none"});
+    ours.push(stream::items("resp_open", vec![json!({"type": "function_call", "id": "fc_open", "call_id": "call_open", "namespace": "collaboration", "name": "spawn_agent", "arguments": args.to_string()})]));
+    ours.push(stream::held("resp_ours", go_ours.clone(), vec![stream::message("msg_ours", "ours")]));
+    sub.push(stream::held("resp_sub", go_sub.clone(), its));
+    let (mut to_ours, mut to_sub) = (ours.script(), sub.script());
+    let script: Script = Box::new(move |c: &Call| if c.texts("user").iter().any(|t| t == M26_ASKED) { to_ours(c) } else { to_sub(c) });
+    let (_s, home) = product::run_stream(case, script, "", "", "");
+    let user: rig::Rewrite = Some(Box::new(|v: &mut Value| {
+        if v["method"] == "thread/start" {
+            v["params"]["approvalsReviewer"] = json!("user");
+        }
+    }));
+    let mut p = Product::start_with(case, &home, rig::launch(case, &home, 1, None, None), &home.root.join("output.sqlite"), user);
+    p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+    p.give(prompt("act-a", 1, M26_ASKED));
+    p.needs("the sub-agent's turn", |g| m26(g).is_some());
+    act(&mut p, &go_ours, &go_sub);
+    go_ours.release();
+    go_sub.release();
+    p.close()
+}
+
+/// Our thread and its first turn, the sub-agent's (the thread our own item names), and where each
+/// turn ended.
+struct M26<'a> {
+    ours: &'a str,
+    turn: &'a str,
+    sub: &'a str,
+    its: &'a str,
+    end: Option<usize>,
+    its_end: Option<usize>,
+}
+
+fn m26(g: &Got) -> Option<M26<'_>> {
+    let f = Frames(&g.frames);
+    let given = |m: &str, at: &str| product::first_reply_to(g, m).and_then(|(_, r)| r.ok()).map(|r| str_at(r, at));
+    let (ours, turn) = (given("thread/start", "/thread/id")?, given("turn/start", "/turn/id")?);
+    let sub = str_at(f.find(0, |x| str_at(x, "/params/item/type") == "subAgentActivity")?.1, "/params/item/agentThreadId");
+    let its = str_at(f.find(0, |x| method(x) == "turn/started" && str_at(x, "/params/threadId") == sub)?.1, "/params/turn/id");
+    let end = |t: &str| f.turn_end(t).map(|e| e.0);
+    Some(M26 { ours, turn, sub, its, end: end(turn), its_end: end(its) })
+}
+
+/// How each span of the product ended, in order.
+fn m26_hows(g: &Got) -> Vec<TurnHow> {
+    g.sent.iter().filter_map(|f| if let ToDaemon::TurnEnded { how, .. } = f { Some(*how) } else { None }).collect()
+}
+
+/// The binary's line at which the product first said `want`, after it had said `before`.
+fn m26_said(g: &Got, before: Live, want: Live) -> Option<usize> {
+    let mut states = g.sent.iter().zip(&g.sent_at).filter_map(|(f, at)| if let ToDaemon::State { state, .. } = f { Some((*state, at - 1)) } else { None });
+    states.find(|s| s.0 == before)?;
+    states.find(|s| s.0 == want).map(|s| s.1)
+}
+
+const M26_FRAMES: &str = "a sub-agent's frames come on our connection, each under its own thread and turn";
+const M26_FIRST: &str = "the sub-agent ends first: the agent works on, and a message that waits is written at its own end";
+const M26_STOP: [&str; 2] = ["a stop beside the sub-agent's turn: our own turn ends, the sub-agent's runs on", "a stop after the sub-agent's end: our own turn ends"];
+const M26_LAST: &str = "the agent ends first: idle at its own end, the sub-agent's turn running on";
+const M26_ASKS: &str = "an approval inside a sub-agent: a card, under its thread and turn, and Codex takes the answer";
+const M26_NO_TURN: &str = "a sub-agent that ends while the agent is idle starts no turn of ours";
+const M26_REVIEW: &str = "the automatic review sends nothing of a thread of its own";
+
+/// The point `name`, of a run in which a sub-agent's turn started.
+fn m26_point(name: &str, g: &Got, parts: impl FnOnce(Point, &M26) -> Point) -> Point {
+    let p = Point::new(name);
+    match m26(g) {
+        Some(i) => parts(p.trigger("a sub-agent's turn", Seen::Yes(String::new())), &i),
+        None => p.trigger("a sub-agent's turn", Seen::NotSeen("none".into())),
+    }
+}
+
+fn judge_m26_frames(g: &Got) -> Point {
+    let of = |turn: &str| g.frames.iter().filter(|f| turn == str_at(f, "/params/turnId") || turn == str_at(f, "/params/turn/id")).collect::<Vec<_>>();
+    let others = |turn: &str, thread: &str| of(turn).into_iter().filter(|f| str_at(f, "/params/threadId") != thread).map(method).collect::<Vec<_>>();
+    m26_point(M26_FRAMES, g, |p, i| {
+        let kinds: Vec<&str> = of(i.its).into_iter().map(method).collect();
+        let missing: Vec<&str> = ["turn/started", "item/started", "item/completed", "thread/tokenUsage/updated", "turn/completed"].into_iter().filter(|m| !kinds.contains(m)).collect();
+        p.part("its thread is not ours", Seen::is(Some(i.sub != i.ours), ""))
+            .part("its turn's frames not under its thread", Seen::eq(Some(others(i.its, i.sub)), vec![]))
+            .part("our turn's not under ours", Seen::eq(Some(others(i.turn, i.ours)), vec![]))
+            .part("of its turn's kinds of frame, missing", Seen::eq(Some(missing), vec![]))
+    })
+}
+
+fn judge_m26_first(g: &Got) -> Point {
+    let written = g.written.iter().zip(&g.at).find(|(w, _)| str_at(w, "/params/clientUserMessageId") == "act-b").map(|(_, at)| *at);
+    m26_point(M26_FIRST, g, |p, i| {
+        p.part("the sub-agent's end before ours", Seen::before(i.its_end, i.end))
+            .part("idle at our own", Seen::eq(m26_said(g, Live::Working, Live::Idle).map(Some), i.end))
+            .part("the message written after it", Seen::before(i.end, written))
+    })
+}
+
+fn judge_m26_stop(after: bool, g: &Got) -> Point {
+    let interrupts: Vec<Value> = g.written.iter().filter(|w| method(w) == "turn/interrupt").map(|w| w["params"].clone()).collect();
+    let status = |t: &str| Frames(&g.frames).turn_end(t).map(|e| e.1);
+    m26_point(M26_STOP[usize::from(after)], g, |p, i| {
+        p.part("what was interrupted", Seen::eq(Some(interrupts), vec![json!({"threadId": i.ours, "turnId": i.turn})]))
+            .part("our turn", Seen::eq(status(i.turn), "interrupted"))
+            .part("as the product says it", Seen::eq(m26_hows(g).first().copied(), TurnHow::Interrupted))
+            .part("the sub-agent's turn", Seen::eq(status(i.its), "completed"))
+            .part("one end before the other", if after { Seen::before(i.its_end, i.end) } else { Seen::before(i.end, i.its_end) })
+    })
+}
+
+fn judge_m26_last(g: &Got) -> Point {
+    m26_point(M26_LAST, g, |p, i| {
+        p.part("our end before the sub-agent's", Seen::before(i.end, i.its_end))
+            .part("idle at our own", Seen::eq(m26_said(g, Live::Working, Live::Idle).map(Some), i.end))
+    })
+}
+
+fn judge_m26_asks(g: &Got) -> Point {
+    let f = Frames(&g.frames);
+    let Some((at, req)) = f.request(0, "item/commandExecution/requestApproval") else {
+        return Point::new(M26_ASKS).trigger("the request", Seen::NotSeen("none".into()));
+    };
+    m26_point(M26_ASKS, g, |_, i| {
+        point::answered(&f, &req["id"], Some(("call_sub", &["completed"])), i.its, "completed")
+            .point(M26_ASKS)
+            .part("its thread", Seen::eq(Some(str_at(req, "/params/threadId")), i.sub))
+            .part("its turn", Seen::eq(Some(str_at(req, "/params/turnId")), i.its))
+            .part("blocked at it", Seen::eq(m26_said(g, Live::Idle, Live::Blocked), at))
+            .part("idle again before the sub-agent's end", Seen::before(m26_said(g, Live::Blocked, Live::Idle), i.its_end))
+    })
+}
+
+fn judge_m26_no_turn(g: &Got) -> Point {
+    let last = product::reply_to(g, "turn/start").and_then(|(_, r)| r.ok()).map(|r| str_at(r, "/turn/id")).unwrap_or_default();
+    m26_point(M26_NO_TURN, g, |p, i| {
+        let next = i.its_end.and_then(|e| Frames(&g.frames).find(e, |f| method(f) == "turn/started" && str_at(f, "/params/threadId") == i.ours));
+        p.part("our next turn is the second message's", Seen::eq(next.map(|(_, f)| str_at(f, "/params/turn/id")), last))
+            .part("another than the first", Seen::is(Some(last != i.turn), last))
+    })
+}
+
+fn judge_m26_review(g: &Got) -> Point {
+    let reviewed = g.frames.iter().any(|f| method(f) == "item/autoApprovalReview/completed");
+    let ours = product::first_reply_to(g, "thread/start").and_then(|(_, r)| r.ok()).map(|r| str_at(r, "/thread/id")).unwrap_or_default();
+    let others: Vec<&str> = g.frames.iter().filter(|f| ["/params/threadId", "/params/thread/id"].iter().any(|p| !["", ours].contains(&str_at(f, p)))).map(method).collect();
+    Point::new(M26_REVIEW)
+        .trigger("a review", if reviewed { Seen::Yes(String::new()) } else { Seen::NotSeen("none".into()) })
+        .part("frames of another thread", Seen::eq(Some(others), vec![]))
+        .part("turns started", Seen::eq(Some(g.frames.iter().filter(|f| method(f) == "turn/started").count()), 1))
+}
+
+fn counter_m26() -> Vec<Counter> {
+    let of = |m: &str, (th, t): (&str, &str), item: Value| nf(m, json!({"threadId": th, "turnId": t, "item": item}));
+    let turn = |m: &str, (th, t): (&str, &str), status: &str| nf(m, json!({"threadId": th, "turn": {"id": t, "status": status}}));
+    let (ours, its, next) = (("th", "u1"), ("sub", "s1"), ("th", "u2"));
+    let began = |t| turn("turn/started", t, "inProgress");
+    let ended = |t| turn("turn/completed", t, "completed");
+    let reply = |id: u64, r: Value| json!({"id": id, "result": r});
+    let call = |id: u64, m: &str, params: Value| json!({"id": id, "method": m, "params": params});
+    let calls = || vec![call(1, "thread/start", json!({})), call(2, "turn/start", json!({"clientUserMessageId": "act-a"}))];
+    let open = of("item/started", ours, json!({"type": "subAgentActivity", "id": "call_open", "agentThreadId": "sub"}));
+    let head = || vec![reply(1, json!({"thread": {"id": "th"}})), reply(2, json!({"turn": {"id": "u1"}})), began(ours), open.clone(), began(its)];
+    let msg = json!({"type": "agentMessage", "id": "msg_sub"});
+    let said = || vec![of("item/started", its, msg.clone()), of("item/completed", its, msg.clone()), nf("thread/tokenUsage/updated", json!({"threadId": "sub", "turnId": "s1"})), ended(its)];
+    // The frames, the product's writes after the first two, and what it said, each at its line.
+    let got = |rest: Vec<Value>, writes: Vec<(Value, usize)>, says: Vec<(ToDaemon, usize)>| {
+        let (more, at): (Vec<Value>, Vec<usize>) = writes.into_iter().unzip();
+        let (sent, sent_at): (Vec<ToDaemon>, Vec<usize>) = says.into_iter().map(|(f, at)| (f, at + 1)).unzip();
+        let mut g = product::made([head(), rest].concat(), [calls(), more].concat(), Vec::new(), sent, false);
+        g.at = [vec![0, 1], at].concat();
+        g.sent_at = sent_at;
+        g
+    };
+    let state = |s: Live| ToDaemon::State { seq: 1, state: s, turn: 1, session: None, runs_model: None, runs_version: None };
+    let (idle, working, blocked) = (state(Live::Idle), state(Live::Working), state(Live::Blocked));
+    let over = |how: TurnHow| ToDaemon::TurnEnded { seq: 1, turn: 1, how, why: None };
+    let second = |id: u64| call(id, "turn/start", json!({"clientUserMessageId": "act-b"}));
+
+    // Lines 5 to 8 the sub-agent's, 9 our end.
+    let first = got([said(), vec![ended(ours)]].concat(), vec![(second(3), 10)], vec![(idle.clone(), 0), (working.clone(), 1), (idle.clone(), 9)]);
+    // Line 5 our end, or 9 after the sub-agent's.
+    let interrupt = |t: &str| call(3, "turn/interrupt", json!({"threadId": "th", "turnId": t}));
+    let stopped = |after: bool| {
+        let end = vec![turn("turn/completed", ours, "interrupted")];
+        let rest = if after { [said(), end].concat() } else { [end, said()].concat() };
+        got(rest, vec![(interrupt("u1"), 5)], vec![(over(TurnHow::Interrupted), 5)])
+    };
+    // Line 5 our end, 6 the request, 7 its end, 8 the command's, 9 the sub-agent's end, 11 our next turn.
+    let ask = json!({"id": 0, "method": "item/commandExecution/requestApproval", "params": {"threadId": "sub", "turnId": "s1", "itemId": "call_sub"}});
+    let ran = of("item/completed", its, json!({"type": "commandExecution", "id": "call_sub", "status": "completed"}));
+    let last = got(
+        vec![ended(ours), ask, resolved_of(0), ran, ended(its), reply(3, json!({"turn": {"id": "u2"}})), began(next)],
+        vec![(second(3), 10)],
+        vec![(idle.clone(), 0), (working.clone(), 1), (idle.clone(), 5), (blocked.clone(), 6), (idle.clone(), 6)],
+    );
+    let review = {
+        let mut g = product::made(vec![reply(1, json!({"thread": {"id": "th"}})), began(ours), nf("item/autoApprovalReview/completed", json!({"threadId": "th", "turnId": "u1"})), ended(ours)], calls(), Vec::new(), Vec::new(), false);
+        g.at = vec![0, 1];
+        g
+    };
+
+    type Change = (&'static str, fn(&mut Got), Verdict);
+    let table: Vec<(fn(&Got) -> Point, Got, Vec<Change>)> = vec![
+        (judge_m26_frames, first.clone(), vec![
+            ("its frames under our thread", |g| g.frames[6]["params"]["threadId"] = json!("th"), NotFound),
+            ("no usage of its turn", |g| drop(g.frames.remove(7)), NotFound),
+            ("no sub-agent", |g| drop(g.frames.remove(3)), Unknown),
+        ]),
+        (judge_m26_first, first, vec![
+            ("idle at the sub-agent's end", |g| g.sent_at[2] = 9, NotFound),
+            ("the message written at the sub-agent's end", |g| g.at[2] = 9, NotFound),
+            ("the agent ends first", |g| g.frames.swap(8, 9), NotFound),
+        ]),
+        (|g| judge_m26_stop(false, g), stopped(false), vec![
+            ("the sub-agent's turn interrupted", |g| g.written[2]["params"]["turnId"] = json!("s1"), NotFound),
+            ("no interrupt", |g| drop(g.written.pop()), NotFound),
+            ("the sub-agent's turn ends with ours", |g| g.frames[9]["params"]["turn"]["status"] = json!("interrupted"), NotFound),
+        ]),
+        (|g| judge_m26_stop(true, g), stopped(true), vec![
+            ("no interrupt", |g| drop(g.written.pop()), NotFound),
+            ("our turn goes on to its end", |g| g.frames[9]["params"]["turn"]["status"] = json!("completed"), NotFound),
+        ]),
+        (judge_m26_last, last.clone(), vec![
+            ("idle at the sub-agent's end", |g| g.sent_at[2] = 10, NotFound),
+            ("never idle", |g| g.sent.truncate(2), Unknown),
+        ]),
+        (judge_m26_asks, last.clone(), vec![
+            ("under our thread", |g| g.frames[6]["params"]["threadId"] = json!("th"), NotFound),
+            ("the command declined", |g| g.frames[8]["params"]["item"]["status"] = json!("declined"), NotFound),
+            ("never taken", |g| drop(g.frames.remove(7)), Unknown),
+            ("working up to the sub-agent's end", |g| g.sent_at[4] = 10, NotFound),
+            ("no request", |g| drop(g.frames.remove(6)), Unknown),
+        ]),
+        (judge_m26_no_turn, last, vec![("a turn of ours at its end", |g| g.frames.insert(10, nf("turn/started", json!({"threadId": "th", "turn": {"id": "u9"}}))), NotFound)]),
+        (judge_m26_review, review, vec![
+            ("a turn of the reviewer's", |g| g.frames.insert(2, nf("turn/started", json!({"threadId": "rev", "turn": {"id": "r1"}}))), NotFound),
+            ("no review", |g| drop(g.frames.remove(2)), Unknown),
+        ]),
+    ];
+    table
+        .into_iter()
+        .flat_map(|(judge, base, changes)| {
+            let measured = judge(&base);
+            changes.into_iter().map(move |(why, edit, becomes)| {
+                let mut g = base.clone();
+                edit(&mut g);
+                row("m26", &measured.name, why, measured.verdict(), judge(&g).verdict(), becomes)
+            })
+        })
+        .collect()
+}
+
 // ---- Q0 to Q4 ---------------------------------------------------------------------------
 
 /// The question feature, set at the thread's start as N2.0 set it.
@@ -3417,6 +3744,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("m23_a_resume_with_another_model", m23_a_resume_with_another_model),
         ("m24_the_guide_after_a_resume_and_a_compaction", m24_the_guide_after_a_resume_and_a_compaction),
         ("m25_a_command_past_its_turn", m25_a_command_past_its_turn),
+        ("m26_a_sub_agent_beside_our_turn", m26_a_sub_agent_beside_our_turn),
         ("compaction_at_the_automatic_limit", compaction_at_the_automatic_limit),
         ("q0_question_without_the_feature", q0_question_without_the_feature),
         ("q1_question_with_the_feature", q1_question_with_the_feature),
@@ -3430,6 +3758,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("t2_prompt_confirmed_at_the_first", codex::product::t2_prompt_confirmed_at_the_first),
         ("t7_usage_limit", codex::product::t7_usage_limit),
         ("t13_a_message_asked_for_into_the_turn", codex::product::t13_a_message_asked_for_into_the_turn),
+        ("t14_the_sentence_after_a_compaction", codex::product::t14_the_sentence_after_a_compaction),
         ("t8_guide_before_a_prompt", codex::product::t8_guide_before_a_prompt),
         ("t9_items_as_rows", codex::product::t9_items_as_rows),
         // The product's requests (14.1.3, commit 6).
@@ -3571,7 +3900,7 @@ fn counter_d6() -> Vec<Counter> {
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_m24(), counter_m25(), counter_compaction(), counter_d6(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_m22(), counter_m23(), counter_m24(), counter_m25(), counter_m26(), counter_compaction(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),

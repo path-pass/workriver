@@ -16,6 +16,11 @@ use serde_json::Value;
 use crate::launch::{Guide, Launch};
 use crate::protocol::{Background, Choice};
 
+/// What the agent is told in the turn that goes on after its context was compacted, each harness
+/// by its own means (sidecar.md 5.4, 5B.1): a reminder and no delivery, the same for every role.
+/// A shell prints it between single quotes, so it holds none.
+pub const COMPACTED: &str = "Your context was compacted. Before you go on, run `workriver brief`: what it says holds now, not what the summary kept of it.";
+
 /// The harness's program, its arguments and the variables to remove from its environment.
 /// No secret and no MCP configuration in the arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]

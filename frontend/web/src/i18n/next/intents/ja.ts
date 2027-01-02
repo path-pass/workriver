@@ -8,14 +8,12 @@ const ja: OneForm<typeof en> = {
   less: '閉じる',
   handoff: { line: 'ライン終了時の引き継ぎ', team: 'チーム完了時の引き継ぎ' },
   key: {
-    label: 'ライン',
     fold: '折りたたむ',
     folded_other: 'ライン {{count}} 本',
     only: '{{line}} のみ',
     more_other: '+ ほか {{count}} 本',
     filter: 'ブランチで絞り込む',
     close: '閉じる',
-    none: 'ラインはまだありません。',
     state: { working: '作業中', waiting: '待ち', unreviewed: '作業完了・レビューなし', ready: 'マージ可能', readyClose: '終了可能', closed: '完了', dropped: '中止' },
     merged: 'マージ済み {{sha}}',
     failed: 'マージ失敗',
@@ -221,6 +219,7 @@ const ja: OneForm<typeof en> = {
   graph: {
     label: 'フロー',
     unregistered: '未登録',
+    commit: 'コミット',
     empty: 'タスクはまだありません。',
     blind: 'ブラインド',
     waits: 'あなた待ち',

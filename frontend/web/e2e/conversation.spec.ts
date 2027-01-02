@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, settled, test } from './fixtures'
+import { atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -240,8 +240,29 @@ test('a question the agent does not wait for is answered on its card, once, whil
   // The fake harness asks two questions without waiting and works on; the teamlead is in its channel.
   await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, text: 'see to the button: asides', draft: crypto.randomUUID() })
   const card = page.locator('[data-conversation-list] [data-card="question"]')
-  await expect(card).toContainText('Which colour should the button be?')
+  // The question is the heading over its card, in a block of its own.
+  const asked = page.locator('[data-conversation-list] [data-talk-block]', { has: page.locator('[data-card="question"]') })
+  await expect(asked.locator('.md-first')).toHaveText('Which colour should the button be?')
   await expect(card).toContainText('it goes on without waiting')
+  // Asked in one long word each, in the narrowest column: they break, and nothing is wider than the column.
+  const inLongWords = async (shown: () => Promise<void>) => {
+    const word = 'unbroken'.repeat(20)
+    await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question?.questions.forEach(q => (q.title = word)))))
+    await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+    await page.reload()
+    await shown()
+    await expect(asked.locator('.md-first')).toHaveText(word)
+    await expect(card.locator('[data-question]').nth(1)).toContainText(word)
+    await expect.poll(() => page.locator('[data-conversation-list] [data-scroller]').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.evaluate(() => localStorage.removeItem('workriver.next.right'))
+    await page.reload()
+  }
+  await inLongWords(() => expect(card.getByRole('textbox').last()).toBeVisible())
+  // From here on with a sign in its first question that the service takes out of what is sent.
+  await page.route('**/api/chat?*', r => rewrite(r, (b: { messages: { record: { question?: { questions: { title: string }[] } } | null }[] }) => b.messages.forEach(m => m.record?.question && (m.record.question.questions[0]!.title = 'Which\u200b colour should the button be?'))))
+  await page.reload()
+  await expect(asked.locator('.md-first')).toHaveText('Which⟨U+200B⟩ colour should the button be?')
   const send = card.getByRole('button', { name: 'send', exact: true })
   await expect(send).toBeDisabled()
   await card.getByRole('radio', { name: 'blue' }).check()
@@ -250,6 +271,8 @@ test('a question the agent does not wait for is answered on its card, once, whil
   await expect(card.locator('[data-answered]')).toContainText('answered · You · ')
   await expect(card.locator('[data-text]')).toContainText('What should it say?')
   await expect(card.locator('[data-text]')).toContainText('Save')
+  // The first is the heading still, and not said again.
+  await expect(card.locator('[data-text]')).not.toContainText('Which colour')
   await expect(send).toHaveCount(0)
   // The turn it asked in runs until stopped: the answer goes into it.
   await expect(card.locator('[data-state="took_effect"]')).toBeVisible()
@@ -259,7 +282,13 @@ test('a question the agent does not wait for is answered on its card, once, whil
   // once: the card shows the answer, so it is written: one message of the user's to that agent, in the card's thread.
   expect(answers.map(m => [m.author.kind, m.recipient, m.draft, m.text])).toEqual([['user', `agent:${b.lead}`, id, '> Which colour should the button be?\n\nblue\n\n> What should it say?\n\nSave']])
   await page.reload()
-  await expect(card.locator('[data-answered]')).toBeVisible()
+  await expect(asked.locator('.md-first')).toHaveText('Which⟨U+200B⟩ colour should the button be?')
+  await expect(card.locator('[data-text]')).toContainText('blue')
+  await expect(card.locator('[data-text]')).not.toContainText('Which')
+  await inLongWords(async () => {
+    await expect(card.locator('[data-answered]')).toBeVisible()
+    await card.getByRole('button', { name: 'see the choices' }).click()
+  })
 })
 
 test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {

@@ -263,7 +263,7 @@ test.describe('one repository, a team on each of two machines', () => {
       await open(intent, 'Flow')
       await middle.getByRole('button', { name: new RegExp(`^${intent}#1 `) }).click()
       await expect(middle.locator('[data-task-panel] [data-io="output"] [data-commit] > span:first-child')).toHaveText(subjects)
-      await expect(middle.getByText('Unregistered')).toHaveCount(0)
+      await expect(middle.locator('.fnode:is([data-look="loose"], [data-look="quiet"])')).toHaveCount(0)
     }
     /** The user's word to the worker of the intent that is open. */
     const tell = async (text: string) => {

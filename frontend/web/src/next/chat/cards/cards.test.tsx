@@ -81,13 +81,13 @@ afterEach(() => {
   host.remove()
 })
 
-async function draw(m: Message) {
+async function draw(m: Message, openThread?: () => void) {
   await act(async () => {
     root.render(
       <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
-            <RowContext.Provider value={{}}>
+            <RowContext.Provider value={{ openThread }}>
               <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <ShowWork.Provider value={shown}><MessageRow m={m} at={false} /></ShowWork.Provider>
@@ -118,6 +118,18 @@ it('every card is the record, with "copy id" of its record', async () => {
   }
 })
 
+it('in a channel a card the user answers is a block: a request, a question, a gate; every other lies on the ground', async () => {
+  const gate = (m: Message) => m.record?.kind === 'task' && m.record.task?.kind === 'gate'
+  const top = every.filter(m => m.record !== null && m.place.root === null)
+  expect(top.some(gate)).toBe(true)
+  for (const m of top) {
+    await draw(m, () => {})
+    expect(host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), `${m.record!.kind}: ${m.text}`).toBe(['approval', 'question'].includes(m.record!.kind) || gate(m))
+    await draw(m)
+    expect(host.querySelector('[data-talk-block]')).toBeNull()
+  }
+})
+
 describe("a task's events", () => {
   it('made: its name, kind and title, to whom it is assigned, and the way to its panel', async () => {
     await draw(of(f.threads.done, 'task'))
@@ -127,8 +139,16 @@ describe("a task's events", () => {
     const m = of(f.threads.done, 'task')
     await click('see it')
     expect(moved.pop()).toMatchObject({ project: m.project, task: { id: m.record!.id, intent: m.place.channel.id } })
-    await draw(of(f.threads.gate, 'task'))
+    const made = of(f.threads.done, 'task')
+    await draw({ ...made, record: { ...made.record!, task: { ...made.record!.task!, agent: null } } })
     expect(text()).toContain('not assigned')
+  })
+
+  it('a gate, which is nobody\'s: its card does not say "not assigned"', async () => {
+    await draw(of(f.threads.gate, 'task'))
+    expect(text()).toContain('see it')
+    expect(text()).not.toContain('·')
+    expect(text()).not.toContain('not assigned')
   })
 
   it('assigned: to whom', async () => {

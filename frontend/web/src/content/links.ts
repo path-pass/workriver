@@ -2,7 +2,7 @@
 // and ends (a URL with a scheme, and an e-mail address); the CJK
 // rule stays ours, on top of it: a link ends where Chinese or Japanese prose begins after its
 // host, and the earlier of the two ends is taken. No URL pattern of our own. Rendered
-// Markdown (Markdown.tsx) and plain text (Prose.tsx) use this one detector.
+// Markdown (Markdown.tsx) and the input box (proseSpans.ts) use this one detector.
 import { LinkifyIt } from 'linkify-it'
 
 // The web's schemes and addresses only: no `ftp:` (the renderer empties a link it does not

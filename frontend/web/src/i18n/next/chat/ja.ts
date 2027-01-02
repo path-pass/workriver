@@ -181,6 +181,13 @@ const ja: OneForm<typeof en> = {
       decided: '{{name}} をあなたが判断',
       see: 'この指摘を見る',
     },
+    rules: {
+      everyone: 'プロジェクトの「全員へのルール」の変更を提案しています',
+      leads: 'プロジェクトの「作業の進め方のルール」の変更を提案しています',
+      manager: 'プロジェクトの「manager へのルール」の変更を提案しています',
+      waits: 'あなたの回答待ち',
+      open: 'ルールを開く',
+    },
     gate: { answered: 'その他', done: '完了', problem: '問題あり', answer: '回答する', see: '見る' },
     line: 'ラインが終了しました。引き継ぎ：',
     team: 'チームが完了しました。引き継ぎ：',

@@ -1,6 +1,7 @@
 // What "add to message" and "copy" give for picked lines and for a file (page.md 7.1's table):
 // plain Markdown text, one line naming the file and its lines, then a fenced block of the lines.
 // It is the user's text from then on: nothing links it back to the code.
+import { MARK } from '../lib/diffTone'
 import type { Row } from './rows'
 
 export type LineRow = Extract<Row, { kind: 'line' }>
@@ -46,7 +47,6 @@ export function linesText(path: string, lines: readonly LineRow[], removed: stri
   const withRemoved = lines.some(l => l.type === 'delete')
   const onlyRemoved = lines.every(l => l.type === 'delete')
   const named = onlyRemoved ? `${range(lines.map(l => l.old!))} (${removed})` : range(lines.filter(l => l.new !== null).map(l => l.new!))
-  const MARK = { insert: '+', delete: '-', context: ' ' } as const
   const body = lines.map(l => (withRemoved ? MARK[l.type] + l.text : l.text)).join('\n')
   const fence = '`'.repeat(Math.max(3, longestTicks(body) + 1))
   return `${pathText(path)} ${named}\n${fence}${withRemoved ? 'diff' : language(path)}\n${body}\n${fence}`

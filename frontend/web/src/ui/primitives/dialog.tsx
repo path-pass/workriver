@@ -46,53 +46,68 @@ function DialogOverlay({
   )
 }
 
-function DialogContent({
+function DialogContent(props: React.ComponentProps<typeof OpenContent>) {
+  return (
+    <DialogPortal>
+      <DialogOverlay />
+      <OpenContent {...props} />
+    </DialogPortal>
+  )
+}
+
+/** The content, made each time the dialog opens. */
+function OpenContent({
   className,
   children,
   showCloseButton = true,
   closeLabel,
   onEscapeKeyDown,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   /** Accessible name of the close button; UI text, so the caller supplies it translated. */
   closeLabel: string
 }) {
+  // Radix gives the focus back to a DialogTrigger alone. Without one it goes back to where it was
+  // before a field of the dialog took it, unless the caller prevents it.
+  const [opener] = React.useState(() => document.activeElement as HTMLElement | null)
   return (
-    <DialogPortal>
-      <DialogOverlay />
-      {/* One column that may shrink below its content (grid-cols-1, minmax(0, 1fr)): an
-          implicit column takes its widest item's min-content, and one long unbreakable line
-          (a folder) would carry everything past the dialog's edge. */}
-      <DialogPrimitive.Content
-        data-slot="dialog-content"
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className
-        )}
-        {...props}
-        // Esc that gives up an input method's word leaves the dialog open. Radix asks only the
-        // key; the prevented default is not the input method's.
-        onEscapeKeyDown={(e) =>
-          ofInputMethod(e) ? e.preventDefault() : onEscapeKeyDown?.(e)
-        }
-      >
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button
-              variant="ghost"
-              className="absolute top-2 right-2"
-              size="icon-sm"
-            >
-              <XIcon
-              />
-              <span className="sr-only">{closeLabel}</span>
-            </Button>
-          </DialogPrimitive.Close>
-        )}
-      </DialogPrimitive.Content>
-    </DialogPortal>
+    // One column that may shrink below its content (grid-cols-1, minmax(0, 1fr)): an
+    // implicit column takes its widest item's min-content, and one long unbreakable line
+    // (a folder) would carry everything past the dialog's edge.
+    <DialogPrimitive.Content
+      data-slot="dialog-content"
+      className={cn(
+        "fixed top-1/2 left-1/2 z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+        className
+      )}
+      {...props}
+      // Esc that gives up an input method's word leaves the dialog open. Radix asks only the
+      // key; the prevented default is not the input method's.
+      onEscapeKeyDown={(e) =>
+        ofInputMethod(e) ? e.preventDefault() : onEscapeKeyDown?.(e)
+      }
+      onCloseAutoFocus={(e) => {
+        onCloseAutoFocus?.(e)
+        if (!e.defaultPrevented) opener?.focus({ preventScroll: true })
+      }}
+    >
+      {children}
+      {showCloseButton && (
+        <DialogPrimitive.Close data-slot="dialog-close" asChild>
+          <Button
+            variant="ghost"
+            className="absolute top-2 right-2"
+            size="icon-sm"
+          >
+            <XIcon
+            />
+            <span className="sr-only">{closeLabel}</span>
+          </Button>
+        </DialogPrimitive.Close>
+      )}
+    </DialogPrimitive.Content>
   )
 }
 

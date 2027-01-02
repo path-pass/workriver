@@ -197,10 +197,24 @@ fn blind_stays_blind() {
     for (root,msg) in [(root,"my thread"),(Value::Null,"other thread")] {
         ok(post(s.port,POST,&fx.teamlead,&json!({"root":root,"place":format!("intent:{}",fx.team.intent),"text":msg})));
     }
+    // The operations on the project's rules, with a text in force and a suggestion that waits.
+    let rules = format!("/api/projects/{}/rules",fx.w.project);
+    ok(post(s.port,&rules,&user,&json!({"audience":"everyone","on":0,"text":"one"})));
+    let waits = ok(post(s.port,&format!("{rules}/propose"),&fx.manager,&json!({"audience":"everyone","after":1,"text":"two","why":"why"})))["id"].as_str().unwrap().to_owned();
+    let on_rules = || [
+        get(s.port,&rules,&blind),
+        post(s.port,&rules,&blind,&json!({"audience":"everyone","on":1,"text":"three"})),
+        post(s.port,&format!("{rules}/propose"),&blind,&json!({"audience":"everyone","after":2,"text":"three","why":"why"})),
+        post(s.port,&format!("/api/rules/{waits}/accept"),&blind,&json!({})),
+        post(s.port,&format!("/api/rules/{waits}/decline"),&blind,&json!({})),
+    ].map(|a| (a.status,a.body));
+    let refused = on_rules();
+    assert!(refused.iter().all(|(status,_)| *status == 403),"{refused:?}");
     for after in [false,true] {
         if after {
             task(t,"deliver",&blind,json!({"note":"delivered","reviewed_sha":sha("sha"),
                 "findings":[{"level":"p1","text":"a finding","impact":"i","places":["a"]}]}));
+            assert_eq!(on_rules(),refused,"the same answers once it has delivered");
         }
         let (b,text) = both(&fx,&s,&blind);
         assert!(text.contains("You are a blind worker: you see this task and its thread only."));

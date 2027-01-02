@@ -27,9 +27,10 @@ export const copyOf = (read: Listed | Unread | undefined, code: LineCode | undef
 
 export type TaskCommit = Commit & { byHand: boolean }
 export interface TaskCommits { items: TaskCommit[]; more: boolean }
-export type LooseCommit = Commit & { line: string }
+/** `quiet`: no gap to close yet, as no task of its line was handed in, or one is under way. */
+export type LooseCommit = Commit & { line: string; quiet: boolean }
 /** `without`: the lines read that do not have it, or could not be read. */
-type Read = LooseCommit & { without: ReadonlySet<string> }
+type Read = Commit & { line: string; without: ReadonlySet<string> }
 
 type Owner = (c: Commit & Partial<Pick<Read, 'without'>>) => { task: string; byHand: boolean } | null
 
@@ -67,8 +68,13 @@ export function commitsOf(task: TaskRow | undefined, commits: Commits | undefine
   return { items: all(commits!).flatMap(c => (owner(c)?.task === task!.id ? [{ ...c, byHand: owner(c)!.byHand }] : [])), more: own.more }
 }
 
-/** The commits read that are no task's, but for the merges that name none: git writes their message. */
-export const looseOf = (commits: Commits, owner: Owner): LooseCommit[] => all(commits).filter(c => owner(c) === null && !(c.changed?.merge && c.task === null))
+/** The commits read that are no task's among `tasks`, the intent's, but for the merges that name none: git writes their message. */
+export function looseOf(commits: Commits, owner: Owner, tasks: readonly TaskRow[]): LooseCommit[] {
+  // A review and a gate hand in no commits.
+  const lines = (state: TaskRow['state']) => new Set(tasks.filter(t => t.state === state && t.kind !== 'review' && t.kind !== 'gate').map(t => t.line))
+  const [handedIn, doing] = [lines('delivered'), lines('doing')]
+  return all(commits).filter(c => owner(c) === null && !(c.changed?.merge && c.task === null)).map(c => ({ ...c, quiet: !handedIn.has(c.line) || doing.has(c.line) }))
+}
 
 const NONE: Commits = new Map()
 

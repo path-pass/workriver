@@ -157,6 +157,13 @@ fn project_state(s: ProjectState) -> &'static str {
 
 const RULES_COLUMNS: &str = "id, project_id, audience, no, text, state, agent_id, message_id, updated_at";
 
+/// The texts that stand, in force and suggested. One read for each state: `state IN (…)` takes
+/// neither state's index and goes through the project's whole history.
+fn standing_sql() -> String {
+    let of = |state| format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE project_id = ?1 AND state = '{state}'");
+    format!("{} UNION ALL {}", of("in_force"), of("proposed"))
+}
+
 type RulesRow = (String, String, String, i64, String, String, Option<String>, Option<String>, String);
 
 fn rules_row(r: &Row<'_>) -> SqlResult<RulesRow> {
@@ -536,7 +543,7 @@ impl Port for Sqlite {
     }
 
     fn standing_rules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault> {
-        let mut st = view.conn().prepare_cached(&format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE project_id = ?1 AND state IN ('in_force', 'proposed')")).map_err(fault)?;
+        let mut st = view.conn().prepare_cached(&standing_sql()).map_err(fault)?;
         let rows = st.query_map([project.as_str()], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(rules).collect()
     }
@@ -630,6 +637,17 @@ mod tests {
         db.close_writer();
         assert_eq!(advance(&db).unwrap_err().kind, FaultKind::Unavailable);
         assert_eq!(read(&open()).unwrap(), (2, Some("second".into()), Some("refused".into())));
+    }
+
+    /// The texts of the rules that stand are searched on the index of each state, so their
+    /// history, which is kept whole, costs such a read nothing.
+    #[test]
+    fn the_standing_rules_are_searched_on_their_indexes() {
+        let c = Connection::open_in_memory().unwrap();
+        v2(&c).unwrap();
+        let plan: Vec<String> = c.prepare(&format!("EXPLAIN QUERY PLAN {}", standing_sql())).unwrap().query_map(["p"], |r| r.get(3)).unwrap().collect::<SqlResult<_>>().unwrap();
+        let reads: Vec<&String> = plan.iter().filter(|l| l.contains("project_rules")).collect();
+        assert_eq!(reads, ["SEARCH project_rules USING INDEX project_rules_in_force (project_id=?)", "SEARCH project_rules USING INDEX project_rules_proposed (project_id=?)"], "{plan:?}");
     }
 
     /// Decision 185 (data.md 2): a project is on no machine; the machine is its manager's.

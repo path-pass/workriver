@@ -107,6 +107,15 @@ describe("the page's drawing of an id (3.4)", () => {
     expect(gone.querySelector('a, button, [title]')).toBeNull()
   })
 
+  it("a task's and an intent's title, cut in the sentence, is whole on focus; an agent's name is never cut and has no hint", async () => {
+    await draw(message({ text: `${OLD} and <@agent:${A}>` }))
+    const focus = (kind: string) => act(async () => host.querySelector<HTMLElement>(`[data-chip="${kind}"]`)!.focus())
+    await focus('task')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('i9#2 old · earlier attempt')
+    await focus('agent')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  })
+
   it('an id inside code is shown as written, with what it names as its hint on hover and focus', async () => {
     await draw(message({ text: `run \`workriver task show ${T}\`\n\n\`\`\`\nx ${GONE}\n\`\`\`` }))
     const hints = [...host.querySelectorAll('.id-hint')]
@@ -166,6 +175,51 @@ describe('a message (7.1)', () => {
     expect(opened).toEqual(['m1'])
     await draw(message({ place: { channel: { kind: 'intent', id: I }, root: 'r' } }), {}, r => void opened.push(r))
     expect(host.querySelector('[data-reply]')).toBeNull()
+  })
+})
+
+describe('a topic (7.1)', () => {
+  const two = { text: 'The parser keeps each row once. It reads them back.' }
+  const drawn = () => [host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), host.querySelector('.md-first')?.textContent]
+
+  it('in a channel is a block with its first sentence as its heading; what workriver says lies on the ground', async () => {
+    await draw(message(two), {}, () => {})
+    expect(drawn()).toEqual([true, 'The parser keeps each row once.'])
+    await draw(message({ ...two, kind: 'system', author: { kind: 'system' } }), {}, () => {})
+    expect(drawn()).toEqual([false, undefined])
+  })
+
+  it('in its thread is no block and keeps its heading; a reply has none', async () => {
+    await draw(message(two))
+    expect(drawn()).toEqual([false, 'The parser keeps each row once.'])
+    await draw(message({ ...two, place: { channel: { kind: 'intent', id: I }, root: 'r' } }))
+    expect(drawn()).toEqual([false, undefined])
+  })
+
+  it.each([
+    [`<#task:${T}>. Other details follow.`, 'i14#5 冲突提示.'],
+    [`See <#task:${T}>. This is the body.`, 'See i14#5 冲突提示.'],
+    [`先看 <#task:${T}>。后面是正文。`, '先看 i14#5 冲突提示。'],
+  ])('a reference is long enough for a heading: %s', async (text, first) => {
+    await draw(message({ text }), {}, () => {})
+    expect(drawn()).toEqual([true, first])
+  })
+
+  it('just sent is a block already', async () => {
+    const pending = { outbox: new Outbox(vi.fn()), get: () => undefined }
+    await draw(message({ ...two, id: pendingId('d1'), draft: 'd1' }), {}, () => {}, pending)
+    expect(drawn()).toEqual([true, 'The parser keeps each row once.'])
+  })
+
+  it('of a long message, a link whose address is not in what was read is as written, and a link once "show all" has the rest', async () => {
+    const beginning = 'See [the plan][1] before you start. Then begin.'
+    full.mockResolvedValue({ message: message({ text: `${beginning}\n\n${'A line of it.\n'.repeat(400)}\n[1]: https://example.invalid/plan` }), names })
+    await draw(message({ text: beginning, long: true }), {}, () => {})
+    expect(drawn()).toEqual([true, 'See [the plan][1] before you start.'])
+    expect(host.querySelector('.md a')).toBeNull()
+    await act(async () => (host.querySelector('[data-show-all]') as HTMLButtonElement).click())
+    await vi.waitFor(() => expect(host.querySelector('.md-first a')?.getAttribute('href')).toBe('https://example.invalid/plan'))
+    expect(drawn()).toEqual([true, 'See the plan before you start.'])
   })
 })
 

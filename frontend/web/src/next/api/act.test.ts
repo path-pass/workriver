@@ -67,6 +67,7 @@ describe('every action is one at a time and shows its refusal in place', () => {
       const namespaces = new Set<string>()
       const names = new Map<string, string>()
       const runners = new Set<string>()
+      const classes: ESTree.Class[] = []
       const guarded: ESTree.ArrowFunctionExpression[] = []
       const { program, errors } = parseSync(file, source)
       expect(errors, file).toEqual([])
@@ -84,6 +85,10 @@ describe('every action is one at a time and shows its refusal in place', () => {
           // An agent's runner, held by the view of the list (agents/acted.ts).
           if (init?.type === 'MemberExpression' && init.property.type === 'Identifier' && init.property.name === 'acted') runners.add(id.name)
         },
+        // One that is a runner itself and keeps what it writes (projects/rules.ts).
+        ClassDeclaration(node) {
+          if (node.superClass?.type === 'Identifier' && node.superClass.name === 'OneAtATime') classes.push(node)
+        },
         JSXOpeningElement({ name, attributes }) {
           if (name.type !== 'JSXIdentifier' || name.name !== 'ActDialog') return
           for (const attr of attributes) {
@@ -99,6 +104,8 @@ describe('every action is one at a time and shows its refusal in place', () => {
             if (namespaces.has(callee.object.name)) write = callee.property.name
             if (runners.has(callee.object.name) && callee.property.name === 'run' && node.arguments[0]?.type === 'ArrowFunctionExpression') guarded.push(node.arguments[0])
           }
+          if (callee.type === 'MemberExpression' && callee.object.type === 'ThisExpression' && callee.property.type === 'Identifier' && callee.property.name === 'run'
+            && classes.some(c => c.start <= node.start && node.end <= c.end) && node.arguments[0]?.type === 'ArrowFunctionExpression') guarded.push(node.arguments[0])
           if (write && writes.has(write)) {
             seen.add(write)
             if (!guarded.some(fn => fn.start <= node.start && node.end <= fn.end)) {

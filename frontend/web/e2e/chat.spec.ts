@@ -1,13 +1,15 @@
 // The long channel (page.md 21.7, P2a): a jump lands on its message wherever it is in the
 // conversation, and a tab hidden while more than three pages came catches up to the newest
 // when shown again (rule 4: page after page, until a page has no `newer`).
-import type { Page, Request } from '@playwright/test'
+import type { Locator, Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test, visibility } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, managersRestarted, rewrite, settled, test, visibility } from './fixtures'
 
 interface Message {
   id: string
   author: { kind: string }
+  kind: string
+  recipient: string | null
 }
 interface ChatPage {
   messages: Message[]
@@ -873,7 +875,7 @@ test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue
   })
   await page.goto(`${d.origin}/p/${harbor.id}`)
   const last = await read
-  const placeholder = page.locator('[data-conversation-title] ~ [data-placeholder]')
+  const placeholder = page.locator('[data-conversation-title] ~ * [data-placeholder]')
   await expect(placeholder).toBeVisible()
   // A real controlled input update every frame, starting before the read is released.
   await page.locator('[data-box]').evaluate(box => {
@@ -1464,8 +1466,9 @@ test('a_jump_lands_on_a_message_the_list_holds_and_on_one_it_does_not', async ({
   await page.goto(`${new URL(page.url()).origin}${at}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  // One the list holds, out of view above; then one far up, which it does not hold.
-  const held = messages[messages.length - 30]!.id
+  // One the list holds and draws, out of view above: to nobody, for one between agents is folded.
+  // Then one far up, which it does not hold.
+  const held = messages.slice(0, -29).findLast(m => m.kind === 'text' && m.recipient === null)!.id
   await expect(page.locator(`[data-message="${held}"]`)).toBeAttached()
   await expect(page.locator(`[data-message="${held}"]`)).not.toBeInViewport()
   await jumpInside(page, held)
@@ -1820,6 +1823,187 @@ test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lan
   const far = replies[10]!
   await expect(page.locator(`[data-message="${far}"]`)).toHaveCount(0)
   await jumpInside(page, far)
+})
+
+for (const scheme of ['light', 'dark'] as const)
+test(`topics_are_blocks_on_the_ground_of_a_channel_${scheme}`, async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const intent = harbor.intents.find(i => i.state === 'delegated')!
+  const place = `intent:${intent.id}`
+  const wide = `${'unbroken'.repeat(20)} and a table.\n\n| a | b |\n| - | - |\n| ${'cell '.repeat(30)} | ${'w'.repeat(80)} |\n\n\`\`\`\n${'make '.repeat(60)}\n\`\`\``
+  const ids: string[] = []
+  for (const text of ['The parser keeps each row once. It reads them back.', `A first line here. ${wide}`]) ids.push(await say(d, place, text))
+  await page.emulateMedia({ colorScheme: scheme })
+  await signedIn(page, d)
+  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${intent.id}?view=flow`)
+  const [one, two] = ids.map(id => page.locator(`[data-message="${id}"]`)) as [Locator, Locator]
+  await expect(two.locator('.md-first')).toHaveText('A first line here.')
+  await settled(page)
+  const css = (e: Locator, of: string) => e.evaluate((x, of) => getComputedStyle(x).getPropertyValue(of), of)
+  const ground = list(page).locator('xpath=ancestor::*[contains(@class, "talk-ground")]')
+  const clear = 'rgba(0, 0, 0, 0)'
+  for (const block of [one, two]) {
+    await expect(block).toHaveCSS('border-radius', '10px')
+    await expect(block).toHaveCSS('padding', '12px 14px')
+    await expect.poll(async () => [clear, await css(ground, 'background-color')].includes(await css(block, 'background-color')), 'its own colour').toBe(false)
+  }
+  // The heading over who and when, and 12 px to the next row of a block.
+  await expect.poll(async () => (await one.locator('.md-first').boundingBox())!.y < (await one.locator('time').boundingBox())!.y).toBe(true)
+  await expect(one.locator('.md-first')).toHaveCSS('font-weight', '650')
+  await expect(one.locator('xpath=..')).toHaveCSS('padding', '0px')
+  await expect(one).toHaveCSS('margin', '6px 12px')
+  // A folded run and workriver's own line lie on the ground.
+  await expect(list(page).locator('[data-folded]').first()).toHaveCSS('background-color', clear)
+  await expect(list(page).locator('[data-message][data-author="system"]:not([data-talk-block])').first()).toHaveCSS('background-color', clear)
+  // What is wide scrolls in its own box.
+  const over = () => list(page).evaluate(e => [e.querySelector('[data-scroller]')!, ...e.querySelectorAll('[data-message]')].filter(x => x.scrollWidth > x.clientWidth).map(x => x.outerHTML.slice(0, 200)))
+  await expect.poll(over).toEqual([])
+  // Its thread: no block, the heading stays.
+  await one.locator('[data-reply]').click()
+  await expect(page.locator('[data-back]')).toBeVisible()
+  await expect(one.locator('.md-first')).toHaveText('The parser keeps each row once.')
+  await expect(one).toHaveCSS('background-color', clear)
+  await expect(page.locator('.talk-ground, [data-talk-block]')).toHaveCount(0)
+})
+
+test.describe('the line one reads at', () => {
+  const inI1 = `from message m where m.intent_id = (select i.id from intent i where i.project_id = (select id from project where title = 'harbor') and i.no = 1) and m.thread_root is null and m.void_at is null`
+  // Every second message of harbor's first intent has a picture.
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `insert into attachment select lower(hex(randomblob(4))) || '-0000-7000-8000-' || lower(hex(randomblob(6))), a.created_at, a.owner, x.id, 0, a.sha256, a.name, a.mime, a.size
+          from (select m.id ${inI1} and m.pos % 2 = 0 and not exists (select 1 from attachment where owner_id = m.id)) x, (select * from attachment where owner = 'message' and mime = 'image/svg+xml' limit 1) a;`,
+      },
+    },
+  })
+
+  /**
+   * The first line of text whole in view, of `message` when it is given: whose it is, its first
+   * sign's place in the text, and where it stands; how many pictures are in view. With `at`, that
+   * line: the row may stand still while what is in it moves.
+   */
+  const reading = (page: Page, message?: string, at?: number) =>
+    list(page).locator('[data-scroller]').evaluate((s, [message, at]) => {
+      const v = s.getBoundingClientRect()
+      const pictures = [...s.querySelectorAll('[data-message] img')].map(i => i.getBoundingClientRect()).filter(b => b.height > 0 && b.bottom > v.top && b.top < v.bottom).length
+      for (const text of s.querySelectorAll(`[data-message${message ? `="${message}"` : ''}] .md`)) {
+        const row = text.closest<HTMLElement>('[data-message]')!
+        if (row.getBoundingClientRect().bottom < v.top) continue
+        const nodes = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+        for (let before = 0, n = nodes.nextNode() as Text | null; n; before += n.length, n = nodes.nextNode() as Text | null)
+          for (let k = at === undefined ? 0 : Math.max(0, at - before); k < n.length; k++) {
+            const sign = document.createRange()
+            sign.setStart(n, k)
+            sign.setEnd(n, k + 1)
+            const { top, height } = sign.getBoundingClientRect()
+            if (at !== undefined || (height > 0 && top >= v.top)) return { id: row.dataset.message!, at: before + k, y: top - v.top, pictures }
+          }
+      }
+      throw new Error('no line of text is in view')
+    }, [message, at] as const)
+
+  async function stays(page: Page, was: Awaited<ReturnType<typeof reading>>) {
+    expect(was.pictures, 'a picture is in view').toBeGreaterThan(0)
+    await settled(page)
+    await expect.poll(async () => Math.abs((await reading(page, was.id, was.at)).y - was.y)).toBeLessThanOrEqual(1)
+  }
+
+  test('stays_where_it_is_while_topics_are_drawn_again_come_above_are_unfolded_and_after_a_jump', async ({ page, d }) => {
+    test.setTimeout(120_000)
+    const harbor = await project(d, 'harbor')
+    const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+    const i1 = ended.items.find(i => i.no === 1)!
+    const messages = (await whole(d, `intent:${i1.id}`)) as (Message & { long: boolean; kind: string })[]
+    await signedInWithAllMessages(page, d)
+    let release!: () => void
+    const held = new Promise<void>(ok => (release = ok))
+    let asked = false
+    await page.route(u => u.pathname === '/api/chat', async r => {
+      if (r.request().url().includes('before=')) {
+        asked = true
+        await held
+      }
+      await r.continue()
+    })
+    // What the rows drawn are read again from.
+    await page.route(u => u.pathname === '/api/messages', r => rewrite(r, (b: { items: { replies: number | null }[] }) => b.items.forEach(m => (m.replies = 7))))
+    await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+    await expect(list(page)).toHaveAttribute('data-count', '50')
+    await settled(page)
+
+    // An older page comes above.
+    await wheelUntil(page, -600, () => asked)
+    let was = await reading(page)
+    release()
+    await expect.poll(() => count(page)).toBeGreaterThan(50)
+    await stays(page, was)
+
+    // Every topic is drawn again: each has replies now.
+    was = await reading(page)
+    await say(d, `project:${harbor.id}`, 'A notice of a message')
+    await expect(page.locator(`[data-message="${was.id}"] [data-reply]`)).toHaveText('7 replies')
+    await stays(page, was)
+
+    // A long one jumped to, far up, then unfolded.
+    const long = messages.findLast((m, k) => m.long && m.kind === 'text' && k > 60 && k < messages.length - 120)!
+    await jumpTo(page, `/p/${harbor.id}/i/${i1.id}`, long)
+    was = await reading(page, long.id)
+    await stays(page, was)
+    await page.locator(`[data-message="${long.id}"] [data-show-all]`).click()
+    await expect(page.locator(`[data-message="${long.id}"] [data-show-all]`)).toHaveCount(0)
+    await stays(page, was)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
+})
+
+test('references_stay_in_their_sentence_in_the_narrowest_column', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const intent = harbor.intents.find(i => i.state === 'delegated')!
+  const { items } = await d.api.get<{ items: { id: string; no: number; title: string }[] }>(`/api/intents/${intent.id}/tasks`)
+  const named = items.sort((a, b) => b.title.length - a.title.length).slice(0, 3)
+  const lead = (await d.api.get<{ items: { id: string; name: string; intent: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.intent === intent.id)!
+  const [one, two, three] = named.map(t => `<#task:${t.id}>`)
+  const id = await say(d, `intent:${intent.id}`, `First ${one} goes before ${two}, and ${three} waits for both. Ask <@agent:${lead.id}> or <@human>, or run \`workriver task show ${named[0]!.id}\`.`)
+  await signedIn(page, d)
+  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${intent.id}#m-${id}`)
+  const row = page.locator(`[data-message="${id}"]`)
+  const chips = row.locator('[data-chip="task"]')
+  await expect(chips).toHaveCount(3)
+  await settled(page)
+  // What breaks the rule: a chip of more than one line, a title wider than 12 em, and what is wider than the column.
+  const faults = () => row.evaluate(e => {
+    const box = (x: Element) => x.getBoundingClientRect()
+    const px = (x: Element, of: 'fontSize' | 'lineHeight') => parseFloat(getComputedStyle(x)[of])
+    const scroller = e.closest('[data-scroller]')!
+    return [
+      ...[...e.querySelectorAll('[data-chip="task"]')].filter(c => box(c).height > 1.5 * px(c, 'lineHeight') || box(c.children[1]!).width > 12.01 * px(c, 'fontSize')),
+      ...[...e.querySelectorAll('*')].filter(x => box(x).right > box(e).right + 0.5),
+      ...(scroller.scrollWidth > scroller.clientWidth ? [scroller] : []),
+    ].map(x => x.outerHTML.slice(0, 200))
+  })
+  await expect.poll(faults).toEqual([])
+  await expect(row.locator('.md p:has([data-chip="task"])'), 'the sentence is one paragraph').toHaveCount(1)
+  const tip = page.locator('[role="tooltip"]')
+  const whole = `i${intent.no}#${named[0]!.no} ${named[0]!.title}`
+  await chips.first().hover()
+  await expect(tip).toHaveText(whole)
+  await page.mouse.move(0, 0, { steps: 5 })
+  await expect(tip).toHaveCount(0)
+  await chips.first().focus()
+  await expect(tip).toHaveText(whole)
+  await expect(row.locator('[data-chip="agent"]')).toContainText(lead.name)
+  await expect(row.locator('[data-chip="human"]')).toHaveText('You')
+  const inCode = row.locator('code .id-hint')
+  await expect(inCode).toHaveText(named[0]!.id)
+  await inCode.focus()
+  await expect(tip).toHaveText(whole)
+  await chips.first().focus()
+  await inCode.hover()
+  await expect(tip).toHaveText(whole)
 })
 
 test.describe('a long message', () => {

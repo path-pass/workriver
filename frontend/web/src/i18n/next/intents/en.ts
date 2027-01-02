@@ -6,7 +6,6 @@ const en = {
   less: 'less',
   handoff: { line: 'What the line was closed with', team: 'What the team finished with' },
   key: {
-    label: 'Lines',
     fold: 'fold',
     folded_one: '{{count}} line',
     folded_other: '{{count}} lines',
@@ -15,7 +14,6 @@ const en = {
     more_other: '+ {{count}} more',
     filter: 'Filter by branch',
     close: 'close',
-    none: 'No lines yet.',
     state: { working: 'working', waiting: 'waiting', unreviewed: 'done, not reviewed', ready: 'ready to merge', readyClose: 'ready to close', closed: 'closed', dropped: 'dropped' },
     merged: 'merged {{sha}}',
     failed: 'failed',
@@ -35,7 +33,7 @@ const en = {
     endedByLead: 'Ended by the teamlead, {{when}}',
     over: 'This line has ended.',
   },
-  // The task's panel: the present page's words, under the present page's keys.
+  // The task's panel.
   kind: { implement: 'Implement', design: 'Design', research: 'Research', gate: 'Manual step', review: 'Review' },
   reviewer: { 'security-review': 'Security review', 'code-review': 'Code review', 'architecture-review': 'Architecture review', test: 'Tests' },
   // On a node, beside the review's icon and what the narrow line also holds.
@@ -227,6 +225,7 @@ const en = {
   graph: {
     label: 'Flow',
     unregistered: 'Unregistered',
+    commit: 'Commit',
     empty: 'No tasks yet.',
     blind: 'blind',
     waits: 'waiting for you',

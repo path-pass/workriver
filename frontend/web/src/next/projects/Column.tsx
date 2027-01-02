@@ -1,12 +1,13 @@
 // The left column (page.md 4): one level at a time. Level one, the projects; level two, one
 // project as the column's head and its intents under it. The brand and "go to" over both; the
 // footer under both. It is the one place the projects and the intents are listed.
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeftClose, Plus, Search, Waves } from 'lucide-react'
 import { Virtuoso } from 'react-virtuoso'
 import { visible } from '@/content/visible'
 import { ofInputMethod } from '@/lib/keys'
 import { cn } from '@/lib/utils'
+import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
 import { contentLang } from '@/i18n'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
@@ -23,6 +24,7 @@ import { Footer } from './Footer'
 import { IntentRow, focusRow } from './IntentRow'
 import { ManagerLine } from './ManagerLine'
 import { ProjectSettings } from './ProjectSettings'
+import { RulesContext } from './rules'
 import { Settings } from './Settings'
 import { PROJECTS_KINDS, useProjects } from './shared'
 import { projectLevel, type ProjectLevel, type ProjectRow } from './sources'
@@ -170,7 +172,8 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
 function LevelTwo({ project, address, back }: { project: string; address: Address; back: () => void }) {
   const { t } = useProjectsText()
   const live = useLive(`level-two:${project}`, [...PROJECTS_KINDS, 'deliveries'], () => projectLevel(project))
-  const [menu, setMenu] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const rules = useContext(RulesContext)
   const [adding, setAdding] = useState(false)
   const pickedProject = address.kind === 'project' && address.project === project
   const pickedIntent = address.kind === 'intent' && address.project === project ? address.intent : null
@@ -203,9 +206,21 @@ function LevelTwo({ project, address, back }: { project: string; address: Addres
               <h2 className="min-w-0 flex-1 truncate text-[17px] font-[650] tracking-[.01em]" lang={contentLang(d.project.title)}>
                 {visible(d.project.title)}
               </h2>
-              <button type="button" aria-label={t('projectMenu')} title={t('projectMenu')} className="flex h-[22px] w-6 items-center justify-center rounded-[5px] text-rail-ink-2 hover:bg-rail-2 hover:text-rail-ink" onClick={() => setMenu(true)}>
-                <Ellipsis aria-hidden size={15} />
-              </button>
+              <ActionMenu
+                align="start"
+                className="w-48"
+                trigger={
+                  <button type="button" aria-label={t('projectMenu')} title={t('projectMenu')} className="flex h-[22px] w-6 items-center justify-center rounded-[5px] text-rail-ink-2 hover:bg-rail-2 hover:text-rail-ink">
+                    <Ellipsis aria-hidden size={15} />
+                  </button>
+                }
+                items={
+                  <>
+                    <ActionItem onAct={() => rules.open(project)}>{t('rules.menu')}</ActionItem>
+                    <ActionItem onAct={() => setSettings(true)}>{t('projectSettings')}</ActionItem>
+                  </>
+                }
+              />
             </div>
             <div className="px-2 pt-0.5">
               <ManagerLine project={project} manager={d.manager} machines={d.machines} />
@@ -220,7 +235,7 @@ function LevelTwo({ project, address, back }: { project: string; address: Addres
               <span className="min-w-0 truncate text-rail-ink-2">{t('projectPageParts')}</span>
               <ChevronRight aria-hidden size={13} className="ml-auto flex-none text-rail-ink-2" />
             </button>
-            <ProjectSettings project={d.project} began={d.began} machines={d.machines} manager={d.manager} open={menu} onOpenChange={setMenu} />
+            <ProjectSettings project={d.project} began={d.began} machines={d.machines} manager={d.manager} open={settings} onOpenChange={setSettings} />
           </>
         )}
       </div>
