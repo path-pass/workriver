@@ -7,7 +7,8 @@
 //! wait for it (`agents`, `delivery`), a machine cut off for two minutes while work waits for it
 //! (`projects`, `agents`), a task its agent stopped on and an
 //! intent whose teamlead does not run, a manager not started again ([`halted`]): never stored, worked out at each read; and a
-//! review whose findings are the user's to decide ([`ToDecide`]).
+//! review whose findings are the user's to decide ([`ToDecide`]); and the backup, when it fails
+//! (`jobs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -23,6 +24,7 @@ use crate::agents::{self, Agent, AgentState};
 use crate::delivery;
 use crate::ids::{AgentId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId};
 use crate::inputs::{self, Asked, question};
+use crate::jobs;
 use crate::projects;
 use crate::work::{self, Decider, FindingState, Intent, Level, Line, Phase, Task};
 
@@ -146,6 +148,8 @@ pub struct Needs {
     pub sign_in: Vec<Unusable>,
     pub quota: Vec<Unusable>,
     pub cut_off: Vec<CutOff>,
+    /// The backup, when its last finished run failed.
+    pub job: Option<jobs::Failing>,
 }
 
 /// The user alone reads what waits for the user (R1).
@@ -278,7 +282,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sq
     let findings = to_decide(b, view, &open, &halted.undecided)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, chat, c, unread.messages)?;
-    Ok(Needs { project_titles, gates, approvals, questions, rules, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, quota: quotas(b, view)?, cut_off: cut_off(b, view, now)? })
+    Ok(Needs { project_titles, gates, approvals, questions, rules, halted, findings, messages, next: unread.next, sign_in: sign_ins(b, view)?, quota: quotas(b, view)?, cut_off: cut_off(b, view, now)?, job: jobs::failing(b, view)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an

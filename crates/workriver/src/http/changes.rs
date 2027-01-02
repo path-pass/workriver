@@ -30,7 +30,7 @@ use super::Entry;
 use super::answer::{Called, Refusal, blocking};
 use crate::access::{self, Action, Target};
 use crate::node::Parts;
-use crate::{agents, ids, inputs, merges, projects, work};
+use crate::{agents, ids, inputs, jobs, merges, projects, work};
 
 /// How many streams one session (one token) holds open at once: a tab is a stream, and a
 /// browser holds about six connections to one origin.
@@ -173,6 +173,8 @@ impl Changes {
             c.look_again();
         }));
         assert!(parts.output.changed.set(Box::new(to("output"))).is_ok());
+        jobs::watch(b, Box::new(to("jobs")));
+        assert!(parts.jobs.changed.set(Box::new(to("jobs"))).is_ok());
     }
 
     pub(crate) fn look_again(&self) {

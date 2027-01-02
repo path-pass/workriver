@@ -148,6 +148,72 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
 export type Background = { text: string, count: number, };
 
 /**
+ * What a finished backup tells.
+ */
+export type BackupCounts = { 
+/**
+ * The name of the copy of the database, which is the time it was made.
+ */
+copy: string, 
+/**
+ * The copies in the folder now.
+ */
+copies: number, 
+/**
+ * The attachments of this copy, and how many of them were written now.
+ */
+attachments: number, written: number, 
+/**
+ * The bytes of all that is workriver's in the folder.
+ */
+bytes: number, };
+
+/**
+ * What an edit changes: a field that is not sent stays as it is.
+ */
+export type BackupEditIn = { 
+/**
+ * Only when the user chose one now, be it the same: it is looked at and made ready again.
+ */
+folder?: string | null, daily?: DailyIn | null, copies?: number | null, };
+
+/**
+ * A backup as the user sets it up.
+ */
+export type BackupIn = { 
+/**
+ * On the computer of the data service, an absolute path.
+ */
+folder: string, at: string, zone: string, 
+/**
+ * How many copies of the database stay: 1 or more.
+ */
+copies: number, };
+
+/**
+ * The backup, as the user set it up, and its newest runs.
+ */
+export type BackupJob = { id: JobId, state: JobState, folder: string, copies: number, 
+/**
+ * Each day at this time by the clock of `zone`.
+ */
+at: string, zone: string, next_at_ms: number | null, 
+/**
+ * The newest first, a fixed number at the most.
+ */
+runs: Array<JobRun>, 
+/**
+ * Since when it has failed; null when its last finished run did not.
+ */
+failing_since_ms: number | null, };
+
+export type BackupNowIn = { 
+/**
+ * The newest run that the page shows; null when it shows none.
+ */
+last: string | null, };
+
+/**
  * What stands beside a delivery's words.
  */
 export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, } | { "kind": "machine_removed", machine: string, } | { "kind": "machine_cut_off", machine: string, };
@@ -363,6 +429,11 @@ export type CommitNow = { commit: string, };
  */
 export type Counted = { passed: number, failed: number, not_said: number, p1: number, p2: number, p3: number, };
 
+/**
+ * A time of the day and its zone.
+ */
+export type DailyIn = { at: string, zone: string, };
+
 export type DecideIn = { decision: string, note?: string | null, };
 
 /**
@@ -569,6 +640,26 @@ finding: FindingId, since: string, };
  */
 export type FirstRun = { at_ms: number, };
 
+export type FolderIn = { folder: string, };
+
+/**
+ * What a folder is that the user tries for a backup.
+ */
+export type FolderTried = { 
+/**
+ * Its path, resolved.
+ */
+folder: string, 
+/**
+ * How many of this workriver's copies are there already: a backup set up there goes on with
+ * them.
+ */
+copies: number, 
+/**
+ * The newest of them, by the time it was made.
+ */
+newest: string | null, };
+
 /**
  * How an entry of the list was found (sidecar.md 6.3): one field, two forms.
  */
@@ -593,6 +684,11 @@ branch: string, commit: string, base: string,
  * The name of the machine that found it.
  */
 machine: string, };
+
+/**
+ * Which disk was full.
+ */
+export type FullDisk = "data" | "folder";
 
 /**
  * A gate's answer with its receipt.
@@ -773,6 +869,67 @@ export type IntentTitle = { id: string, title: string, };
  * A list, whole (rule 4).
  */
 export type Items<T> = { items: Array<T>, };
+
+/**
+ * Why a run failed: a fixed name with its values, and no text of a program.
+ */
+export type JobFailed = { "why": "stopped" } | { "why": "no_progress" } | { "why": "withdrawn" } | { "why": "folder_missing" } | { "why": "folder_not_private" } | { "why": "not_ours", name: string, } | { "why": "disk_full", disk: FullDisk, } | { "why": "attachment", name: string, } | { "why": "damaged", name: string, } | { "why": "folder", error: string, } | { "why": "copy", error: string, };
+
+/**
+ * A standing order of the user's to workriver itself (data.md 6.1).
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type JobId = string;
+
+/**
+ * The backup's last finished run failed: why, and since when it has.
+ */
+export type JobNeed = { job: JobId, failed: JobFailed, since_ms: number, };
+
+/**
+ * One run of a job.
+ */
+export type JobRun = { id: JobRunId, by: RunBy, state: JobRunState, 
+/**
+ * The folder it writes to, which the job may have changed since.
+ */
+folder: string, 
+/**
+ * The time it stands for.
+ */
+due_at_ms: number, begun_at_ms: number | null, ended_at_ms: number | null, 
+/**
+ * Of one that is done.
+ */
+done: BackupCounts | null, 
+/**
+ * Of one that failed.
+ */
+failed: JobFailed | null, };
+
+/**
+ * One carrying out of a job (data.md 6.1).
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type JobRunId = string;
+
+export type JobRunState = "waiting" | "running" | "done" | "failed";
+
+export type JobState = "active" | "paused" | "deleted";
+
+/**
+ * R29: what workriver does at a set time.
+ */
+export type Jobs = { 
+/**
+ * None: it is not set up.
+ */
+backup: BackupJob | null, 
+/**
+ * The work of a run that was given up has not come back from the system: nothing else
+ * begins until it does, or workriver is started again.
+ */
+hung: boolean, };
 
 /**
  * The sizes of a row too large for a page: its body and its frame, in bytes.
@@ -1100,14 +1257,15 @@ export type Names = { [key in string]: Name };
 
 /**
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
- * expired sign-ins, the quotas used up, the machines cut off with work waiting, and whether
+ * expired sign-ins, the quotas used up, the machines cut off with work waiting, the backup that
+ * fails, and whether
  * the service itself keeps failing.
  */
 export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, questions: Array<QuestionNeed>, rules: Array<RulesNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineUnusable>, 
 /**
  * The quotas used up, of the agents a message waits for alone.
  */
-quota: Array<MachineUnusable>, cut_off: Array<MachineCutOff>, failing?: Failing, };
+quota: Array<MachineUnusable>, cut_off: Array<MachineCutOff>, failing?: Failing, job?: JobNeed, };
 
 /**
  * The user's answer (`message`) to `gate`, put before `task`, that its agent was not given, or not surely.
@@ -1592,6 +1750,11 @@ agent: string,
  * Its message, with the reason, in the project's channel.
  */
 message: string, };
+
+/**
+ * What made a run: its time, or the user's press.
+ */
+export type RunBy = "time" | "user";
 
 export type RunNowIn = { 
 /**

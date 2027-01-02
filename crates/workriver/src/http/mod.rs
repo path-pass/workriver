@@ -18,6 +18,7 @@ mod files;
 mod head;
 mod inputs;
 mod intents;
+mod jobs;
 mod names;
 mod needs;
 mod outputs;
@@ -242,6 +243,7 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(projects::routes())
         .merge(rules::routes())
         .merge(schedules::routes())
+        .merge(jobs::routes())
         .merge(inputs::routes())
         .merge(agents::routes())
         .merge(chat::routes())

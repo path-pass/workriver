@@ -16,6 +16,8 @@ mod product;
 mod first_release;
 #[path = "entry/harnesses.rs"]
 mod harnesses;
+#[path = "entry/jobs.rs"]
+mod jobs;
 #[path = "entry/brief.rs"]
 mod brief;
 #[path = "entry/rules.rs"]
@@ -526,6 +528,14 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("POST", format!("/api/projects/{p}/schedules")),
         ("GET", format!("/api/projects/{p}/schedules/first?at=08:00&zone=UTC")),
         ("GET", format!("/api/projects/{p}/schedules/{}", workriver::ids::ScheduleId::new())),
+        ("GET", "/api/jobs".into()),
+        ("POST", "/api/jobs/backup".into()),
+        ("POST", "/api/jobs/folder".into()),
+        ("POST", format!("/api/jobs/{}/edit", workriver::ids::JobId::new())),
+        ("POST", format!("/api/jobs/{}/run", workriver::ids::JobId::new())),
+        ("POST", format!("/api/jobs/{}/pause", workriver::ids::JobId::new())),
+        ("POST", format!("/api/jobs/{}/resume", workriver::ids::JobId::new())),
+        ("POST", format!("/api/jobs/{}/delete", workriver::ids::JobId::new())),
         ("POST", format!("/api/schedules/{}/accept", workriver::ids::ScheduleId::new())),
         ("POST", format!("/api/schedules/{}/decline", workriver::ids::ScheduleId::new())),
         ("POST", format!("/api/schedules/{}/edit", workriver::ids::ScheduleId::new())),
@@ -1302,6 +1312,8 @@ fn each_read_route_answers_its_rows_principals() {
         ("/api/unread".into(), [200, 403, 403, 403]),
         (format!("/api/unread?place=intent:{i}"), [200, 403, 403, 403]),
         (format!("/api/chat?place=intent:{i}&around={}", card_of(&fx, &fx.implement)), [200, 200, 200, 403]),
+        // R29: the backup.
+        ("/api/jobs".into(), [200, 403, 403, 403]),
         // R1: what waits for the user is the user's alone.
         ("/api/needs".into(), [200, 403, 403, 403]),
     ];
