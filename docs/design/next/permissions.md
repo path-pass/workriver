@@ -427,6 +427,10 @@ owed, and is acted on there once per id ([services.md](services.md) 6.2):
 Each calls its own module's write, reads the present state, and is safe to run again
 ([code.md](code.md) section 2).
 
+The runs of a job are none of these, for the consumer has no part in them: the jobs' own thread
+makes, begins and ends them ([runtime.md](runtime.md) 6.2). It writes `job_run` and the job's next
+time and nothing else, and no caller reaches it.
+
 | # | Reaction | Target | State required | May write |
 |---|---|---|---|---|
 | X1 | Start a team | A delegated intent, on the machine it was delegated to | Also at the data service's start. No team, or `start_try` above `team.tried`; **if the teamlead was closed by the user, the request is the user's or opens the intent again** (W13; closed by the user: the close row of its present start, the user's first, [runtime.md](runtime.md) section 12.4). **Never a `finished` or `stopped` team. While the teamlead's row is `starting`: only `team.tried` is taken up, no new claim. While a close of the teamlead is owed, or its row is `lost`: nothing, and `team.tried` is left**. A request that may not start the team is taken up: `tried` reaches it and nothing is claimed | `team`; the teamlead's `agent` row as `starting`. The spawn is X25's |

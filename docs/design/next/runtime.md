@@ -426,6 +426,85 @@ tasks, which run without this computer and act as the user, and which an agent w
 is offered; Claude Code's `CronCreate` and `ScheduleWakeup`, which wake an idle agent, shown idle
 meanwhile, in a turn that workriver cannot stop; and a shell's own.
 
+### 6.2 Jobs: what workriver itself does at a time
+
+A **job** is a standing order of the user's: what, and when; a **run** is one carrying out of it
+([data.md](data.md) 6.1, `job` and `job_run`; W45, W46, R29). There is one, the **backup**. A
+scheduled instruction (6.1) is no job: it is a message to a manager, and its run that message's
+delivery. The two share the time rule.
+
+**A thread of the data service keeps the times**, and a run is carried out on a second one: never
+two at once. The first wakes at the next time, when a job or a run is written, when the work is
+over, and after 60 seconds at the latest.
+
+- **Due.** One unit reads the job again and, if `next_at` has passed and no run is unfinished, makes
+  the run and sets `next_at` to the next time after now. When a run begins late, `next_at` is moved
+  past that moment too. So all that was missed, by sleep or without workriver, is **one** run, and
+  a run longer than its interval is never doubled. A zone this version does not know pauses the job.
+- **Stopped in the middle.** The next start makes a `running` one `failed` (`stopped`), and begins
+  it again at once only if the job is active and unchanged and the run before did not end the same
+  way; else the next comes at its time. A stop of the service is a kill to the one at work.
+- **Hanging.** One that has read and written nothing for 10 minutes is `failed` (`no_progress`).
+  Its thread may hang in the system's call: no other begins until it is back or workriver is started
+  again, and R29 says so.
+- **Before each step that changes something in the folder** the one at work asks whether the run is
+  still `running`, and stops there if not. So one that comes back late changes nothing.
+- **A change, a pause and a deletion** end a run that has not begun (`withdrawn`), which is no
+  failure to show. One that runs goes on, with what it was ordered.
+- **Failure is seen**: in "needs you" while the newest finished run, the withdrawn apart, has failed
+  and the job is active. Never a message in a channel.
+- **While work is stopped** ([machines.md](machines.md) 7.3) the store refuses these writes too: no
+  run begins, the user's press gets that reason, and the page's one line gives it.
+
+**The folder.** `workriver-backup/` in a folder the user chose, on the computer of the data service:
+
+```
+workriver-backup/                        0700, each file 0600
+  about.json                             the format, this machine's id, a random set id
+  database/2027-01-03T033000Z.sqlite     one file each, whole, named by when its run began
+  attachments/<sha256>                   every attachment once
+```
+
+- **It is the one that was set up, or it is not there.** The job has the set id too: another one, or
+  none, is `folder_missing`. So a disk that is away, whose mount point is an empty folder, never
+  gets a second, lonely backup. The directory is made when the backup is set up, never by a run.
+- One that has this machine's id is gone on with when it is chosen again, and its old copies are
+  then this installation's to remove. Another's is refused, and so is a folder in the data directory
+  or around it, by what the directories are and not by their names.
+- **Private each time it is used**, by the rule of the data directory: this account's own, no link,
+  closed to others. Everything in it is then reached from the opened directory, never by its path
+  again, and no link is followed.
+- **What is not of workriver's form there is never changed or removed**: another name, or its form
+  on something that is no file. Where such a thing has a name that a run needs, the run fails
+  (`not_ours`). `about.json` says which folder it is, not that its content is good.
+- It is read when the user tries it or sets it up, and at a run.
+
+**A backup, in this order.** A file is written under its name with `.part`, a new one; flushed; read
+again and compared by its hash; given its name, which replaces nothing but an attachment of another
+size; and its directory flushed. What a stopped run left under `.part` the next one removes.
+
+1. **The database**, in the data directory first, if its disk has three times the database's size
+   free: `VACUUM INTO`, which is one moment, whole, while others write. From the copy go `session`,
+   `token` and `account` (the rows with `secure_delete`, then `VACUUM`), then `integrity_check`.
+2. **The attachments** the copy names. One that is there in its size is not read again, which a
+   restore does; one of another size is damaged and is replaced. One whose bytes cannot be read from
+   the store, or are not those of its hash, fails the run, and its name is told.
+3. **The copy takes its name.** So what is in `database/` has its attachments, wherever a run stops.
+4. **Old copies** beyond the number go, oldest first by their names and never the new one.
+   Attachments are never removed from the folder.
+
+**What is claimed is "written to the folder".** Whether a program that synchronises it has uploaded
+it, only that program knows. Not in a backup: the repositories and worktrees, `.local`, a harness's
+own sessions and sign-ins, the run output, and `workriver.json`.
+
+The writes go on meanwhile, and wait for the disk only. On made-up databases, three runs each: of
+20 MB, the copy took up to 0.9 s and the longest write meanwhile 6 to 10 ms (6 to 7 without a copy);
+of 200 MB, 2 to 5 s and 8 to 102 ms (6 to 13 without). With the computer at a load of 17 the larger
+took 15 s, and the longest write 244 ms (141 without). `how_long_a_write_waits` measures it.
+
+Turned down for the folder's files: cap-std 4.0.3, one crate more, whose rename replaces what is
+there; rustix, in the lock file already, has `openat` and a rename that does not.
+
 ## 7. Recovery (direction, N2)
 
 1. A new start asks the harness to resume `agent.session` unless it is fresh

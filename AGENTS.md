@@ -37,7 +37,7 @@ The full glossary, one term per concept: `docs/design/next/README.md` section 2.
 ```
 crates/workriver/          the binary: the data and page service, the machine service, the CLI
   src/                     one module per owner of records (projects, work, merges, inputs,
-                           delivery, agents, files, access), store/ (all SQL), http/, views/,
+                           delivery, agents, files, jobs, access), store/ (all SQL), http/, views/,
                            machine/, link/, cli/, node.rs (assembly only)
   guides/                  what agents are told; `workriver guide NAME` prints one
 crates/workriver-chat/     channels, threads, messages

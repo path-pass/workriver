@@ -102,7 +102,8 @@ One term per concept, used in every file.
 | project | One or more repositories and their goal | `project` |
 | project's rules | Three texts the user writes on how the project's work is run: **for everyone** (what holds for whoever writes, runs or commits something), **for running the work** (branches, reviews, merges, when the user is asked) and **for the manager** (what comes first, what it may decide, how it reports). Each role's brief has its own ([agents-cli.md](agents-cli.md) 6.1) | `project_rules` |
 | schedule | An instruction to a project's manager and when it is due: every day at a time of a zone, or every so many hours. Only the user puts one in force; the manager can suggest one, which is nothing before the user accepts it. The page calls it a scheduled instruction ([runtime.md](runtime.md) 6.1) | `schedule` |
-| run | One sending of a schedule's instruction to the manager: a message that workriver signs, with its delivery | `message`, `delivery` |
+| run | One sending of a schedule's instruction to the manager: a message that workriver signs, with its delivery. Of a job, one carrying out of it | `message`, `delivery`; `job_run` |
+| job | A standing order of the user's to workriver itself, without an agent and in no project: what, and when. There is one, the backup to a folder ([runtime.md](runtime.md) 6.2) | `job` |
 | repository | One of a project's repositories: a name and a code source. A project with one is a list of one | `repository` |
 | code source | Where a repository's code comes from: a remote URL, or a local path on one machine. On a machine the code is at `<data>/repos/<project id>/<repository name>/` (remote) or at that path (local) | `repository.source` |
 | manager | A project's agent, facing the user. It coordinates across intents (priorities, the order of merges, conflicts between intents) and never touches code | `agent` |
@@ -1222,8 +1223,8 @@ These follow from the decisions and cannot be designed away.
    and caches of a project are the user's to put in place on each machine; `.local/` under
    the project's place is only where they are expected, and where the teamlead is told to
    look for them, to download what is missing, and to link from ([data.md](data.md) 6.1).
-8. **Everything recorded is on the always-on machine's disk, and there is no backup in this
-   version** ([services.md](services.md) section 9).
+8. **Everything recorded is on the always-on machine's disk.** A backup to a folder is made only
+   when the user has set one up ([runtime.md](runtime.md) 6.2).
 9. While the data service is down nobody can write an input; agents work on, and their
    machines keep what they write ([services.md](services.md) section 9).
 10. The always-on machine holds everything, the output of every agent included; nothing is

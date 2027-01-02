@@ -1,121 +1,60 @@
-# Jobs: backup, clearing and the user's commands
+# Jobs: what is not built yet
 
-What workriver itself does at a set time, without an AI and for no project. The user said yes to it.
-This file lives on the branches that build it; before each merge the rules of what is built move
-into the permanent files.
+What workriver itself does at a set time, without an AI and for no project. The user said yes to all
+of it. **Built, and described where it stays**: the mechanism and the backup of the database and the
+attachments to a folder ([runtime.md](runtime.md) 6.2; the records, [data.md](data.md) 6.1; the
+routes, W45, W46 and R29 of [permissions.md](permissions.md)). This file has the rest. It lives on
+the branches that build it; before each merge the rules of what is built move into the permanent
+files.
 
 Words: a **job** is a standing order of the user's: what, and when. A **run** is one carrying out of
 it. Three kinds: **backup** and **clear**, one of each at most, built in; **command**, as many as
-the user writes. A **scheduled instruction** ([runtime.md](runtime.md) 6.1) is no job: it is a
-message to one project's manager, its run is that message's delivery, and it stays as it is. The two
-share the time rule and one page. Merging the tables would rewrite a released one and save nothing.
+the user writes. A **scheduled instruction** ([runtime.md](runtime.md) 6.1) is no job, and stays as
+it is; the two share the time rule and one page. Merging the tables would rewrite a released one and
+save nothing.
 
-## 1. The mechanism
+## 1. The mechanism: what the other kinds add
 
-### 1.1 Records (main database, one version)
+### 1.1 Records
 
-**`job`** `+u`
-
-| Column | |
-|---|---|
-| `kind` | `backup` / `clear` / `command`. At most one not deleted of each of the first two |
-| `name` | A command's, given by the user, at most 80 characters; else empty |
-| `daily_at?`, `zone?`, `every_minutes?`, `counts_from?`, `next_at?` | As in `schedule`. Backup and clearing: daily only |
-| `state` | `active` / `paused` / `deleted` |
-| `what` | JSON, one type per kind: sections 2, 4, 5. No secret |
-
-**`job_run`** `+u`
-
-| Column | |
-|---|---|
-| `job_id`, `due_at` | `due_at` is the time it stands for; of a run by hand, the time of the press |
-| `by` | `time` / `user` |
-| `what` | The job's `what` when the run was made, with the machine and the project to tell. This is what the user ordered, whatever is changed later |
-| `state` | `waiting` / `running` / `done` / `failed` / `unknown` |
-| `begun_at?`, `ended_at?` | |
-| `said` | JSON: the counts a run tells, or the error as a fixed name with its values. No text of a program |
-| `output?`, `exit?` | A command's |
-
-At most one run of a job is `waiting` or `running` (a partial unique index). Only the data service
-ends a run, and only from one of these two states: a result that comes later changes nothing.
+- `job.kind`: `clear`, at most one that is not deleted, daily only; `command`. Each comes with its
+  own type of `what` (sections 4, 5) and with nothing secret in it. No check of the table lists the
+  kinds, so a new one rewrites nothing.
+- `job.name`, a command's, given by the user, at most 80 characters; `every_minutes?` and
+  `counts_from?` as in `schedule`, for a command.
+- `job_run.what` of a command also has the machine and the project to tell; `output?` and `exit?`
+  are a command's.
+- `job_run.state`: `unknown`, which comes with `restore` (2.3).
 
 ### 1.2 Rules
 
-- **Due.** As for an instruction, with its code: one transaction reads the job again, makes the run
-  when `next_at` has passed and none is unfinished, and sets `next_at` to the next time after now;
-  when a run begins late, `next_at` is moved past that moment too. So a run longer than its interval
-  is never doubled, and all that was missed, by sleep or without workriver or with the machine away,
-  is **one** run. A time zone this version does not know pauses the job, as there.
-- **Where.** Backup and clearing touch the data service's files and run there, on one thread of
-  their own, one at a time, backup first when both are due. A command runs on its machine (section
-  5).
-- **Stopped in the middle.** Backup and clearing are built so that a stop at any point leaves
-  nothing half done that counts. At the next start a `running` one becomes `failed` (`stopped`). A
-  new run begins at once only if the job is still active and unchanged and the one before did not
-  end the same way; else the next one comes at its time.
-- **Hanging.** One that has read and written nothing for 10 minutes (a network folder that does not
-  answer) is `failed` (`no_progress`). Its thread may hang in the system's call: nothing else of the
-  two begins until it is back or workriver is started again, and the page says so. When it is back
-  it asks, before anything it would change, whether the run is still its own, and stops there.
-- **A change ends what has not been sent.** A run whose order has not gone out is `failed`
-  (`withdrawn`) when its job is changed, paused or deleted, or its machine removed: no failure to
-  show. When a machine is removed whose order has gone out, the unit of the removal makes the run
-  `unknown`, and the page says that the command may still run there.
-- **Failure is seen.** The newest finished run `failed` or `unknown`: a row in "Needs you" and a
-  mark at the page's entry, until a later run is done, or the user pauses or deletes the job. Never
-  a message in a channel.
-- **Kept.** Every run's row; the `output` of a command's newest 50 runs.
+- **Where.** Clearing touches the data service's files and runs there, on the thread of the backup:
+  one at a time, the backup first when both are due. A command runs on its machine (section 5), and
+  what was missed while that was away is one run too.
+- **Stopped in the middle, hanging**: clearing as the backup.
+- **A change ends what has not been sent.** A command's run whose order has not gone out is `failed`
+  (`withdrawn`) also when its machine is removed. When a machine is removed whose order has gone
+  out, the unit of the removal makes the run `unknown`, and the page says that the command may still
+  run there.
+- **Failure is seen**: `unknown` as `failed`. A mark at the page's entry, beside the row in "Needs
+  you".
+- **Kept**: the `output` of a command's newest 50 runs.
 - **By the user only.** Every write here is the user's, on the page. No agent makes, changes, runs
   or proposes a job. An agent may read a command's run that it was told of (section 5.3).
 
 ## 2. Backup to a folder
 
-### 2.1 What the user sets
+### 2.1 What is open of what is built
 
-A folder on the computer of the data service; at what time (03:30); how many copies of the database
-stay (14; at least 1). That is `what`. The switch for the agents' run output is section 2.4.
+- "Use this folder" on the page looks at it (W46); never while the user types.
+- Where iCloud, OneDrive or Google Drive synchronises, the page adds to "Written to the folder":
+  "whether it has been uploaded, only that program knows." It lists what is not in a backup
+  ([runtime.md](runtime.md) 6.2), and the run output and the original frames unless they are switched
+  on (2.4).
 
-When the folder is chosen the service resolves it, refuses one inside the data directory or around
-it, makes `workriver-backup/` in it (0700, files 0600) and writes `about.json`: the format (1), the
-machine id and a random **set id**, which the job also keeps. **A folder in which that file is
-missing or is another's is "not there"**, and the run fails with `folder_missing`: so an unmounted
-disk, whose mount point is an empty folder, never gets a second, lonely backup, and is never taken
-for "everything deleted".
+### 2.2 With clearing
 
-**It has to be private each time it is used**, by the rule the data directory has: the user's own,
-no link, written by nobody else; anything else is refused with its reason. Every file is then
-reached from the opened directory, not by its path again. `about.json` says which folder it is, not
-that its content is good. The folder is looked at when the user presses "Use this folder" and at a
-run, never while they type.
-
-### 2.2 What is in it
-
-```
-workriver-backup/
-  about.json
-  database/2027-01-03T033000Z.sqlite     one file each, whole
-  attachments/<sha256>                   every attachment once
-```
-
-In this order, each file written as `.part`, flushed, read again and compared by hash, and given its
-name without replacing any (but an attachment of the wrong size); then its directory flushed. What
-is left of a stopped run is removed by the next:
-
-1. **The database**, in the data directory first: `VACUUM INTO`, which is one moment, whole, while
-   others write. From the copy go `session`, `token` and `account` (rows, then `VACUUM` with
-   `secure_delete`), then `integrity_check`.
-2. **The attachments** that this copy names and that are not `cleared` in it (section 4). One that
-   is there with the right size is not read again, which is done only when it is restored or
-   cleared; one of another size is damaged and is replaced, in one step, by the right one. One whose
-   bytes should be in the store and cannot be read fails the run, and its name is told.
-3. **The copy of the database takes its name.** So whatever is in `database/` has its attachments.
-4. **Old copies** beyond the number go. Attachments in the folder are never removed in the first
-   version.
-
-**"Written to the folder" is all that is claimed.** Where iCloud, OneDrive or Google Drive
-synchronises, the page adds: "whether it has been uploaded, only that program knows." Not in a
-backup, and the page lists it: the repositories and worktrees, `.local`, a harness's own sessions
-and sign-ins, and, unless they are switched on (2.4), the run output and the original frames.
+The attachments a backup needs are those its copy names and that are not `cleared` in it (section 4).
 
 ### 2.3 Restoring
 
@@ -178,7 +117,7 @@ shows the sizes now, and about what a day adds.
 `output/<agent>/<file>-<generation>.sqlite`, and `…-<generation>-frames.sqlite` with the second
 switch, which holds all the first one does: then only this one is written. This is the answer to a
 large file that always changes: it is not copied at all. `raw` is compressed there as in the agents'
-files (format 4 of the sidecar's file). Each file is written as in 2.2, and gets its name only when it has the
+files (format 4 of the sidecar's file). Each file is written as the backup's ([runtime.md](runtime.md) 6.2), and gets its name only when it has the
 start **whole**, up to the last `seq` its machine reported (4.3): the one from the data service's
 copy when that holds it all, the one with frames when every row was read from the agent's file. So a
 start whose copy is cleared already can still be written with its frames, while the agent's own file
@@ -356,8 +295,6 @@ manager the same.
 - **`restore` is for the user's own copies** (section 2.3). Its checks are against damage and
   mistakes, and against a file that makes the program itself misbehave; not against a forged record.
   Nothing runs before "Go on".
-- Links in the folder are refused; files are made new, never opened for writing if they exist; only
-  copies with a name of workriver's form are ever removed.
 - **Keys of a cloud** (the later step): in a file of mode 0600 in the data directory, typed in a
   terminal, not on the page; never in the database, a log, a run's `said` or a backup. The page
   shows "set" or "not set".
@@ -417,6 +354,6 @@ synchronised; `age` in the fourth, where another's computer holds the copy, and 
 
 ## 10. Not verified
 
-The trial copied and restored by a script, not by the code to be written. Not tried: a synchronised
-folder, a network folder that hangs, Linux, an attachment store on another disk, clearing at the
-real size, a second machine. Sizes are estimates, by pull request #91.
+The trial copied and restored by a script, not by the code; the backup's own code was tried since.
+Not tried: a synchronised folder, a network folder that hangs, an attachment store on another disk,
+clearing at the real size, a second machine. Sizes are estimates, by pull request #91.
