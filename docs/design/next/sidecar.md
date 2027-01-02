@@ -938,8 +938,7 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   4 MiB above which a row is sent up in parts. A piece after any other row begins a row of its
   own, so none stands before a row it followed. The row has the `seq` and the time of its
   first piece; a piece that joins takes no `seq`. Both harnesses get it, and an adapter may
-  join pieces before that. (Counted after 35 hours of one installation: 1,763,004 such rows
-  would have been 692,796.) What is not
+  join pieces before that. What is not
   kept: how the text was cut into pieces and when each came within 100 ms (the envelope of a
   delta names the thread, the turn and the item, which the completed frame names too). The
   pieces of an item that never completed (a turn cut by a crash) are in their `delta`
@@ -969,13 +968,13 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   | Codex, an MCP call's result | `output.content` | `{"type": "image", "data", "mimeType"}` |
 
   Only when its type is `image/…`, its `data` is longer than 4 KiB and base64 throughout, and
-  **this very row keeps the frame** and fits a page with it (4 MiB, section 7): the picture can
-  then always be read back. Of several results in one frame the first row alone keeps it, so
-  the others keep their pictures. Everything else stays as it came: a request and its options,
+  **this very row keeps the frame** and fits a page with it (4 MiB, the frame counted as
+  received, section 7): the picture can then always be read back. Of several results in one
+  frame the first row alone keeps it, so the others keep their pictures. Everything else stays as it came: a request and its options,
   a tool's `input`, `structuredContent`, `_meta`, an error. The adapter says where the blocks
   are, since it knows the shapes; the core, which knows the row that took the frame, takes the
-  bytes out. (Counted after 35 hours of one installation: 414 MB of base64 in 922 rows at the
-  data service, and each picture three times in the agents' files.)
+  bytes out. The harness's own frame may hold the picture twice, as Claude's does; compressed
+  (below), both together take less room than one as base64.
 - **"As received" at the edges.** `raw` holds the line's bytes whether or not they are
   valid UTF-8: SQLite stores the bytes as given, compressed or not, and the reader hands
   them back as bytes (the page shows a byte that is no text as a replacement mark). A line
@@ -1017,22 +1016,41 @@ traces, so these are sizes of a frame and not of a day): a delta about 250 bytes
 item about 430 to 500, a turn's end about 540, a usage update about 510, a reply about
 290. The mapped text of a delta is a few characters. So:
 
-- In format 3 the file grows by about as much again as it holds: one frame of some hundred
-  bytes beside each row that is not a `delta`, and a `frame` row for each notification that
-  gave none. A completed item repeats the text its deltas streamed, as its mapped row
-  already does. A request's frame and an `other` row's are in the file twice, as
-  `native` and as `raw`: small, and left so.
-- Format 4, measured on made-up frames with the release build on one Mac, both formats in
-  turn: a picture's frame of 1 MB is kept in 376 kB, for it holds the picture twice; a tool's
-  text of 20 kB in 6.4 kB; a stream frame of 235 bytes in 170. With their bodies the files were
-  0.58, 0.65 and 0.80 of those of format 3. A commit of the picture took 2.7 ms in place of
-  6.8 (median), of the text 0.22 in place of 0.16, of 1,000 stream frames 6.4 in place of 2.0.
-  The longest of 580 took 30 ms; in format 3, 31.
+- The file has one frame of some hundred bytes beside each row that is not a `delta`, and a
+  `frame` row for each notification that gave none. A completed item repeats the text its
+  deltas streamed, as its mapped row already does. A request's frame and an `other` row's are
+  in the file twice, as `native` and as `raw`, and left so.
+- Compressing a frame, measured on made-up ones with the release build on one Mac, both formats
+  in turn: a picture's of 1 MB is kept in 376 kB, a tool's text of 20 kB in 6.4 kB, a stream
+  frame of 235 bytes in 170. A commit of the picture took 2.7 ms in place of 6.8 (median), of
+  the text 0.22 in place of 0.16, of 1,000 stream frames 6.4 in place of 2.0. The longest of 580
+  took 30 ms; in format 3, 31.
 - **Deltas add nothing** (decision 99). Had they been kept, they would have been almost
   all of the cost: a delta's frame is about fifty times its text (a message of 2,000
   characters in pieces of about four is some 500 frames, about 125 KiB for 2 KiB of
   text). An estimate, since the size of a piece was not measured; it no longer decides
   anything.
+
+**What the pictures, the joined pieces, the two kinds of 4.3 and the compression save.** The
+sizes were counted after 35 hours of one installation: 1,763,004 `delta` rows (which would have
+been 692,796), 414 MB of pictures in 922 rows of the data service's copy, 214,577 `other` rows, of
+them 82,314 of the two kinds. Made-up lines in these proportions went through the adapters, the
+core and the writer of each version. In MB, for such 35 hours:
+
+| | Before | Less written | And compressed |
+|---|---|---|---|
+| Pieces | 290 | 140 | 140 |
+| Pictures | 1,250 | 840 | 320 |
+| `other` rows but for the two kinds | 300 | 300 | 200 |
+| The two kinds | 70 | 40 | 30 |
+| The rest: tools, messages, thinking, and the frames around them | 1,090 | 1,090 | 620 |
+| **The agents' files** | 3,000 | 2,400 | 1,300 |
+| **The data service's copy** | 1,470 | 730 | 730 |
+| Together in a day | 3.1 GB | 2.1 GB | 1.4 GB |
+
+How much the rest is was not counted: it is what the other lines leave of the 3,000 MB. Its texts
+were this repository's. Only an agent's new file is compressed, and no file that is there gets
+smaller.
 
 **Secrets.** A frame can carry what a tool printed, a file's content in a diff, an
 account's name in a reply. That is already so of the output's mapped rows, and `raw`
@@ -1138,7 +1156,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `stopped` | `reason?`, `group`: what the end of the group's members left (2.8), `no_session?` (5B.2) | `stopped` |
 | `closed` | `outcome` | `closed` |
 | `other` | `native`: a frame the adapter has no kind for, whole: for Codex a reply to no call of its own with its result, an item of a kind it does not map with its method, a line that is not JSON as its text | — |
-| `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1). Two kinds are here for their number alone, by their exact names, since they tell a reader nothing: Claude's `system` `thinking_tokens` and Codex's `turn/moderationMetadata` (counted after 35 hours of one installation: 82,314 of 214,577 `other` rows). Any kind the adapter does not know stays `other` | — |
+| `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1). Two kinds are here by their exact names, since they tell a reader nothing and come often: Claude's `system` `thinking_tokens` and Codex's `turn/moderationMetadata`. Any kind the adapter does not know stays `other` | — |
 
 The table says what is in the file, after the check of slice N2.1; a reader ignores a
 field it does not know. Not yet written by N2.1's core, and N2.4's to add with the way
@@ -5881,12 +5899,15 @@ Bedrock model, no Claude): section 6.2's Linux column and `getsid` on Linux; the
 | `tokio-tungstenite`, without TLS | The sidecar's WebSocket client | MIT; maintained, the usual one for tokio | It is what axum's `ws` feature builds on, so one copy serves both sides |
 | axum's `ws` feature | The machine service's `/api/sidecar` | axum is a dependency already | — |
 | `rusqlite` in `workriver-sidecar` | `output.sqlite` | Already in the workspace (bundled) | None added |
+| `base64` 0.22.1, `sha2` 0.11.1 | A picture that leaves a row's body (4.1) | MIT or Apache-2.0; maintained | None added: the product has both already, `base64` through axum's `ws` |
 | `zstd` 0.14.6, without its default features | The frames in `output.sqlite` (4.1) | BSD-3-Clause, and the C library in it too; maintained. `cc` builds it, as it does SQLite | 465 kB |
 
 Turned down for the frames, each tried on the made-up picture's frame of 4.1, which `zstd`
 makes 1/2.7 in 1.3 ms: `flate2` 1.2.0, whose window of 32 KiB does not reach the second copy
 of the picture (1/1.3 in 76 ms); `ruzstd` 0.9.1, all Rust, whose compressor has the fastest
-level only (1/1.3 in 34 ms). Process and signal calls stay on `libc`, `libproc` and `procfs`,
+level only (1/1.3 in 34 ms). For the pictures: `base64` 0.23.1, in the lock through a test's
+client alone; `data-encoding` 2.11.1, which comes with `tungstenite` and would do as well.
+Process and signal calls stay on `libc`, `libproc` and `procfs`,
 which the carried code already uses.
 
 ### 14.4 OPEN, for the user
