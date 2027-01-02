@@ -189,10 +189,10 @@ fn each_begin_of_a_run_the_quota_puts_back_covers() {
 #[test]
 fn after_a_cut_an_end_is_followed_by_one_run_and_a_begin_covers() {
     if alone::in_parent() { return }
-    for (case, runs_then, due) in [("ended", 2, "11:00"), ("began", 1, "11:00"), ("begun told again", 1, "11:00")] {
+    for (case, runs_then) in [("ended", 2), ("began", 1), ("begun told again", 1), ("began and ended", 2)] {
         let (t, m) = with_manager("07:00");
         make(&t, every(60));
-        if case == "began" {
+        if case.starts_with("began") {
             busy(&t, &m);
         }
         goes(&t, "08:00");
@@ -214,6 +214,14 @@ fn after_a_cut_an_end_is_followed_by_one_run_and_a_begin_covers() {
                 "began" => {
                     r.harness(json!({"t": "ended", "turn": h, "how": "completed"}));
                 }
+                // Only its end is told: the run that began at 10:04 covers nothing.
+                "began and ended" => {
+                    r.harness(json!({"t": "ended", "turn": h, "how": "completed"}));
+                    let h = format!("h{}", t.agent(&m).turn + 1);
+                    r.runs(&h);
+                    r.harness(json!({"t": "output", "turn": h, "text": "I look"}));
+                    r.harness(json!({"t": "ended", "turn": h, "how": "completed"}));
+                }
                 _ => {}
             }
         }
@@ -222,7 +230,7 @@ fn after_a_cut_an_end_is_followed_by_one_run_and_a_begin_covers() {
         t.connect(&m);
         t.run();
         t.no_failures();
-        assert_eq!((runs(&t).len(), next(&t).as_deref()), (runs_then, Some(due)), "{case}");
+        assert_eq!((runs(&t).len(), next(&t).as_deref()), (runs_then, Some("11:00")), "{case}");
         seeded::stop();
     }
 }
