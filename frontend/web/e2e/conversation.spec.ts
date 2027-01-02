@@ -650,7 +650,8 @@ test('a thread read elsewhere while its root is on a page beside the view: the r
   // Down, until the last row of its page has just left the view.
   const last = pages.find(p => p.includes(root!))!.at(-1)!
   await wheelUntil(40, () => above(last))
-  // The notice's read is of the rows in the view, which the root is not.
+  // The start's own notices have been read: the next read is of the rows in the view, which the root is not.
+  await settled(page)
   const again = page.waitForResponse(r => new URL(r.url()).pathname === '/api/messages')
   expect((await d.api.post('/api/chat/read', { place: `intent:${intent}`, root, upto })).status).toBe(200)
   // once: the address of the one request.
