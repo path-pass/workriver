@@ -10,7 +10,7 @@
 //   it draws are read again by id, in one request**: what changes with no new message (a
 //   delivery's word, a place in the line, a root's count of replies) is read so. Until the
 //   list says which rows it draws, those of its first page. **A row that comes into the view
-//   and was not read since the last notice of chat** (a page kept beside the view) asks for
+//   and was not read since the last notice** (a page kept beside the view) asks for
 //   this read once more; after one that failed it asks for nothing, until one is read.
 // - **A held message is replaced whole by a later reading of it**, whichever way it came
 //   (list.ts). **A notice that comes while a read is in flight makes that read stale**: the
@@ -48,6 +48,7 @@ import { isNotHere, Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
+import type { Notice } from '../api/stream'
 import { after, before, forward, keep, older, reread, start, type Held } from './list'
 
 export interface Deps {
@@ -71,11 +72,13 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
-  /** A notice of chat came while the list did not reach the newest: said on "to the newest". */
+  /** A message came that the reader has not met: a notice of chat while the list did not reach the newest, or one dropped with its page (`keep`). Said on "to the newest". */
   marked = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
-  /** The ids read since the last notice of chat: asked for after it. A notice makes a new set. */
+  /** The list's last message when the view last met its last row and the list reached the newest. */
+  met: string | undefined
+  /** The ids read since the last notice: asked for after it. A notice makes a new set. */
   fresh = new Set<string>()
   constructor(readonly n: number) {}
 }
@@ -96,8 +99,8 @@ export class Reads {
     /** The message the list opens around, once. */
     private at: string | undefined,
     /**
-     * What to show: the list (with which list it is: a list read anew is a new one, and whether a
-     * notice was heard while it did not reach the newest), or a failure.
+     * What to show: the list (with which list it is: a list read anew is a new one, and whether
+     * "to the newest" says that something came: `marked`), or a failure.
      */
     private readonly shown: (held: Held | undefined, error?: unknown, made?: number, heard?: boolean) => void,
   ) {}
@@ -162,11 +165,15 @@ export class Reads {
     })
   }
 
-  /** The rows the list draws now, by id: those the reader's read reads again, now if a notice of chat came since one was read. */
-  drawn(ids: readonly string[]): void {
+  /**
+   * The rows the list draws now, by id: those the reader's read reads again, now if a notice came since one was read.
+   * `met`: the newest message, while the list drawn reaches it and the view meets its last row.
+   */
+  drawn(ids: readonly string[], met?: string): void {
     const g = this.gen
     if (g === null) return
     g.drawn = ids
+    g.met = met ?? g.met
     if (!this.reading && g.held?.items.some(m => !g.fresh.has(m.id) && ids.includes(m.id))) this.deps.again()
   }
 
@@ -176,7 +183,10 @@ export class Reads {
     const h = g?.held
     if (g == null || h === undefined || h !== drawn) return
     const k = keep(h, from, to)
-    if (k !== h) this.set(g, k)
+    if (k === h) return
+    // The newest goes with its page and the view never met it: it came while the reader was up.
+    if (h.end && !k.end) g.marked = h.items.at(-1)!.id !== g.met
+    this.set(g, k)
   }
 
   /** One page back from the top of the list drawn, when it is the list held, there is one and none is on its way. */
@@ -275,15 +285,16 @@ export class Reads {
   }
 
   /**
-   * A notice of chat (somewhere: a notice says nothing of where): what was read before it may
-   * have changed, and it is said while the list does not reach the newest, for "to the newest".
-   * It reads nothing; the reader's read does.
+   * A notice (somewhere: a notice says nothing of where), or none with the stream back: what was
+   * read before it may have changed, a card's state as much as a message. One of chat is said
+   * while the list does not reach the newest, for "to the newest". It reads nothing; the
+   * reader's read does.
    */
-  chat(): void {
+  heard(n?: Notice): void {
     const g = this.gen
     if (g === null) return
     g.fresh = new Set()
-    if (g.held === undefined || g.held.end || g.marked) return
+    if (!n?.kinds.includes('chat') || g.held === undefined || g.held.end || g.marked) return
     g.marked = true
     this.shown(g.held, undefined, g.n, true)
   }

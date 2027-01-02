@@ -15,6 +15,7 @@ import type { Message, Needs as Answer } from '../api/messages'
 import type { Machine, ProjectList } from '../api/wire'
 import { LiveContext, type LiveRead } from '../api/useLive'
 import { ShowWork } from '../app/showConversation'
+import { RulesContext } from '../projects/rules'
 import { SharedProjects } from '../projects/shared'
 import cards from '../chat/cards/__fixtures__/cards.json'
 import fx from './__fixtures__/needs.json'
@@ -130,6 +131,8 @@ const all = (first: Answer, pages: Page[]): AllNeeds => ({
   project_titles: first.project_titles,
   gates: first.gates,
   approvals: first.approvals,
+  questions: first.questions ?? [],
+  rules: first.rules ?? [],
   stopped: first.stopped ?? [],
   leads: first.leads ?? [],
   managers: first.managers ?? [],
@@ -197,7 +200,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} })
+    await draw({ gates: [], approvals: [], questions: [], rules: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -541,7 +544,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} }
+    const none = { gates: [], approvals: [], questions: [], rules: [], messages: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')
@@ -551,7 +554,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
 
 describe('the one read (21.2 rule 4)', () => {
   it('reads the needs and then every unread page to the end', async () => {
-    svc.needs = { ...f.waits.first, quota: [], cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
+    svc.needs = { ...f.waits.first, questions: [question], rules: [change], quota: [], cut_off: [], stopped: [], leads: [], managers: [], findings: [] }
     svc.pages = [...f.waits.pages]
     let got: LiveRead<AllNeeds> | undefined
     function Reader() {
@@ -560,7 +563,7 @@ describe('the one read (21.2 rule 4)', () => {
     }
     await act(async () => root.render(frame(<Reader />)))
     await vi.waitFor(() => expect(got?.data).toBeDefined())
-    expect(got!.data).toEqual(waits())
+    expect(got!.data).toEqual({ ...waits(), questions: [question], rules: [change] })
     const afters = svc.calls.filter(c => c[0] === 'unreadAll').map(c => c[1])
     expect(afters).toEqual([f.waits.first.messages.next, ...f.waits.pages.slice(0, -1).map(p => p.next)])
   })
@@ -587,15 +590,44 @@ describe('in a hidden tab (14.3, its one exception)', () => {
     })
 })
 
-/** What an agent asks without waiting (8.4): a message to the user, answered on its card. */
-const question = (cards as unknown as { asked: { open: Message } }).asked.open
+/** What an agent asks and does not wait for (8.4), and a change of the rules a manager suggests. */
+const question: Answer['questions'][number] = { message: 'q1', agent: 'a7', agent_name: 'fire\u202efox', role: 'worker', task: { id: 't7', name: 'i14#2' }, intent: { id: 'i14', title: 'Quotas \u202eused up' }, project: 'p', title: 'Which colour\u202e of the two?', more: 1, since: '2026-12-26T10:00:00Z' }
+const change: Answer['rules'][number] = { id: 'v1', project: 'p', audience: 'leads', message: 'm9', since: '2026-12-26T11:00:00Z' }
 
-it('a question the agent does not wait for has no row here', async () => {
-  const n = waits()
-  await draw({ ...n, messages: [question, ...n.messages] })
-  expect(rows('message')).toHaveLength(n.messages.length)
-  await draw({ ...n, gates: [], approvals: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], cut_off: [], messages: [question] })
-  expect(host.querySelector('[data-fresh]')).toBeNull()
+describe('a question that waits and a suggested change of the rules are one row each, among what blocks', () => {
+  const only = (o: Partial<AllNeeds>): AllNeeds => ({ ...waits(), project_titles: { p: 'Har\u202ebor' }, gates: [], messages: [], sign_in: [], ...o })
+
+  it('a question: who asks, a worker with its role; what it asks, and how many more; its project and intent; it opens its card, and holds no answer', async () => {
+    await draw(only({ questions: [question, { ...question, message: 'q2', agent_name: 'manager', role: 'manager', task: null, intent: null, more: 0 }] }))
+    expect(group('blocking')!.querySelector('h3')!.textContent).toBe('Blocking 2')
+    const [worker, manager] = rows('question')
+    expect([worker, manager].map(r => r!.querySelector('.title')!.textContent)).toEqual(['fire⟨U+202E⟩fox worker asks', 'manager asks'])
+    expect([worker, manager].map(r => r!.querySelector('.meta')!.textContent)).toEqual(['Har⟨U+202E⟩bor / Quotas ⟨U+202E⟩used up', 'Har⟨U+202E⟩bor'])
+    expect([worker, manager].map(r => r!.querySelector('.top')!.textContent)).toEqual(['Which colour⟨U+202E⟩ of the two?+1', 'Which colour⟨U+202E⟩ of the two?'])
+    expect(worker!.querySelector('.top')!.getAttribute('title')).toBe('Which colour⟨U+202E⟩ of the two?')
+    expect(worker!.querySelectorAll('button, textarea, input')).toHaveLength(1)
+    await act(async () => head(worker!).click())
+    expect(svc.calls).toContainEqual(['message', 'q1'])
+    expect(moved).toEqual([{ message: f.asks.card.message.id }])
+    // Answered or settled while the list is open: it no longer waits, and is not counted.
+    await draw(only({}))
+    expect(rows('question').map(r => r.textContent!.includes('no longer waits'))).toEqual([true, true])
+    expect(group('blocking')!.querySelector('h3')!.textContent).toBe('Blocking 0')
+  })
+
+  it('a change of the rules: of which text, its project; it opens the window of that text', async () => {
+    const opened: unknown[] = []
+    await act(async () => root.render(frame(
+      <RulesContext.Provider value={{ open: (...a) => void opened.push(a), ask: () => () => {}, project: null, rules: undefined }}>
+        <SharedNeeds.Provider value={{ data: only({ rules: [change, { ...change, message: 'm8', audience: 'everyone' }, { ...change, message: 'm7', audience: 'manager' }] }), error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>
+      </RulesContext.Provider>,
+    )))
+    expect(rows('rules').map(r => r.querySelector('.title')!.textContent)).toEqual(['Change the rules for running the work', 'Change the rules for everyone', 'Change the rules for the manager'])
+    expect(rows('rules')[0]!.querySelector('.meta')!.textContent).toBe('Har⟨U+202E⟩bor')
+    expect(rows('rules')[0]!.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(rows('rules')[0]!).click())
+    expect(opened).toEqual([['p', 'leads']])
+  })
 })
 
 describe('a new row sounds and notifies (7.2, 18)', () => {
@@ -622,21 +654,21 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     await tell({ ...before, approvals: [{ ...a }] })
     expect(told.notified).toEqual([])
     // What comes then does.
-    await tell({ ...before, approvals: [a], messages: [...before.messages, question] })
-    expect(told.notified.map(x => x[2])).toEqual([`message:${question.id}`])
+    await tell({ ...before, approvals: [a], questions: [question] })
+    expect(told.notified.map(x => x[2])).toEqual(['message:q1'])
   })
 
   it("a notification is not closed by the window coming to the front, only by its row leaving", async () => {
     const before = waits()
     await tell(before)
-    const more = { ...before, messages: [...before.messages, question] }
+    const more = { ...before, questions: [question] }
     await tell(more)
     expect(told.notified).toHaveLength(1)
     front = true
     await tell({ ...more })
     expect(told.closed).toEqual([])
     await tell(before)
-    expect(told.closed).toEqual([`message:${question.id}`])
+    expect(told.closed).toEqual(['message:q1'])
   })
 
   it('what was there at load is not news; a row that comes is, once; one that only changes is not', async () => {
@@ -653,12 +685,30 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     expect([told.played.length, told.notified.length]).toEqual([1, 1])
   })
 
-  it('a question the agent does not wait for is news as any message to the user', async () => {
-    const n = waits()
+  it('a question and a change of the rules are news once each, and not when they are settled; each opens its card', async () => {
+    const n = { ...waits(), project_titles: { p: 'Har\u202ebor' } }
     await tell(n)
-    await tell({ ...n, messages: [...n.messages, question] })
-    expect(told.played).toEqual([[`message:${question.id}`]])
-    expect(told.notified.map(x => x[1])).toEqual(['Which colour?'])
+    await tell({ ...n, questions: [question] })
+    await tell({ ...n, questions: [question], rules: [change] })
+    await tell({ ...n, questions: [{ ...question }], rules: [change] })
+    expect(told.played).toEqual([['message:q1'], ['message:m9']])
+    expect(told.notified.map(x => x.slice(0, 3))).toEqual([['fire⟨U+202E⟩fox worker asks', 'Which colour⟨U+202E⟩ of the two?', 'message:q1'], ['Change the rules for running the work', 'Har⟨U+202E⟩bor', 'message:m9']])
+    for (const [, , , o] of told.notified) await act(async () => (o as { open: () => void }).open())
+    expect(svc.calls.filter(c => c[0] === 'message').map(c => c[1])).toEqual(['q1', 'm9'])
+    expect(moved).toEqual([{ message: f.asks.card.message.id }, 'the conversation', { message: f.asks.card.message.id }, 'the conversation'])
+    await tell(n)
+    expect([told.played.length, told.notified.length, told.closed]).toEqual([2, 2, ['message:q1', 'message:m9']])
+  })
+
+  it('a command’s summary is drawn strictly: a space that is not the plain one is marked', async () => {
+    const a = asks().approvals[0]!
+    const row = { ...a, approval: { ...a.approval, kind: 'command' as const, summary: 'rm\u00a0-rf ~/x' } }
+    await tell(waits())
+    await tell({ ...waits(), approvals: [row] })
+    expect(told.notified.map(x => x[1])).toEqual(['rm⟨U+00A0⟩-rf ~/x'])
+    await draw({ ...asks(), approvals: [row] }, f.asks.projects)
+    const top = rows('approval')[0]!.querySelector('.top')!
+    expect([top.textContent, top.getAttribute('title')]).toEqual(['rm⟨U+00A0⟩-rf ~/x', 'rm⟨U+00A0⟩-rf ~/x'])
   })
 
   it('a machine that falls due is news once; one cut off again is news again; it opens its card', async () => {

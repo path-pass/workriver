@@ -140,7 +140,7 @@ fn reply_head() {
     let intent = &t.intent;
     let lead = &t.lead.id;
     let (delegation, prompt) = hand_over(&k, lead).unwrap();
-    assert_eq!(prompt, format!("[workriver] from workriver · message {delegation} · about intent {intent} · reply: --intent {intent}\n\nThis intent is delegated to you."));
+    assert_eq!(prompt, format!("[workriver] from workriver · message {delegation} · about intent {intent} · reply: --intent {intent} --thread {delegation}\n\nThis intent is delegated to you."));
 
     // Reply to a reply: chat accepts only the original channel message as a root.
     let root = k.post_at(intent, None, manager(w), Recipient::Teamlead, "question");
@@ -166,7 +166,9 @@ fn reply_head_names_the_task_for_every_task_event_a_finding_for_what_is_added_to
         let word = if kind.is_task() { "task".to_string() } else if matches!(kind, RecordKind::FindingNoted | RecordKind::FindingDecided) { "finding".into() } else { kind.code() };
         let prompt = notice.form(None, false, None);
         let head = prompt.lines().next().unwrap();
-        assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
+        // A question's card is no notice: its record is who asked, and the head names that one already.
+        let about = if kind == RecordKind::Question { String::new() } else { format!(" · about {word} {id}") };
+        assert_eq!(head, format!("[workriver] from workriver · message {0}{about} · reply: --intent {intent} --thread {0}", notice.id), "{kind:?}");
     }
 }
 

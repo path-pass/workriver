@@ -29,7 +29,7 @@
 //! implement `Others` where `node` puts the backend together; until then the tests stand in.
 
 mod kinds;
-mod options;
+pub(crate) mod options;
 mod outputs;
 mod posts;
 mod cause;
@@ -153,6 +153,8 @@ pub trait Others<B: Backend>: Send + Sync {
     fn news(&self, unit: &mut B::Unit<'_>, agent: &AgentId) -> Result<(), Fault>;
     /// `inputs`: a request has yet to settle.
     fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
+    /// `inputs`: the first question of the agent that waits for the user.
+    fn waiting_question(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<MessageId>, Fault>;
     /// `inputs`: a request still needs the user's answer.
     fn unanswered_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault>;
     /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
@@ -237,9 +239,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// The record card of a started to-do, in the project's channel (decision 134). No
     /// recipient (W18a).
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
-    /// A suggested text of the project's rules, by the manager to the user; or what became of
-    /// one, to the manager or a teamlead (W2b to W2d).
-    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error>;
+    /// A suggested text of the project's rules, by the manager, a card to nobody: its own row is
+    /// what waits for the user; or what became of one, to the manager or a teamlead (W2b to W2d).
+    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Option<Recipient>, rules: &RulesId, text: &str) -> Result<MessageId, Error>;
     /// A suggested schedule, by the manager to the user; or the user's answer, to the manager
     /// (W43, W44).
     fn schedule_suggestion(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, schedule: &ScheduleId, text: &str) -> Result<MessageId, Error>;
@@ -2441,12 +2443,16 @@ pub(crate) fn finished<'t>(row: &Row, id: &IntentId, team: Option<&'t Team>) -> 
         .ok_or_else(|| Error::Invalid(Why::new("work.team_not_finished", format!("{row}: the team of intent {id} has not finished")).with("row", row.id).with("intent", &id)))
 }
 
-/// W17. Only a finished team needs the agent and approval reads.
+/// W17. Only a finished team needs the agent, question and approval reads. A question of the
+/// teamlead keeps it open (X3), so it is named first.
 pub(crate) fn finishable<B: Backend>(row: &Row, id: &IntentId, team: Option<&Team>, others: &dyn Others<B>, view: &B::View<'_>) -> Result<(), Error> {
     let team = finished(row, id, team)?;
     team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
     let agents = others.agents_of(view, id)?;
     if let Some(a) = agents.iter().find(|a| !a.closed()) {
+        if let Some(q) = others.waiting_question(view, &a.agent.id)? {
+            return Err(Error::Invalid(Why::new("work.question_waits", format!("{row}: question {q} of the intent's agent {} waits for the user", a.agent.id)).with("row", row.id).with("agent", &a.agent.id).with("question", &q)));
+        }
         return Err(Error::Invalid(Why::new("work.agent_not_closed", format!("{row}: agent {} of the intent is not closed", a.agent.id)).with("row", row.id).with("agent", &a.agent.id)));
     }
     for a in &agents {
@@ -2539,12 +2545,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
 /// W2b's to W2d's messages, posted in `projects`' unit.
 impl<B: WorkStore + ProjectsStore + MergesStore> RulesPosts<B> for Work<'_, B> {
     fn suggested(&self, unit: &mut B::Unit<'_>, by: &Poster, project: &ProjectId, rules: &RulesId, why: &str) -> Result<MessageId, Error> {
-        self.posts.rules(unit, by, &Place::main(Channel::Project(project.clone())), Recipient::Human, rules, why)
+        self.posts.rules(unit, by, &Place::main(Channel::Project(project.clone())), None, rules, why)
     }
 
     fn manager_told(&self, unit: &mut B::Unit<'_>, project: &ProjectId, under: Option<&MessageId>, rules: &RulesId, text: &str) -> Result<(), Error> {
         let place = Place { channel: Channel::Project(project.clone()), root: under.cloned() };
-        self.posts.rules(unit, &system()?, &place, Recipient::Manager, rules, text).map(drop)
+        self.posts.rules(unit, &system()?, &place, Some(Recipient::Manager), rules, text).map(drop)
     }
 
     fn teamleads_told(&self, unit: &mut B::Unit<'_>, project: &ProjectId, rules: &RulesId, text: &str) -> Result<(), Error> {
@@ -2559,7 +2565,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> RulesPosts<B> for Work<'_, B> {
             }
         }
         for place in told {
-            self.posts.rules(unit, &system()?, &place, Recipient::Teamlead, rules, text)?;
+            self.posts.rules(unit, &system()?, &place, Some(Recipient::Teamlead), rules, text)?;
         }
         Ok(())
     }

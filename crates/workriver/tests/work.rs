@@ -2165,7 +2165,7 @@ fn a_worker_claim_reserves_the_name_in_just_its_intent() {
         let new = NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: None };
         w.n.b.write(|u| workriver::agents::claim_worker(w.n.b, u, &w.n.me, row, &w.project, &t.intent, &new, &t.lead.id, None))
     };
-    invalid(claim(&one, "teamlead"), "is taken");
+    invalid(claim(&one, "teamlead"), "and not workriver, user, you, human, manager, teamlead, ");
     let id = claim(&one, "builder").unwrap();
     invalid(claim(&one, "builder"), "is taken");
     claim(&two, "builder").unwrap();

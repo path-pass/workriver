@@ -54,6 +54,7 @@ pub(super) fn posts() -> super::Operations {
     vec![
         // The guard bounds the post's body (`answer::POST_BUDGET`), not the framework.
         (POST_ROUTE, post(write).layer(DefaultBodyLimit::disable())),
+        ("/api/questions/{id}/settle", post(settle)),
     ]
 }
 
@@ -264,6 +265,8 @@ pub(super) struct PostIn {
     to: Option<String>,
     text: String,
     draft: Option<String>,
+    /// An agent's question to the user; the text is its background.
+    ask: Option<inputs::Question>,
 }
 
 /// A conversation's page (R14): its messages, where it was read up to forward, the positions
@@ -392,8 +395,19 @@ async fn write(State(e): State<Arc<Entry>>, called: Called, request: Request) ->
     let to = p.to.map(|t| wc::Recipient::from_code(&t).ok_or_else(|| Refusal::invalid("http.bad_recipient", format!("{t:?} is not human, manager, teamlead or agent:<id>")))).transpose()?;
     let draft = p.draft.map(|d| id(&d, DraftId::parse, "draft id")).transpose()?;
     blocking(move || {
-        let post = inputs::Post { place, to, text: p.text, draft, files: stored(&e, &sent)? };
+        let post = inputs::Post { place, to, text: p.text, draft, files: stored(&e, &sent)?, ask: p.ask };
         let m = inputs::post(e.parts.b, e.parts.chat, &called.caller, &post)?;
+        message_now(&e, &called, &m)
+    })
+    .await
+}
+
+/// `POST /api/questions/{id}/settle` (W23b, T18b): answers the question's card as its asker reads
+/// it now.
+async fn settle(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<String>) -> Answer<Receipt<MessageOne>> {
+    let m = id(&m, MessageId::parse, "question id")?;
+    blocking(move || {
+        inputs::question::settle(e.parts.b, e.parts.chat, &called.caller, &m)?;
         message_now(&e, &called, &m)
     })
     .await

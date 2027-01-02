@@ -326,6 +326,8 @@ pub trait Port: Backend {
     fn set_rules_state(&self, own: Own, unit: &mut Self::Unit<'_>, id: &RulesId, state: RulesState) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn rules(&self, own: Own, view: &Self::View<'_>, id: &RulesId) -> Result<Option<Rules>, Fault>;
+    /// Every project's suggestions not answered, oldest first.
+    fn suggestions(&self, own: Own, view: &Self::View<'_>) -> Result<Vec<Rules>, Fault>;
     /// A project's versions in force and open suggestions, of its three texts.
     /// Needs: read in a unit, they cannot change before that unit commits (the number check).
     fn standing_rules(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault>;

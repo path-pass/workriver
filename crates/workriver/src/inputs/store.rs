@@ -5,9 +5,11 @@
 
 use workriver_unit::{Backend, Fault};
 
+use crate::access::AgentRef;
 use crate::agents::{CloseOutcome, Listed};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, MachineId, MessageId, TaskId, ThingId};
+use super::question::Row;
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, TaskId, ThingId};
 use crate::work::{GateRefusal, Verdict};
 
 /// The witness of a call from inside `inputs`.
@@ -142,6 +144,20 @@ pub trait Port: Backend {
     fn pending_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Approval>, Fault>;
     /// Every request pending, oldest first.
     fn waiting(&self, own: Own, view: &Self::View<'_>) -> Result<Vec<Waiting>, Fault>;
+
+    /// Writes the row of the question of `card`, which `agent` asks: open, at its first opening.
+    fn insert_question(&self, own: Own, unit: &mut Self::Unit<'_>, card: &MessageId, agent: &AgentRef, intent: Option<&IntentId>) -> Result<(), Fault>;
+    /// Those of `cards` that are a question's, in no order.
+    /// Needs: read in a unit, no other unit writes one before that unit commits.
+    fn questions_in(&self, own: Own, view: &Self::View<'_>, cards: &[MessageId]) -> Result<Vec<Row>, Fault>;
+    /// The questions open, all or `agent`'s, oldest first.
+    fn open_questions(&self, own: Own, view: &Self::View<'_>, agent: Option<&AgentId>) -> Result<Vec<Row>, Fault>;
+    /// The open question of `card` is answered by `message`.
+    fn answer_question(&self, own: Own, unit: &mut Self::Unit<'_>, card: &MessageId, message: &MessageId) -> Result<(), Fault>;
+    /// The open question of `card` is settled.
+    fn settle_question(&self, own: Own, unit: &mut Self::Unit<'_>, card: &MessageId) -> Result<(), Fault>;
+    /// The question answered by `message`, if one is, is open at its next opening.
+    fn reopen_question(&self, own: Own, unit: &mut Self::Unit<'_>, message: &MessageId) -> Result<(), Fault>;
 
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);

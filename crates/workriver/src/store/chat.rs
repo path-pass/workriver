@@ -69,6 +69,27 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// The card of a question asked before schema version 5, with the message the user answered it by.
+pub struct Card {
+    pub id: String,
+    pub at: String,
+    pub agent: String,
+    pub project: String,
+    pub intent: Option<String>,
+    pub answer: Option<String>,
+}
+
+/// Chat's part of schema version 5: every question's card, for the owner of questions. From then on
+/// no card of one, nor of suggested rules, is a message to the user: what waits has its own rows.
+pub fn v5(c: &Connection) -> rusqlite::Result<Vec<Card>> {
+    let cards = c.prepare(
+        "SELECT q.id, q.created_at, q.author, q.project_id, q.intent_id, a.id FROM message q
+         LEFT JOIN message a ON a.author = 'human' AND a.draft = q.id WHERE q.record_kind = 'question' ORDER BY q.rowid",
+    )?.query_map([], |r| Ok(Card { id: r.get(0)?, at: r.get(1)?, agent: r.get(2)?, project: r.get(3)?, intent: r.get(4)?, answer: r.get(5)? }))?.collect();
+    c.execute("UPDATE message SET recipient = NULL WHERE recipient = 'human' AND record_kind IN ('question', 'rules')", [])?;
+    cards
+}
+
 fn broken(what: &str) -> Fault {
     Fault::new(FaultKind::Broken, what)
 }
@@ -320,6 +341,12 @@ impl Port for Sqlite {
             .and_then(|mut st| st.query_row(params![author_code(author), draft], |r| r.get(0)).optional())
             .map_err(fault)?;
         got.map(|s| id(MessageId::parse, &s)).transpose()
+    }
+
+    fn user_wrote(&self, _: Own, view: &View<'_>, channel: &ChannelKey, root: &MessageId, after: &MessageId) -> Result<bool, Fault> {
+        view.conn().prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM message WHERE project_id = ?1 AND intent_id IS ?2 AND thread_root = ?3 AND author = 'human' AND pos > (SELECT pos FROM message WHERE id = ?4))",
+        ).map_err(fault)?.query_row(params![channel.project.as_str(), channel.intent.as_ref().map(|i| i.as_str()), root.as_str(), after.as_str()], |r| r.get(0)).map_err(fault)
     }
 
     fn message(&self, _: Own, view: &View<'_>, id: &MessageId) -> Result<Option<Message>, Fault> {

@@ -216,8 +216,12 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.card(unit, by, Post { place: channel, agent: None, text, kind: RecordKind::Todo, id: todo.to_string() })
     }
 
-    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, to, Post { place, agent: None, text, kind: RecordKind::Rules, id: rules.to_string() })
+    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Option<Recipient>, rules: &RulesId, text: &str) -> Result<MessageId, Error> {
+        let post = Post { place, agent: None, text, kind: RecordKind::Rules, id: rules.to_string() };
+        match to {
+            Some(to) => self.post(unit, by, to, post),
+            None => self.card(unit, by, post),
+        }
     }
 
     fn schedule_suggestion(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, schedule: &ScheduleId, text: &str) -> Result<MessageId, Error> {

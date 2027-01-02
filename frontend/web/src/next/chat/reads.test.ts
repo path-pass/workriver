@@ -3,6 +3,7 @@ import { Refused, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { ALWAYS, Live, READ_EVERY_MS, Stopped, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/messages'
+import type { Kind, Notice } from '../api/stream'
 import { forward, type Held } from './list'
 import { Reads } from './reads'
 
@@ -72,6 +73,7 @@ function reads(s: ReturnType<typeof service>, at?: string) {
   return { r, seen, unread, last: () => seen[seen.length - 1]! }
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
+const of = (...kinds: Kind[]): Notice => ({ kinds })
 
 describe("a read's answer (page.md 21.2 rule 4)", () => {
   it('a first page arriving after a newer jump is never shown', async () => {
@@ -153,8 +155,11 @@ describe('to the newest (page.md 7.1)', () => {
     void c.r.read(ALWAYS)
     await s.answer([m('x', 1)], 1)
     expect(c.last().heard).toBe(false)
+    // Another kind may change how a card stands, and is no new message; nor does a stream that is back name one.
+    for (const other of [of('inputs', 'work'), undefined]) c.r.heard(other)
+    expect(c.last().heard).toBe(false)
     // A notice of chat: the list says it was heard.
-    c.r.chat()
+    c.r.heard(of('inputs', 'chat'))
     expect(c.last().heard).toBe(true)
     c.r.newest()
     // Read from the newest: a new list; the page on of the old one is not used when it comes.
@@ -171,17 +176,41 @@ describe('to the newest (page.md 7.1)', () => {
     const c = reads(s, 'x')
     void c.r.read(ALWAYS)
     await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
-    c.r.chat()
+    c.r.heard(of('chat'))
     expect(c.last().heard).toBe(true)
     // Read on to the newest: the list reaches it, the notice is read.
     void c.r.onward(c.last().held!)
     await s.answer(page(['y'], { upto: 'u2' }))
     expect(c.last().held!.end).toBe(true)
     expect(c.last().heard).toBe(false)
-    // Its last page dropped (the reader went up): away again, with no notice since.
+    // The view meets its last row, then the reader goes up and its last page is dropped: away again, with no notice since.
+    c.r.drawn(['y'], 'y')
+    c.r.drawn(['x'])
     c.r.keep(c.last().held!, 0, 0)
     expect(c.last().held!.end).toBe(false)
     expect(c.last().heard).toBe(false)
+  })
+
+  it.each([
+    ['came while the reader was up: it is said', false],
+    ['was seen before the reader went up: it is not said', true],
+  ])('a newest message dropped with its page that %s', async (_, met) => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { upto: 'u1' }))
+    c.r.drawn(['x'], 'x')
+    c.r.drawn(['x'])
+    // Its notice says nothing: the list reaches the newest and reads it.
+    c.r.heard(of('chat'))
+    void c.r.read(ALWAYS)
+    await s.answer(page(['y'], { upto: 'u2' }))
+    expect(ids(c.last().held)).toEqual(['x', 'y'])
+    if (met) c.r.drawn(['y'], 'y')
+    c.r.drawn(['x'])
+    c.r.keep(c.last().held!, 0, 0)
+    expect(c.last().held!.end).toBe(false)
+    expect(c.last().heard).toBe(!met)
   })
 
   it('asked again before the newest has come, it reads it once', async () => {
@@ -583,9 +612,9 @@ describe('a page kept beside the view comes into it (page.md 7.1)', () => {
     await s.answer({ messages: span(1, 50), upto: 'u51' })
     c.r.drawn(names(1, 50))
     expect(s.waiting, 'both pages are read as they came').toBe(0)
-    /** A notice of chat, and the read it brings, of the rows drawn. */
-    const notice = async () => {
-      c.r.chat()
+    /** A notice, and the read it brings, of the rows drawn. */
+    const notice = async (n?: Notice) => {
+      c.r.heard(n)
       void c.r.read(ALWAYS)
       await s.answer({ messages: [], upto: 'u' })
       await s.answer(span(1, 50))
@@ -596,7 +625,7 @@ describe('a page kept beside the view comes into it (page.md 7.1)', () => {
   it('a notice came since it was read: its rows are read again, once, with no other notice', async () => {
     const { s, c, notice, row } = await two()
     // Read in another window: the notice reads what is drawn alone.
-    await notice()
+    await notice(of('chat'))
     expect(s.byIds).toEqual([names(1, 50)])
     expect(row(51)).toMatchObject({ replies: 1, replies_unread: true })
     c.r.drawn(names(1, 100))
@@ -612,14 +641,26 @@ describe('a page kept beside the view comes into it (page.md 7.1)', () => {
     expect(s.waiting).toBe(0)
   })
 
+  it.each([['the record a card shows', of('inputs')], ['an agent', of('agents')], ['a stream that is back', undefined]])('however many notices came of %s, it is read again once', async (_, n) => {
+    const { s, c, notice } = await two()
+    for (let k = 0; k < 3; k++) await notice(n)
+    expect(s.byIds).toEqual(Array(3).fill(names(1, 50)))
+    c.r.drawn(names(51, 100))
+    await s.answer({ messages: [], upto: 'u' })
+    expect(s.byIds.slice(3)).toEqual([names(51, 100)])
+    await s.answer(span(51, 100))
+    c.r.drawn(names(1, 100))
+    expect(s.waiting).toBe(0)
+  })
+
   it('it comes into the view, or the notice comes, while a read is on its way: read after it', async () => {
     const { s, c, notice } = await two()
-    await notice()
+    await notice(of('chat'))
     void c.r.read(ALWAYS)
     await s.answer({ messages: [], upto: 'u' })
     c.r.drawn(names(51, 100))
     expect(s.waiting, 'the one on its way').toBe(1)
-    c.r.chat()
+    c.r.heard(of('chat'))
     await s.answer(span(1, 50))
     await s.answer({ messages: [], upto: 'u' })
     expect(s.byIds[s.byIds.length - 1]).toEqual(names(51, 100))
@@ -738,7 +779,7 @@ describe('a failure the service answered with (page.md 11): the list that stands
     live.first()
     const seen: { held?: Held; error?: unknown }[] = []
     const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => reader.poke(), failed: (e, of) => reader.failed(e, of) }, 'x', (held, error) => seen.push({ held, error }))
-    const reader = live.open({ kinds: ['chat'], read: life => r.read(life), heard: () => r.chat() })
+    const reader = live.open({ kinds: ['chat'], read: life => r.read(life), heard: n => r.heard(n) })
     // Not at once: a view's reads keep a pause between them (live.ts).
     const read = () => {
       reader.poke()

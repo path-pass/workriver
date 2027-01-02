@@ -53,7 +53,7 @@ fn guide_offline() {
         "Write to the user in the language the user writes in."] {
         assert!(manager.contains(rule), "{rule}");
     }
-    assert!(chat.contains("agent:ID") && chat.contains("--to human --file - <<'END'\nI received your message.\nEND"));
+    assert!(chat.contains("agent:ID"));
     assert!(chat.contains("Send files with the message.") && chat.contains("--attach \"$FILE\" --file -"));
     run(&mut cli(&["guide", "../Cargo.toml"]), 2);
     assert_eq!(run(&mut cli(&["brief"]), 2), MISSING);
@@ -203,7 +203,7 @@ fn post_as_agent() {
     let line = outcome(child.wait_with_output().unwrap(),0,&fx.manager);
     sent.unwrap();
     let reply = message(&s,&user,&saved(&fx,1,manager));
-    assert_eq!(line,format!("message {} to human\n",reply["id"].as_str().unwrap()));
+    assert_eq!(line,format!("message {} to human, to read; only --ask waits for an answer\n",reply["id"].as_str().unwrap()));
     assert_eq!(reply["author"],json!({"kind":"agent","agent":manager.as_str()}));
     assert_eq!(reply["place"],json!({"channel":{"kind":"project","id":p},"root":root}));
     assert_eq!(reply["text"],answer);
@@ -324,7 +324,7 @@ fn write_outcomes() {
     std::fs::write(&file,"from file\n").unwrap();
     let receipt = run(&mut from_file,0);
     let m = message(&s,&user,&saved(&fx,1,lead));
-    assert_eq!(receipt,format!("message {} to human\n",m["id"].as_str().unwrap()));
+    assert_eq!(receipt,format!("message {} to human, to read; only --ask waits for an answer\n",m["id"].as_str().unwrap()));
     assert_eq!(m["text"],"from file\n");
     assert_eq!(lose_answer(port,token,&args,false),"result unknown. Check workriver kept before sending another command.\n");
     assert_eq!(message(&s,&user,&saved(&fx,2,lead))["text"],"an update");
@@ -373,6 +373,74 @@ fn write_outcomes() {
     assert_eq!(count(&fx),6);
     assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='forbidden'",[],|r| r.get::<_,i64>(0)).unwrap(),0);
     assert!(!s.log().contains(token));
+}
+
+/// `chat post --ask` and `chat settle`: what they print and refuse, how a question is drawn where it
+/// is read, in each of its states, and the caller's own in its brief.
+#[test]
+fn asking_the_user() {
+    let codex = r#"{"item":"q","text":"Codex asks","questions":[{"title":"Which\u2028\"colour\"?","options":["red"]},{"title":"How many?"}]}"#;
+    let (mut fx,s,user) = serve_fx(Fx::with(|w,team,_| {
+        let row = workriver::agents::question::Row { seq:1, at:"2026-12-28T14:02:00.000Z", body:codex };
+        workriver::agents::question::cards(w.n.b,w.n.chat,&team.lead.id,"0123456789abcdef0123456789abcdef",1,std::iter::once(row)).unwrap();
+    }));
+    for blind in [false,true] { roles::resume(&mut fx,&s,&user,blind); }
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let (lead,worker) = (&fx.teamlead,&fx.worker);
+    let to = |token: &str,args: &[&str],code| run(&mut agent(port,token,args),code);
+    let ask = |token: &str,more: &[&str],code| to(token,&[&["chat","post","--intent",i,"--ask"][..],more].concat(),code);
+    let one = |said: String| said.strip_prefix("question ").and_then(|s| s.strip_suffix(" to human, open: it waits until answered\n")).unwrap_or_else(|| panic!("{said}")).to_owned();
+
+    let id = one(ask(lead,&["Which size?","--option","S","--option","L \"large\"","--text","We sell in two."],0));
+    for more in [&["Which?","--to","human"][..],&["Which?","--thread",&id],&["Which?","--text","a","--file","b"]] { ask(lead,more,2); }
+    for args in [&["--option","S","--text","x","--to","human"][..],&["--text","x"],&["--to","human"]] {
+        to(lead,&[&["chat","post","--intent",i][..],args].concat(),2);
+    }
+    let refused = |text: &str| format!("refused: {text}\n");
+    assert_eq!(ask(lead,&["Which size?"],1),refused(&format!("You asked this already: message {id}. It waits for the user.")));
+    assert_eq!(ask(lead,&["Which shape?","--option","round"],1),refused("Ask one matter in one line of at most 200 characters, with 2 to 8 different options or none."));
+    assert_eq!(to(lead,&["chat","post","--intent",i,"--thread",&id,"--to","human","--text","Please answer"],1),
+        refused(&format!("Question {id} waits for the user here. To change it: workriver chat settle {id}, then ask again.")));
+    assert_eq!(ask(&fx.blind,&["Which?"],1).split(':').next(),Some("refused"));
+
+    // Where it is read.
+    // Its head names it by its own id alone: the one that settles it.
+    let drawn = |id: &str| [to(lead,&["chat","show",id],0),to(worker,&["chat","read","--intent",i],0)];
+    let asks = "\nasks the user: \"Which size?\" options: \"S\" \"L \\\"large\\\"\"\nstate: ";
+    let stands = |id: &str,asks: &str,state: &str| for text in drawn(id) {
+        assert!(text.contains(&format!("{asks}{state}\n  | ")),"{state}: {text}");
+        assert!(text.contains(&format!(" (teamlead) · message {id} · reply: ")) || text.contains(&format!(" (worker) · message {id} · reply: ")),"{text}");
+    };
+    stands(&id,asks,"open");
+    let of_codex = store(&fx).query_row("SELECT id FROM question WHERE agent_id=?1 AND id<>?2",[fx.team.lead.id.as_str(),&id],|r| r.get::<_,String>(0)).unwrap();
+    let codex_asks = "\nasks the user: \"Which \\\"colour\\\"?\" options: \"red\"\nasks the user: \"How many?\"\nstate: ";
+    stands(&of_codex,codex_asks,"open");
+
+    // The brief of who asked names its own, with the command that settles one; Codex's has none.
+    let waits = format!("question {id} \"Which size?\" to settle it: workriver chat settle {id}\n");
+    let brief = |token: &str| to(token,&["brief"],0);
+    let text = brief(lead);
+    assert!(text.contains(&waits) && text.contains(&format!("question {of_codex} \"Which \\\"colour\\\"?\"\n")),"{text}");
+    assert!(!brief(worker).contains(&id) && !brief(&fx.manager).contains(&id));
+    let of_worker = one(ask(worker,&["Mine?"],0));
+    let of_manager = one(to(&fx.manager,&["chat","post","--project",fx.w.project.as_str(),"--ask","Yours?"],0));
+    assert!(brief(worker).contains(&format!("\nWaiting on the user: question {of_worker} \"Mine?\" ")));
+    assert!(brief(&fx.manager).contains(&format!("question {of_manager} \"Yours?\" ")));
+    assert!(!brief(&fx.blind).contains("Waiting on the user"));
+
+    // The word the fake harness takes as a turn that says something: the answer arrives.
+    let answer = ok(post(s.port,POST,&user,&json!({"place":format!("intent:{i}"),"root":id,"to":format!("agent:{}",fx.team.lead.id),"text":"reply","draft":id})))["message"]["id"].clone();
+    let answer = answer.as_str().unwrap();
+    stands(&id,asks,&format!("answered by the user: message {answer}"));
+    assert!(!brief(lead).contains(&waits));
+    assert_eq!(to(lead,&["chat","settle",&id],1),refused(&format!("Question {id} was answered by the user: message {answer}.")));
+    assert!(to(lead,&["chat","settle",&of_worker],1).starts_with("refused: "));
+    to(lead,&["chat","settle","../session"],2);
+    for _ in 0..2 { assert_eq!(to(worker,&["chat","settle",&of_worker],0),format!("question {of_worker} settled\n")); }
+    stands(&of_worker,"\nasks the user: \"Mine?\"\nstate: ","settled by its asker");
+    store(&fx).execute("UPDATE intent SET state='done' WHERE id=?1",[i]).unwrap();
+    assert!(to(&fx.manager,&["chat","show",&of_codex],0).contains(&format!("{codex_asks}over\n")));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 // the word joiner, a byte order mark, a filler, the tags) as its code point, so two texts that
 // differ never look the same. One class: Unicode's Default_Ignorable_Code_Point (security.md).
 import { describe, expect, it } from 'vitest'
-import { visible, visibleStrict } from './visible'
+import { visible, visibleLine, visibleStrict } from './visible'
 
 describe('visible', () => {
   it('a zero-width joiner between two letters is shown, as the direction controls are (P1-5)', () => {
@@ -78,4 +78,8 @@ describe('visibleStrict: for a command, a folder, a path (no emoji exception)', 
     // A message, a name and a line of code keep their spaces as written.
     expect(visible('10\u00a0km\u202f\ufffc')).toBe('10\u00a0km\u202f\ufffc')
   })
+})
+
+it('visibleLine: as visibleStrict, and a tab and a line end are marked too', () => {
+  expect(visibleLine('/a\tb\nc\r\u00a0 d')).toBe('/a␉b␊c␍⟨U+00A0⟩ d')
 })

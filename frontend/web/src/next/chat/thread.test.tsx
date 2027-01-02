@@ -326,6 +326,79 @@ describe("a task's thread", () => {
   })
 })
 
+describe("an answer on its way in a question's thread", () => {
+  const of = { project: 'p', intent: 'i1', root: 'card' }
+  const row = (id: string, draft: string | null): Message => ({
+    id, project: 'p', place: { channel: { kind: 'intent', id: 'i1' }, root: id === 'card' ? null : 'card' }, author: { kind: 'user' },
+    kind: 'text', text: id, long: false, record: null, recipient: 'agent:w', created_at: '2026-12-10T08:00:00Z',
+    pos: got.rows.length + 1, replies: null, replies_shown: null, draft, attachments: [],
+  })
+  const drawn = () => [...host.querySelectorAll<HTMLElement>('[data-row]')].map(e => e.dataset.row)
+  const no = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'x', message: 'answered', params: {} }))
+  const send = (outboxes: Outboxes) =>
+    outboxes.of(of).add({ draft: 'card', message: { ...row(pendingId('card'), 'card') }, post: async () => ({ to: { channel: 'intent', id: 'i1', root: 'card' }, text: 'x', draft: 'card', files: [] }), byReceipt: () => {} })
+  const answer = async (post: () => Promise<unknown>) => {
+    const outboxes = new Outboxes(post)
+    send(outboxes)
+    await show(<Conversation of={of} talk={{ ...talk(), outboxes }} />)
+    await flush()
+    return outboxes
+  }
+
+  it('is drawn beside the answer of another window, which has the same draft, each a row of its own', async () => {
+    const error = vi.spyOn(console, 'error')
+    got.rows.push(row('card', null), row('theirs', 'card'))
+    await answer(no)
+    expect(drawn()).toEqual(['card', 'theirs', pendingId('card')])
+    expect(host.querySelector('[data-not-sent="refused"]')).not.toBeNull()
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('is the row its receipt names once that is here, also when the list had it before the receipt came', async () => {
+    let receipt!: (id: string) => void
+    got.rows.push(row('card', null), { ...row('mine', 'card'), long: true })
+    await answer(() => new Promise(r => (receipt = r)))
+    expect(drawn()).toEqual(['card', 'mine', pendingId('card')])
+    const mine = host.querySelector<HTMLElement>('[data-row="mine"]')!
+    const at = mine.querySelector('button')!
+    at.focus()
+    await act(async () => receipt('mine'))
+    await flush()
+    expect(drawn()).toEqual(['card', 'mine'])
+    // The reader was in it: it is the row it was.
+    expect(host.querySelector('[data-row="mine"]')).toBe(mine)
+    expect(document.activeElement).toBe(at)
+  })
+
+  it('removed, it leaves the row of another window as it was', async () => {
+    got.rows.push(row('card', null), row('theirs', 'card'))
+    await answer(no)
+    const theirs = host.querySelector('[data-row="theirs"]')
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'remove')!.click())
+    expect(drawn()).toEqual(['card', 'theirs'])
+    expect(host.querySelector('[data-row="theirs"]')).toBe(theirs)
+  })
+
+  it('becomes the written row where it stands; another sent after that, under the same draft, is a row beside it', async () => {
+    const error = vi.spyOn(console, 'error')
+    got.rows.push(row('card', null))
+    const outboxes = await answer(async () => `m${got.rows.length}`)
+    for (const id of ['m1', 'm2']) {
+      const before = [...host.querySelectorAll('[data-row]')]
+      expect(drawn().at(-1)).toBe(pendingId('card'))
+      got.rows.push(row(id, 'card'))
+      await act(async () => {
+        live.notice({ kinds: ['chat'] })
+        await new Promise(r => setTimeout(r, READ_EVERY_MS + 20))
+      })
+      expect(drawn()).toEqual(['card', 'm1', 'm2'].slice(0, got.rows.length))
+      expect([...host.querySelectorAll('[data-row]')]).toEqual(before)
+      if (id === 'm1') await act(async () => send(outboxes))
+    }
+    expect(error).not.toHaveBeenCalled()
+  })
+})
+
 describe('reopening from the intent channel', () => {
   it.each([
     ['done', 'finished', 'open', true, false],

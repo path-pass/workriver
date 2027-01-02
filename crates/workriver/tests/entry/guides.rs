@@ -4,7 +4,7 @@ use clap::Subcommand;
 
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
-    ("chat", 250, 4), ("task", 385, 10), ("manager-work", 400, 7),
+    ("chat", 250, 5), ("task", 385, 10), ("manager-work", 400, 7),
     ("plan", 540, 13), ("review", 300, 6), ("merge", 350, 9),
 ];
 
@@ -78,7 +78,7 @@ fn parse(line: &str) -> Result<(),String> {
     // Clap checks id syntax. Distinct values also let us check which record each
     // argument names, including repeated options such as --after.
     let tasks = &["task","reviews","after","blocks"][..];
-    let messages = &["message","thread","before"][..];
+    let messages = &["message","thread","before","question"][..];
     let ids = [
         ("T",tasks), ("REVIEW",tasks), ("GATE_OR_TASK",tasks), ("M",messages), ("ROOT",messages), ("O",&["output","input","reviews"]),
         ("I",&["intent"]), ("P",&["project"]), ("L",&["line"]), ("A",&["agent"]),
@@ -94,7 +94,8 @@ fn parse(line: &str) -> Result<(),String> {
             Some("SHA"|"ACTUAL") => "abcd1234",
             Some("HARNESS_NAME"|"NAME") => "sample",
             Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"BRIEF"|"ANSWER"|"TITLE"|"PURPOSE"|"DIR"|
-                "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
+                "JOB"|"FIX"|"HANDOFF"|"REASON"|"QUESTION"|"CHOICE") => "a value with spaces",
+            Some("OTHER_CHOICE") => "another value",
             Some(key) => ids.iter().find(|(name,_,_)| *name == key)
                 .ok_or_else(|| format!("unknown placeholder: {word}"))?.2.as_str(),
             None if !word.contains(['$', '"', '\'', '<', '>']) => word,
@@ -106,6 +107,10 @@ fn parse(line: &str) -> Result<(),String> {
     let mut cmd = &parsed;
     while let Some((_,sub)) = cmd.subcommand() { cmd = sub; }
     for key in cmd.ids().map(|k|k.as_str()) {
+        if key == "option" {
+            let given = cmd.get_raw(key).unwrap().collect::<Vec<_>>();
+            if given.iter().enumerate().any(|(n,v)|given[..n].contains(v)) { return Err(format!("the same option twice: {line}")) }
+        }
         if !ids.iter().any(|(_,fields,_)|fields.contains(&key)) { continue }
         for value in cmd.get_raw(key).unwrap() {
             if !ids.iter().any(|(_,fields,id)|fields.contains(&key) && value == id.as_str()) {
@@ -189,7 +194,7 @@ fn all_guides_parse() {
 #[test]
 fn manager_leaves_the_users_check_to_the_gate() {
     let guide = run(&mut cli(&["guide","manager-work"]),0);
-    assert!(guide.contains("Your brief says whether new merges need the user's yes. A gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer. \
+    assert!(guide.contains("Your brief says whether new merges need the user's yes. A gate carries the check: do not hold the team for the user's answer. \
         The user answers a gate on the page, and workriver tells the teamlead. Do not have the teamlead report to you in its place."),"{guide}");
 }
 
@@ -203,12 +208,12 @@ fn replies_stay_in_their_thread_and_agents_write_english() {
         assert!(guide.contains("Write to the user in the language the user writes in. Gates too. Between agents, in tasks, deliveries and commits, write English."),"{guide}");
     }
     let chat = run(&mut cli(&["guide","chat"]),0);
-    assert!(chat.contains("When it names no thread, the thread is that message's id. A new topic has no --thread."),"{chat}");
+    assert!(chat.contains("Use the place and recipient on the reply line. A new topic is one matter and has no --thread."),"{chat}");
     let manager = run(&mut cli(&["guide","manager-work"]),0);
     assert!(manager.contains("For a merge request, tell the teamlead in its thread to wait or merge now."),"{manager}");
     for name in ["chat","manager-work"] {
         for post in run(&mut cli(&["guide",name]),0).lines().filter(|l| l.starts_with("workriver chat post ")) {
-            assert!(post.contains(" --thread \"$ROOT\" "),"{name}: {post}");
+            assert!(post.contains(" --thread \"$ROOT\" ") || post.contains(" --ask "),"{name}: {post}");
         }
     }
 }
@@ -222,7 +227,22 @@ fn a_reply_line_without_a_recipient_leaves_it_to_the_agent() {
         assert!(guide.contains("and `reply:`, the place and `--to` to answer with. Without `--to`, choose one: --to nobody prompts no one."),"{guide}");
     }
     let chat = run(&mut cli(&["guide","chat"]),0);
-    assert!(chat.contains("When it names no recipient, and for a new topic, choose --to: human for the user, manager or teamlead for a role, agent:ID for one agent, or nobody to prompt no one."),"{chat}");
+    assert!(chat.contains("Without a recipient there, and for a new topic, --to is human (the user), manager, teamlead, agent:ID or nobody."),"{chat}");
+}
+
+/// How the user is asked: one matter a question, which waits and is settled by its asker, a go-ahead
+/// by a gate alone, no message beside a gate; and that a task's text begins with what matters. That
+/// nobody asks again in the thread is the refusal's to say, so the manager's recipe says it no more.
+#[test]
+fn the_user_is_asked_with_a_question_or_a_gate() {
+    let guide = |name: &str| run(&mut cli(&["guide",name]),0);
+    for (name,says) in [
+        ("chat","Ask the user with --ask: one matter, in one line; the text is its background. It waits until answered. Settle it once answered in words or no longer needed. \
+            A go-ahead (merge, release, money) is a gate, never --ask."),
+        ("chat","\nworkriver chat post --intent \"$I\" --ask \"$QUESTION\" --option \"$CHOICE\" --option \"$OTHER_CHOICE\" --file \"$FILE\"\nworkriver chat settle \"$M\"\n"),
+        ("task","Say what to do and when done, and send no message beside it."),
+        ("plan","A task's text begins with what matters."),
+    ] { assert!(guide(name).contains(says),"{name}: {says}"); }
 }
 
 /// What the words saved must not cost: when a recipe is read, what a note is on, and that a commit is not

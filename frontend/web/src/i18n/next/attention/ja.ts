@@ -11,6 +11,13 @@ const ja: OneForm<typeof en> = {
     decisions: '判断待ち',
     messages: 'メッセージ',
   },
+  asks: '{{agent}} からの質問',
+  more: '+{{count}}',
+  rules: {
+    everyone: '全員へのルールの変更',
+    leads: '作業の進め方のルールの変更',
+    manager: 'manager へのルールの変更',
+  },
   stopped: '{{task}}：{{agent}} が {{ago}}前に納品せずに止まりました',
   stoppedGone: '{{task}}：{{agent}} はもういません',
   leadGone: '{{intent}}：teamlead が動いていません',

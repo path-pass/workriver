@@ -1,12 +1,12 @@
-//! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates
-//! waiting, approvals pending (R10, without their answers: the row draws none) and sign-ins
-//! expired come whole,
-//! oldest first, as do the tasks an agent stopped on, the intents whose teamlead does not
-//! run and the projects whose manager is not started again; the unread messages to the user come
-//! as the first page of the `unread` list over every place, by conversation and then `pos`
-//! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. The machines cut off with
-//! work waiting come whole, the longest first. What the service itself keeps failing at is one
-//! line, of this process's memory ([`crate::agents::failing`]).
+//! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates waiting,
+//! approvals pending (R10, without their answers: the row draws none), questions that wait, changes
+//! of the rules suggested and sign-ins expired come whole, oldest first, as do the tasks an agent
+//! stopped on, the intents whose teamlead does not run and the projects whose manager is not
+//! started again; the unread messages to the user come as the first page of the `unread` list over
+//! every place, by conversation and then `pos` (21.2 rule 4), with `next` to go on by
+//! `GET /api/unread?after=`. The machines cut off with work waiting come whole, the longest first.
+//! What the service itself keeps failing at is one line, of this process's memory
+//! ([`crate::agents::failing`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,8 +23,9 @@ use workriver_chat as wc;
 use super::Entry;
 use super::answer::{Answer, Called, blocking};
 use super::projects::{Params, limit};
-use super::wire::{self, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineUnusable}, work::Line};
-use crate::ids::{FindingId, TaskId};
+use super::wire::{self, agents::Role, chat::MessagePage, inputs::Request, projects::{MachineCutOff, MachineUnusable}, work::Line};
+use crate::ids::{FindingId, RulesId, TaskId};
+use crate::projects::Audience;
 use crate::views;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
@@ -64,6 +65,14 @@ pub(super) struct TaskName {
     name: String,
 }
 
+/// An intent named by its id and its title.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct IntentTitle {
+    id: String,
+    title: String,
+}
+
 /// A request that waits for the user: the request, its agent and the agent's name, its task,
 /// the intent and project it is of, since when.
 #[derive(Serialize, TS)]
@@ -75,6 +84,35 @@ pub(super) struct ApprovalNeed {
     task: Option<TaskName>,
     intent: Option<String>,
     project: String,
+    since: String,
+}
+
+/// A question that waits for the user: its card's message, who asks with their role and task, the
+/// intent and project its card is in, the first thing it asks and how many more, since when.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct QuestionNeed {
+    message: String,
+    agent: String,
+    agent_name: String,
+    role: Role,
+    task: Option<TaskName>,
+    intent: Option<IntentTitle>,
+    project: String,
+    title: String,
+    more: u32,
+    since: String,
+}
+
+/// A change of a project's rules the manager suggests: the suggestion, the text it is of, and the
+/// message that shows it.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct RulesNeed {
+    id: RulesId,
+    project: String,
+    audience: Audience,
+    message: String,
     since: String,
 }
 
@@ -159,6 +197,8 @@ pub(super) struct Needs {
     project_titles: BTreeMap<String, String>,
     gates: Vec<GateNeed>,
     approvals: Vec<ApprovalNeed>,
+    questions: Vec<QuestionNeed>,
+    rules: Vec<RulesNeed>,
     stopped: Vec<StoppedNeed>,
     leads: Vec<LeadNeed>,
     managers: Vec<ManagerNeed>,
@@ -208,6 +248,27 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
                 since: a.since.clone(),
             })
             .collect();
+        let questions = got
+            .questions
+            .iter()
+            .map(|q| QuestionNeed {
+                message: q.row.card.to_string(),
+                agent: q.agent.id.to_string(),
+                agent_name: q.agent.name.clone(),
+                role: q.agent.role().into(),
+                task: q.task.as_ref().map(|(id, name)| TaskName { id: id.clone(), name: name.clone() }),
+                intent: q.row.intent.as_ref().zip(q.intent_title.as_ref()).map(|(id, title)| IntentTitle { id: id.to_string(), title: title.clone() }),
+                project: q.row.project.to_string(),
+                title: q.title.clone(),
+                more: q.more,
+                since: q.since.clone(),
+            })
+            .collect();
+        let rules = got
+            .rules
+            .iter()
+            .filter_map(|r| r.suggested.as_ref().map(|s| RulesNeed { id: r.id.clone(), project: r.project.to_string(), audience: r.audience, message: s.message.to_string(), since: r.updated_at.clone() }))
+            .collect();
         let stopped = got
             .halted
             .stopped
@@ -243,7 +304,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .collect();
         let failing = e.parts.agents.failing.since(crate::ids::machine_now()).map(|since| Failing { machine: e.parts.me.to_string(), since_ms: wire::ms(&since) });
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect(), failing }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, questions, rules, stopped, leads, managers, findings, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineUnusable::from).collect(), quota: got.quota.iter().map(MachineUnusable::from).collect(), cut_off: got.cut_off.iter().map(MachineCutOff::from).collect(), failing }))
     })
     .await
 }

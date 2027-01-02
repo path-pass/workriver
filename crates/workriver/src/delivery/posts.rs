@@ -17,6 +17,7 @@ use super::{Delivery, Notices, Things};
 use crate::access::chat::{self, PlaceFacts};
 use crate::access::{self, Facts, Principal};
 use crate::ids::{MessageId, ScheduleId};
+use crate::inputs::{InputsStore, question};
 use crate::projects::{self, ProjectsStore};
 use crate::work::{RecordKind, WorkStore, not_given, team_of};
 
@@ -60,7 +61,11 @@ fn message_of(d: &Delivery) -> Result<MessageId, Fault> {
     MessageId::parse(d.thing.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("the message delivery {} names no message", d.thing)))
 }
 
-impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B> {
+impl<B: ChatStore + WorkStore + ProjectsStore + InputsStore> Notices<B> for ChatNotices<'_, B> {
+    fn came_to_nothing(&self, unit: &mut B::Unit<'_>, message: &MessageId) -> Result<(), Fault> {
+        question::reopen(self.b, unit, message)
+    }
+
     fn begun(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault> {
         if d.kind != Kind::Message {
             return Ok(());

@@ -131,6 +131,7 @@ One term per concept, used in every file.
 | to do, begun | An entry nothing of which was written to the harness; one about to be written, or written with its evidence awaited. "Begun" is durable before the first byte | the entry's state |
 | receipt | What became of a gate answer or a sweep: its progress and its result, columns of its own row | `gate_answer`, `sweep` |
 | approval | A harness's request that the user allow an operation | `approval` |
+| question | What an agent asks the user and does not wait for, with `chat post --ask` or by Codex's own tool; it is open until the user answers it or its asker settles it ([chat.md](chat.md) section 7) | `question` |
 | delegate / supersede / split | Give an intent to a machine / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
 | to-do | One item of a project's roadmap: something that has not started. A title, a few sentences, a size, a place in the order. Starting it makes an intent draft and the to-do is gone | `todo` |
 | sidecar | The small process that holds one agent's process | — |
@@ -501,8 +502,8 @@ not, in an open project, and refuses every other.
   closed);
 - **a request opened by a turn that was already running when the team ended**: it is shown
   and answered as any other, and blocks `intent done` until it settles; the teamlead is
-  closed only when it is idle with no request pending and no delivery waiting or in
-  progress for it;
+  closed only when it is idle with no request pending, no question of its own waiting for
+  the user and no delivery waiting or in progress for it;
 - a close and its delivery, a sweep and its receipt;
 - **what carries no team state in the inventory, because it adds no work, no agent and no
   turn of its own making**: a stop of a turn, by the user or the teamlead (W28, T15); a post
@@ -1014,8 +1015,9 @@ each port method takes its owner's witness and, where it leans on the backend, h
     Find a gate ready to wait, then abandon its intent before X17 writes. The gate stays
     `todo` and no message asks the user to answer it.
 11. `intent done`: refused before the team is finished; before the handoff's message is
-    written; while an agent is not closed; while an approval is pending (the
-    card of a denial: for at most its 1 minute, decision 100).
+    written; while an agent is not closed (the refusal names the question of it that waits
+    for the user, if one does); while an approval is pending (the card of a denial: for at
+    most its 1 minute, decision 100).
 12. Merging. **Asserted: the binary's command tree, its help, every built-in guide and
     the API contain no `merge queue`, `merge turn` or `merge return`, and no table
     holds an order or a turn.** The path: request (the manager is prompted) → the

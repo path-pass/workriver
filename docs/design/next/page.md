@@ -461,8 +461,9 @@ it, none is an exception:
 - A number drawn in the needs-you style means only **how many things wait for the user in
   this scope**: gates waiting, approvals pending, tasks their agent stopped on, intents whose
   teamlead does not run, a manager that is not started again (on its project's number alone), reviews with
-  findings the user is to decide, unread messages that @ the user (the
-  project rows of 7.2, and a question an agent does not wait for, 8.4, which has no row there). The footer's "机器" covers machines. An intent whose only
+  findings the user is to decide, questions that wait for the user (8.4), changes of the rules
+  suggested (on their project's number alone), unread messages that @ the user (the
+  project rows of 7.2). The footer's "机器" covers machines. An intent whose only
   thing that waits is its teamlead keeps the word that
   says why ("Stopped", "Stuck", "Teamlead closed by you") beside its number. It is on a project's row (the project and all its intents), an
   intent's row (the intent, its channel and its threads), beside "← 所有项目" ("其他项目",
@@ -471,7 +472,8 @@ it, none is an exception:
 - A waiting gate or pending approval counts once in its intent and once in its
   project (a manager's approval only in its project). Its card has no recipient,
   so it adds no unread message. A gate leaves the count when answered. An approval
-  leaves when settled, even if the user sent the answer earlier.
+  leaves when settled, even if the user sent the answer earlier. The same holds for a question
+  that waits and a change of the rules suggested: neither is an unread message as well.
 - **Every other count is written with its word** and in the text's own style: "4 条回复",
   "进行中的 intent 5", "已结束 (6)", "卡住了 1" in "needs you"'s groups.
 - **Its look**: a solid pill in the violet of "needs you" (`--you`; on the dark left
@@ -1565,11 +1567,11 @@ conversation stays the one that was open.
   task's own thread is not drawn in it, its head saying the same, unless an address names it.
   This changes neither "needs you" nor what counts as read nor what is delivered.
 - **In a channel a topic is a block** (`--talk-block` on `--talk-ground`), its replies line in
-  it; so is a card the user answers: a request, a question, a gate, a schedule the manager
-  suggests. What workriver says and a run of folded messages lie on the ground between them,
-  without one. A thread is one topic and has no blocks.
+  it; so is a card the user answers: a request, a question, a gate, a suggested change of the
+  rules, a schedule the manager suggests. What workriver says and a run of folded messages lie on
+  the ground between them, without one. A thread is one topic and has no blocks.
 - **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
-  and in its thread; a question's card has its first question there. It ends at `。？！`, or at `.?!` before a space or
+  and in its thread; a question's card has the first of its titles that shows something there, as its row in a list. It ends at `。？！`, or at `.?!` before a space or
   the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
   code or emphasis ends it, and one that ends within 12 columns (a full-width character is two, a reference twelve)
   goes on to the next. Without an end the paragraph is the heading whole, up to 160 characters, and above that there is none.
@@ -1620,15 +1622,17 @@ conversation stays the one that was open.
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
   for as long as the conversation is shown, a jump to another of its messages included, so a
   row read again is drawn as it was left:
-  "show all" and the text it read, a card's whole request shown, a question's answers given. The same parts in "needs you" keep their own.
+  "show all" and the text it read, a card's whole request shown. The same parts in "needs you" keep their own.
+  **What is written in a card's form is the page's**, by the card, whatever conversation is
+  shown: it is there after a change of thread and back. A reload loses it.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id**, in batches of up to
   200 (`GET /api/messages?ids=`). The read includes folded channel roots on the pages
   kept, since a first reply that is shown brings its root back. A delivery's word, a place in the line
   and a root's count of replies can change without a new row in the list. A held message is replaced whole by a later reading
   of it, whichever read it came by. **A row of a page kept beside the view that comes into it**
-  and was not read since the last notice of chat has this read made once more, so its count and
-  its unread mark are right with no other notice. When that read fails it is a failed read as any
+  and was not read since the last notice, or since the stream came back, has this read made once
+  more, so its count, its unread mark and how its card stands are right with no other notice. When that read fails it is a failed read as any
   other (section 11), and no row asks for it again before one is read. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
 - **The list's scrolling is shadcn's message scroller's** (`@shadcn/react`, its wrapper
@@ -1685,8 +1689,10 @@ conversation stays the one that was open.
   pages were dropped), a control "to the newest" stands at its bottom: it reads the list anew
   from the newest and opens it at its bottom (after a jump, the address then names no
   message, so back returns to it). It is marked once a notice of messages came
-  (a notice says nothing of where: it may be another conversation's); it carries no count,
-  since nothing there knows how many. A message sent from
+  (a notice says nothing of where: it may be another conversation's), and from the start when the
+  newest message went with its page before the view met it, as one does that comes while the reader
+  is far up; one the reader saw before going up marks nothing. It carries no count, since nothing
+  there knows how many. A message sent from
   such a list does the same, and its row is then drawn at the bottom. A page read on below a
   list that does not reach the newest is not new messages: the list does not follow it (following would draw its last rows and read on
   again, down to the newest, without the reader): the scroller follows only while the list
@@ -1730,7 +1736,10 @@ conversation stays the one that was open.
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
   but held, and made again when sent again; a text with no "@" waits on no list); a second press finds only what was typed since, and nothing clears
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
-  leaving a place loses none of it, and it is sent again when the stream is back. Once one is
+  leaving a place loses none of it, and it is sent again when the stream is back. The list shows
+  one written by its draft; an answer in a question's card (8.4) only by the message its own
+  receipt names, since another window may have answered under the same draft, and one refused for
+  how its question stands (`inputs.question_*`) is let go, since the card says it and has the words. Once one is
   posted, what made it (its text, its files) is let go: its row keeps only what it shows
   until the list draws it written. A post
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
@@ -1814,7 +1823,7 @@ message to you in this place as read".
 "Needs you" says "do something". A system message says "know it". **Its label
 carries no number** (the user, 2026-12-02). The numbers are on the left's rows
 (section 4). The links below form **five groups, in this order**: blocking
-(approvals, stopped workers, gates), managers and teamleads, machines (cut off,
+(approvals, stopped workers, then gates, questions and changes of the rules together by their age), managers and teamleads, machines (cut off,
 sign-in, quota, the service itself), decisions (reviews), messages. A group's head has its name
 and the number waiting in it, and folds it. Hide empty groups. A project row names
 its project.
@@ -1833,8 +1842,10 @@ alone, not here.
 | A manager not started again | "Harbor: its manager stopped 5 times in a row and is not started again", the last reason. Only such a one, on a machine that is here; it leaves when the user starts it again | The same read | The project's manager (6.1): its line with the reason and "start again", and its output |
 | A gate | A gate `waiting`: its name and title, its line, since when, a merge gate's commit by its first 8 digits; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
+| A question | A question that waits for the user ([chat.md](chat.md) section 7, `may_wait`), read or not: "teamlead asks" (a worker by its name and "worker"), what it asks in two lines ("+2" beside it when it asks two more), the project and the intent, since when it was asked. It leaves at once when it is answered, settled by its asker or over, and is there again when it opens again | `question` by its index of the open ones | Its card, in its thread when it was asked in one |
+| A change of the rules suggested | "Change the rules for everyone" (or for running the work, for the manager), the project, since when; no answer on it | `project_rules` by the suggestion, one a text | The project's rules on that tab (section 4) |
 | Findings to decide | A review of an intent under way with `open` findings that are the user's to decide: the user said so for the intent, or its teamlead does not run (as the row above has it, after its minute; also when the team finished and its teamlead is gone, which is no row above: nothing is left to start; **one recorded as closed is gone, whatever its team's state and wherever its machine is**). Its name and title, whether it was blind, how many are open of each level, how many come with a suggestion, since when; one row a review, however many findings | `finding` by the intents under way | The review's panel, the first of the highest level unfolded, where it is decided; the right column stays on "needs you" |
-| A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other. Not a question its agent does not wait for (8.4): it has no row here | Chat's unread list (section 14.1) | Its place at the message |
+| A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for 2 minutes while work waits for it: its name, "cut off since 14:02" (the time it was last heard), "3 agents, including pending starts". The number is of agents: each not closed whose present start ran there, and each start still waiting for that machine (a team not yet formed, a start not yet taken); an agent whose own start waits is counted once. A manager that is closed, or that stopped on another machine and was moved (W2a), is counted on the machine it is on now, and only when a start of it waits there (X10, X12, `move_automatic`): one that merely may be moved, one closed by a removal and one whose request was taken up are not. Only the open projects and the intents under way are counted, as in the rows above. A machine with nothing waiting has no row, and one never connected has nothing. workriver cannot know why it is cut off and says nothing of it | The machines' connection and when each was last heard (section 14.1) | The machine's card (6.2) |
 | A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 | A quota used up | "codex's quota is used up on studio", one row per machine and harness while an agent there, not closed, carries `unusable_reason` `quota` **and a message waits for it**: since when (the earliest of those agents), "3 agents waiting", "goes on by itself once the quota is back". An agent's own sidecar ends the fact, and it asks its harness or tries only while a message waits ([delivery.md](delivery.md) section 5), so an agent with none carries the fact after the quota is back, and is not counted; the message it is being tried with waits too, so the row does not come and go each minute. **One whose process ended (`stopped`) is not counted**, whatever waits for it: it has no sidecar to ask, and nothing goes on by itself; it is the row of a worker that stopped, or of a teamlead not running. Started again, it is counted once its new start says so. **No control**, and the words name nothing for the user to do. The harness is whichever said so | Agents not closed or stopped with `unusable_reason` `quota`, by machine and harness, and which of them have a message not ended (section 14.1) | The machine's card (6.2) |
@@ -1857,7 +1868,9 @@ alone, not here.
   that ended says nothing, also when its read fails.
 - A waiting gate or pending approval tells the user through its own row and the
   numbers in section 4. A gate selects its task and opens its panel. An approval
-  opens its card in the thread. Neither has a second row under messages.
+  opens its card in the thread. Neither has a second row under messages, nor has a question or a
+  change of the rules: the key of their rows is the message's, so a row, its sound and its
+  notification come once, whichever part of the read has it.
 - **Project rows cover only open projects** (decided by the user 2026-12-09): a gate of an
   intent under way in an open project, an approval of a manager of an open project or of an
   agent of such an intent, an unread message in an open project's places. What waits in an
@@ -1971,7 +1984,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | A merge without your yes (`found_merged`, to you) | One line, in the page's language by its values, as text and not Markdown: first, in fixed words, that it went in without your yes, and into which base; then the commit (its first 8 digits), the line by its branch and the machine. The same words on its row of "needs you", with "mark read" |
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
-| A suggested change of the project's rules (`rules`, by the manager, to you) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. "Needs you" has no kind of its own for it: it is a row there as any unread message to the user. The user's answer is said in its thread, not on the card; one that ended without an answer has no word there ([chat.md](chat.md) 7) |
+| A suggested change of the project's rules (`rules`, by the manager, addressed to nobody) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. While it waits it is a row of "needs you" (7.2). The user's answer is said in its thread, not on the card; one that ended without an answer has no word there ([chat.md](chat.md) 7) |
 | A change of the rules, to the manager or a teamlead (`rules`, by workriver) | Its sentence (chat.md) |
 | A schedule's run (`schedule`, by workriver, to the manager) | "Scheduled instruction you put in force", then the instruction as it was sent. The paragraph before it, which workriver writes to the manager ([runtime.md](runtime.md) 6.1), is left out, up to its first line "The instruction:"; a text without that line is drawn as it came. Of a long one (7.1) the beginning that came is cut with the paragraph in it, so it shows only some 300 characters of the instruction before "show all", which gives the whole. "Take-back asked", "came too late" and "taken back" stand in its head, with no button: a run is asked back by what is done to its schedule alone |
 | A schedule the manager suggests (`schedule_suggestion`, to you) | That it suggests one, "waits for your answer" or what became of it, and the manager's reason, its message. A link opens the suggestion in the project's schedules (6.1), whatever became of it: it is shown whole and answered there alone. "Needs you" has it as any unread message to the user |
@@ -2089,32 +2102,54 @@ One that waits already says so and is still answerable.
 ### 8.4 A model's question
 
 **A question the agent does not wait for** (record `question`, chat.md 7; the user,
-2026-12-13 and 2026-12-29). There is no request and no approval (sidecar.md 5.5); the agent
-works on, and the card says so beside "send": "it goes on without waiting". Its first question
-is the message's heading (7.1) and is not said again in the card; asked in a thread, it is in the form.
+2026-12-13 and 2026-12-29; `--ask`, and what Codex asks without waiting). There is no request and
+no approval (sidecar.md 5.5); the agent works on. Its first question
+is the message's heading (7.1) and is not said again in the card; asked in a thread, it is in the form. Where a later
+one is the heading, since the first title shows nothing, each keeps its own title in the form, in its order.
+**Its background**, the text of `--ask` under the title, stands under the heading behind a line at its
+left: it is the asker's words, not the page's. A card's `question` says how it stands (`state`) and for
+which `opening` ([chat.md](chat.md) section 7); only the service decides that. While it waits it is a
+row of "needs you" (7.2), read or not.
 
-- **Not answered**: the form below, its choices always one of several, with "another answer".
-  "Send", once all are answered and the agents are read (before, a closed one is not known to
-  be), sends one message to that agent through the outbox (7.1): for
+- **Open**: the form below, its choices always one of several, with "another answer".
+  "Answer", once all are answered, sends one message to that agent through the outbox (7.1): for
   each question its title as a quote, an empty line, the answer. It goes to the thread the
-  card is in, a card in a channel to its own thread, with the card's id as its draft: a card
-  has one answer. A change of mind is written in the box.
+  card is in, a card in a channel to its own thread, with the card's id as its draft, from the second
+  opening on with the opening behind it (`CARD:2`): an opening has one answer. Another word on an
+  answer that stands is written in the box. **What is written never leaves the
+  card** (7.1), not when it is sent either, so nothing has to come back into the form: an answer not
+  sent is there to send again or, taken out, to change. While its answer is on its
+  way the form is off, and "on its way" stands beside the button. Words that nobody sees (nothing is left of them once the service has taken
+  out what hides) are no answer and stand for no choice, in a question the harness waits on too.
+  An agent stopped, started again or on a machine cut off is answered as ever; the delivery waits.
+- **Open again** (its answer was taken back or did not take effect): the same form, with the choice
+  and the words that were given, or those written since.
 - **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
-  and "see the choices", which opens what was asked. The answer goes into the turn the agent
-  is in (delivery.md section 5), so it takes effect while the agent works on.
-- **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
-  started again or on a machine cut off, it is answered as ever; the delivery waits.
+  and "see the choices", which opens what was asked. What is sent to a card's one question and is one of its choices, letter for
+  letter, is drawn as the form drew it, but for a choice long enough to be cut, which is drawn as any long message;
+  other words are Markdown, and so is an answer to several questions. When the answer runs,
+  [delivery.md](delivery.md) section 5 says: to what Codex asked in its present start, in the turn it is in; to
+  `--ask`, as any message, once the agent is free.
+- **Settled by its asker**: what was asked, to read, and "Settled by teamlead" (a worker by its name
+  and role), without a form and without a word of an answer.
+- **Over** (nobody waits for it any more: its agent closed, its intent ended, its project archived): what
+  was asked, to read, and "No longer asked", for a closed agent with "the agent is closed".
+- **What is written here and is not the answer that stands** (another window answered first, it was
+  settled or is over) stays under the card, to copy or discard, unless it is being sent. Whether it is that answer
+  is told by the message it would make, against the one that is stored; of a long one, of which
+  the card has the beginning, by the message the receipt of what was sent here named, and only
+  while nothing was changed since.
+- **An answer not sent yet** says so on the card, with 7.1's two acts, whatever became
+  of the card. One refused because the question is answered, settled, over or at another opening is not
+  offered to send again: the card shows how it stands, its words with it. "Discard" takes the words out.
 - **Its output came late**: the card stands where it came. When that is a minute or more after
   the agent asked, a line says "asked <when>".
-- It is a message to the user: unread, its sound and its notification are as any message's,
-  and it counts in the numbers of its places (section 4). **Only the list of "needs you"
-  leaves it out** (7.2).
 
 **A question the harness waits on** (W27, kind `question`):
 
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
   buttons (check boxes when it is `multi`) and, when `other` is allowed, a field "another
-  answer". "Send" once all are answered. Each question's answer is the texts chosen, under
+  answer". "Answer" once all are answered. Each question's answer is the texts chosen, under
   its id; a typed answer stands for the choice of a one-choice question and comes last
   after a `multi` one's.
 - **After sending**: the answers, and the state line, by sidecar.md 5.5's table of the answer (the card itself is open or closed by the request's own state, the second table there).
@@ -2401,9 +2436,11 @@ on the page. The user asks the teamlead in its channel.
   sentence; held inside the shared components most places draw through (`Content`,
   `ChipName`, `Tip` given a string, `Who`, `ActDialog` and `Choice`, a card's `AgentName`, a
   refusal's words and copied details) and at each other place that draws one itself
-  (`src/next/shown.test.tsx` reads the source for a `.name` or `.title` drawn without it).
-  Ids, form values, addresses and what is sent back (a download's name, a copy) stay as they
-  are. Commands, folders and paths use its strict form (5.2, 5.3, 8.3).
+  (`src/next/shown.test.tsx` reads the source for a `.name`, `.title`, `.branch` or `.subject` drawn without it).
+  A file is saved under its name as shown. Ids, form values, addresses and what is sent back (a
+  copy) stay as they are. Commands, folders and paths use its strict form (5.2, 5.3, 8.3). A field
+  in which a path is edited holds the path itself, which is what is sent; where its strict form
+  is another (a tab and a line end marked too), that stands under the field, alone.
 - Times: relative under a day, then the date; the full time on hover.
 - Layout holds in all three languages (DESIGN.md).
 
@@ -2498,7 +2535,7 @@ not designs of this file.
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's kinds, and the open projects' titles (`project_titles`, by project id: what `GET /api/projects` gives the same reader) | Gates, approvals and machine rows whole; messages as the line above | Gates, approvals: their indexes (a gate names the task whose node is selected and whose panel opens, not a destination in chat); messages: the line above; a machine cut off (`cut_off`: `machine`, `name`, `since_ms`, `agents`, the longest cut first): computed at each read from when it was last heard, its agents not closed and the starts that wait for it, never stored; the page reads again when the 2 minutes' timer says so ([machines.md](machines.md) 7.1); approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`); a quota used up (`quota`, the same fields): the same with `quota`, of the agents with a message not ended, which are found in one read (`delivery`); what the service keeps failing at (`failing`: `machine`, `since_ms`; absent when nothing does): from memory, no read; the notice `agents` tells when it comes or leaves, the timer of the 2 minutes when it goes by |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's kinds, and the open projects' titles (`project_titles`, by project id: what `GET /api/projects` gives the same reader) | Gates, approvals and machine rows whole; messages as the line above | Gates, approvals: their indexes (a gate names the task whose node is selected and whose panel opens, not a destination in chat); the questions to the user that wait (`questions`, [chat.md](chat.md) section 7; each with its intent's title, the first of its own that shows something and how many more it asks) by theirs, and the changes of the rules suggested (`rules`, one a text at the most), each with its card's message; messages: the line above; a machine cut off (`cut_off`: `machine`, `name`, `since_ms`, `agents`, the longest cut first): computed at each read from when it was last heard, its agents not closed and the starts that wait for it, never stored; the page reads again when the 2 minutes' timer says so ([machines.md](machines.md) 7.1); approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`); a quota used up (`quota`, the same fields): the same with `quota`, of the agents with a message not ended, which are found in one read (`delivery`); what the service keeps failing at (`failing`: `machine`, `since_ms`; absent when nothing does): from memory, no read; the notice `agents` tells when it comes or leaves, the timer of the 2 minutes when it goes by |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}` | R10 | The approval (its `cwd` with it: where it runs, as the harness said it, null when it did not), its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
 | `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the complete `request` row in the data service's copy for this agent, start and seq; none there is `inputs.request_not_here` (404). **A file request (P6)**: also `item`, the latest `tool` row of the item it names in that file and start, whole, by R13 (absent for a caller R13 refuses), null while the file holds none (8.3) | One | The data service's output file ([services.md](services.md) 6.4) |

@@ -192,6 +192,11 @@ export type BriefPreview = { id: string, text: Short, cut: boolean, files: numbe
 
 export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 
+/**
+ * A question of the agent's own that waits; `settles`: it asked by `--ask`, and can settle it.
+ */
+export type BriefQuestion = { id: string, title: Short, settles: boolean, };
+
 export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSource, state: RepositoryState, };
 
 export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
@@ -760,6 +765,11 @@ export type IntentRankIn = { rank: number, };
 export type IntentState = "draft" | "delegated" | "done" | "abandoned";
 
 /**
+ * An intent named by its id and its title.
+ */
+export type IntentTitle = { id: string, title: string, };
+
+/**
  * A list, whole (rule 4).
  */
 export type Items<T> = { items: Array<T>, };
@@ -775,7 +785,7 @@ export type LargeSizes = { body: number, raw: number, };
  */
 export type LastRun = { message: string, sent_at: string, said: Said, };
 
-export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, questions: BriefList<BriefQuestion>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
@@ -948,10 +958,10 @@ export type Machines = { items: Array<Machine>, this: string, socket?: string,
 package?: Package, };
 
 /**
- * Ten lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+ * Eleven lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
  * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
- * for identity, project, suggestions and framing, at most 652 KiB. The three texts of rules
- * are its only bodies, 16 KiB each: 700 KiB.
+ * for identity, project, suggestions and framing, at most 712 KiB. The three texts of rules
+ * are its only bodies, 16 KiB each: 760 KiB.
  */
 export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, 
 /**
@@ -961,7 +971,7 @@ schedules: BriefList<BriefSchedule>,
 /**
  * The schedules it suggested that wait for the user: a few at the most.
  */
-suggestions: Array<BriefSuggestion>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+suggestions: Array<BriefSuggestion>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, questions: BriefList<BriefQuestion>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 /**
  * A project whose manager stopped soon after its start so many times in a row that it is not
@@ -1093,7 +1103,7 @@ export type Names = { [key in string]: Name };
  * expired sign-ins, the quotas used up, the machines cut off with work waiting, and whether
  * the service itself keeps failing.
  */
-export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineUnusable>, 
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, questions: Array<QuestionNeed>, rules: Array<RulesNeed>, stopped: Array<StoppedNeed>, leads: Array<LeadNeed>, managers: Array<ManagerNeed>, findings: Array<FindingsNeed>, messages: MessagePage, sign_in: Array<MachineUnusable>, 
 /**
  * The quotas used up, of the agents a message waits for alone.
  */
@@ -1239,7 +1249,11 @@ export type Place = { channel: Channel, root: string | null, };
  * A post's body (page.md 14.2): its place, at most one recipient (`human`, `manager`,
  * `teamlead`, `agent:<id>`), its text, and the page's draft id.
  */
-export type PostIn = { place: string, root?: string | null, to?: string | null, text: string, draft?: string | null, };
+export type PostIn = { place: string, root?: string | null, to?: string | null, text: string, draft?: string | null, 
+/**
+ * An agent's question to the user; the text is its background.
+ */
+ask?: Question | null, };
 
 /**
  * A process as a close's or a sweep's outcome names it (runtime.md 5), as the sidecar's
@@ -1349,13 +1363,25 @@ export type Question = { title: string,
 options?: Array<string>, };
 
 /**
- * What an agent asks the user and does not wait for (page.md 8.4), and the user's answer.
+ * What an agent asks the user and does not wait for (page.md 8.4), and the user's answer. An
+ * answer is a message under the draft `ID` of its card, from the second `opening` on `ID:2`.
  */
-export type QuestionCard = { answer?: Message, questions: Array<Question>, 
+export type QuestionCard = { state: QuestionState, opening: number, answer?: Message, questions: Array<Question>, 
 /**
  * When the agent asked; the card is written when its output arrives.
  */
 at: string, };
+
+/**
+ * A question that waits for the user: its card's message, who asks with their role and task, the
+ * intent and project its card is in, the first thing it asks and how many more, since when.
+ */
+export type QuestionNeed = { message: string, agent: string, agent_name: string, role: Role, task: TaskName | null, intent: IntentTitle | null, project: string, title: string, more: number, since: string, };
+
+/**
+ * How a question stands; `over`: open, and its agent, its intent or its project has ended.
+ */
+export type QuestionState = "open" | "answered" | "settled" | "over";
 
 /**
  * A task of the request's line: its number, what it was started with and what it ran.
@@ -1523,6 +1549,12 @@ on: number,
  * The whole text. An empty one takes the rules away.
  */
 text: string, };
+
+/**
+ * A change of a project's rules the manager suggests: the suggestion, the text it is of, and the
+ * message that shows it.
+ */
+export type RulesNeed = { id: RulesId, project: string, audience: Audience, message: string, since: string, };
 
 export type RulesProposeIn = { audience: Audience, 
 /**
@@ -2120,7 +2152,7 @@ export type WholeFile = { line: LineId, from: string, to: string, file: FilePatc
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
 
-export type WorkerBrief = { agent: BriefAgent, rules?: Array<BriefRules>, intent: string, project?: string, tasks: BriefList<AssignedTask>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
+export type WorkerBrief = { agent: BriefAgent, rules?: Array<BriefRules>, intent: string, project?: string, tasks: BriefList<AssignedTask>, questions?: BriefList<BriefQuestion>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
 
 export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };
 

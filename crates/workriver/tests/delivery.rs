@@ -197,12 +197,13 @@ fn an_answer_to_what_its_recipient_asked_without_waiting_is_given_as_asked_for()
         n.b.write(|u| Ok::<_, workriver::access::Error>(n.chat.post_to(u, &scope, place.clone(), text, Addressee::Agent(x.clone()), None, Some(draft))?)).unwrap()
     };
     post(Who::Human, card.as_str(), "the answer");
+    post(Who::Human, &format!("{card}:2"), "opened again, the answer");
     post(worker(&c), card.as_str(), "of another agent");
     post(Who::Human, workriver::ids::DraftId::new().as_str(), "the page's");
     post(Who::Human, of_another.as_str(), "to who did not ask");
     post(Who::Human, said.as_str(), "to what asks nothing");
     let given = n.b.read(|v| k.d().given(v, x)).unwrap();
-    assert_eq!(given.len(), 5);
+    assert_eq!(given.len(), 6);
     for g in &given {
         let sent = workriver::agents::seam::given(g).what;
         let Some(Read::Prompt { text, asked_for }) = Read::of(EntryKind::Prompt, &sent) else { panic!("{sent}") };

@@ -12,6 +12,15 @@ const en = {
     decisions: 'Decisions',
     messages: 'Messages',
   },
+  // What an agent asks and does not wait for, and a manager's suggestion: which text it changes.
+  asks: '{{agent}} asks',
+  // How many more questions it asks.
+  more: '+{{count}}',
+  rules: {
+    everyone: 'Change the rules for everyone',
+    leads: 'Change the rules for running the work',
+    manager: 'Change the rules for the manager',
+  },
   stopped: '{{task}}: {{agent}} stopped {{ago}} ago without delivering',
   stoppedGone: '{{task}}: {{agent}} is gone',
   leadGone: '{{intent}}: its teamlead is not running',

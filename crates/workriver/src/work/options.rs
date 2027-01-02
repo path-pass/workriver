@@ -3,10 +3,10 @@
 //! workriver's, is not in the record, and needs a note.
 
 use crate::access::{Error, Why};
-use workriver_chat::shows_nothing;
+use workriver_chat::{one_line, shows_nothing};
 
-const COUNT: std::ops::RangeInclusive<usize> = 2..=8;
-const MAX_LABEL: usize = 200;
+pub(crate) const COUNT: std::ops::RangeInclusive<usize> = 2..=8;
+pub(crate) const MAX_LABEL: usize = 200;
 /// The pick outside the options, with a note that says what to do instead.
 pub const OTHER: &str = "other";
 
@@ -39,8 +39,7 @@ pub(super) fn wrong(options: &[GateOption]) -> Option<String> {
         if options[..k].iter().any(|p| &p.id == id) {
             return Some(format!("option {id} is given twice"));
         }
-        let lines = o.label.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
-        (shows_nothing(&o.label) || lines || o.label.chars().count() > MAX_LABEL).then(|| format!("option {id}'s label is one line of 1 to {MAX_LABEL} characters"))
+        (!one_line(&o.label, MAX_LABEL)).then(|| format!("option {id}'s label is one line of 1 to {MAX_LABEL} characters"))
     })
 }
 

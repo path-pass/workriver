@@ -20,6 +20,7 @@ const zhCN: OneForm<typeof en> = {
     work_project_not_open: '这个项目已归档。',
     work_team_not_finished: '团队还没完成。',
     work_team_ended: '团队已经结束。',
+    work_question_waits: 'teamlead 问你的问题还没有答复。请先回答它。',
     work_teamlead_not_ended: 'teamlead 还在运行。',
     work_teamlead_still_closing: 'teamlead 还没关闭。等它关闭后再换机器。',
     work_lead_not_closed: 'teamlead 还在运行。先关闭它，再改它的 harness 和模型。',

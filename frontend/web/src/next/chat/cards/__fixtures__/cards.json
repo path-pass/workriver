@@ -3487,12 +3487,13 @@
    },
    "pos": 9,
    "project": "01a2c19d-b14f-77e6-ae9e-75838c27a905",
-   "recipient": "human",
+   "recipient": null,
    "record": {
     "id": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
     "kind": "question",
     "question": {
      "at": "2026-12-28T14:02:00.000Z",
+     "opening": 1,
      "questions": [
       {
        "options": [
@@ -3501,7 +3502,8 @@
        ],
        "title": "Which colour?"
       }
-     ]
+     ],
+     "state": "open"
     }
    },
    "replies": 0,
@@ -3528,7 +3530,7 @@
    },
    "pos": 9,
    "project": "01a2c19d-b14f-77e6-ae9e-75838c27a905",
-   "recipient": "human",
+   "recipient": null,
    "record": {
     "id": "01a2c19d-b17b-728e-8a3c-41bf58e0b6b2",
     "kind": "question",
@@ -3572,6 +3574,7 @@
       "text": "> Which colour?\n\nred"
      },
      "at": "2026-12-28T14:02:00.000Z",
+     "opening": 1,
      "questions": [
       {
        "options": [
@@ -3580,7 +3583,8 @@
        ],
        "title": "Which colour?"
       }
-     ]
+     ],
+     "state": "answered"
     }
    },
    "replies": 1,

@@ -266,6 +266,9 @@ fn needs_you_reads_its_rows_together_however_many() {
         w.n.raw().execute("UPDATE agent SET unusable_reason = 'quota', unusable_since = '2026-01-01T00:00:00.000000Z' WHERE id = ?1", [out.id.as_str()]).unwrap();
         let id = w.n.ask_offer(&x.id, x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
         answer(&w, &w.user, &id, Answer::Option("accept".into())).unwrap();
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.intent.clone()));
+        let ask = Some(workriver::inputs::Question { title: "Which?".into(), options: vec![] });
+        workriver::inputs::post(w.n.b, w.n.chat, &xc, &workriver::inputs::Post { place, to: None, text: String::new(), draft: None, files: vec![], ask }).unwrap();
         let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap().messages.items;
         for m in unread {
             w.n.b
@@ -289,18 +292,18 @@ fn needs_you_reads_its_rows_together_however_many() {
                 });
                 let n = all - walk;
                 assert!(needs.messages.items.is_empty(), "the messages are read");
-                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.halted.stopped.len(), needs.quota.iter().map(|q| q.agents).sum::<u32>());
+                let rows = (needs.gates.len(), needs.approvals.len(), needs.questions.iter().filter(|q| q.task.is_some()).count(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.halted.stopped.len(), needs.quota.iter().map(|q| q.agents).sum::<u32>());
                 Ok::<_, Error>((n, rows))
             })
             .unwrap()
     };
     add();
     let one = measure();
-    assert_eq!(one.1, (1, 1, 1, 1, 1), "one of each, the request with its agent's task, the task its agent stopped on, the agent that waits for its quota");
+    assert_eq!(one.1, (1, 1, 1, 1, 1, 1), "one of each, the question and the request with its agent's task, the task its agent stopped on, the agent that waits for its quota");
     add();
     add();
     let three = measure();
-    assert_eq!(three.1, (3, 3, 3, 3, 3));
+    assert_eq!(three.1, (3, 3, 3, 3, 3, 3));
     assert_eq!(three.0, one.0, "as many statements for three rows of each kind as for one");
 }
 
@@ -804,7 +807,7 @@ fn channel(intent: &workriver::ids::IntentId) -> workriver_chat::Place {
 }
 
 fn post(w: &World, c: &Calling, place: workriver_chat::Place, to: Option<workriver_chat::Recipient>, text: &str, draft: Option<&workriver::ids::DraftId>) -> Result<workriver::ids::MessageId, Error> {
-    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned(), files: Vec::new() })
+    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned(), files: Vec::new(), ask: None })
 }
 
 /// (messages, deliveries) of `text`.

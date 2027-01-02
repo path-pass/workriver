@@ -687,6 +687,39 @@ it('checks only the chosen program, draws its version as text and invalidates th
   expect(harnesses).toHaveBeenCalledTimes(1)
 })
 
+it('the path in the field is the path that is sent; one with signs that nobody sees stands under it by their marks', async () => {
+  const { harnesses } = await import('../api/calls')
+  const at = (path: string) => ({ request: 'one', machine: 'here', programs: [{ harness: 'claude', path, version: null, reason: 'not_found' }] }) as never
+  vi.mocked(harnesses).mockResolvedValueOnce(at('/opt/a\u200bb\u00a0c/claude'))
+  await show()
+  await act(async () => card('here').querySelector<HTMLButtonElement>('[data-add-harness]')!.click())
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  await act(async () => dialog.querySelector<HTMLInputElement>('input[value="claude"]')!.click())
+  const field = dialog.querySelector<HTMLInputElement>('[data-path="claude"]')!
+  const put = (path: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, path)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const shown = () => dialog.querySelector('[data-path-shown]')?.textContent
+  const sent = async () => {
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[data-check]')!.click())
+    return (vi.mocked(harnesses).mock.lastCall![1] as { programs: { path: string }[] }).programs[0]!.path
+  }
+  expect([field.value, shown()]).toEqual(['/opt/a\u200bb\u00a0c/claude', '/opt/a⟨U+200B⟩b⟨U+00A0⟩c/claude'])
+  expect(document.getElementById(field.getAttribute('aria-describedby')!)!.textContent).toBe(shown())
+  await put(`${field.value}-2`)
+  vi.mocked(harnesses).mockResolvedValueOnce(at('/opt/\nx/claude'))
+  expect(await sent()).toBe('/opt/a\u200bb\u00a0c/claude-2')
+  // A field of one line has no line end: the path that was found has.
+  expect([field.value, shown()]).toEqual(['/opt/x/claude', '/opt/␊x/claude'])
+  // The letters of a mark are letters.
+  for (const path of ['/opt/a⟨U+200B⟩b/other', '/usr/bin/claude']) {
+    await put(path)
+    vi.mocked(harnesses).mockResolvedValueOnce(at(path))
+    expect([await sent(), shown()]).toEqual([path, undefined])
+  }
+})
+
 it('closes the dialog when the machine answers that the program was added', async () => {
   const { harnesses } = await import('../api/calls')
   await show()

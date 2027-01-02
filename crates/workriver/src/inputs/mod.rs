@@ -1,7 +1,7 @@
 //! `inputs` (code.md 4.3): what the user does on the page that acts on a task or an agent,
 //! and the requests an agent's harness asks the user (inputs.md).
 //!
-//! It owns `approval`, `approval_answer`, `gate_answer` and `sweep`. What is sent to an agent
+//! It owns `approval`, `approval_answer`, `gate_answer`, `sweep` and [`question`]. What is sent to an agent
 //! (a message, an answer, a stop, a close) is a delivery, `delivery`'s row, written in the
 //! input's own unit; a gate answer and a sweep carry their receipt in their own row
 //! (inputs.md 1.1).
@@ -11,8 +11,10 @@
 //! 7.3): one module writes `approval` (code.md 4.1 rule 5). Its card, the message that shows
 //! it to the user, is posted in that unit by whoever calls [`raise`] (X9).
 
+pub mod question;
 pub(crate) mod store;
 
+pub use question::{Asked, Question};
 pub use store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Settled, Sweep, Waiting};
 
 use serde_json::Value;
@@ -133,7 +135,8 @@ pub fn answer_approval<B: InputsStore + AgentsStore + DeliveryStore>(b: &B, c: &
 
 /// A post (W22, W23, T18, T19; inputs.md 2.1): its place, at most one recipient (none: the
 /// user's goes to the channel's owner), its text, from the page its draft id, and its files
-/// (W32, T20), their bytes stored before the post's unit (page.md 21.2, "Writes").
+/// (W32, T20), their bytes stored before the post's unit (page.md 21.2, "Writes"). With `ask` it
+/// is a question to the user (W23a, T18a), and the text its background.
 #[derive(Clone, Debug)]
 pub struct Post {
     pub place: Place,
@@ -141,15 +144,16 @@ pub struct Post {
     pub text: String,
     pub draft: Option<DraftId>,
     pub files: Vec<files::Posted>,
+    pub ask: Option<Question>,
 }
 
 /// The one post function, whoever posts (page.md 21.3's A2 row): in one unit, the place
 /// authorized for the caller (its row's scope) before anything is routed, and its files as
 /// their row's part of it (W32, T20); then routed by `access` and written by chat with its
 /// delivery, and the files' rows after the message. The same draft again is the message it
-/// posted, its files once (page.md P5, 21.2): nothing is routed or written. Returns the
-/// message's id.
-pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
+/// posted, its files once (page.md P5, 21.2): nothing is routed or written; but for the user's
+/// answer to a question, which [`question::answered_by`] compares. Returns the message's id.
+pub fn post<B: InputsStore + WorkStore + AgentsStore + ProjectsStore + ChatStore + FilesStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
     c.write(b, |unit| {
         let view = B::view(unit);
         let pr = c.principal(view)?;
@@ -158,11 +162,13 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b
             Channel::Intent(i) => work::intent(b, view, i)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("intent {i}")).with("what", &"intent").with("id", i)))?.project,
         };
         let target = Target::place(&project, p.place.clone());
-        authorize(&pr, Action::ChatPost, &target)?;
+        authorize(&pr, if p.ask.is_some() { Action::QuestionAsk } else { Action::ChatPost }, &target)?;
         if !p.files.is_empty() {
             authorize(&pr, Action::AttachmentAdd, &target)?;
         }
         let scope = access_chat::scope(&pr)?;
+        let agent = pr.agent().cloned();
+        let answers = if agent.is_none() { question::answered_by(b, chat, view, &scope, p)? } else { None };
         if let Some(d) = &p.draft
             && let Some(m) = chat.drafted(view, &scope, d.as_str())?
         {
@@ -177,7 +183,18 @@ pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b
             None => None,
         };
         let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
-        let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?;
+        let m = match (&agent, &p.ask) {
+            (Some(agent), Some(ask)) => question::ask(b, chat, unit, &scope, agent, p, ask)?,
+            (agent, _) => {
+                if let Some(agent) = agent && p.to == Some(Recipient::Human) {
+                    question::beside(b, chat, view, agent, &p.place)?;
+                }
+                routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?
+            }
+        };
+        if let Some(card) = answers {
+            b.answer_question(O, unit, &card, &m)?;
+        }
         files::attach(b, unit, &Owner::Message(m.clone()), &p.files)?;
         Ok(m)
     })

@@ -16,7 +16,7 @@ import { fieldsOf, formOf } from '../../api/harness'
 import { LiveContext } from '../../api/useLive'
 import { LARGE } from '../../agents/output/text'
 import { MessageRow, RowContext } from '../Message'
-import { Opened, OpenedContext } from '../opened'
+import { CardDraftsContext, Opened, OpenedContext } from '../opened'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 import { CardPlace } from './Card'
@@ -46,13 +46,14 @@ vi.mock('../../app/route', () => ({ go: () => {} }))
 beforeAll(async () => {
   await import('@/content/Markdown')
 })
-let opened: Opened
+let opened: Opened, drafts: Opened
 let host: HTMLDivElement, root: Root, live: Live
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   opened = new Opened()
+  drafts = new Opened()
   live = new Live({ hidden: () => false }, () => 0)
   svc.answers.splice(0)
   svc.requests.splice(0)
@@ -72,11 +73,13 @@ const draw = (m: Message) =>
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents: new Map() }}>
             <RowContext.Provider value={{}}>
+              <CardDraftsContext.Provider value={drafts}>
               <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <MessageRow m={m} at={false} />
               </CardPlace.Provider>
               </OpenedContext.Provider>
+              </CardDraftsContext.Provider>
             </RowContext.Provider>
           </RefsContext.Provider>
         </TooltipProvider>
@@ -133,7 +136,7 @@ describe("a request of a kind the page has no drawing of is drawn as it came and
     svc.request = () => whole(a, { form })
     await draw(withApproval(cardOf('command'), a))
     await act(async () => card().querySelector<HTMLInputElement>('[data-question="q"] input')!.click())
-    await press('send')
+    await press('Answer')
     expect(svc.answers).toEqual([[a.id, { answer: { q: ['Red'] } }]])
   })
 })
@@ -571,7 +574,7 @@ describe('an approval (8.3)', () => {
     await act(async () => root.render(<></>))
     await draw(q)
     expect(card().querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true)
-    expect(button('send')!.disabled).toBe(false)
+    expect(button('Answer')!.disabled).toBe(false)
   })
 
   it('while an answer waits its controls are hidden and the answer is listed with its state line', async () => {
@@ -638,11 +641,11 @@ describe("a model's question (8.4)", () => {
     expect(text()).toContain('asks you')
     expect(text()).toContain('Which shade?')
     expect(text()).toContain('Your answer is stored in workriver.')
-    const send = () => button('send')!
+    const send = () => button('Answer')!
     expect(send().disabled).toBe(true)
     await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
     expect(send().disabled).toBe(false)
-    await press('send')
+    await press('Answer')
     expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { shade: ['Blue'] } }]])
   })
 
@@ -651,11 +654,30 @@ describe("a model's question (8.4)", () => {
     const form = { ...formOf(a.form)!, questions: formOf(a.form)!.questions.map(q => ({ ...q, id: 'constructor' })) }
     await draw(withApproval(cardOf('question'), { ...a, form }))
     expect(text()).toContain('Which shade?')
-    expect(button('send')!.disabled).toBe(true)
+    expect(button('Answer')!.disabled).toBe(true)
     await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
-    expect(button('send')!.disabled).toBe(false)
-    await press('send')
+    expect(button('Answer')!.disabled).toBe(false)
+    await press('Answer')
     expect(svc.answers).toEqual([[a.id, { answer: { constructor: ['Blue'] } }]])
+  })
+
+  it('typed words that nobody sees are no answer, and stand for no choice; what was ticked is the answer', async () => {
+    await draw(cardOf('choose'))
+    const [q1, q2] = [...card().querySelectorAll('fieldset')]
+    const type = (q: Element) => act(() => {
+      const box = q.querySelector<HTMLInputElement>('input[type="text"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, '\u200b')
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await type(q1!)
+    for (const box of q2!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+    await type(q2!)
+    expect(button('Answer')!.disabled).toBe(true)
+    await act(async () => q1!.querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    await press('Answer')
+    const given = Object.values((svc.answers[0]![1] as { answer: Record<string, string[]> }).answer)
+    expect(given.map(a => a.length)).toEqual([1, 2])
+    expect(given.flat()).not.toContain('\u200b')
   })
 
   it("Claude's: positions as ids, one choice or several, a typed answer; settled, what was given", async () => {
@@ -672,7 +694,7 @@ describe("a model's question (8.4)", () => {
       typed.dispatchEvent(new Event('input', { bubbles: true }))
     })
     for (const box of q2!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
-    await press('send')
+    await press('Answer')
     // The answer the service took and the adapter wrote back in its own test.
     expect(svc.answers).toEqual([[approvalOf(m).id, { answer: { 1: ['my own words'], 2: ['A', 'B'] } }]])
     await draw(f.asks.choose.settled)

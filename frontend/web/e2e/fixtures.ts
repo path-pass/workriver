@@ -146,6 +146,19 @@ export async function idleTeamlead(d: Daemon, intent?: string) {
   return { project: harbor.id, intent: lead!.intent!, lead: lead!.id, line: lines[0]!.id }
 }
 
+/** The teamlead of `intent` asks the user, by its own call, and does not wait: the card's message. */
+export async function asks(d: Daemon, intent: string, title: string, text = '', options = ['yes', 'no']) {
+  await says(d, intent, '/api/chat/post', { place: `intent:${intent}`, text, ask: { title, options } })
+  let card: string | undefined
+  await expect.poll(async () => (card = (await d.api.get<{ questions: { message: string; title: string }[] }>('/api/needs')).questions.find(q => q.title === title)?.message)).toBeDefined()
+  return card!
+}
+
+/** The teamlead of `intent` is told to make this call. */
+export async function says(d: Daemon, intent: string, path: string, body: object) {
+  expect((await d.api.post('/api/chat/post', { place: `intent:${intent}`, to: 'teamlead', text: `call POST ${path} ${JSON.stringify(body)}` })).status).toBe(200)
+}
+
 export async function idleManager(d: Daemon, project: string) {
   await expect.poll(async () => {
     const { items } = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${project}&state=live`)
