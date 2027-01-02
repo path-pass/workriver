@@ -61,6 +61,8 @@ export function useOrder(needs: AllNeeds | undefined, { sent, drafts }: Pick<Ans
     quiet,
     /** What the page that is open is of was answered there, or waits again. */
     mark,
+    /** Whether what the page `of` is of waits for the user's answer. */
+    waits: (of: string) => now?.some(r => r.kind !== 'message' && pageOf(r) === of && !quiet(r)) === true,
     /** The row whose page is open. */
     opened: opened?.row.key,
     /** Where "Next" leads, once nothing is left to do on the page that is open. */

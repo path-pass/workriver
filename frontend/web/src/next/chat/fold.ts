@@ -10,6 +10,9 @@ export function betweenAgents(m: Message): boolean {
   return m.author.kind !== 'user' && m.recipient !== null && m.recipient !== 'human'
 }
 
+/** An agent's word to the user; a question's card names no recipient. */
+export const toUser = (m: Message) => m.author.kind === 'agent' && (m.recipient === 'human' || m.record?.kind === 'question')
+
 /** A run of folded messages, drawn as one line. */
 export interface Fold {
   id: string

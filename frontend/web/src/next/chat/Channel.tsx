@@ -51,8 +51,9 @@ export interface ChannelOf {
  * The list of `of`, opened around `at` when the address names a message; a thread's `head` above
  * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
  * at its bottom once the list reaches the newest. Read at once, drawn once `ready` (Talk).
+ * `onRead`: told the messages it holds, each time they change.
  */
-export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; ready: boolean; outbox: Outbox; opened: Opened }) {
+export function Channel({ of, at, head, agents, ready, outbox, opened, onRead }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; ready: boolean; outbox: Outbox; opened: Opened; onRead?: (items: readonly Message[]) => void }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number; heard?: boolean }>({})
   const reads = useRef<Reads | null>(null)
@@ -100,6 +101,9 @@ export function Channel({ of, at, head, agents, ready, outbox, opened }: { of: C
   useEffect(() => {
     if (read) outbox.written(read.items)
   }, [read, outbox, pending])
+  useEffect(() => {
+    if (read) onRead?.(read.items)
+  }, [read, onRead])
   // The rows drawn: the list read, and below it, once it reaches the newest, what the user sent
   // that it does not show written yet. Those are the drawing's alone: the pages, read on and
   // kept, are the list read.
