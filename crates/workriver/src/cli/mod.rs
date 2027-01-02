@@ -3,6 +3,7 @@ mod account;
 pub use account::{Account, parse};
 mod brief;
 mod chat;
+mod find;
 pub(crate) mod client;
 mod guide;
 mod manager;

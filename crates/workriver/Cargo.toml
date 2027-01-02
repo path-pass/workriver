@@ -81,6 +81,8 @@ humantime = "2"
 # in a named zone, with the zones compiled in, so that a computer's own list counts for nothing.
 # Turned down: chrono 0.4.46 with chrono-tz 0.10.4 (more crates, and zones of 2025b).
 jiff = { version = "1.2.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# The words of a search in an address (cli/find.rs); in the lock already, by axum.
+serde_urlencoded = "0.7.1"
 tempfile = "3"
 # The sidecars' files and processes (agents/sidecars/: O_NOFOLLOW, fcntl, signals); already
 # in the lock file, built for tokio.
