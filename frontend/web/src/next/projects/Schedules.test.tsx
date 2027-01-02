@@ -1,5 +1,6 @@
-// A project's schedules and their form (page.md 6.1, W42): what a row says, what may be pressed
-// and when, when the first run is asked for, and where a refusal stands.
+// A project's schedules, their form (page.md 6.1, W42) and what the manager suggests (W44): what a
+// row says, what may be pressed and when, when the first run is asked for, where a refusal stands,
+// and what is drawn of a suggestion and of what became of it.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,7 +14,7 @@ import { Live } from '../api/live'
 import type { Notice } from '../api/stream'
 import { LiveContext } from '../api/useLive'
 import { RulesContext } from './rules'
-import { mostRuns } from './schedule'
+import { mostRuns, useSchedules } from './schedule'
 import { Schedules } from './Schedules'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -26,6 +27,8 @@ const svc = vi.hoisted(() => {
     asked: [] as string[],
     first: 0,
     firstRefused: null as unknown,
+    /** Each schedule by its id, as it is read alone. */
+    one: {} as Record<string, unknown>,
     post: (name: string) => async (...args: unknown[]) => {
       svc.posts.push([name, ...args])
       if (svc.refuse !== null) throw svc.refuse
@@ -36,6 +39,8 @@ const svc = vi.hoisted(() => {
 })
 vi.mock('../api/calls', () => ({
   schedules: async () => svc.list,
+  schedule: async (_: string, id: string) => svc.one[id],
+  liveAgents: async () => [{ id: 'mgr', name: 'har\u202Ebor' }],
   firstRun: async (_: string, at: string, zone: string) => {
     svc.asked.push(`${at} ${zone}`)
     if (svc.firstRefused !== null) throw svc.firstRefused
@@ -52,6 +57,8 @@ const said = (over: Partial<Said> = {}): Said => ({ kind: 'message', agent: 'mgr
 const ran = (message: string, over: Partial<Said> = {}) => ({ message, sent_at: '2027-01-02T07:00:00Z', said: said(over) })
 const schedule = (id: string, over: Partial<Schedule> = {}): Schedule => ({ id, text: `do ${id}\nand more`, rule: { kind: 'every', minutes: 60 }, state: 'active', next_at_ms: NOW + 1_800_000, last: null, suggested: null, ...over })
 const list = (...items: Schedule[]): ProjectSchedules => ({ items, waiting: [], most: 8192 })
+const suggested = (id: string, over: Partial<Schedule> = {}) => schedule(id, { state: 'proposed', next_at_ms: null, suggested: { agent: 'mgr', message: `m-${id}` }, ...over })
+const waiting = (...waiting: Schedule[]): ProjectSchedules => ({ ...list(), waiting })
 const rules = (leads: string, manager: string) => ([['everyone', ''], ['leads', leads], ['manager', manager]] as const).map(([audience, text]) => ({ audience, text, version: 1, since: null, suggestion: null }) as Rules)
 const refused = (code: string, message = code) => new Refused(400, { kind: 'invalid', code, params: {}, message })
 
@@ -59,7 +66,7 @@ let root: Root, host: HTMLDivElement, live: Live
 const opened: string[] = []
 beforeEach(async () => {
   vi.useFakeTimers({ now: NOW })
-  Object.assign(svc, { list: list(), posts: [], refuse: null, asked: [], first: NOW + 86_400_000, firstRefused: null })
+  Object.assign(svc, { list: list(), posts: [], refuse: null, asked: [], first: NOW + 86_400_000, firstRefused: null, one: {} })
   opened.length = 0
   live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
@@ -74,10 +81,11 @@ afterEach(() => {
 })
 
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
-const show = async (r = rules('a', 'b')) => {
+const Page = ({ at }: { at?: string }) => <Schedules project="p" live={useSchedules('p', true)} at={at} />
+const show = async (r = rules('a', 'b'), at?: string) => {
   const place = { open: (_: string, a?: string) => void opened.push(a!), ask: () => () => {}, project: 'p', rules: { items: r, most: 1 } }
   await act(async () => root.render(
-    <LiveContext.Provider value={live}><TooltipProvider><RulesContext.Provider value={place}><Schedules project="p" /></RulesContext.Provider></TooltipProvider></LiveContext.Provider>,
+    <LiveContext.Provider value={live}><TooltipProvider><RulesContext.Provider value={place}><Page at={at} /></RulesContext.Provider></TooltipProvider></LiveContext.Provider>,
   ))
   await settle()
 }
@@ -303,5 +311,80 @@ describe('the form', () => {
     svc.firstRefused = refused('projects.schedule_zone')
     await write(time(), '09:00')
     expect(host.querySelector('[role=alert]')!.parentElement!.className).toContain('col-span-2')
+  })
+})
+
+describe('a suggestion', () => {
+  const box = (id: string) => host.querySelector<HTMLElement>(`[data-suggestion="${id}"]`)!
+  const boxes = () => [...host.querySelectorAll('[data-suggestion]')].map(b => b.getAttribute('data-suggestion'))
+
+  it('is read in order: whose words, the words whole with what hides in them, the rule and its first run, the answer', async () => {
+    svc.list = waiting(suggested('a', { text: 'rm\u00a0-rf ©\u200d®\n\nlast line', rule: { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' } }), suggested('b', { rule: { kind: 'every', minutes: 210 } }))
+    await show()
+    const words = box('a').textContent
+    const order = ['By har⟨U+202E⟩bor', 'rm⟨U+00A0⟩-rf ©⟨U+200D⟩®\n\nlast line', 'Daily at 08:00 (Etc/GMT+4)', 'First run if you accept now: ', 'Accept', 'Decline', 'Each run gives these words as your own order.'].map(w => words.indexOf(w))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(order[0]).toBe(0)
+    expect(words).toContain('Waits for your answer')
+    expect(svc.asked).toEqual(['08:00 Etc/GMT+4'])
+    expect(box('b').textContent).toContain('Every 3.5 hours, from when you acceptUp to 7 regular runs in 24 hours')
+    expect(box('b').textContent).not.toContain('First run')
+  })
+
+  it('that comes while the view is open is drawn when it is asked for', async () => {
+    svc.list = waiting(suggested('a'))
+    await show()
+    await reread(waiting(suggested('a'), suggested('b')))
+    expect(boxes()).toEqual(['a'])
+    await press(button('1 new'))
+    expect(boxes()).toEqual(['a', 'b'])
+  })
+
+  it('accepted here stays and says so, and is in the list; the second click of a double click answers nothing', async () => {
+    svc.list = waiting(suggested('a'), suggested('b'))
+    svc.one = { a: schedule('a') }
+    await show(undefined, 'a')
+    await act(async () => button('Accept', box('b')).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
+    expect(svc.posts).toEqual([])
+    svc.list = { ...list(schedule('a')), waiting: [suggested('b')] }
+    await press(button('Accept', box('a')))
+    expect(svc.posts).toEqual([['set', 'a', 'accept']])
+    expect(boxes()).toEqual(['a', 'b'])
+    expect(box('a').textContent).toContain('Accepted')
+    expect(box('a').textContent).not.toContain('By har')
+    expect(button('Accept', box('a')).disabled).toBe(true)
+    expect(row('a').getAttribute('aria-current')).toBeNull()
+  })
+
+  it.each([['declined', 'Declined'], ['outdated', 'Replaced'], ['paused', 'Accepted'], ['deleted', 'Deleted']] as const)('answered elsewhere keeps its place: %s', async (state, word) => {
+    svc.list = waiting(suggested('a'), suggested('b'))
+    await show()
+    svc.one = { a: suggested('a', { state }) }
+    await reread(waiting(suggested('b')))
+    expect(boxes()).toEqual(['a', 'b'])
+    expect(box('a').querySelector('[role=status]')!.textContent).toBe(word)
+    expect([button('Accept', box('a')), button('Decline', box('a'))].map(b => b.disabled)).toEqual([true, true])
+    expect(box('b').querySelector('[role=status]')!.textContent).toBe('Waits for your answer')
+  })
+
+  it('a refused answer says why in its place', async () => {
+    svc.list = waiting(suggested('a'))
+    svc.refuse = refused('projects.schedule_answered')
+    await show()
+    await press(button('Decline', box('a')))
+    expect(box('a').querySelector('[role=alert]')!.textContent).toContain('This suggestion was already answered.')
+  })
+
+  it('its card opens it by its id: declined, it is shown with no answer; accepted, it is the schedule’s row', async () => {
+    svc.list = list(schedule('a'), schedule('b'))
+    svc.one = { old: suggested('old', { state: 'declined', text: 'the old one' }) }
+    await show(undefined, 'old')
+    expect(box('old').textContent).toContain('the old one')
+    expect(box('old').textContent).toContain('Declined')
+    expect(button('Accept', box('old'))).toBeUndefined()
+    await show(undefined, 'b')
+    expect(boxes()).toEqual([])
+    expect(row('b').className).toContain('picked')
+    expect(document.activeElement).toBe(row('b'))
   })
 })

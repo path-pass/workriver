@@ -1,7 +1,8 @@
 // A project's schedules (page.md 6.1): what its manager is told at a time of the day or every few
 // hours, in the user's words. Each with its rule, when it is due and how its last run ended; run
 // now, pause and resume on the row, change and delete behind its "⋯". The rows stay where they are
-// until the user acts: one made elsewhere waits behind "N new", one deleted there says so.
+// until the user acts: one made elsewhere waits behind "N new", one deleted there says so. Above
+// them, what the manager suggests (Suggestion.tsx).
 import { useEffect, useState } from 'react'
 import { Ellipsis, Plus } from 'lucide-react'
 import { visible } from '@/content/visible'
@@ -13,11 +14,11 @@ import { Button } from '@/ui/primitives/button'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
-import { useLive } from '../api/useLive'
+import type { LiveRead } from '../api/useLive'
 import type { LastRun, ProjectSchedules, Schedule } from '../api/wire'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { useOpening, useOpenMessage } from '../app/openMessage'
-import { TONE } from '../app/roles'
+import { PICKED, TONE } from '../app/roles'
 import { useSaidWords } from '../chat/StateLine'
 import { useChatText } from '../chat/text'
 import { useMinute } from '../lib/clock'
@@ -25,18 +26,24 @@ import { useKept } from '../lib/kept'
 import { ActDialog } from './forms'
 import { Earlier, EmptyRules, ScheduleForm } from './ScheduleForm'
 import { called, failed, runs } from './schedule'
+import { Suggestion, useLedHere } from './Suggestion'
 import { useProjectsText } from './text'
 
 /** How long "Run now" stays off after a press, whatever is read meanwhile. */
 const HELD = 5000
 
-export function Schedules({ project }: { project: string }) {
+/** `at`: the one the view was opened for, by the card of its suggestion. */
+export function Schedules({ project, live, at }: { project: string; live: LiveRead<ProjectSchedules>; at?: string }) {
   const { t } = useProjectsText()
-  const live = useLive(`schedules:${project}`, ['projects', 'deliveries'], () => calls.schedules(project))
   // What a write of this view answered holds until the next read.
   const [wrote, setWrote] = useState<{ over: ProjectSchedules; now: ProjectSchedules } | null>(null)
   const now = live.data && wrote?.over === live.data ? wrote.now : live.data
-  const kept = useKept(now?.items, s => s.id)
+  // An answered one stays and says what became of it: the next one does not come under the pointer.
+  const waiting = useKept(now?.waiting, s => s.id, at)
+  const kept = useKept(now?.items, s => s.id, at)
+  const came = waiting.came.length + kept.came.length
+  // Accepted here, the view stays at its suggestion.
+  const row = waiting.shown.some(s => s.row.id === at) ? undefined : at
   const [adding, setAdding] = useState(false)
   if (now === undefined) return live.error !== undefined ? <FailedRead error={live.error} retry={live.retry} /> : <Placeholder />
   const answered = (r: Receipt<ProjectSchedules>) => {
@@ -47,8 +54,8 @@ export function Schedules({ project }: { project: string }) {
       <div className="@container/schedules mx-auto flex max-w-[860px] flex-col gap-2 px-5 py-4">
         <div className="flex items-center gap-3">
           <EmptyRules project={project} />
-          <button type="button" className={cn('ml-auto flex-none text-xs text-ink underline underline-offset-2', kept.came.length === 0 && 'invisible')} data-fresh="" onClick={kept.again}>
-            {t('putOff.fresh', { count: kept.came.length })}
+          <button type="button" className={cn('ml-auto flex-none text-xs text-ink underline underline-offset-2', came === 0 && 'invisible')} data-fresh="" onClick={() => (waiting.again(), kept.again())}>
+            {t('putOff.fresh', { count: came })}
           </button>
           <Button size="xs" variant="outline" onClick={() => setAdding(true)} data-add-schedule="">
             <Plus aria-hidden size={12} />
@@ -68,14 +75,27 @@ export function Schedules({ project }: { project: string }) {
             }}
           />
         )}
+        {row !== undefined && !kept.shown.some(s => s.row.id === row) && <Suggestion key={row} project={project} id={row} at />}
+        {waiting.shown.map(({ row: s, settled }) => (
+          <Suggestion
+            key={s.id}
+            project={project}
+            id={s.id}
+            waits={settled ? undefined : s}
+            was={s}
+            at={s.id === at}
+            onAnswer={(r, accepted) => {
+              answered(r)
+              if (accepted) kept.own(s.id, 'comes')
+            }}
+          />
+        ))}
         {kept.shown.length === 0 ? (
           <p className="py-3 text-sm text-ink-2">{t('rules.never')}</p>
         ) : (
           <ol className="flex flex-col">
-            {kept.shown.map(({ row, settled }) => (
-              <li key={row.id} className="border-b border-line" data-schedule={row.id}>
-                <Row project={project} schedule={row} gone={settled} onAnswer={answered} onDeleted={() => kept.own(row.id, 'goes')} />
-              </li>
+            {kept.shown.map(({ row: s, settled }) => (
+              <Row key={s.id} project={project} schedule={s} at={s.id === row} gone={settled} onAnswer={answered} onDeleted={() => kept.own(s.id, 'goes')} />
             ))}
           </ol>
         )}
@@ -84,8 +104,8 @@ export function Schedules({ project }: { project: string }) {
   )
 }
 
-/** One schedule. `gone`: it was deleted elsewhere. */
-function Row({ project, schedule: s, gone, onAnswer, onDeleted }: { project: string; schedule: Schedule; gone: boolean; onAnswer: (r: Receipt<ProjectSchedules>) => void; onDeleted: () => void }) {
+/** One schedule. `at`: the view was opened for it; `gone`: it was deleted elsewhere. */
+function Row({ project, schedule: s, at, gone, onAnswer, onDeleted }: { project: string; schedule: Schedule; at: boolean; gone: boolean; onAnswer: (r: Receipt<ProjectSchedules>) => void; onDeleted: () => void }) {
   const { t } = useProjectsText()
   const act = useAct()
   const [open, setOpen] = useState<'change' | 'delete' | null>(null)
@@ -95,20 +115,21 @@ function Row({ project, schedule: s, gone, onAnswer, onDeleted }: { project: str
     const off = setTimeout(() => setHeld(false), HELD)
     return () => clearTimeout(off)
   }, [held])
+  const li = useLedHere<HTMLLIElement>(s.id, at)
   const paused = s.state === 'paused'
   const next = <Next schedule={s} gone={gone} />
   const answered = (done: { value: Receipt<ProjectSchedules> } | null) => done && onAnswer(done.value)
   if (open === 'change') {
     return (
-      <div className="py-2">
+      <li ref={li} className="border-b border-line py-2" data-schedule={s.id}>
         <ScheduleForm project={project} schedule={s} next={next} onCancel={() => setOpen(null)} onSaved={r => (setOpen(null), onAnswer(r))} />
-      </div>
+      </li>
     )
   }
   return (
-    <div className="flex flex-col gap-1 py-2.5">
+    <li ref={li} tabIndex={-1} aria-current={at || undefined} className={cn('flex flex-col gap-1 border-b border-line py-2.5 outline-none', at && cn(PICKED, 'pl-2.5'))} data-schedule={s.id}>
       <div className="flex items-center gap-1">
-        <b className="mr-auto min-w-0 truncate text-sm font-[600]" lang={contentLang(s.text)}>{visible(called(s.text))}</b>
+        <b className="picked-title mr-auto min-w-0 truncate text-sm font-[600]" lang={contentLang(s.text)}>{visible(called(s.text))}</b>
         <Button
           size="xs"
           variant="outline"
@@ -144,7 +165,7 @@ function Row({ project, schedule: s, gone, onAnswer, onDeleted }: { project: str
         />
       </div>
       <div className="grid gap-x-4 gap-y-0.5 text-xs text-ink-2 @md/schedules:grid-cols-2">
-        <span className="truncate" data-rule="">
+        <span className="min-w-0 wrap-anywhere" data-rule="">
           {s.rule.kind === 'daily' ? t('schedules.daily', { time: visible(s.rule.at), zone: visible(s.rule.zone) }) : t('schedules.every', { count: s.rule.minutes / 60 })}
         </span>
         <span className="truncate">{next}</span>
@@ -167,7 +188,7 @@ function Row({ project, schedule: s, gone, onAnswer, onDeleted }: { project: str
           <div className="flex flex-col gap-1 text-sm text-ink-2"><Earlier schedule={s} /></div>
         </ActDialog>
       )}
-    </div>
+    </li>
   )
 }
 

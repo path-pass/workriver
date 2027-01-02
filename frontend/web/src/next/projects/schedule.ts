@@ -2,8 +2,14 @@
 import { useEffect } from 'react'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
-import type { LastRun, ScheduleRule } from '../api/wire'
+import type { LastRun, ScheduleRule, ScheduleState } from '../api/wire'
 import { useMinute } from '../lib/clock'
+
+/** The schedules of `project`, with the suggestions that wait; `runs`: read again also when something becomes of a run. */
+export const useSchedules = (project: string, runs: boolean) => useLive(`schedules:${project}`, runs ? ['projects', 'deliveries'] : ['projects'], () => calls.schedules(project))
+
+/** What became of a suggestion. */
+export const BECAME = { proposed: 'waits', active: 'accepted', paused: 'accepted', deleted: 'accepted', declined: 'declined', outdated: 'replaced' } as const satisfies Record<ScheduleState, string>
 
 /** What a schedule is called: its text's first line with something in it, cut where no row is that wide. */
 export function called(text: string): string {

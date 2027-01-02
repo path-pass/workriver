@@ -24,6 +24,7 @@ import { Manager } from '../projects/Manager'
 import { Merges } from '../projects/Merges'
 import { NoIntents } from '../projects/NoIntents'
 import { Schedules } from '../projects/Schedules'
+import { useSchedules } from '../projects/schedule'
 import { Todos } from '../projects/Todos'
 import { useProjects } from '../projects/shared'
 import { presentAttempt } from '../projects/sources'
@@ -61,12 +62,12 @@ export function Middle({ address }: { address: Address }) {
   }
 }
 
-/** The title line of the middle: what is shown, and its switch. */
-function TitleLine({ children, choices, picked, pick }: { children: React.ReactNode; choices?: readonly string[]; picked?: string; pick?: (c: string) => void }) {
+/** The title line of the middle: what is shown, and its switch, under it where there is no room beside it. `waits`: how many wait for the user in the last choice; its words have their room whether or not one does. */
+function TitleLine({ children, choices, picked, pick, waits }: { children: React.ReactNode; choices?: readonly string[]; picked?: string; pick?: (c: string) => void; waits?: number }) {
   const { t } = useAppText()
   return (
-    <div className="flex min-h-12 flex-none items-center gap-3 border-b border-line px-5 py-2">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">{children}</div>
+    <div className="flex min-h-12 flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-5 py-2">
+      <div className="flex min-w-0 flex-1 basis-32 items-center gap-1.5 text-sm">{children}</div>
       {choices && (
         <div role="tablist" className="flex flex-none rounded-sm bg-sunken p-0.5 text-xs">
           {choices.map(c => (
@@ -79,10 +80,12 @@ function TitleLine({ children, choices, picked, pick }: { children: React.ReactN
               onClick={() => pick?.(c)}
             >
               {t(`views.${c}` as never)}
+              {c === choices.at(-1) && !!waits && <span className={cn('font-normal', TONE.you)}>{'\u00a0· '}{t('waiting', { count: waits })}</span>}
             </button>
           ))}
         </div>
       )}
+      {waits === 0 && <span className="invisible -ml-3 text-xs">{'\u00a0· '}{t('waiting', { count: 1 })}</span>}
     </div>
   )
 }
@@ -126,10 +129,11 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
   const { t } = useAppText()
   const live = useLive(`project:${address.project}`, ['projects'], () => calls.project(address.project))
   const view: ProjectView = address.view ?? 'todos'
+  const schedules = useSchedules(address.project, view === 'schedules')
   if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
   return (
     <>
-      <TitleLine choices={PROJECT_VIEWS} picked={view} pick={v => go({ ...address, view: v as ProjectView })}>
+      <TitleLine choices={PROJECT_VIEWS} picked={view} pick={v => go({ ...address, view: v as ProjectView, schedule: undefined })} waits={schedules.data?.waiting.length ?? 0}>
         {live.data ? (
           <>
             <b className="min-w-0 truncate font-[650]" lang={contentLang(live.data.project.title)}>
@@ -140,7 +144,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
         ) : null}
       </TitleLine>
       <NoIntents project={address.project} />
-      {view === 'todos' ? <Todos key={address.project} project={address.project} /> : view === 'merges' ? <Merges key={address.project} project={address.project} /> : view === 'schedules' ? <Schedules key={address.project} project={address.project} /> : <Manager key={address.project} project={address.project} />}
+      {view === 'todos' ? <Todos key={address.project} project={address.project} /> : view === 'merges' ? <Merges key={address.project} project={address.project} /> : view === 'schedules' ? <Schedules key={address.project} project={address.project} live={schedules} at={address.schedule} /> : <Manager key={address.project} project={address.project} />}
     </>
   )
 }

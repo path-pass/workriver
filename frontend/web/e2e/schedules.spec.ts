@@ -1,5 +1,5 @@
-// A project's schedules (page.md 6.1, W42): made, run, paused, changed and deleted on the
-// page, in real browsers. The manager is the made-up harness's: it does what the last word of a
+// A project's schedules (page.md 6.1): made, run, paused, changed and deleted on the page (W42),
+// suggested by the manager and answered (W43, W44), and their cards (8.1), in real browsers. The manager is the made-up harness's: it does what the last word of a
 // run says, and "reply" is a turn with an output.
 import { project, signIn, type Daemon } from './daemon'
 import { choose, enter, expect, idleManager, rewrite, test } from './fixtures'
@@ -15,6 +15,14 @@ const row = (page: Page, words: string) => page.locator('[data-schedule]').filte
 const read = (d: Daemon, id: string) => d.api.get<ProjectSchedules>(`/api/projects/${id}/schedules`)
 async function make(d: Daemon, id: string, text: string, rule: ScheduleRule = { kind: 'every', minutes: 1440 }) {
   expect((await d.api.post(`/api/projects/${id}/schedules`, { text, rule })).status).toBe(200)
+}
+/** The manager suggests `text`, and the suggestion waits. */
+async function suggest(d: Daemon, id: string, text: string, rule: ScheduleRule = { kind: 'every', minutes: 210 }) {
+  const ask = `call POST /api/projects/${id}/schedules/propose ${JSON.stringify({ text, rule, why: `because of ${text.slice(0, 9)}`, replaces: null })}`
+  expect((await d.api.post('/api/chat/post', { place: `project:${id}`, to: 'manager', text: ask })).status).toBe(200)
+  let s: ProjectSchedules['waiting'][number] | undefined
+  await expect.poll(async () => (s = (await read(d, id)).waiting.find(w => w.text === text))).toBeDefined()
+  return s!
 }
 async function change(page: Page, words: string, item = 'Change') {
   await row(page, words).getByRole('button', { name: /^Actions of / }).click()
@@ -123,4 +131,118 @@ test('an old page’s run is refused in its row, and what another page made or d
   expect(await moved(view(page), before)).toEqual([])
   await page.getByRole('button', { name: '1 new' }).click()
   await expect(page.locator('[data-schedule]')).toHaveCount(2)
+})
+
+test('a suggestion is opened by its card, read whole and accepted; one that comes meanwhile moves nothing', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, d, { path: `/p/${id}` })
+  const tabs = page.getByRole('tablist').first()
+  await expect(tabs.getByRole('tab', { name: 'Schedules' })).toBeVisible()
+  const before = await tabs.getByRole('tab').evaluateAll(all => all.map(t => t.getBoundingClientRect().x))
+  const one = await suggest(d, id, 'Look\u00a0at the issues.\n\nThen reply', { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' })
+  await expect(tabs.getByRole('tab', { name: 'Schedules · 1 waiting' })).toBeVisible()
+  expect(await tabs.getByRole('tab').evaluateAll(all => all.map(t => t.getBoundingClientRect().x))).toEqual(before)
+
+  const card = (words: string) => page.locator('[data-card="schedule_suggestion"]').filter({ hasText: words })
+  await expect(card('Look')).toContainText('Suggests a scheduled instruction')
+  await expect(card('Look')).toContainText('Waits for your answer')
+  await card('Look').getByRole('button', { name: 'answer it' }).click()
+  await expect(page).toHaveURL(new RegExp(`view=schedules&schedule=${one.id}`))
+  const box = (sid: string) => page.locator(`[data-suggestion="${sid}"]`)
+  await expect(box(one.id)).toBeFocused()
+  await expect(box(one.id).locator('[data-words]')).toHaveText('Look⟨U+00A0⟩at the issues.\n\nThen reply', { useInnerText: true })
+  // 08:00 four hours west of Greenwich, in this browser's time.
+  await expect(box(one.id)).toContainText(/Daily at 08:00 \(Etc\/GMT\+4\).*First run if you accept now: .* 9:00/)
+
+  const placed = await places(view(page))
+  const two = await suggest(d, id, 'Count the open requests')
+  await expect(view(page).getByRole('button', { name: '1 new' })).toBeVisible()
+  await expect(box(two.id)).toHaveCount(0)
+  expect(await moved(view(page), placed)).toEqual([])
+
+  await box(one.id).getByRole('button', { name: 'Accept' }).click()
+  await expect(box(one.id).getByRole('status')).toHaveText('Accepted')
+  await expect(card('Look')).toContainText('Accepted')
+  await expect(page.locator(`[data-schedule="${one.id}"]`)).toContainText('Not run yet')
+  await view(page).getByRole('button', { name: '1 new' }).click()
+  await expect(box(two.id)).toContainText('Every 3.5 hours, from when you accept')
+  await box(two.id).getByRole('button', { name: 'Decline' }).click()
+  await expect(box(two.id).getByRole('status')).toHaveText('Declined')
+  expect((await read(d, id)).items.map(s => s.id)).toEqual([one.id])
+
+  // From their cards, whatever became of them: an answered one is no more the manager's to answer.
+  await page.keyboard.press('1')
+  await card('Count').getByRole('button', { name: 'see it' }).click()
+  await expect(box(two.id)).toContainText('Declined')
+  await expect(box(two.id).getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  await card('Look').getByRole('button', { name: 'see it' }).click()
+  await expect(page.locator(`[data-schedule="${one.id}"]`)).toBeFocused()
+  await page.reload()
+  await expect(page.locator(`[data-schedule="${one.id}"]`)).toHaveClass(/picked/)
+  await expect(page.locator('[data-suggestion]')).toHaveCount(0)
+})
+
+test('a suggestion answered in another window says so in its place', async ({ page, d, browser }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  const one = await suggest(d, id, 'the one')
+  const two = await suggest(d, id, 'the two')
+  await signIn(page, d, { path: `/p/${id}?view=schedules` })
+  await expect(page.locator('[data-suggestion]')).toHaveCount(2)
+  const before = await places(view(page))
+  const other = await browser.newContext()
+  try {
+    const second = await other.newPage()
+    await signIn(second, d, { path: `/p/${id}?view=schedules` })
+    await second.locator(`[data-suggestion="${one.id}"]`).getByRole('button', { name: 'Decline' }).click()
+    await expect(second.locator(`[data-suggestion="${one.id}"]`)).toContainText('Declined')
+  } finally {
+    await other.close()
+  }
+  const box = page.locator(`[data-suggestion="${one.id}"]`)
+  await expect(box.getByRole('status')).toHaveText('Declined')
+  await expect(box.getByRole('button', { name: 'Accept' })).toBeDisabled()
+  await expect(page.locator(`[data-suggestion="${two.id}"]`).getByRole('status')).toHaveText('Waits for your answer')
+  expect(await moved(view(page), before)).toEqual([])
+})
+
+test('a run’s card: the instruction alone; asked back, too late, and taken back after its schedule was deleted', async ({ page, d }) => {
+  const { id } = await project(d, 'harbor')
+  await idleManager(d, id)
+  // A turn that goes on until it is stopped, and a run that waits behind it.
+  await make(d, id, 'Work a while.\nhold')
+  await make(d, id, 'Work after it.\nreply')
+  const last = async (k: number) => (await read(d, id)).items[k]?.last ?? null
+  const start = async (k: number, word: string) => {
+    expect((await d.api.post(`/api/schedules/${(await read(d, id)).items[k]!.id}/run`, { last: null })).status).toBe(200)
+    await expect.poll(async () => (await last(k))?.said.word).toBe(word)
+  }
+  await start(0, 'in_progress')
+  await start(1, 'not_delivered')
+  const waits = (await last(1))!.message
+
+  await signIn(page, d, { path: `/p/${id}?view=schedules` })
+  const held = row(page, 'Work a while.')
+  await held.getByRole('button', { name: /^Last: .* in progress/ }).click()
+  const card = (m: string) => page.locator(`[data-message="${m}"] [data-card="schedule"]`)
+  const running = card((await last(0))!.message)
+  await expect(running).toContainText('Scheduled instruction you put in force')
+  await expect(running).toContainText('Work a while.')
+  await expect(running).not.toContainText('The instruction:')
+  await held.getByRole('button', { name: 'Pause' }).hover()
+  await expect(page.getByRole('tooltip')).toContainText('Work from earlier runs goes on.')
+  await held.getByRole('button', { name: 'Pause' }).click()
+  await expect(running).toContainText('came too late')
+  await expect(running.getByRole('button', { name: 'take back' })).toHaveCount(0)
+
+  await row(page, 'Work after it.').getByRole('button', { name: /^Last: .* not delivered/ }).click()
+  await expect(card(waits)).toBeInViewport()
+  await change(page, 'Work after it.', 'Delete')
+  await expect(page.getByRole('dialog')).toContainText('It is asked back, but may still start.')
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  await expect(card(waits)).toContainText(/take-back asked|taken back/)
+  await expect(card(waits)).toContainText('taken back')
+  await expect(card(waits)).toContainText('Work after it.')
 })

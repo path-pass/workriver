@@ -12,7 +12,16 @@ export type Right = 'conversation' | 'needs'
 export type Address =
   | { kind: 'home'; right?: Right }
   | { kind: 'sign-in' }
-  | { kind: 'project'; project: string; view?: ProjectView; thread?: string; message?: string; right?: Right }
+  | {
+      kind: 'project'
+      project: string
+      view?: ProjectView
+      /** The schedule, or the suggestion of one, that the schedules were opened for. */
+      schedule?: string
+      thread?: string
+      message?: string
+      right?: Right
+    }
   | {
       kind: 'intent'
       project: string
@@ -63,7 +72,7 @@ export function parse(pathname: string, search = '', hash = ''): Address {
     if (seg.length === 2) {
       const v = q.get('view')
       const view = PROJECT_VIEWS.find(x => x === v)
-      return clean({ kind: 'project', project, view, thread, message, right })
+      return clean({ kind: 'project', project, view, schedule: view === 'schedules' ? part(q.get('schedule')) : undefined, thread, message, right })
     }
     if (seg.length === 4 && seg[2] === 'i' && part(seg[3])) {
       const v = q.get('view')
@@ -93,6 +102,7 @@ export function format(a: Address): string {
     case 'project':
       path = `/p/${a.project}`
       if (a.view) q.set('view', a.view)
+      if (a.view === 'schedules' && a.schedule) q.set('schedule', a.schedule)
       if (a.thread) q.set('thread', a.thread)
       break
     case 'intent':

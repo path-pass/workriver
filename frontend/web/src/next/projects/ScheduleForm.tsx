@@ -124,7 +124,7 @@ export function EmptyRules({ project }: { project: string }) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
       {(['leads', 'manager'] as const).map(a => (
-        <button key={a} type="button" className={cn('text-you-ink underline underline-offset-2', rules?.find(r => r.audience === a)?.text !== '' && 'invisible')} onClick={() => open(project, a)}>
+        <button key={a} type="button" className={cn('text-left text-you-ink underline underline-offset-2', rules?.find(r => r.audience === a)?.text !== '' && 'invisible')} onClick={() => open(project, a)}>
           {t('schedules.emptyRules', { which: t(`rules.names.${a}`) })}
         </button>
       ))}

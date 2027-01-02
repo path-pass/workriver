@@ -24,7 +24,7 @@ const moved: unknown[] = []
 const full = vi.fn()
 /** One column at a time, the work comes into view (page.md 13). */
 const shown = vi.fn()
-vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }) }))
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
@@ -361,4 +361,51 @@ it('a record kind the page does not know is a fault, never an empty card (P3-1)'
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
   expect(() => renderToString(<Card m={unknown as Parameters<typeof Card>[0]['m']} />)).toThrow(/renamed_by_the_service/)
   errors.mockRestore()
+})
+
+describe('a schedule’s cards', () => {
+  const PARAGRAPH = 'Scheduled instruction put in force by the user (every hour). Answer once.\n\nThe instruction:\n'
+  const card_ = (over: object): Message => ({
+    id: 'm1', project: 'p', pos: 1, kind: 'system', draft: null, place: { channel: { kind: 'project', id: 'p' }, root: null }, author: { kind: 'system' }, recipient: 'manager',
+    text: `${PARAGRAPH}Read the issues.\n\nThe instruction:\nagain`, long: false, created_at: '2027-01-02T07:00:00Z', record: { kind: 'schedule', id: 's1' }, attachments: [], ...over,
+  }) as unknown as Message
+  const delivery = (over: object) => ({ kind: 'message', agent: worker.agent, word: 'not_delivered', reason: null, beside: null, since: null, take_back: null, ...over })
+
+  it('a run: the instruction without what workriver says to the manager, also once it is read whole', async () => {
+    full.mockResolvedValueOnce({ message: { text: `${PARAGRAPH}Read the issues, all of them.` } })
+    await draw(card_({ text: `${PARAGRAPH}Read the`, long: true }))
+    expect(text()).toContain('Scheduled instruction you put in force')
+    expect(text()).toContain('Read the')
+    expect(text()).not.toContain('Answer once')
+    await click('show all')
+    await vi.waitFor(() => expect(text()).toContain('all of them'))
+    expect(text()).not.toContain('Answer once')
+    await draw(card_({ id: 'm2' }))
+    expect(text()).toContain('Read the issues. The instruction: again')
+  })
+
+  it.each([
+    [{ take_back: 'asked' }, 'take-back asked'],
+    [{ word: 'in_progress', take_back: 'too_late' }, 'came too late'],
+    [{ word: 'taken_back', take_back: null }, 'taken back'],
+  ])('a run that was asked back says so, with nothing to press', async (over, word) => {
+    await draw(card_({ delivery: delivery(over) }))
+    expect(card().querySelector('[data-take-back]')!.textContent).toBe(`· ${word}`)
+    expect([...card().querySelectorAll('button')].map(b => b.textContent)).not.toContain('take back')
+  })
+
+  it.each([['proposed', 'Waits for your answer', 'answer it'], ['active', 'Accepted', 'see it'], ['deleted', 'Accepted', 'see it'], ['declined', 'Declined', 'see it'], ['outdated', 'Replaced', 'see it']])('a suggestion that is %s', async (state, word, link) => {
+    moved.length = 0
+    await draw(card_({ author: { kind: 'agent', agent: lead.agent }, recipient: 'human', text: 'It helps.', record: { kind: 'schedule_suggestion', id: 's1', schedule: { state } } }))
+    expect(text()).toContain(`Suggests a scheduled instruction· ${word}`)
+    expect(text()).toContain('It helps.')
+    await click(link)
+    expect(moved).toEqual([{ schedule: 's1', project: 'p' }])
+  })
+
+  it('workriver’s word on the answer is its sentence', async () => {
+    await draw(card_({ text: 'The user accepted your suggested schedule.', record: { kind: 'schedule_suggestion', id: 's1', schedule: { state: 'active' } } }))
+    expect(text()).toContain('The user accepted your suggested schedule.')
+    expect(text()).not.toContain('Suggests')
+  })
 })

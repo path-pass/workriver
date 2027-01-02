@@ -140,7 +140,7 @@ export function App() {
         const v = (['flow', 'code', 'agents'] as const)[n]
         if (v !== undefined && v !== intentView(address)) go({ ...address, view: v, task: undefined, commit: undefined, agent: undefined })
       } else if (address.kind === 'project') {
-        go({ ...address, view: PROJECT_VIEWS[n] })
+        go({ ...address, view: PROJECT_VIEWS[n], schedule: undefined })
       }
     }
     window.addEventListener('keydown', onKey)

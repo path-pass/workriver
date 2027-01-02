@@ -26,7 +26,7 @@ function lastPlace(): URL | null {
   }
 }
 
-const FINDING = 'workriver:finding'
+const LED = 'workriver:led'
 /** `a`, whichever finding of its task is named; a task is in the flow, whether or not the address says so. */
 const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined, view: a.task !== undefined && a.view === 'flow' ? undefined : a.view } : a)
 
@@ -47,7 +47,7 @@ export function go(a: Address) {
  */
 export function goToTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
   toTask(project, t)
-  if (t.finding !== undefined) window.dispatchEvent(new CustomEvent(FINDING, { detail: t.finding }))
+  if (t.finding !== undefined) window.dispatchEvent(new CustomEvent(LED, { detail: t.finding }))
 }
 
 function toTask(project: string, t: { id: string; intent: string; root?: string; finding?: string }) {
@@ -74,12 +74,19 @@ export function goToMessage({ id, project, place: { channel, root } }: Pick<Mess
   go({ ...to, thread: itsOwn ? undefined : thread, message: id, talk: to.task === undefined || itsOwn ? undefined : 'channel', right: undefined })
 }
 
-/** `then`, each time something led to `finding`, whether or not the address changed by it. */
-export function useLedTo(finding: string, then: () => void) {
+/** The project's schedules, at `schedule`, also when that is the one named already; the conversation stays as it is. */
+export function goToSchedule(project: string, schedule: string) {
+  const a = here()
+  go({ ...(a.kind === 'project' && a.project === project ? a : { kind: 'project', project }), view: 'schedules', schedule })
+  window.dispatchEvent(new CustomEvent(LED, { detail: schedule }))
+}
+
+/** `then`, each time something led to `id`, a finding or a schedule, whether or not the address changed by it. */
+export function useLedTo(id: string, then: () => void) {
   useEffect(() => {
-    const on = (e: Event) => (e as CustomEvent<string>).detail === finding && then()
-    window.addEventListener(FINDING, on)
-    return () => window.removeEventListener(FINDING, on)
+    const on = (e: Event) => (e as CustomEvent<string>).detail === id && then()
+    window.addEventListener(LED, on)
+    return () => window.removeEventListener(LED, on)
   })
 }
 
