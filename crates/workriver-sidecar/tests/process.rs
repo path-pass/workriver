@@ -24,7 +24,7 @@ use common::daemon::{Daemon, Got};
 use common::*;
 use serde_json::{Value, json};
 use workriver_sidecar::core::Input;
-use workriver_sidecar::file::{EntryKind, EntryResult, EntryWrite, Page, Reader, Row, Tx, Writer};
+use workriver_sidecar::file::{EntryKind, EntryResult, EntryWrite, Page, Read, Reader, Row, Tx, Writer};
 use workriver_sidecar::launch::{AGENT_TOKEN, SIDECAR_TOKEN};
 use workriver_sidecar::protocol::{EntryState, FromDaemon, Given, Live, ToDaemon, TurnHow};
 
@@ -1745,6 +1745,8 @@ fn main() {
             std::process::exit(workriver_sidecar::testing::program::host(dir, workriver_sidecar::testing::program::lock_fd(&args)));
         }
         Some("--writer") => std::process::exit(writer(Path::new(&args[2]), Path::new(&args[3]))),
+        // The first argument the Claude adapter gives its harness.
+        Some("-p") => std::process::exit(scripted_claude()),
         _ => {}
     }
     let tests: Vec<(&str, fn())> = vec![
@@ -1784,6 +1786,7 @@ fn main() {
         ("l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late", l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late),
         ("c1_the_harness_and_its_adapter_have_one_environment", c1_the_harness_and_its_adapter_have_one_environment),
         ("g4_a_harness_the_table_does_not_have_fails_the_start", g4_a_harness_the_table_does_not_have_fails_the_start),
+        ("the_file_holds_every_piece_and_every_frame_of_a_claude_turn", the_file_holds_every_piece_and_every_frame_of_a_claude_turn),
         ("t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree", t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree),
         ("t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent", t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent),
         ("t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone", t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone),
@@ -2015,4 +2018,113 @@ fn g4_a_harness_the_table_does_not_have_fails_the_start() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(workriver_sidecar::host::EXIT_LAUNCH));
     let log = std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap();
     assert!(log.contains("no adapter for the harness \"fake\""), "{log}");
+}
+
+/// A harness that speaks as Claude does: it answers the handshake, and a prompt with the lines
+/// of the file `FAKE_LINES`, the prompt's uuid where they say `UUID`. It ends with its input.
+fn scripted_claude() -> i32 {
+    let lines = std::fs::read_to_string(std::env::var_os("FAKE_LINES").unwrap()).unwrap();
+    for line in std::io::stdin().lines() {
+        let v: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        if v["type"] == "control_request" {
+            println!("{}", json!({"type": "control_response", "response": {"subtype": "success", "request_id": v["request_id"], "response": {"claude_code_version": "1", "models": []}}}));
+        } else if v["type"] == "user" {
+            print!("{}", lines.replace("UUID", v["uuid"].as_str().unwrap()));
+        }
+        std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    }
+    0
+}
+
+/// Nothing a harness returned is lost between its pipe and the file (4.1), through the real
+/// sidecar, the Claude adapter and the reader: the text of all `delta` rows is that of all
+/// pieces, byte for byte, in fewer rows; every other line is in the `raw` of exactly one row, as
+/// it came; and a picture that left a row's body is read back from that row's `raw`, of the
+/// length and the SHA-256 the body gives. A count of thinking tokens is in no row a read without
+/// `raw` gives. Red: a piece dropped or out of its order; a picture taken from a row without its
+/// frame; a line with no row.
+fn the_file_holds_every_piece_and_every_frame_of_a_claude_turn() {
+    use base64::prelude::*;
+    use sha2::{Digest, Sha256};
+    let ev = |event: Value| json!({"type": "stream_event", "event": event, "session_id": "s", "parent_tool_use_id": null});
+    let assistant = |block: Value| json!({"type": "assistant", "message": {"id": "m", "role": "assistant", "content": [block]}, "parent_tool_use_id": null, "session_id": "s"});
+    let count = json!({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50});
+    // More than one joined body holds, with what JSON escapes and what UTF-8 has in many bytes.
+    let pieces: Vec<String> = (0..3000).map(|n| format!("{n} \"字\"\n\u{1}🙂 \\")).collect();
+    let text = pieces.concat();
+    let (data, _) = workriver_sidecar::testing::picture(300_000);
+    let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}});
+    let mut lines = vec![
+        json!({"type": "command_lifecycle", "state": "started", "command_uuid": "UUID", "session_id": "s"}),
+        ev(json!({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": []}})),
+        count.clone(),
+        ev(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
+    ];
+    for (n, text) in pieces.iter().enumerate() {
+        lines.push(ev(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})));
+        if n % 100 == 0 {
+            lines.push(json!({"type": "system", "subtype": "status", "status": n}));
+        }
+    }
+    lines.extend([
+        assistant(json!({"type": "text", "text": text})),
+        ev(json!({"type": "content_block_stop", "index": 0})),
+        ev(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t", "name": "Read", "input": {}}})),
+        assistant(json!({"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "a.png"}})),
+        ev(json!({"type": "content_block_stop", "index": 1})),
+        json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [image], "is_error": false}]}, "parent_tool_use_id": null}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "result": "", "usage": {}, "modelUsage": {}}),
+    ]);
+
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let at = i.dir.join("launch.json");
+    let mut launch: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    launch["harness"] = json!("claude");
+    std::fs::write(&at, launch.to_string()).unwrap();
+    let script = i.dir.join("lines");
+    std::fs::write(&script, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    let mut c = i.spawn_cmd(TOKEN, None);
+    c.env("FAKE_TABLE", "1").env("FAKE_LINES", script);
+    let mut child = Started::sidecar(c.spawn().unwrap(), &i.dir);
+    bind(&mut d, vec![]);
+    up(&mut d);
+    d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "look")] });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
+    d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
+    d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+
+    let drawn = i.rows();
+    let joined: Vec<&str> = drawn.iter().filter(|r| r.kind == "delta").map(|r| r.body["text"].as_str().unwrap()).collect();
+    assert!(joined.concat() == text, "{} rows, {} of {} bytes", joined.len(), joined.concat().len(), text.len());
+    assert!(joined.len() > 1 && joined.len() < pieces.len() / 10, "{} rows of {} pieces", joined.len(), pieces.len());
+    assert!(drawn.iter().all(|r| !r.body.to_string().contains("thinking_tokens")));
+
+    let rd = Reader::open(&i.file()).unwrap();
+    let mut rows: Vec<Row> = Vec::new();
+    loop {
+        let after = Page::After(rows.last().map_or(0, |r| r.seq));
+        let page: Vec<Row> = rd.read(&Read { raw: true, ..Read::page(after, 500) }).unwrap().items.into_iter().filter_map(|i| i.row().cloned()).collect();
+        if page.is_empty() {
+            break;
+        }
+        rows.extend(page);
+    }
+    let uuid = rows.iter().filter_map(|r| r.raw.as_ref()).find_map(|b| serde_json::from_slice::<Value>(b).unwrap()["command_uuid"].as_str().map(str::to_owned)).unwrap();
+    let whole: Vec<String> = lines.iter().filter(|l| l["event"]["type"] != "content_block_delta").map(|l| l.to_string().replace("UUID", &uuid)).collect();
+    let kept: Vec<String> = rows.iter().filter_map(|r| r.raw.clone()).map(|b| String::from_utf8(b).unwrap()).collect();
+    // Before them the handshake's answer, and nothing else.
+    assert_eq!(kept.len(), whole.len() + 1);
+    assert!(kept[1..] == whole, "the first that differs: {:?}", kept[1..].iter().zip(&whole).position(|(a, b)| a != b));
+    assert_eq!(rows.iter().filter(|r| r.raw.as_deref() == Some(count.to_string().as_bytes())).map(|r| r.kind.as_str()).collect::<Vec<_>>(), ["frame"]);
+
+    let tool = rows.iter().find(|r| r.body["phase"] == "completed").unwrap();
+    let source = &tool.body["output"][0]["source"];
+    assert!(source["data"].is_null(), "the picture is in the body still");
+    let frame: Value = serde_json::from_slice(tool.raw.as_ref().unwrap()).unwrap();
+    let bytes = BASE64_STANDARD.decode(frame["message"]["content"][0]["content"][0]["source"]["data"].as_str().unwrap()).unwrap();
+    let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(*source, json!({"type": "base64", "media_type": "image/png", "bytes": 300_000, "sha256": sha256}));
+    assert_eq!(bytes.len(), 300_000);
 }
