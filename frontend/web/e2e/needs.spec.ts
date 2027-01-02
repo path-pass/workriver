@@ -503,6 +503,37 @@ test('a question waits in the list until it is answered or settled, in every win
   await expect(waits(page, second)).toHaveCount(0)
 })
 
+test('who asks is read whole in the narrowest panel, however long the worker\'s name: its role and the page\'s word for it stand in the row, and a long question takes two lines', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  const id = await asks(d, b.intent, 'Which name?')
+  let name = ''
+  await page.route(u => u.pathname === '/api/needs', r => rewrite(r, (n: { questions: { message: string; title: string }[] }) => {
+    for (const q of n.questions) if (q.message === id) Object.assign(q, { agent_name: name, role: 'worker', title: 'Which of the two do we keep? '.repeat(6) })
+  }))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, d)
+  await page.evaluate(() => localStorage.setItem('workriver.next.right', '340'))
+  const row = page.locator(`[data-row="question"][data-id="${id}"] .irow`)
+  for (const [lang, asking] of [['en', ' worker asks'], ['zh-CN', ' worker 在问'], ['ja', ' worker からの質問']] as const)
+    // 40 characters each, as long as a name may be.
+    for (name of ['W'.repeat(40), '已'.repeat(40), `You answered this. ${'已'.repeat(21)}`]) {
+      await page.evaluate(l => localStorage.setItem('workriver.lang', l), lang)
+      await page.reload()
+      const title = row.locator('.title')
+      await expect(title).toHaveText(name + asking)
+      const cut = await title.evaluate((e, n) => {
+        const words = document.createRange()
+        words.setStart(e.firstChild!, n)
+        words.setEnd(e.firstChild!, e.textContent!.length)
+        const boxes = [e, e.closest('.irow')!].map(x => x.getBoundingClientRect())
+        return [...words.getClientRects()].flatMap(w => boxes.filter(b => w.left < b.left - 1 || w.right > b.right + 1 || w.top < b.top - 1 || w.bottom > b.bottom + 1))
+      }, name.length)
+      expect(cut, `${lang}, ${name}`).toEqual([])
+      expect(await row.locator('.top > span').first().evaluate(e => Math.round(e.clientHeight / Number.parseFloat(getComputedStyle(e).lineHeight)))).toBe(2)
+    }
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 interface Candidate {
   id: string
   role: string
