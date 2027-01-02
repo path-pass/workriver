@@ -1,6 +1,7 @@
-If the user asked to check the candidate, wait for the user to answer the gate done before requesting a merge. Close the line with a handoff and request a merge of the candidate commit. On “merge now”, do as the repository's agent instructions say (a PR first, CI), or else fetch the target branch, merge that commit and push. Record the actual commit and method on success.
+Take in the target and pass the checks, in a PR where required. If the project needs the user's yes, or the user asked to be asked, await a merge gate's yes for each exact commit. Close the line with a handoff and request the merge. On “merge now”, do as the repository's agent instructions say, or else fetch the target branch, merge that commit and push. Record the actual commit and method on success.
 
 ```sh
+workriver task add "$I" --line "$L" --kind gate --gate merge --commit "$SHA" --title "$TITLE" --after "$REVIEW" --file "$CHECK"
 workriver line close "$L" --file "$HANDOFF"
 workriver merge request "$L" --branch "$B" --sha "$SHA"
 workriver merge done "$Q" --sha "$ACTUAL" --how fast_forward

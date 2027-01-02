@@ -62,9 +62,10 @@ the user's decisions hold over both.
   logged; nothing skips it (the user, 2026-12-09; [sidecar.md](sidecar.md) 3.5). If the same event keeps
   causing a failure, one fixed line in "needs you" points to the log (the user,
   2026-12-13; [page.md](page.md) 7.2): counted in memory for that line alone.
-- **The product does not enforce workflow.** How many reviews, who reviews, whether a person
-  confirms a merge: recorded and shown. What it enforces is mechanism: a delivery has a
-  note; a line's close and a team's finish have a handoff.
+- **The product does not enforce workflow.** How many reviews and who reviews: recorded and
+  shown. What it enforces is mechanism: a delivery has a note; a line's close and a team's
+  finish have a handoff. **One step is held, until the user switches that off for a project**: a
+  merge is requested only with the user's yes (section 5.6).
 - **An input is one row, and what became of it another**, written in one unit by the data
   service. For what is sent to an agent that row is a **delivery** with one state, the same
   for a message, an answer, a stop and a close, whoever wrote it
@@ -113,6 +114,7 @@ One term per concept, used in every file.
 | task | One thing for one agent (implement, review, research), or a gate | `task` |
 | gate | A task only the user can do | `task` |
 | finding | A problem a review found; the teamlead accepts, rejects, defers or revises it; the user decides it too, and changes the teamlead's decision, and has those put off done together or drops them | `finding` |
+| merge gate | A gate that asks the user for a yes or a no to merging one exact commit of a line (section 5.6) | `task.subkind` |
 | merge request | A teamlead's request to merge one exact pushed commit of a line. The manager replies in the request's thread; the team then merges and records the **result** | `merge_request`, `merge_result` |
 | delivery note | The sentence a task is delivered with; a message in its thread | `message` |
 | handoff | What a line's close and a team's finish must write; a message | `message` |
@@ -598,6 +600,12 @@ branch and its base ([data.md](data.md) `line`), and that branch
   `fix/<name>` for a fix, `chore/<name>` for the rest, `spike/<name>` for an experiment
   that is never merged); `<branch>` does not".
 
+**Both, where they are written, are names and nothing else**: no white space of any kind, no control
+character nor one that hides or turns text, at most 255 bytes, which is what git can keep as a file's name.
+They stand in the record a merge is decided by (section 5.6), where a sentence in one would read as the
+record's. Refused with "the branch is a name with no white space and no control character, of at most 255
+bytes; this one has white space" (the base alike). A line that has such a name already goes on.
+
 The prefix is the kind of the work, and nothing else records one. **A spike is a line whose
 branch is `spike/…`.** One thing differs for it: `merge request` is refused (section 5.6).
 It ends as every line does, by `line close` with a handoff, which for a spike says what was
@@ -687,9 +695,8 @@ remote, and the teamlead records what happened.
 | The result: the resulting commit and how, or that it failed and why | `merge_result` | The teamlead |
 
 - **`merge request`** is refused unless the line is `closed` (so it has a handoff), **is not a spike**
-  (section 5.3; refused with "a spike is never merged: close the line with what was
-  learned; work that is to be merged goes on a line whose branch is `feat/`, `fix/` or
-  `chore/`"), and the team is working.
+  (section 5.3; refused with "BRANCH is a spike's branch; a spike is never merged"), the request
+  names the line's own branch, **the user has said yes where that is needed** (below), and the team is working.
 - **A merge request names an exact candidate commit** (`head_sha`).
   `merge_result.request_sha` is the one the team merged or tried; `merged_sha` and `how`
   are what resulted. The teamlead gives the full id for each commit, 40 or 64
@@ -700,14 +707,15 @@ remote, and the teamlead records what happened.
   is to take in first; that team rebases or merges the new trunk into its line and makes
   a new request.
 - **Two teams pushing to the trunk at once**: git refuses the later push. workriver has no
-  mechanism for it; that team records `failed`, or takes the trunk in and makes a new request.
+  mechanism for it; that team merges the same commit into the new trunk, or records `failed`, or
+  takes the trunk in and makes a new request.
 - A withdrawal and a result are both the team's, so they cannot cross: a request with a
   result cannot be withdrawn.
 - `merge done` and `merge failed` are keyed by the request: run again after a crash, they
   record once. workriver does not look into git; it records what the teamlead reports.
 - **Not enforced; these are the project's rules**: whether one team merges at a time;
-  whether the user is asked first; whether the team waits for CI before or after. The
-  product records each request and each result.
+  whether the team waits for CI before or after. The product records each request and each
+  result.
 - **The product refuses no merge request for lack of review.** The request shows, as they
   are: the review tasks **of this line** whose `reviewed_sha` is this commit; findings of
   this line by state (`open`, and `accepted` or `revised` with no delivered task among whose causes is that
@@ -721,6 +729,43 @@ remote, and the teamlead records what happened.
   result; one can be merged while another fails. The manager coordinates.
 - `intent done` does not look at merges: by then the team has finished, and a team cannot
   finish with a request still open (5.2).
+
+**The user's yes.** A **merge gate** is a gate of the kind `merge`. It names one commit of its line by
+the full id, which never changes, and its answers are workriver's, not an agent's: **yes** (stored
+as the gate's result `done`) and **no** (`problem`, with a note). Each project has a switch, whether a
+merge needs the user's yes. It is on until the user turns it off, and the user alone turns it, on the
+page (W2). **It decides one thing: whether a new request is taken when its line and commit have no
+merge gate.** A gate can be made, and counts, on or off; a dropped one is as none:
+
+| The gate for this line and commit | `merge request` | Another merge gate |
+|---|---|---|
+| None | **On: refused. Off: taken** | Made |
+| No answer yet | Refused | Refused |
+| No | Refused | Made |
+| Yes | Taken, a retry too | Refused |
+
+- **No merge gate is made while a request for this line and commit is outstanding**, neither
+  withdrawn nor with a result, so that a no never stands beside a live request.
+- **Both commands compare records and guess nothing**, and read them in the transaction that writes;
+  `merge request` reads the switch there too. A yes in another kind of gate or in the conversation does not count.
+- **Turning the switch changes no other record and tells nobody.** A request already made goes on. A
+  waiting gate blocks while it is there; the teamlead may drop it: then an earlier no holds, or else
+  the switch. An answer is for one line: switched off, the same change on another is not checked.
+- **The yes is for what the user was shown.** While a line has a merge gate that is not dropped, its
+  branch and base cannot be changed, also when it is closed or opened again: another target is a new
+  line. Once the gate is answered, nobody adds a note or a check to it. The user alone can move the
+  repository's source (W3); no rule looks at that.
+- **The order**: the teamlead takes the target branch in, opens a pull request where the repository
+  wants one, passes the checks and reviews on that commit, asks, closes the line and requests. A
+  closed line can be given a gate. **If the target branch moves after the yes, the agreed commit is
+  merged as it is.** The target is taken in again only on a conflict or where the repository demands it,
+  which makes a new commit, and so a new question.
+- **Taking a yes back** is telling the team, which withdraws the request; nothing enforces it. Ending an
+  open line (W41) only stops new requests. A dropped line gets no merge gate and no request; one that
+  waits there can still be answered, and its form and the answer to the team say that no merge of the line can be
+  requested any more; a request made before goes on.
+- **It holds the request, not git.** A team that merges without a request is not stopped: only the
+  permissions of the repository's host can do that.
 
 ## 6. Permissions
 
@@ -755,11 +800,11 @@ sequenceDiagram
   T->>D: lines, tasks, agent start, @worker in the task's thread
   W->>D: @teamlead with a question, task deliver --note
   T->>D: a review task, findings, decisions, a fix
-  T->>D: a gate; the intent shows "needs you"
-  U->>D: answers the gate (an input), with its receipt in the same unit
-  D->>T: @teamlead in the thread, given to its sidecar
   T->>T: git push
-  T->>D: line close --handoff-file, merge request (branch, commit)
+  T->>D: a merge gate for the pushed commit; the intent shows "needs you"
+  U->>D: answers the gate with yes (an input), with its receipt in the same unit
+  D->>T: @teamlead in the thread, given to its sidecar
+  T->>D: line close --handoff-file, merge request (branch, the same commit)
   M->>D: in the request thread, @teamlead: merge now (or: wait)
   T->>T: git fetch, merges that commit into the trunk, pushes
   T->>D: merge done (the resulting commit, @manager in the intent channel)
@@ -959,6 +1004,9 @@ each port method takes its owner's witness and, where it leans on the backend, h
     withdrawal after a result; a second result. **Across repositories**: an intent with
     requests in two repositories shows them together, and one merged while the other
     failed is shown as exactly that. `merge done` run twice records once.
+    **The user's yes**: each cell of section 5.6's table, with the switch on and off; a gate beside an
+    outstanding request, on a spike's or a dropped line, or without a full commit id; the branch and
+    the base of a line that has a merge gate.
     Also recorded, not refused: a merge request with no review shows "no review of this commit";
     a review on the implementer's model is accepted and shown; a review of another line with
     the same commit is not counted; the task shows what was asked for and what was reported,

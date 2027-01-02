@@ -11,7 +11,7 @@ use crate::files;
 use crate::ids::{AgentId, MessageId, IntentId, ProjectId};
 use crate::inputs::Approval;
 use crate::merges::{self, MergeView};
-use crate::projects::{self, BriefRules, ProjectView, Repository, RepositoryState, Todo};
+use crate::projects::{self, BriefRules, MergeYes, ProjectView, Repository, RepositoryState, Todo};
 use crate::store::Sqlite;
 use crate::work::{self, Intent, Task};
 
@@ -50,6 +50,7 @@ pub struct Lead {
     pub agent: Agent,
     pub rules: Vec<BriefRules>,
     pub project: String,
+    pub merge_yes: MergeYes,
     pub intent: Intent,
     pub source: Option<String>,
     pub team: work::Team,
@@ -107,7 +108,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
             }
             if handoff { return source.map(Brief::Handoff).ok_or_else(no_handoff) }
             let team = work::show_team(b,v,c,i)?.ok_or_else(missing)?;
-            let project = projects::project(b,v,id)?.ok_or_else(missing)?.title;
+            let projects::Project { title: project, merge_yes, .. } = projects::project(b,v,id)?.ok_or_else(missing)?;
             // Those a line can be added in: what `--repository` is taken from.
             let mut repositories = projects::repositories(b,v,c,id)?;
             repositories.retain(|r| r.state == RepositoryState::Active);
@@ -135,7 +136,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
             }
             let recent = chat.read(v,&scope,Place::main(channel),None,10)?.messages;
             let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
-            return Ok(Brief::Lead(Lead { agent,rules,project,intent,source,team,repositories,harnesses,lines,tasks,previews,
+            return Ok(Brief::Lead(Lead { agent,rules,project,merge_yes,intent,source,team,repositories,harnesses,lines,tasks,previews,
                 findings,gates,approvals,merges,agents,messages,notes }));
         }
 

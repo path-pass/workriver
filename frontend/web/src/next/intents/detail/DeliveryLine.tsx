@@ -5,10 +5,10 @@ import { Button } from '@/ui/primitives/button'
 import { CopyButton } from '@/ui/CopyButton'
 import { FailedRead } from '../../app/frames'
 import { useIntentText } from '../text'
-import { AnswersContext, gateMessage } from './answers'
+import { AnswersContext } from './answers'
 
-/** Where an answer is: not gone yet (and can be taken back), on its way, with the service, not known, or not recorded. */
-export function DeliveryLine({ id, message }: { id: string; message?: boolean }) {
+/** Where an answer is: not gone yet (and can be taken back), on its way, with the service, not known, or not recorded. `message`: what of it can be copied. */
+export function DeliveryLine({ id, message }: { id: string; message?: string }) {
   const { t } = useIntentText()
   const { sent, undo, recheck } = useContext(AnswersContext)!
   const local = sent[id]
@@ -27,7 +27,7 @@ export function DeliveryLine({ id, message }: { id: string; message?: boolean })
         </span>
       ))}
       {d.step === 'pending' && <Button variant="ghost" size="xs" className="rounded-sm" onClick={() => undo(id)}>{t('deliver.undo')}</Button>}
-      {message && <CopyButton text={gateMessage(local)} label={t('deliver.copy')} />}
+      {message && <CopyButton text={message} label={t('deliver.copy')} />}
       {unread && <div className="w-full"><FailedRead error={d.error} retry={() => recheck(id)} /></div>}
     </div>
   )

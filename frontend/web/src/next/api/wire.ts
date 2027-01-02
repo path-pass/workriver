@@ -604,7 +604,11 @@ subkind?: string,
 /**
  * It offers options.
  */
-choice: boolean, title: string, intent: string, project: string, line: Line, since: string, card: string, };
+choice: boolean, 
+/**
+ * A merge gate's: the commit it asks about.
+ */
+commit?: string, title: string, intent: string, project: string, line: Line, since: string, card: string, };
 
 /**
  * One option: what is recorded of a pick, and the words the user reads, the asker's.
@@ -733,7 +737,7 @@ export type Items<T> = { items: Array<T>, };
  */
 export type LargeSizes = { body: number, raw: number, };
 
-export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
@@ -911,7 +915,7 @@ package?: Package, };
  * for identity, project and framing, at most 592 KiB. The three texts of rules are
  * its only bodies, 16 KiB each: 640 KiB.
  */
-export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 /**
  * A project whose manager stopped soon after its start so many times in a row that it is not
@@ -927,6 +931,22 @@ export type MarkIn = { place: string, root?: string | null, upto: number, };
  * A place marked read.
  */
 export type Marked = { read: boolean, };
+
+/**
+ * A yes of the user's to merging a commit: the gate, its number, and the commit.
+ */
+export type MergeAgreed = { gate: TaskId, no: number, commit: string, };
+
+/**
+ * What a merge gate shows beside what it asks: what would go into what, by its line's branch and base and
+ * its repository's name; what a request for its commit shows; and the last yes the user gave on the line
+ * before they answered it, which is for another commit.
+ */
+export type MergeAsked = { branch: string, base: string, repository: string, 
+/**
+ * The line was dropped: no merge of it can be requested any more, whatever the answer.
+ */
+dropped: boolean, shows: Shows, before?: MergeAgreed, };
 
 /**
  * How a merge went in.
@@ -958,6 +978,12 @@ export type MergeRequestIn = { branch: string, head_sha: string, };
 export type MergeRequestState = "requested" | "withdrawn";
 
 export type MergeResult = { repository: RepositoryId, request_sha: string, outcome: MergeOutcome, };
+
+/**
+ * Whose yes a merge needs in a project: set by the user alone. It decides one thing, whether a
+ * new merge request is taken when its line and commit have no merge gate.
+ */
+export type MergeYes = "user" | "none";
 
 export type MergedIn = { sha: string, how: string, };
 
@@ -1184,9 +1210,13 @@ export type Processes = { items: Array<Listed>, complete: boolean, incomplete?: 
 
 export type Program = { harness: string, path?: string | null, };
 
-export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
+export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, merge_yes: MergeYes, };
 
-export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, };
+export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, 
+/**
+ * Whose yes a new merge request needs, `user` or `none`.
+ */
+merge_yes?: string | null, };
 
 export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
 
@@ -1194,7 +1224,7 @@ export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
  * A project as R1 lists it: its row, its manager's line, how many of its intents are under
  * way and how many ended, and its needs-you number.
  */
-export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
+export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, merge_yes: MergeYes, };
 
 /**
  * R1: the open projects, any pause, and how many machines have an expired sign-in, are cut
@@ -1271,7 +1301,11 @@ export type Ran = { task: TaskId, no: number,
 /**
  * Under `reviews` also the tests run on the commit, which are no review of it.
  */
-kind: TaskKind, asked: Model | null, ran_model: string | null, };
+kind: TaskKind, 
+/**
+ * A review's own kind.
+ */
+subkind?: string, asked: Model | null, ran_model: string | null, };
 
 /**
  * Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit
@@ -1537,7 +1571,7 @@ export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", p
 /**
  * Where an open line stands, worked out as it is read.
  */
-export type Standing = "working" | "waiting" | "ready";
+export type Standing = "working" | "waiting" | "unreviewed" | "ready";
 
 export type StartAgainIn = { 
 /**
@@ -1652,7 +1686,11 @@ waits_for?: Array<TaskId>,
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, delivery_long?: boolean, 
+answers?: Array<GateAnswer>, 
+/**
+ * A merge gate's: what its commit and its line show. In the task's own read.
+ */
+merge?: MergeAsked, delivery_long?: boolean, 
 /**
  * Its delivery, or the user's answer to it, as a numbered output; absent before it and for a
  * blind worker.
@@ -1740,7 +1778,11 @@ options?: Array<GateOption>,
 /**
  * A gate: the task it is put before.
  */
-blocks?: string | null, };
+blocks?: string | null, 
+/**
+ * A `merge` gate: the full id of the commit it asks about.
+ */
+commit?: string | null, };
 
 export type TaskKind = "implement" | "review" | "tests" | "gate" | "design" | "research";
 
@@ -1767,7 +1809,11 @@ name?: string,
 /**
  * To its teamlead: a delivered review that no gate comes after.
  */
-no_gate_after?: boolean, names?: Names, };
+no_gate_after?: boolean, 
+/**
+ * To its teamlead: a merge gate for a merge that needs no yes of the user's.
+ */
+yes_not_needed?: boolean, names?: Names, };
 
 /**
  * A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the

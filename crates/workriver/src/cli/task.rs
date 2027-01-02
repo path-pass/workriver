@@ -105,7 +105,8 @@ pub enum Command {
         intent: Id,
         #[arg(long, value_parser=["implement","design","research","tests","review","gate"])] kind: String,
         #[arg(long,value_parser=["code-review","security-review","architecture-review"])] reviewer: Option<String>,
-        #[arg(long,value_parser=["deploy","test","decide"])] gate: Option<String>,
+        #[arg(long,value_parser=["deploy","test","decide","merge"],help="What a gate is for. In a merge gate's text say what changes for the user, what was checked, what could go wrong, the pull request's link if there is one, and what you recommend")] gate: Option<String>,
+        #[arg(long,value_name="SHA",help="With --gate merge: the commit it asks about, by its full id")] commit: Option<String>,
         #[arg(long)] title: String,
         #[command(flatten)] body: Text,
         #[arg(long)] line: Option<String>,
@@ -272,7 +273,7 @@ impl Command {
                 let id = post_with(&route,json!({"text":body.any_to(&route)?}),&attach)?;
                 Ok(format!("task {task} note {}",string(&id)?))
             }
-            Self::Add { intent, kind, reviewer, gate, title, body, line, after, blind, reviews, input, revises, cause, blocks, choice } => {
+            Self::Add { intent, kind, reviewer, gate, commit, title, body, line, after, blind, reviews, input, revises, cause, blocks, choice } => {
                 for (name,given,of) in [("--reviewer",&reviewer,"review"),("--gate",&gate,"gate")] {
                     if given.is_some() && kind != of { return Err((2,format!("{name} is for --kind {of}"))) }
                 }
@@ -281,13 +282,18 @@ impl Command {
                 let mut request = json!({"kind":kind,"subkind":reviewer.or(gate),"title":title,"text":body.read()?,
                     "line":line,"after":after,"blind":blind,"reviews":reviews,name:given});
                 if !options.is_empty() { request["options"] = json!(options); }
+                if let Some(commit) = commit { request["commit"] = json!(commit); }
                 if let Some(held) = blocks { request["blocks"] = json!(held.to_string()); }
                 if !input.is_empty() { request["inputs"] = json!(input); }
                 if !revises.is_empty() { request["revises"] = json!(revises); }
-                let gate = request["kind"] == "gate";
+                let (gate,merge) = (request["kind"] == "gate",request["subkind"] == "merge");
                 let id = post(&format!("/api/intents/{intent}/tasks"),request)?;
                 let made = format!("task {} todo",string(&id)?);
-                if gate { return Ok(made) }
+                if gate {
+                    // The gate is made whether or not this can be read now.
+                    let not_needed = merge && get::<One>(&format!("/api/tasks/{}",string(&id)?)).is_ok_and(|o| o.yes_not_needed);
+                    return Ok(if not_needed { format!("{made}\n{NOT_NEEDED}") } else { made })
+                }
                 // The numbers are the service's; the task is made whether or not they can be read now.
                 let given = if revises.is_empty() { Vec::new() } else {
                     get::<One>(&format!("/api/tasks/{}",string(&id)?)).map_or_else(|_| revises.into_iter().map(|id| GivenOutput { id,used:"revise".into(),output:None,newer:None }).collect(),|o| o.task.given)
@@ -297,6 +303,9 @@ impl Command {
         }
     }
 }
+
+/// Of a merge gate just made where the service says so: for a team whose brief does not say it.
+const NOT_NEEDED: &str = "This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.";
 
 /// The findings a new task answers, as asked for: one under its earlier name, which a service of
 /// an earlier build knows; several, which that one refuses.
@@ -310,7 +319,7 @@ fn or_one<T>(all: Vec<T>, one: Option<T>) -> Vec<T> {
 }
 
 #[derive(Deserialize)]
-struct One { task: Detail, name: Option<String>, #[serde(default)] no_gate_after: bool }
+struct One { task: Detail, name: Option<String>, #[serde(default)] no_gate_after: bool, #[serde(default)] yes_not_needed: bool }
 
 #[derive(Deserialize)]
 struct Detail {
@@ -395,7 +404,7 @@ impl Detail {
     /// teamlead is told so, with the command that makes one.
     fn show(self, full: bool, name: Option<String>, no_gate_after: bool) -> String {
         let cmd = format!("task show {}",self.row.id);
-        let tests = self.row.kind == "tests";
+        let of_commit = match self.row.kind.as_str() { "tests" => "Tests ran on commit", "gate" => "Asks about commit", _ => "Reviewed commit" };
         // A blind worker is not told who made it, nor of any list.
         let (doing, id) = (self.row.state == "doing", self.row.id.clone());
         let (review, document) = (self.row.kind == "review", self.given.iter().any(|g| g.used == "review"));
@@ -421,7 +430,7 @@ impl Detail {
         let revises: Vec<String> = self.given.iter().filter(|g| g.used == "revise").map(|g| g.id.clone()).collect();
         for g in self.given { out += &g.line(); }
         for f in or_one(self.causes,self.cause) { out += &format!("\nCause: finding {f}"); }
-        if let Some(s) = self.reviewed_sha { out += &format!("\n{}: {}",if tests { "Tests ran on commit" } else { "Reviewed commit" },quoted(s)); }
+        if let Some(s) = self.reviewed_sha { out += &format!("\n{of_commit}: {}",quoted(s)); }
         if let Some(m) = self.asked {
             out += &format!("\nModel settings: {}",quoted(m.harness));
             if let Some(s) = m.model { out += &format!(" {}",quoted(s)); }

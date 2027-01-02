@@ -133,6 +133,10 @@ const PROJECT_REQUESTS: &str = "SELECT id, line_id, intent_id, project_id, repos
 const RESULTS_OF: &str = "SELECT x.request_id, x.repository_id, x.request_sha, x.outcome, x.merged_sha, x.how, x.note
      FROM json_each(?1) j JOIN merge_result x ON x.request_id = j.value";
 
+/// A request of a line for a commit, neither withdrawn nor with a result.
+const OUTSTANDING: &str = "SELECT r.id FROM merge_request r WHERE r.intent_id = ?1 AND r.line_id = ?2 AND r.head_sha = ?3 AND r.state = 'requested'
+       AND NOT EXISTS (SELECT 1 FROM merge_result x WHERE x.request_id = r.id) LIMIT 1";
+
 impl Port for Sqlite {
     fn insert_request(&self, _: Own, unit: &mut Unit<'_>, r: &MergeRequest) -> Result<(), Fault> {
         unit.conn()
@@ -176,6 +180,11 @@ impl Port for Sqlite {
             .optional()
             .map_err(fault)?;
         Ok(found.is_some())
+    }
+
+    fn outstanding(&self, _: Own, view: &View<'_>, intent: &IntentId, line: &LineId, commit: &str) -> Result<Option<MergeRequestId>, Fault> {
+        let found: Option<String> = view.conn().query_row(OUTSTANDING, [intent.as_str(), line.as_str(), commit], |r| r.get(0)).optional().map_err(fault)?;
+        found.map(|r| id("merge_request", &r, MergeRequestId::parse)).transpose()
     }
 
     fn insert_result(&self, _: Own, unit: &mut Unit<'_>, r: &MergeResult) -> Result<(), Fault> {
@@ -240,6 +249,7 @@ mod tests {
             ("requests", REQUESTS, vec![&"i"]),
             ("project_requests", PROJECT_REQUESTS, vec![&"p"]),
             ("results_of", RESULTS_OF, vec![&one]),
+            ("outstanding", OUTSTANDING, vec![&"i", &"l", &"c"]),
         ];
         for (name, sql, args) in cases {
             let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();

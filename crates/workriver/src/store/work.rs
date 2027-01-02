@@ -209,7 +209,7 @@ const INTENT_STATES: &[(IntentState, &str)] = &[(IntentState::Draft, "draft"), (
 const TEAM_STATES: &[(TeamState, &str)] =
     &[(TeamState::Starting, "starting"), (TeamState::Working, "working"), (TeamState::Finished, "finished"), (TeamState::Stopped, "stopped"), (TeamState::Failed, "failed")];
 const LINE_STATES: &[(LineState, &str)] = &[(LineState::Open, "open"), (LineState::Closed, "closed"), (LineState::Dropped, "dropped")];
-const STANDINGS_OF: &[(Standing, &str)] = &[(Standing::Working, "working"), (Standing::Waiting, "waiting"), (Standing::Ready, "ready")];
+const STANDINGS_OF: &[(Standing, &str)] = &[(Standing::Working, "working"), (Standing::Waiting, "waiting"), (Standing::Unreviewed, "unreviewed"), (Standing::Ready, "ready")];
 const KINDS: &[(Kind, &str)] = &[(Kind::Implement, "implement"), (Kind::Review, "review"), (Kind::Tests, "tests"), (Kind::Gate, "gate"), (Kind::Design, "design"), (Kind::Research, "research")];
 const TASK_STATES: &[(TaskState, &str)] = &[
     (TaskState::Todo, "todo"),
@@ -673,6 +673,7 @@ const STANDINGS: &str = "SELECT l.id, CASE
              AND NOT EXISTS (SELECT 1 FROM task_cause c JOIN task x ON x.id = c.task_id WHERE c.finding_id = f.id AND x.state <> 'dropped'))) THEN 'waiting'
         WHEN EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id AND t.state IN ('todo', 'doing'))
           OR NOT EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id) THEN 'working'
+        WHEN l.branch NOT GLOB 'spike/*' AND NOT EXISTS (SELECT 1 FROM task t WHERE t.line_id = l.id AND t.kind = 'review' AND t.state = 'delivered' AND t.reviewed_sha IS NOT NULL) THEN 'unreviewed'
         ELSE 'ready' END
      FROM line l WHERE l.intent_id = ?1 AND l.state = 'open'";
 
@@ -767,6 +768,11 @@ const GATES_IN: &str = "SELECT ifnull(max(state = 'waiting'), 0), max(CASE WHEN 
 /// The tasks of a list of ids.
 fn tasks_in_sql() -> String {
     format!("SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT value FROM json_each(?1))")
+}
+
+/// A line's merge gates that are not dropped.
+fn merge_gates_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM task WHERE line_id = ?1 AND kind = 'gate' AND subkind = 'merge' AND state <> 'dropped' ORDER BY no, id")
 }
 
 /// An intent's task by its number.
@@ -1407,6 +1413,10 @@ impl Port for Sqlite {
         all(view, REVIEWS_OF, [pairs], task_row, task)
     }
 
+    fn merge_gates(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+        all(view, &merge_gates_sql(), [line.as_str()], task_row, task)
+    }
+
     fn implementations_of(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault> {
         all(view, IMPLEMENTATIONS_OF, [json(lines)], task_row, task)
     }
@@ -1483,13 +1493,14 @@ mod tests {
     #[test]
     fn the_reads_of_a_list_seek_and_never_scan_a_table() {
         let one = json(&["a"]);
-        let (intents_in, tasks_in, task_by_no) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql());
+        let (intents_in, tasks_in, task_by_no, merge_gates) = (intents_in_sql(), tasks_in_sql(), task_by_no_sql(), merge_gates_sql());
         let (held_in, delegated_in, findings_in, all_intents) = (held_in_sql(), delegated_in_sql(), findings_in_sql(), all_intents_sql());
         type Args<'a> = Vec<&'a dyn rusqlite::ToSql>;
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
             ("implementations_of", IMPLEMENTATIONS_OF, vec![&one], false),
+            ("merge_gates", &merge_gates, vec![&"l"], false),
             ("intents", INTENTS, vec![&"p", &1], true),
             ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),

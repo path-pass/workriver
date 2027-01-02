@@ -233,7 +233,7 @@ the page service, and the machine service on every machine. Every module below b
 | `access` | `token`, `account`, `session` | A session or a token → principal: the user is whoever holds a session of the page ([services.md](services.md) 4.2); an agent by its token (a blind worker from `agent.blind_task_id`, never from a task's state); a machine by its id. `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and the routing (`Routed`); the one function that says what a blind worker may reach | The entry; every module's write and read |
 | `projects` | `machine`, `project`, `repository`, `todo`, `project_rules` | The project-level commands; the machines: joined, removed, last heard, the start of a machine service last handled, how far its kept commands are applied and their one outcome ([services.md](services.md) 5.1); reads for the sidebar and the machine page | The entry |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note`, `commit_link` | One function per command; the reads of the workflow and a task's detail; its reactions X1, X2's first target and X17, for the machine the caller names | The entry; `agents`' consumer (its pass runs the reactions) |
-| `merges` | `merge_request`, `merge_result` | Request, withdraw, result (the team's); what a merge request shows | The entry; `work` (a team's finish) |
+| `merges` | `merge_request`, `merge_result` | Request, withdraw, result (the team's); what a merge request shows | The entry; `work` (a team's finish; whether a request is outstanding, before a merge gate is made) |
 | `inputs` | `gate_answer` and `sweep` (each with its receipt), `approval`, `approval_answer` | Write an input: the user's post, a gate answer, an approval answer and its delivery, a sweep; request a take-back; the gate predicate; settle an approval from the runtime's events | The entry; its own reactions; `agents`; `delivery` |
 | `delivery` | `delivery`; `counter` (the written number) | **Everything sent to an agent** ([delivery.md](delivery.md)): the row written in the thing's unit; what to give an agent (its rows that are not ended); recording what an `entry` states; the failure notice (through chat's `post`); the reads the page needs (a thing's state, a waiting message's place and wait, an agent's hold); a teamlead's stop and close. It names no harness and no connection | `agents` (the consumer); the entry (T15, T16; the page's reads) |
 | `brief` | None | Assembles a role's brief from the read functions of `work`, `merges`, `inputs`, `projects` and chat | The entry |
@@ -585,11 +585,12 @@ pass, that no macOS test ran). When it is not proven, that line gives the reason
 passed, `macos` stays cancelled in the list of jobs and GitHub shows the run as failed: `whole-suite`
 is what counts.
 
-**Merge only when green, and only what the user said yes to.** This repository's own steps:
+**Merge only when green, and only what the user said yes to** (README section 5.6). This
+repository's own steps:
 
 1. Open the pull request as a draft. When the work is done, take `main` in (for a `release/x.y`,
    that branch and never `main`) and mark it ready.
-2. Ask with a gate for that commit and that target once `whole-suite` is green in its last run.
+2. Ask with a merge gate for that commit and that target once `whole-suite` is green in its last run.
 3. After the yes, request the merge. On "merge now", look that the pull request still goes to that
    target, then `gh pr merge --merge --match-head-commit SHA`, which merges nothing but that commit.
 

@@ -10,7 +10,11 @@ export type Kinded = Pick<TaskRow, 'kind' | 'subkind' | 'choice'>
 /** A try-out or a design without options asks whether the work is acceptable. */
 export const asksForApproval = (n: Kinded) => !n.choice && (n.subkind === 'test' || n.subkind === 'decide')
 
+/** A merge gate asks for a yes or a no to one commit: neither answer says of work that it is done or has a problem. */
+export const asksForMerge = (n: Kinded) => n.subkind === 'merge'
+
 export function gateResult(t: T, n: Kinded | undefined, result: GateResult): string {
+  if (n && asksForMerge(n) && result !== 'answered') return t(result === 'done' ? 'gate.yes' : 'gate.no')
   if (n && asksForApproval(n) && result !== 'answered') return t(result === 'done' ? 'gate.ok' : 'gate.needsChanges')
   return t(`gate.${result}`)
 }
@@ -26,6 +30,7 @@ export function kindName(t: T, n: Kinded): string {
     case 'deploy':
     case 'test':
     case 'decide':
+    case 'merge':
       return t(`gate.${n.subkind}`)
   }
   return n.kind === 'tests' ? t('reviewer.test') : t(`kind.${n.kind}`)
@@ -52,7 +57,7 @@ export function kindIcon(n: Kinded, look: Look): string {
   switch (n.kind) {
     case 'review': return 'code-review'
     case 'tests': return 'test'
-    case 'gate': return n.subkind === 'deploy' || n.subkind === 'decide' ? `gate-${n.subkind}` : 'gate-test'
+    case 'gate': return asksForMerge(n) ? 'merge' : n.subkind === 'deploy' || n.subkind === 'decide' ? `gate-${n.subkind}` : 'gate-test'
     case 'design':
     case 'research':
       if (look === 'done' || look === 'todo') return n.kind

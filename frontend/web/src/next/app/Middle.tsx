@@ -171,7 +171,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
         picked={view}
         pick={v => {
           rememberIntentView(v as IntentView)
-          go({ ...address, view: v as IntentView, task: undefined, commit: undefined, agent: undefined })
+          go({ ...address, view: v as IntentView, task: undefined, commit: undefined, line: undefined, agent: undefined })
         }}
       >
         {i && (
@@ -221,7 +221,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
       ) : view === 'agents' ? (
         <AgentsView key={address.intent} address={address} parts={d.parts} machines={d.machines} />
       ) : (
-        <CodeView key={address.intent} address={address} parts={d.parts} />
+        <CodeView key={`${address.intent}:${address.line}:${address.commit}`} address={address} parts={d.parts} />
       )}
     </>
   )

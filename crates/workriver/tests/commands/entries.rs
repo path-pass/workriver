@@ -345,6 +345,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     call("T2", lead, "lines/{}/edit", &line, json!({"title":"changed"}));
     let closed = id(call("T3", lead, "lines/{}/close", &line, json!({"handoff":"ready"})));
     r.one("SELECT count(*) FROM line WHERE title='changed' AND handoff_message_id=?1", &[&closed]);
+    w.merges_need(projects::MergeYes::None);
     for end in ["withdraw", "done", "failed"] {
         let req = id(call("T12", lead, "lines/{}/merge-requests", &line, json!({"branch":"feat/a","head_sha":sha("abc")})));
         match end {

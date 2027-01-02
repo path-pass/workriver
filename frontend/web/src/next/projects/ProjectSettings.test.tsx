@@ -4,15 +4,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { Refused } from '../api/client'
+import * as calls from '../api/calls'
 import { editIntent, editProject, setLead, startTeamAgain } from '../api/calls'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import type { Harness, Machine, Model, Project } from '../api/wire'
 import { ProjectSettings } from './ProjectSettings'
+import { projectLevel, tick } from './sources'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('../api/calls', () => ({ project: async () => ({ repositories: [] }), machines: async () => ({ items: machines, this: 'here' }), editProject: vi.fn(), editIntent: vi.fn(), setLead: vi.fn(), startTeamAgain: vi.fn() }))
+vi.mock('../api/calls', () => ({ project: vi.fn(async () => ({ repositories: [] })), sidebar: async () => ({ items: [] }), machines: async () => ({ items: machines, this: 'here' }), editProject: vi.fn(), editIntent: vi.fn(), setLead: vi.fn(), startTeamAgain: vi.fn() }))
 
 const harness = (name: string): Harness => ({
   harness: name, path: `/bin/${name}`, version: '1.0', models: null,
@@ -32,13 +34,15 @@ afterEach(() => { act(() => root.unmount()); vi.mocked(editIntent).mockClear() }
 const placed = { machine: 'here', state: 'working' } as const
 let project: Project
 let row: Parameters<typeof ProjectSettings>[0]['manager']
-const draw = (p: Project) => act(async () => root.render(
+let read: { project?: Project; began: number } = { began: 0 }
+/** `p` as a read of it says that begins now, or `began` before; the same again: no read since. */
+const draw = (p: Project, open = true, began = p === read.project ? read.began : tick()) => act(async () => root.render(
   <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
-    <ProjectSettings open project={p} machines={machines} manager={row} onOpenChange={() => {}} />
+    <ProjectSettings open={open} project={p} began={(read = { project: p, began }).began} machines={machines} manager={row} onOpenChange={() => {}} />
   </LiveContext.Provider>,
 ))
 async function settings(manager: Model = { harness: 'codex', model: null }, at: typeof row = placed) {
-  project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null } }
+  project = { id: 'p', title: 'First', state: 'open', manager, lead: { harness: 'alpha', model: null }, merge_yes: 'user' }
   row = at
   root = createRoot(document.createElement('div'))
   await draw(project)
@@ -105,6 +109,126 @@ it('W2 sends only what was changed since it opened or was last saved: not a mode
   await save()
   expect(editProject).toHaveBeenCalledTimes(5)
   expect(editProject).toHaveBeenLastCalledWith('p', { title: 'Second' })
+})
+
+// The switch of the user's yes. It shows what is recorded, so a press that is refused moves nothing.
+const ON = 'Each new merge request needs your yes in a merge gate. Requests already made go on.'
+const OFF = 'New merge requests without a merge gate do not need your yes, but a version you said no to still does. Requests already made go on. A merge gate still waiting for you blocks its merge; the team may drop the gate.'
+const dialogs = () => [...document.querySelectorAll('[role="dialog"]')]
+const general = () => dialogs()[0]!.querySelector('[aria-label="General"]')!
+const mergeYes = () => [...general().querySelectorAll('label')].find(l => l.textContent === 'Merges need your yes')!.querySelector<HTMLButtonElement>('[role="switch"]')!
+const shown = () => ({ on: mergeYes().getAttribute('aria-checked') === 'true', says: [ON, OFF].filter(s => general().textContent!.includes(s)) })
+const press = (b: HTMLButtonElement) => act(async () => b.click())
+const answer = (name: string) => press([...dialogs()[1]!.querySelectorAll('button')].find(b => b.textContent === name)!)
+async function recorded(merge_yes: Project['merge_yes']) {
+  await settings()
+  await draw((project = { ...project, merge_yes }))
+  vi.mocked(editProject).mockReset().mockImplementation(async (_, edit) => ({ project: { ...project, ...edit } }) as Awaited<ReturnType<typeof editProject>>)
+}
+
+it('turning on that a merge needs your yes is saved by the press, with no question', async () => {
+  await recorded('none')
+  expect(shown()).toEqual({ on: false, says: [OFF] })
+  await press(mergeYes())
+  expect(dialogs()).toHaveLength(1)
+  expect(editProject).toHaveBeenCalledExactlyOnceWith('p', { merge_yes: 'user' })
+  await draw({ ...project, merge_yes: 'user' })
+  expect(shown()).toEqual({ on: true, says: [ON] })
+})
+
+it('turning it off asks once: cancelled, nothing is sent; confirmed, it is saved', async () => {
+  await recorded('user')
+  expect(shown()).toEqual({ on: true, says: [ON] })
+  await press(mergeYes())
+  expect(dialogs()[1]!.textContent).toContain('Turn off "Merges need your yes"?' + OFF)
+  await answer('Cancel')
+  expect(dialogs()).toHaveLength(1)
+  expect(editProject).not.toHaveBeenCalled()
+  expect(shown()).toEqual({ on: true, says: [ON] })
+  await press(mergeYes())
+  await answer('Turn off')
+  expect(dialogs()).toHaveLength(1)
+  expect(editProject).toHaveBeenCalledExactlyOnceWith('p', { merge_yes: 'none' })
+})
+
+it.each([['user', 'none'], ['none', 'user']] as const)('once saved it shows what was recorded, also while the read after it has no answer, and then what is read (%s to %s)', async (was, now) => {
+  await recorded(was)
+  const before = shown()
+  await press(mergeYes())
+  if (was === 'user') await answer('Turn off')
+  const after = { on: now === 'user', says: [now === 'user' ? ON : OFF] }
+  expect(shown()).toEqual(after)
+  // The read that should follow fails: the page keeps the project it had, here and when the settings are opened again.
+  await draw(project)
+  expect(shown()).toEqual(after)
+  await draw(project, false)
+  await draw(project)
+  expect(shown()).toEqual(after)
+  // Another window turned it back.
+  await draw({ ...project, merge_yes: was })
+  expect(shown()).toEqual(before)
+})
+
+it.each([['user', 'none'], ['none', 'user']] as const)('a read begun before the save and answered after it does not take it back, also when the next one fails (%s to %s)', async (was, now) => {
+  await recorded(was)
+  const before = shown()
+  vi.mocked(calls.project).mockImplementation(async () => ({ project: { ...project, merge_yes: was }, manager: row }) as Awaited<ReturnType<typeof calls.project>>)
+  const late = projectLevel('p')
+  await press(mergeYes())
+  if (was === 'user') await answer('Turn off')
+  const after = { on: now === 'user', says: [now === 'user' ? ON : OFF] }
+  expect(shown()).toEqual(after)
+  const { project: old, began } = await late
+  await draw(old, true, began)
+  expect(shown()).toEqual(after)
+  // One begun since is newer: another window turned it back.
+  const next = await projectLevel('p')
+  await draw(next.project, true, next.began)
+  expect(shown()).toEqual(before)
+  vi.mocked(calls.project).mockImplementation(async () => ({ repositories: [] }) as never)
+})
+
+it('while one save is under way the switch takes no other, also once its question or the settings were closed, and its late answer undoes nothing', async () => {
+  await recorded('user')
+  let done = () => {}
+  vi.mocked(editProject).mockImplementationOnce(() => new Promise(r => { done = () => r({ project: { ...project, merge_yes: 'none' } } as never) }))
+  await press(mergeYes())
+  await answer('Turn off')
+  await answer('Cancel')
+  expect(dialogs()).toHaveLength(1)
+  expect(shown()).toEqual({ on: true, says: [ON] })
+  // Read meanwhile: it is recorded, and its answer is still to come.
+  const off = { ...project, merge_yes: 'none' as const }
+  await draw(off)
+  await draw(off, false)
+  await draw(off)
+  expect([shown(), mergeYes().disabled]).toEqual([{ on: false, says: [OFF] }, true])
+  await press(mergeYes())
+  expect(editProject).toHaveBeenCalledTimes(1)
+  await act(async () => done())
+  expect([shown(), mergeYes().disabled]).toEqual([{ on: false, says: [OFF] }, false])
+  await press(mergeYes())
+  expect(editProject).toHaveBeenLastCalledWith('p', { merge_yes: 'user' })
+  expect(shown()).toEqual({ on: true, says: [ON] })
+})
+
+it('a change that was written and could not be read back is shown as it was sent', async () => {
+  await recorded('none')
+  vi.mocked(editProject).mockResolvedValueOnce({ written: {}, not_read: { kind: 'internal', code: 'made.up', message: 'made up', params: {} } } as never)
+  await press(mergeYes())
+  expect(shown()).toEqual({ on: true, says: [ON] })
+})
+
+it.each(['user', 'none'] as const)('a refused change of whose yes a merge needs is said where it was asked, and the switch stays (%s)', async was => {
+  await recorded(was)
+  const before = shown()
+  vi.mocked(editProject).mockRejectedValueOnce(new Refused(422, { kind: 'invalid', code: 'made.up', message: 'made up', params: {} }))
+  await press(mergeYes())
+  if (was === 'user') await answer('Turn off')
+  const asked = was === 'user' ? dialogs()[1]! : general()
+  expect(asked.querySelector('[role="alert"]')?.textContent).toContain('made up')
+  expect(shown()).toEqual(before)
+  expect(mergeYes().disabled).toBe(false)
 })
 
 it.each([
@@ -354,7 +478,7 @@ it.each(['lead', 'supersede', 'split', 'new intent', 'new project'] as const)('a
     id: 'i', project: 'p', no: 1, title: 'Export', goal: 'Goal', state: 'draft' as const, rank: 1, size: null,
     machine: null, brief: null, lead: saved, supersedes: null, split_from: null, close_note: null, findings: 'teamlead' as const,
   }
-  const of: Project = { id: 'p', title: 'First', state: 'open', manager: saved, lead: saved }
+  const of: Project = { id: 'p', title: 'First', state: 'open', manager: saved, lead: saved, merge_yes: 'user' }
   root = createRoot(document.createElement('div'))
   await act(async () => root.render(
     <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>

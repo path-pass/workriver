@@ -16,7 +16,7 @@ choice.
 3. **An agent acts only through the agents' command line** (agents-cli.md 2), run by the
    scripted harness under a real sidecar, started by the real machine service.
 4. **The test never** calls an inner function, opens or writes the database, sends a
-   request with an agent's token, or posts as an agent. It reads the page and, at step 18,
+   request with an agent's token, or posts as an agent. It reads the page and, at step 20,
    its own git repository. No step needs a read of the API: the page shows all it checks.
 5. **One test double: the harness executable.** The machine finds it as `claude`
    in step 5. Why only it: it is the one part that is not workriver's (sidecar.md 5B is
@@ -30,7 +30,7 @@ choice.
    `init` writes in step 1. Other ids are read from what the product prints
    to the agent: the head of a message given to it (agents-cli.md 5.2), `workriver
    brief` (6) and the one line a write prints (3, rule 1). The page is checked by the
-   display names a fresh database gives: `i1`, `i1#1`, `i1#2` (page.md 3.4).
+   display names a fresh database gives: `i1`, `i1#1`, `i1#2`, `i1#3` (page.md 3.4).
 7. **Timeouts.** A page step: 10 s. A step that waits on an agent's turn: 60 s. The whole
    case: 10 min. A step's limit holds for the commands it runs too: at it they are ended. A
    step that fails stops the case; the report names its number. While a step waits for a
@@ -38,7 +38,7 @@ choice.
    fails it at once, with which of the two it is and that line's text: workriver starts a
    stopped agent again, so the word may be gone before it is drawn; the count stays. The
    lines are read in a second browser of the user's, signed in on its own, with no
-   conversation open: an open one would read the messages that steps 13 and 20 count.
+   conversation open: an open one would read the messages that steps 13 and 22 count.
 
 ## 2. The fixture
 
@@ -81,7 +81,7 @@ The one text block of a turn that matched a rule is the rule's name. A command t
 reported as an error result; the stand-in then writes the command and its output to stderr
 and exits 1 (O16).
 
-**Holds** (O15). Four states the page must show are ended by an agent's next command, so a
+**Holds** (O15). Five states the page must show are ended by an agent's next command, so a
 page that draws late could miss them. There the stand-in reads a named pipe under `T/holds`
 and goes on when the test, having seen the state, writes to it. Only the test releases a
 hold, never a time, and does not wait for the stand-in to be there. A state that does not
@@ -91,8 +91,9 @@ show fails its step by rule 7's limit, and the stand-in is ended with the run.
 |---|---|---|---|
 | `teamlead` | The teamlead's process, before it answers `initialize` | Step 10, "Waiting to start" | The launch's, 120 s (`agents/sidecars/mod.rs`, `launch`); step 10's 60 s ends first |
 | `L1` | Before L1's first command | Step 10, "Under way" | None on a running turn; step 10's 60 s, then step 11's |
-| `M1` | Before M1's command | Step 16, "requested" | As L1: step 16's 60 s, then step 17's |
-| `M2` | Before M2's first command | Step 18, "Finished, with the manager" | As L1: from step 18 to step 20, 60 s each |
+| `L3` | Before L3 asks for the merge | Step 15, no number: nothing waits for the user | As L1: step 15's 10 s, then step 16's 60 s |
+| `M1` | Before M1's command | Step 18, "requested" | As L1: step 18's 60 s, then step 19's |
+| `M2` | Before M2's first command | Step 20, "Finished, with the manager" | As L1: from step 20 to step 22, 60 s each |
 
 The first test of `second-machine.case.ts` has no hold: its script runs its first command as soon as it has its
 first message, so it also shows that a start is recorded before that ([sidecar.md](sidecar.md) 3.4).
@@ -139,11 +140,14 @@ seen first.
 - **L2**, when the head is `from agent $W (worker)` (its delivery note): `workriver agent
   close $W --generation $G`. `$G`: `workriver agent show $W`'s `generation G`
   (agents-cli.md 2.4).
-- **L3**, when the head is from workriver about the brief's gate task `$T2` and `workriver
-  task show $T2` says it was answered done (O6): `$L` the brief's open line; `$S` =
-  `git -C $WT/second-line rev-parse HEAD`; `workriver line close $L --text 'notes.txt has
-  its second line.'`; `workriver merge request $L --branch feat/second-line --sha $S`.
-- **L4**, when the head is from the manager and the text is `merge now`: `$Q` and `$S`,
+- **L3**, when the head is from workriver about a gate task and `workriver task show` says it
+  was answered done and names no commit (O6): `$L` that task's line; `$S` =
+  `git -C $WT/second-line rev-parse HEAD`; `workriver task add $I --kind gate --gate merge
+  --title 'Add the second line' --line $L --commit $S --text 'notes.txt has its second line.'`
+- **L4**, the same of a gate that names a commit, `$S`: `workriver line close $L --text
+  'notes.txt has its second line.'`, unless the line is closed already; `workriver merge request
+  $L --branch feat/second-line --sha $S`.
+- **L5**, when the head is from the manager and the text is `merge now`: `$Q` and `$S`,
   the brief's requested merge request and its sha. `git -C $BASE merge --ff-only $S`;
   `workriver merge done $Q --sha $S --how fast_forward`; `git -C $BASE worktree remove
   $WT/second-line`; `workriver team finish $I --text 'notes.txt has its second line,
@@ -224,29 +228,35 @@ the design only in Chinese, or not at all, is marked [O8].
 13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1 on
     `Case notes` on level one (page.md 4); `i1#2` violet, its line waiting; "needs you" lists
     the gate (page.md 7.2; opened before its own read has the row it says "1 new", which the user
-    presses; so also in step 20) · 60 s · RX (X17), W1.
+    presses; so also in steps 16 and 22) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
 15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
-16. **Teamlead** · rule L3 · the project's "merges": one request, `notes`,
+16. **Teamlead** · rule L3 · `i1`: "Needs you" and the number 1; "needs you": `i1#3`, "Merge",
+    its commit; its panel: `feat/second-line` into `main`, the whole commit, "the head of its
+    branch, as last copied", "no review of this commit", and apart the teamlead's words
+    (page.md 5.1a, 7.2) · 60 s · C2 slice 4.
+17. **User** · `i1#3`'s panel: "Yes" (page.md 5.1a) · the answer "Yes"; the number gone ·
+    10 s · page W26.
+18. **Teamlead** · rule L4 · the project's "merges": one request, `notes`,
     `feat/second-line`, its commit, "no review of this commit"; then `i1`'s flow, opened
     again, the line key: closed, "requested" (page.md 6.1, 5.1) · 60 s · C2 slice 4.
-17. **Manager** · rule M1 · in the merge request's thread the manager's "merge now" to the teamlead
+19. **Manager** · rule M1 · in the merge request's thread the manager's "merge now" to the teamlead
     (page.md 7.1) · 60 s · C2 slices 3 and 5.
-18. **Teamlead** · rule L4 · "merges": "merged <commit> (fast-forward)" (page.md 6.1; the
+20. **Teamlead** · rule L5 · "merges": "merged <commit> (fast-forward)" (page.md 6.1; the
     page cuts the commit to 8 characters, O12); `i1`: "Finished, with the manager" (README
     5.2) · (`git -C T/src/notes log -1 --format=%s main` prints `Add the second line`;
     `notes.txt` is `one`, `two`) · 60 s · C2 slice 4, W1.
-19. **workriver** · closes the finished team's teamlead (X3) · the teamlead's line
+21. **workriver** · closes the finished team's teamlead (X3) · the teamlead's line
     "closed by workriver". Once the team is closed, workriver writes to the manager in
     `i1`'s channel: "The team is closed: the intent can be done." (agents-cli.md 5.2), read
     with the switch as in step 10 ·
     60 s · RX (X3), R4 (notice).
-20. **Manager** · rule M2 · `i1` under "ended (1)", "Done" (page.md 4; README 5.2); the
+22. **Manager** · rule M2 · `i1` under "ended (1)", "Done" (page.md 4; README 5.2); the
     project channel has the manager's message to the user; `Case notes` shows 1 · 60 s ·
     C2 slice 5.
-21. **User** · opens the project channel and reads the message (W24) · the number gone;
+23. **User** · opens the project channel and reads the message (W24) · the number gone;
     in `i1`'s agents both closed, neither "processes are still running" (page.md 5.3 rows
     5, 6) · 10 s · page.
 
@@ -261,14 +271,15 @@ The same steps and script (machines.md 12.2; the plan's Z1 (b)). What changes:
 - **The repository** is a bare repository on `A`, an `ssh://` URL, with the same first
   commit: the teamlead clones its base and pushes (data.md 6.1; a sentence of the `plan`
   guide, O14). Rule L1 begins with `git clone <the URL> $BASE` when `$BASE` is empty;
-  rule L4 adds `git -C $BASE push origin main` before `merge done`.
+  rule L5 adds `git -C $BASE push origin main` before `merge done`.
 - **Who is where.** `i1` is delegated to `B`: its teamlead and `w-impl` run on `B`. A
   second intent `i2`, the same steps with `three` for `two` and `third-line` for
   `second-line`, is delegated to `C` (O11).
 - **Added.** While `i2#1` runs, `C`'s machine service is stopped for 3 minutes: `i2`
   "Cut off", "needs you" a machine cut off (README 5.2; page.md 7.2); started again, `i2`
   goes on. `i2`'s push after `i1`'s merge is refused: its teamlead records `merge failed`,
-  takes the new `main` in and asks again (README 5.6; O11).
+  takes the new `main` in and asks the user about that commit, and then for its merge, again
+  (README 5.6; O11).
 
 ## 6. Open points and decisions
 
@@ -287,10 +298,10 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 | O9 | The repository form's words and where a local path's machine is picked | Today's: "Add a repository", "A folder on a machine", "Machine", "Folder" |
 | O10 | No unit names X12 for the product: RX is X1, X2, X17, X3 | It runs already; RX's acceptance includes step 8 |
 | O11 | The rehearsal's second intent and its refused push are not in machines.md 12.2 | Added to Z1 (b) |
-| O12 | Step 18's short commit: page.md 5.1 shows 7 characters ("merged a91e3b4"), the page draws 8 | The case reads the commit's first 8; page.md's example corrected |
+| O12 | Step 20's short commit: page.md 5.1 shows 7 characters ("merged a91e3b4"), the page draws 8 | The case reads the commit's first 8; page.md's example corrected |
 | O13 | When the local row is made | In L1, at the first start of `serve`. Steps 5 and 7 use the row even before a machine joins over ssh |
 | O14 | Nobody clones a remote repository's base (the coverage check, B.2) | C2's `plan` guide gets its sentence; the script clones |
-| O15 | Steps 10, 16 and 18 check states that an agent's next command ends | Decided by the manager, 2026-12-23, as recommended: the stand-in holds at `teamlead`, `M1` and `M2` until the test has seen the state (section 3, Holds). The fourth hold, `L1`, for step 10's "Under way", was added in writing the case and accepted by the manager, 2026-12-23: the same kind |
+| O15 | Steps 10, 15, 18 and 20 check states that an agent's next command ends | Decided by the manager, 2026-12-23, as recommended: the stand-in holds at `teamlead`, `M1` and `M2` until the test has seen the state (section 3, Holds). The fourth hold, `L1`, for step 10's "Under way", was added in writing the case and accepted by the manager, 2026-12-23: the same kind. The fifth, `L3`, for step 15's number gone, came with the merge gate |
 | O16 | The text of a turn that matched a rule, and what a failed command does | Decided by the manager, 2026-12-23, as recommended: the rule's name; an error result, stderr and exit 1. With it, by the manager, the stop at a line that says "stopped" (rule 7). That a start after the first counts as a stop was added in writing the case and accepted by the manager, 2026-12-23; the failure says which of the two it is |
 | O17 | Step 13's number. One waiting gate counted twice in the build: as the gate, and as its own card, an unread message to the user (`work/posts.rs` `gate_waits`, `views/needs.rs` `counts`); "needs you" listed it twice too. page.md 4 and 7.2 name both kinds and do not say whether a gate's own card is one | Decided by the manager, 2026-12-23: once, as the gate. The number is how many things wait for the user, and a gate's own card is not a second thing. The case expects 1, and the build counts 1 since the cards of a waiting gate and of a pending approval carry no recipient |
 
@@ -300,10 +311,10 @@ watches the manager, and both checks of "idle" stay.
 
 ## 7. Step, unit, state today
 
-**The case passes all 21 steps, as written, in Chromium and in WebKit**: 2026-12-24, on the
-release build of 191cb067 (the long-lived branch at ec2f3fcf merged in), five runs in a row in
+**The case passes, as written, in Chromium and in WebKit**: its 23 steps on 2027-01-01, once in each; the
+21 it had before the merge gate (steps 16 and 17) on 2026-12-24, on the release build of 191cb067 (the long-lived branch at ec2f3fcf merged in), five runs in a row in
 each; and once more in each on that day, after workriver's messages to agents became folded by
-default (steps 10 and 19 read theirs with the switch). The differences from the design listed here before (the size, the state words, the
+default (steps 10 and 21 read theirs with the switch). The differences from the design listed here before (the size, the state words, the
 number at a waiting gate, the answer's words) are gone.
 
 How it is run, from `frontend/web` (the binary holds the built page):
@@ -340,9 +351,11 @@ supplies records directly and does not count as step 8 or step 10.
 | 13 the gate waits | RX (X17), W1 | Passes |
 | 14 the worker closed | C2 s4 | Passes |
 | 15 the gate answered, in its panel | page W26 | Passes |
-| 16 line closed, merge asked | C2 s4 | Passes |
-| 17 merge now | C2 s3, s5 | Passes for the channel post. The thread reply is not yet tested |
-| 18 merged, team finished | C2 s4, W1 | Passes |
-| 19 the teamlead closed, notice | RX, R4 | Passes |
-| 20 intent done | C2 s5 | Passes |
-| 21 read, all closed | page | Passes |
+| 16 the merge asked of the user | C2 s4 | Passes |
+| 17 the user's yes, in its panel | page W26 | Passes |
+| 18 line closed, merge asked | C2 s4 | Passes |
+| 19 merge now | C2 s3, s5 | Passes for the channel post. The thread reply is not yet tested |
+| 20 merged, team finished | C2 s4, W1 | Passes |
+| 21 the teamlead closed, notice | RX, R4 | Passes |
+| 22 intent done | C2 s5 | Passes |
+| 23 read, all closed | page | Passes |

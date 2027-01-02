@@ -162,6 +162,13 @@ const en = {
     general: 'General',
     repositories: 'Repositories',
     noRepositories: 'No repository yet.',
+    mergeYes: {
+      label: 'Merges need your yes',
+      on: 'Each new merge request needs your yes in a merge gate. Requests already made go on.',
+      off: 'New merge requests without a merge gate do not need your yes, but a version you said no to still does. Requests already made go on. A merge gate still waiting for you blocks its merge; the team may drop the gate.',
+      title: 'Turn off "Merges need your yes"?',
+      submit: 'Turn off',
+    },
   },
   rules: {
     menu: 'Project rules',

@@ -1,26 +1,46 @@
 // A project's settings (page.md 4, level two's "⋯"; W2, W2a, W3, W5): its title, its manager's and
-// teamleads' default harness and model; its repositories (add, edit the source, remove: asks
-// once); archive (asks once). Each is its own write, one at a time, its refusal in place
-// (api/act.ts). Starting the manager again is not
-// here: it is the manager's line's. The repositories are an addition of the project's read
-// (R2a): when the answer leaves them out, nothing of them is drawn (rule 1).
-import { useState } from 'react'
+// teamleads' default harness and model, and whether a merge needs the user's yes; its repositories
+// (add, edit the source, remove: asks once); archive (asks once). Each is its own write, one at a
+// time, its refusal in place (api/act.ts). Starting the manager again is not here: it is the
+// manager's line's. The repositories are an addition of the project's read (R2a): when the answer
+// leaves them out, nothing of them is drawn (rule 1).
+import { useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
+import { Switch } from '@/ui/primitives/switch'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
+import type { ProjectReceipt } from '../api/calls'
+import { notRead } from '../api/client'
 import type { Agent, Machine, Model, Project, Repository, Source } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { ActDialog, changed, Choice, Field, ModelField, harnessNames } from './forms'
 import { useMachineOptions } from './machineOptions'
+import { tick } from './sources'
 import { useProjectsText } from './text'
 
 type Placement = { project: Project; machines: Machine[]; manager: Pick<Agent, 'machine' | 'state' | 'move_automatic' | 'stopped_on'> }
 
-export function ProjectSettings({ project, machines, manager, open, onOpenChange }: Placement & { open: boolean; onOpenChange: (o: boolean) => void }) {
+/** `began`: when the read of `project` began, by the page's count (sources.ts). */
+export function ProjectSettings({ project, began, machines, manager, open, onOpenChange }: Placement & { began: number; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { t } = useProjectsText()
+  // What the last save of whose yes a merge needs recorded, and when it was answered by the same count. It is
+  // shown until a read that began later: one under way then may still say what was before, and the next may fail.
+  const [saved, setSaved] = useState<{ at: number; yes: Project['merge_yes'] }>()
+  // One save at a time, on or off, also once the question or the settings it was sent from are closed.
+  const [saving, setSaving] = useState(false)
+  const save = async (sent: Project['merge_yes'], answer: Promise<ProjectReceipt>) => {
+    setSaving(true)
+    try {
+      const now = await answer
+      // Written, and not read back: it is what was sent.
+      setSaved({ at: tick(), yes: notRead(now) ? sent : now.project.merge_yes })
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('form.close')} className="max-h-[85vh] max-w-lg overflow-y-auto">
@@ -29,7 +49,9 @@ export function ProjectSettings({ project, machines, manager, open, onOpenChange
         </DialogHeader>
         {open && (
           <div className="flex flex-col gap-5">
-            <General project={project} machines={machines} />
+            <General project={project} machines={machines}>
+              <MergeYes project={project.id} yes={saved && saved.at > began ? saved.yes : project.merge_yes} saving={saving} save={save} />
+            </General>
             <ManagerMachine key={manager.machine} project={project} machines={machines} manager={manager} />
             <Repositories project={project} machines={machines} />
             <Archive project={project} onDone={() => onOpenChange(false)} />
@@ -41,7 +63,7 @@ export function ProjectSettings({ project, machines, manager, open, onOpenChange
 }
 
 /** W2: title, the defaults of manager and teamleads. */
-function General({ project, machines }: { project: Project; machines: Machine[] }) {
+function General({ project, machines, children }: { project: Project; machines: Machine[]; children: ReactNode }) {
   const { t } = useProjectsText()
   // As it opened, and then as it was last saved here: it stays open after a save.
   const [was, setWas] = useState({ title: project.title, manager: project.manager, lead: project.lead })
@@ -70,7 +92,36 @@ function General({ project, machines }: { project: Project; machines: Machine[] 
           {t('form.save')}
         </Button>
       </div>
+      {children}
     </section>
+  )
+}
+
+/** W2, by the press: whether a merge needs the user's yes, as it is recorded. Turning it off asks once: a merge cannot be taken back. */
+function MergeYes({ project, yes, saving, save }: { project: string; yes: Project['merge_yes']; saving: boolean; save: (sent: Project['merge_yes'], answer: Promise<ProjectReceipt>) => Promise<void> }) {
+  const { t } = useProjectsText()
+  const [asking, setAsking] = useState(false)
+  const w = useAct()
+  const on = yes === 'user'
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center justify-between gap-3 text-sm">
+        <span>{t('settings.mergeYes.label')}</span>
+        <Switch checked={on} disabled={saving} onCheckedChange={yes => (yes ? void w.run(() => save('user', calls.editProject(project, { merge_yes: 'user' }))) : setAsking(true))} />
+      </label>
+      <p className="text-xs text-ink-2">{t(on ? 'settings.mergeYes.on' : 'settings.mergeYes.off')}</p>
+      {w.error !== null && <RefusalLine error={w.error} />}
+      {asking && (
+        <ActDialog
+          open
+          onOpenChange={o => !o && setAsking(false)}
+          title={t('settings.mergeYes.title')}
+          ask={t('settings.mergeYes.off')}
+          submit={t('settings.mergeYes.submit')}
+          onSubmit={() => save('none', calls.editProject(project, { merge_yes: 'none' }))}
+        />
+      )}
+    </div>
   )
 }
 

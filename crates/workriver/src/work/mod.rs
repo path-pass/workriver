@@ -53,7 +53,7 @@ use crate::access::{Action, AgentRef, BlindTask, Caller, Each, Error, Principal,
 use crate::files::{self, FilesStore, Owner, Posted};
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, RulesId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
-use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, RulesPosts, Size, Source, TodoStarts};
+use crate::projects::{self, Here, MachineState, MergeYes, Model, ProjectState, ProjectsStore, RepositoryState, RulesPosts, Size, Source, TodoStarts};
 
 /// `work`'s storage port, as a bound: every backend that implements the port has it. Its
 /// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
@@ -452,6 +452,8 @@ pub struct NewTask {
     /// A gate: the task it is put before, which comes after it from then on. It has nothing else
     /// of its own to stand on: it takes that task's line, comes after nothing and waits at once.
     pub blocks: Option<TaskId>,
+    /// A `merge` gate: the full id of the commit it asks about, never changed.
+    pub commit: Option<String>,
 }
 
 /// What `task edit` changes; a field left out stays.
@@ -954,6 +956,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             self.usable(row, i.target_machine()?, r)?;
             nonempty("the base", &new.base)?;
             own_branch(row, &new.branch, &new.base, true)?;
+            plain_names(row, Some(&new.branch), Some(&new.base))?;
             let line = Line {
                 id: LineId::new(),
                 intent: intent.clone(),
@@ -1018,7 +1021,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// T2 `line edit`: its title, purpose, branch, base or worktree; its repository stays, and must
-    /// still be usable here.
+    /// still be usable here. Branch and base stay while it has a merge gate: what the user is asked,
+    /// or said, is of them.
     pub fn edit_line(&self, c: &Caller<'_, B>, id: &LineId, edit: &LineEdit) -> Result<(), Error> {
         self.line_unit(c, id, Action::LineWrite, |unit, _, row, intent, mut line| {
             let r = &line.repository;
@@ -1030,11 +1034,16 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             if let Some(purpose) = &edit.purpose {
                 line.purpose = said(purpose);
             }
+            let was = (line.branch.clone(), line.base.clone());
             line.branch = edit.branch.clone().unwrap_or(line.branch);
             line.base = edit.base.clone().unwrap_or(line.base);
+            if (&line.branch, &line.base) != (&was.0, &was.1) && let Some(gate) = self.b.merge_gates(O, B::view(unit), id)?.last() {
+                return Err(Error::Invalid(format!("{row}: line {} has merge gate {}, so its branch and base stay as the user was shown them. For another target make a new line; a gate without an answer can be dropped", line.no, gate.id).into()));
+            }
             nonempty("the base", &line.base)?;
             // A branch kept as it is is not named again.
             own_branch(row, &line.branch, &line.base, edit.branch.is_some())?;
+            plain_names(row, edit.branch.as_deref(), edit.base.as_deref())?;
             line.worktree = edit.worktree.clone().or(line.worktree);
             self.b.update_line(O, unit, &line)?;
             Ok(())
@@ -1132,6 +1141,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 (None, None) => return Err(Error::Invalid(format!("{row}: a task is on a line: give it with --line; `workriver line add` makes one").into())),
             };
             let subkind = new.kind.subkind(new.subkind.as_deref()).map_err(|why| Error::Invalid(format!("{row}: {why}").into()))?;
+            if subkind.as_deref() == Some(kinds::MERGE) {
+                self.may_ask_to_merge(view, row, &line, new.commit.as_deref())?;
+            } else if new.commit.is_some() {
+                return Err(Error::Invalid(format!("{row}: only a merge gate takes --commit").into()));
+            }
             if new.blind && !new.kind.may_be_blind() {
                 return Err(Error::Invalid(format!("{row}: blind is for looking at work without being told about it: a review, tests, research or design task").into()));
             }
@@ -1186,7 +1200,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 blind: new.blind,
                 thread_root,
                 reviews,
-                reviewed_sha: None,
+                reviewed_sha: new.commit.clone(),
                 options: new.options.clone(),
                 blocks: new.blocks.clone(),
                 causes,
@@ -1253,6 +1267,31 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// The task a gate was put before.
     fn held(&self, view: &B::View<'_>, gate: &Task) -> Result<Option<Task>, Error> {
         gate.blocks.as_ref().map(|t| self.b.task(O, view, t)?.ok_or_else(|| broken(format!("task {t}, which gate {} was put before, is not here", gate.id)))).transpose()
+    }
+
+    /// T5: a merge gate asks about one full commit of a line that may be merged, and is not made while
+    /// another asks about it, after a yes to it, or beside a request for it that is open.
+    fn may_ask_to_merge(&self, view: &B::View<'_>, row: &Row, line: &LineId, commit: Option<&str>) -> Result<(), Error> {
+        let refuse = |why: String| Err(Error::Invalid(format!("{row}: {why}").into()));
+        let Some(commit) = commit else { return refuse("a merge gate names the commit it asks about: --commit SHA, the full id".into()) };
+        require_commit("the commit to merge", commit)?;
+        let line = found("line", line, self.b.line(O, view, line)?)?;
+        let no = line.no;
+        if is_spike(&line.branch) {
+            return refuse(format!("{} is a spike's branch; a spike is never merged", line.branch));
+        }
+        if line.state == LineState::Dropped {
+            return refuse(format!("line {no} is dropped: no merge of it can be requested any more"));
+        }
+        match asked_to_merge(&self.b.merge_gates(O, view, &line.id)?, commit).map(|g| (&g.id, g.result)) {
+            Some((gate, None)) => return refuse(format!("gate {gate} already asks about {commit} on line {no}: workriver task show {gate}. To ask in another way, drop it first")),
+            Some((gate, Some(GateResult::Done))) => return refuse(format!("the user already said yes to merging {commit} on line {no}, in gate {gate}. Request the merge, unless a request for it is open already")),
+            Some((_, Some(_))) | None => {}
+        }
+        match merges::outstanding(self.b, view, &line, commit)? {
+            Some(request) => refuse(format!("merge request {request} for {commit} on line {no} has no result. Withdraw it before you ask: workriver merge withdraw {request}")),
+            None => Ok(()),
+        }
     }
 
     /// What T5 asks of a task whose options were given, once it is written: that it is a `decide`
@@ -2026,8 +2065,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.picked = verdict.picked().map(str::to_string);
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
-        let said = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
-        let text = verdict.note().map_or(said.clone(), |note| format!("{said}\n\n{note}"));
+        let text = outputs::answered(&task, &outputs::asked(self.b, B::view(unit), id)?, verdict);
         let to = match self.held(B::view(unit), &task)? {
             // A stopped one would not read it.
             Some(held) => self.waiting(B::view(unit), &intent, &held)?.filter(|a| a.life != Life::Stopped).map(|a| a.agent),
@@ -2401,6 +2439,10 @@ fn annotatable(row: &Row, task: &Task) -> Result<(), Error> {
     if task.state == TaskState::Dropped {
         return Err(Error::Invalid(format!("{row}: task {} is dropped", task.no).into()));
     }
+    // The record of what the user said yes or no to. W39 refuses whatever is over, in its own words.
+    if row.id == "T10" && task.subkind.as_deref() == Some(kinds::MERGE) && task.state == TaskState::Answered {
+        return Err(Error::Invalid(format!("{row}: merge gate {} is answered, and what the user was shown is not added to: put this on the task it belongs to", task.no).into()));
+    }
     Ok(())
 }
 
@@ -2569,6 +2611,25 @@ fn own_branch(row: &Row, branch: &str, base: &str, named: bool) -> Result<(), Er
     if named && !BRANCH_PREFIXES.iter().any(|p| named_with(p)) {
         let name = branch.rsplit('/').find(|w| !w.is_empty()).unwrap_or("name");
         return Err(Error::Invalid(format!("{row}: a line's branch starts with feat/, fix/, chore/ or spike/ and a name (feat/<name> for new work, fix/<name> for a fix, chore/<name> for the rest, spike/<name> for an experiment, which is never merged); {branch} does not: name it so, e.g. feat/{name}").into()));
+    }
+    Ok(())
+}
+
+/// T2: a branch and a base, where they are written: they stand in the record the user decides a merge
+/// by, and no sentence can stand there as one. 255 bytes is what git can keep as a file's name.
+fn plain_names(row: &Row, branch: Option<&str>, base: Option<&str>) -> Result<(), Error> {
+    for (what, name) in [("branch", branch), ("base", base)] {
+        let name = name.unwrap_or_default();
+        let why = if name.contains(char::is_whitespace) {
+            "has white space"
+        } else if name.contains(char::is_control) || clean(name) != name {
+            "has a control character"
+        } else if name.len() > 255 {
+            "is longer"
+        } else {
+            continue;
+        };
+        return Err(Error::Invalid(format!("{row}: the {what} is a name with no white space and no control character, of at most 255 bytes; this one {why}").into()));
     }
     Ok(())
 }
@@ -2878,6 +2939,22 @@ pub fn no_gate_after<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c:
         }
     }
     Ok(true)
+}
+
+/// Whether `t`, given by [`show_task`], is a merge gate its project does not ask for: said to its teamlead
+/// alone, while it can still be dropped for that. An earlier no to the same commit on the same line asks for one, whatever the project says (T12).
+pub fn yes_not_needed<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, t: &Task) -> Result<bool, Error> {
+    let Some(commit) = t.reviewed_sha.as_deref().filter(|_| t.kind == Kind::Gate && matches!(t.state, TaskState::Todo | TaskState::Waiting)) else { return Ok(false) };
+    if c.principal(view)?.who() != Who::Teamlead {
+        return Ok(false);
+    }
+    let intent = found("intent", &t.intent, b.intent(O, view, &t.intent)?)?;
+    if found("project", &intent.project, projects::project(b, view, &intent.project)?)?.merge_yes == MergeYes::User {
+        return Ok(false);
+    }
+    let mut others = b.merge_gates(O, view, &t.line)?;
+    others.retain(|g| g.id != t.id);
+    Ok(asked_to_merge(&others, commit).is_none())
 }
 
 /// What follows each of these intents (decision 81), in one read: the intents that supersede
@@ -3239,6 +3316,9 @@ fn may_hold(row: &Row, new: &NewTask, held: &Task) -> Result<(), Error> {
     if new.kind != Kind::Gate {
         return refuse("only a gate is put before a task: --kind gate --gate deploy|test|decide".into());
     }
+    if new.subkind.as_deref() == Some(kinds::MERGE) {
+        return refuse("a merge gate is not put before a task: give it --line".into());
+    }
     if held.kind == Kind::Gate {
         return refuse(format!("task {} is a gate; no gate is put before a gate", held.no));
     }
@@ -3315,6 +3395,26 @@ pub fn lines_in<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[LineId]) -> Resu
 /// shows of its reviews, read for those commits alone.
 pub fn reviews_of<B: WorkStore>(b: &B, view: &B::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault> {
     b.reviews_of(O, view, commits)
+}
+
+/// The merge gates of `line` that are not dropped, by number, for a module that authorizes its own row.
+pub(crate) fn merge_gates<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
+    b.merge_gates(O, view, line)
+}
+
+/// Those of `gates`, all of one intent, that have an answer, in the order the answers were recorded: by the
+/// number each was given as an output then. An answer's id gives no order (data.md 3).
+pub(crate) fn answered_gates<B: WorkStore>(b: &B, view: &B::View<'_>, mut gates: Vec<Task>) -> Result<Vec<Task>, Fault> {
+    let order: Vec<TaskId> = b.outputs_of(O, view, &gates.iter().map(|g| g.id.clone()).collect::<Vec<_>>())?.into_iter().map(|o| o.task).collect();
+    gates.retain(|g| order.contains(&g.id));
+    gates.sort_by_key(|g| order.iter().position(|id| *id == g.id));
+    Ok(gates)
+}
+
+/// Which of a line's merge gates ([`merge_gates`]) says how the user stands on merging `commit`: the last
+/// that asks about it, for none is made after one without an answer or with a yes (T5).
+pub(crate) fn asked_to_merge<'a>(gates: &'a [Task], commit: &str) -> Option<&'a Task> {
+    gates.iter().rfind(|g| g.reviewed_sha.as_deref() == Some(commit))
 }
 
 /// The findings of `lines`' reviews counted by state and by whether a delivered task has

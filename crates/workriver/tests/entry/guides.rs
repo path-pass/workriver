@@ -5,7 +5,7 @@ use clap::Subcommand;
 const GUIDES: [(&str, usize, usize); 9] = [
     ("manager", 240, 0), ("teamlead", 240, 0), ("worker", 240, 0),
     ("chat", 250, 4), ("task", 385, 10), ("manager-work", 400, 7),
-    ("plan", 540, 13), ("review", 300, 6), ("merge", 350, 8),
+    ("plan", 540, 13), ("review", 300, 6), ("merge", 350, 9),
 ];
 
 fn tree() -> clap::Command {
@@ -189,7 +189,7 @@ fn all_guides_parse() {
 #[test]
 fn manager_leaves_the_users_check_to_the_gate() {
     let guide = run(&mut cli(&["guide","manager-work"]),0);
-    assert!(guide.contains("The gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer. \
+    assert!(guide.contains("Your brief says whether new merges need the user's yes. A gate carries the check: do not ask the user to reply in the thread, and do not hold the team for the user's answer. \
         The user answers a gate on the page, and workriver tells the teamlead. Do not have the teamlead report to you in its place."),"{guide}");
 }
 
@@ -283,7 +283,7 @@ fn a_teamlead_follows_each_repositorys_own_rules() {
     let lead = run(&mut cli(&["guide","teamlead"]),0);
     assert!(lead.contains("Split it into lines (a branch each) and tasks. First read and follow each repository's agent instructions."),"{lead}");
     let merge = run(&mut cli(&["guide","merge"]),0);
-    assert!(merge.contains("On “merge now”, do as the repository's agent instructions say (a PR first, CI), or else fetch the target branch, merge that commit and push."),"{merge}");
+    assert!(merge.contains("On “merge now”, do as the repository's agent instructions say, or else fetch the target branch, merge that commit and push."),"{merge}");
     let manager = run(&mut cli(&["guide","manager"]),0);
     assert!(manager.contains("Teams know project, intent and repository rules only."),"{manager}");
 }
@@ -391,8 +391,24 @@ fn the_users_gate_follows_the_review() {
     // What a gate is given to read sets no order: without --after it opens while the review still runs.
     let document = plan.lines().find(|line| line.contains("--gate decide") && line.contains(r#"--input "$O""#)).unwrap();
     assert!(document.contains(r#"--after "$REVIEW""#),"{document}");
-    let review = run(&mut cli(&["guide","review"]),0);
-    assert!(review.contains("For the user's check of a change, make a gate after the review."));
+}
+
+/// The user's yes is for one commit, so it is asked for last: with the target taken in and the checks
+/// passed, and before the request. The manager is told where it reads whether it is needed, and that
+/// another check before a merge is for the brief to say.
+#[test]
+fn the_users_yes_comes_after_the_checks_and_before_the_request() {
+    let merge = run(&mut cli(&["guide","merge"]),0);
+    assert!(merge.starts_with("Take in the target and pass the checks, in a PR where required. If the project needs the user's yes, or the user asked to be asked, \
+        await a merge gate's yes for each exact commit. Close the line with a handoff and request the merge. On “merge now”, "),"{merge}");
+    let ask = "workriver task add \"$I\" --line \"$L\" --kind gate --gate merge --commit \"$SHA\" --title \"$TITLE\" --after \"$REVIEW\" --file \"$CHECK\"";
+    let at = [ask,"workriver line close ","workriver merge request ","workriver merge done "]
+        .map(|cmd| merge.lines().position(|l| l.starts_with(cmd)).unwrap_or_else(|| panic!("{cmd}: {merge}")));
+    assert!(at.is_sorted(),"{at:?}: {merge}");
+    let plan = run(&mut cli(&["guide","plan"]),0);
+    assert!(plan.contains("decide confirms a design or another choice, merge allows one."),"{plan}");
+    let manager = run(&mut cli(&["guide","manager"]),0);
+    assert!(manager.contains("Put any check the user asks for before merge in the brief."),"{manager}");
 }
 
 #[test]

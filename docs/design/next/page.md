@@ -152,6 +152,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/p/<project id>` | A project: middle its to-dos (6.1), right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
 | `…?view=flow\|code\|agents` | The middle's choice |
+| `…?view=code&line=<line id>&commit=<full id>` | The code view at that line and that commit of it (where a merge gate's commit leads); without the commit, the whole line |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
 | `…?task=<task id>&finding=<finding id>` | The same, with that finding of the review unfolded, marked and brought into view; without a task it is left out. Another finding of the same review, or none, is no new entry in the browser's history, wherever it is picked; nor is an address gone to again |
 | `…?commit=<full id>` | The flow with the node of that commit, which is no task's, picked, its panel under the graph (5.1b), the channel on the right; beside a `task` it is left out |
@@ -322,7 +323,7 @@ the intents are the list under it.
   - The project's name as the column's title (larger than a row's title, 17 px against
     13 px) and its menu "⋯" with two entries: **the project's rules** (below) and, under it,
     its settings (W2, W2a, W3, W5: title, the manager's and the teamlead's
-    default harness and model, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
+    default harness and model, whether a merge needs the user's yes, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
     `active` one; changed only while the manager is closed or stopped, [services.md](services.md) 6.5),
     repositories, archive). Starting the manager again is not in it: it is the manager's action, on the
     line below.
@@ -523,7 +524,7 @@ everywhere (section 3.4).
 - **The line key**, under the goal (the user, 2026-12-02, after asking «unit过多颜色不够怎么办»:
   «行»). One entry per line, in the order the lines were made: its branch
   (`feat/offline-ui`), its repository, where it stands
-  (open: in progress, waiting, ready to merge, or ready to close for a spike, which is never merged; else closed, dropped: [data.md](data.md) `line`), and its merge requests' results ("merged a91e3b4", "failed",
+  (open: in progress, waiting, "done, not reviewed" with no delivered review of a commit, ready to merge, or ready to close for a spike, which is never merged; else closed, dropped: [data.md](data.md) `line`), and its merge requests' results ("merged a91e3b4", "failed",
   "withdrawn", "requested"; each links to the project's merges; one asked for while the key is drawn shows once the reader draws it again). It is the one place of a
   line's facts. **Lines have no colour**: no swatch in the key, no stripe on a node, no set
   of colours; on the page a colour says a state only, as on the left column (section 4).
@@ -595,7 +596,7 @@ everywhere (section 3.4).
   panel's head, on the card of a message about it, on a gate's row in "needs you"; the present
   page's words and icons in three languages. A review is called by its reviewer ("Code review",
   "Security review", "Architecture review"), a gate by its kind ("Manual deploy", "Manual test",
-  "Confirm design"), the others by their kind ("Implement", "Design", "Research", "Tests"). A
+  "Confirm design", "Merge"), the others by their kind ("Implement", "Design", "Research", "Tests"). A
   reviewer or a gate's kind the page does not know is called by the kind ("Review", "Manual step").
 - **A click on a node** picks it (a 2 px ink ring on its border, section 4) and opens its panel
   under the graph (5.1a) and its thread in the right column (decision 128). **A node has no "add to message"**, and neither has a thread's
@@ -714,6 +715,30 @@ the present page's panel: the same order, words and marks, on what the new recor
     at first, and "Problem"; under "Answer" the options as radio buttons, none picked, an agent's words as text, then
     workriver's "Other"; "say why" or "say what to do instead" beside those that need a note; "Answer" off until one is
     picked. Its kind reads "Question". Answered: "Chose:" and the option's words. A pick answers; it is not a go.
+  - **A merge gate is a yes or a no** to the merge of one commit, never "done" or "problem", neither here nor in its
+    node, its output or a card: two radio buttons, each with what follows from it, **neither picked at first**: until
+    one is, "Submit" cannot be pressed and nothing else sends the form, and a note or a file put in before is kept
+    (the user's decision of 2027-01-01). A no needs its note. Above, **from the records alone**, which no agent's text
+    can change: the branch and its base, the repository, the whole commit, the yes the user gave last before this
+    answer, to another commit of the line, and the commits since it, the reviews and tests of this commit, the line's
+    findings. A task is named there by its number, with its kind where the sentence does not say it (an earlier yes is
+    the user's, of a merge gate), its title a press away: a title is an agent's words.
+    **What goes into what is in the gate's own read, beside the commit**, for these facts and for the words of the
+    yes: an intent's list read before the base changed, or not read, changes none of it. Under it, set apart as the
+    teamlead's, the gate's text and its checks, which an agent writes too. That text, the checks and what was added
+    are **whole, never behind "Show more"** as another gate's text is: a merge cannot be taken back, so whoever
+    answers has had all of it before them, and the panel scrolls; a check that comes while it is open, the first one
+    too, waits with the additions and by their rule. **The gate claims only what it knows**: under the commit stands "the head of its branch, as last
+    copied", "the head last copied is another: …", or "could not be verified in the copy" for everything else (nothing
+    copied, a copy that cannot be read, one of a branch or base the line had before, another than the commits were
+    read from). A commit is a link to the code view, and the commits between two are named, only where that copy lists
+    them; else "The commits between them cannot be shown." Both sentences keep the room of their longest, and commits
+    that arrive later wait behind "list changed" (section 10). They belong to one comparison: another end is another
+    list, drawn at once, and when the copy lists the two no more they go and leave their room, so that the answer does
+    not move. **On a line that was dropped** the gate can still be answered, and both answers say that no merge of
+    it can be requested any more: a request made before goes on (README 5.6). **An answer that came when the gate no longer waited** (`not_waiting`) says beside that that
+    the team did not get it, and that to stop the merge the user tells the team in the conversation. While it waits,
+    "No longer needed" is not offered: a gate dropped is as none (README 5.6), and a no is there for it.
   - **What is written is kept by task** while the page is open: closing the panel or picking
     another task loses neither the option, the note nor the files, until the service has accepted the answer
     or the gate no longer waits.
@@ -771,7 +796,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   addition that comes while the panel is open, to the task or to a finding that caused it, waits
   behind "1 new addition", in a place that was there: nothing below it moves (10). With several causes it waits so
   at any width, and in an unfolded finding too, with a decision made meanwhile (task-panel.md 2.11). A delivery note that comes does move the checks under it.
-- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks" and "No longer needed".
+- **The user's acts on it** (W38, W39) are at its foot while it is not done: "Add to what it asks" and "No longer needed",
+  the second not on a merge gate that waits (above).
   A task dropped says who, when and why between the head and the input; one dropped while its panel is open says it in the
   foot, which stays, in one line of text: nothing moves. Each is offered while its rule takes it, by the task's state, the
   intent's and its team's (an addition to a finding always; in an abandoned intent no gate is answered). What the user
@@ -833,7 +859,7 @@ The present code view, reused for a line:
 
 - **A line picker** at the top: the intent's lines, in the line key's order, each by its branch
   and repository ("feat/offline-ui · app"), a closed or dropped one with its state after it; the
-  first open one is shown first. An intent with no line yet says so.
+  first open one is shown first, unless the address names one (3.3). An intent with no line yet says so.
 - **What is shown**: the line's change against its base (`base...head`, as today's unit
   change), or one commit of the line (a commit picker: "the whole line" or each commit,
   newest first). The file tree of changed files on the left ("only show changed" always
@@ -1757,7 +1783,7 @@ alone, not here.
 | A worker that stopped | "i14#5: worker-2 stopped 3h ago without delivering", the task's title. A worker that holds a task and is idle, once its teamlead was told (the second reminder), or whose process has been gone for a minute. Not one that waits on a request or a gate, or whose harness cannot be used, nor one on a machine cut off: those are other rows. One whose process ended while its quota was used up is here: it waits for no quota | The agents and the reminders sent (`views/halted.rs`) | The flow, the task's node picked, its panel |
 | A teamlead not running | "i14: its teamlead is not running", why, the intent's title. An intent under way whose teamlead was closed, failed to start, lost its machine, or has been gone for a minute (until then it may be started again). **One that stopped soon after its start five times in a row** ([runtime.md](runtime.md) section 7) is a row at once: "i14: its teamlead stopped 5 times in a row and is not started again", and the last reason | The same read | The intent's agents (5.3) |
 | A manager not started again | "Harbor: its manager stopped 5 times in a row and is not started again", the last reason. Only such a one, on a machine that is here; it leaves when the user starts it again | The same read | The project's manager (6.1): its line with the reason and "start again", and its output |
-| A gate | A gate `waiting`: its name and title, its line, since when; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
+| A gate | A gate `waiting`: its name and title, its line, since when, a merge gate's commit by its first 8 digits; no answer on it | `task` (the waiting-gate index) | The flow, its node picked, its panel, where it is answered (5.1a); the right column stays on "needs you" |
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | Findings to decide | A review of an intent under way with `open` findings that are the user's to decide: the user said so for the intent, or its teamlead does not run (as the row above has it, after its minute; also when the team finished and its teamlead is gone, which is no row above: nothing is left to start; **one recorded as closed is gone, whatever its team's state and wherever its machine is**). Its name and title, whether it was blind, how many are open of each level, how many come with a suggestion, since when; one row a review, however many findings | `finding` by the intents under way | The review's panel, the first of the highest level unfolded, where it is decided; the right column stays on "needs you" |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other. Not a question its agent does not wait for (8.4): it has no row here | Chat's unread list (section 14.1) | Its place at the message |
@@ -2101,7 +2127,7 @@ does not change this. The quiet form (7.1) stays in the second ink.
 | Approval answer | "answered: <option>"; a `question`: "answered" and its answers. While it waits with its agent in reach, "on its way…". Nothing of what came of it (sidecar.md 5.5) |
 | Stop (the user's) | "stop sent"; before any result, while its agent runs and can be reached, "stopping…" |
 | Close (the user's) | "closed"; "closed; N processes are still running" when its outcome left some (5.3 row 5) |
-| Gate answer | Manual test or design confirmation without options, "answered: OK" / "answered: Needs changes". Deploy, "answered: done" / "answered: problem". With options, "answered: <option>", "answered: Other" or "answered: problem" |
+| Gate answer | Manual test or design confirmation without options, "answered: OK" / "answered: Needs changes". Deploy, "answered: done" / "answered: problem". Merge, "answered: Yes" / "answered: No". With options, "answered: <option>", "answered: Other" or "answered: problem" |
 | Sweep | Per process: "ended" / "still running" / "could not be checked: not signalled" |
 
 **The reasons**, in the dictionaries, by code. A delivery's ([delivery.md](delivery.md)
@@ -2191,7 +2217,7 @@ all the same and refused in place.
 | Row | Action | Where | Asks | States |
 |---|---|---|---|---|
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
-| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). | — | In place |
+| W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded: what the answer to the save says until a read that began after it comes, also when its question was closed meanwhile. So a refused press moves nothing. While one save is under way, on or off, the switch cannot be pressed, also after its question or the settings were closed and opened again | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W2b | Save one of the project's three texts of rules | Left, level two's head, "⋯" → the project's rules (section 4) | — | In place; from an older version refused, with the way to the present text |
 | W2d | Accept or decline a suggested change of one | The same window, under the whole change; never on a card | — | In place; refused once it was answered or another text took its place |
@@ -2215,9 +2241,9 @@ all the same and refused in place.
 | W22 | Post | The conversation's input box; never held by an earlier message (7.1) | — | **Section 9's words**, with its place while it waits |
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
-| W26 | Answer a gate, or pick one of its options | Its panel (5.1a) | "Needs changes", "Problem", "Other" and options that ask for it require a note. "Undo" for three seconds | **Section 9's words** (a receipt) |
+| W26 | Answer a gate, or pick one of its options | Its panel (5.1a) | "Needs changes", "Problem", "No", "Other" and options that ask for it require a note. "Undo" for three seconds | **Section 9's words** (a receipt) |
 | W36 | Decide a finding, or change its decision | The review's panel, in the unfolded finding | to revise: a note; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the form, the note kept |
-| W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
+| W38 | Drop a task: "No longer needed" | Its panel's foot, while it is not done and no merge gate that waits | why; "Undo" for three seconds | In place: "Not sent yet", "Sending", "Recorded"; a refusal over the reason kept |
 | W39 | Add to what a task asks, or to a finding, with files | The task's panel's foot, while it is not done; the unfolded finding, whatever was decided of it | — | In place: drawn with the others once read; a refusal, the text and files kept |
 | W40 | Link a commit to a task, or let it go | The panel of a commit of no task: the choice of the task; the task's Output: "Unlink" beside a commit linked by hand (5.1b) | — | In place: drawn once the tasks are read again; a refusal under it |
 | W41 | End a line, with why | The strip of a picked line (5.1): "End this line", a dialog that says its branch is not merged and the teamlead is told why | "End", with a reason | The line's entry says "dropped", the strip who, when and why; a line that ended meanwhile, or a team that stopped, is said in the dialog, the reason kept |

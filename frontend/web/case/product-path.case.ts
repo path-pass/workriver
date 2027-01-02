@@ -351,20 +351,45 @@ test('the product path', async ({ page, beside, c }) => {
     await i1.click()
   })
 
+  let commit = ''
+
+  await step(16, 'the teamlead asks for the merge', TURN, async () => {
+    c.release('L3')
+    await says('i1 Second line S 1', 'Needs you', 'case-host')
+    await openNeeds()
+    const row = right.locator('[data-row="gate"]').filter({ has: page.locator('[data-commit]') })
+    await expect(row).toContainText(/i1#3\s*Merge\s*Add the second line/)
+    commit = await row.locator('[data-commit]').innerText()
+    await row.getByRole('button').click()
+    const panel = middle.locator('[data-task-panel]')
+    await expect(panel.locator('[data-fact="merge"]')).toHaveText('feat/second-line into main (notes)')
+    await expect(panel.locator('[data-fact="commit"]')).toContainText(new RegExp(`^${commit}[0-9a-f]{32}`))
+    // Its machine sends what the worker committed when its turn ends.
+    await expect(panel.locator('[data-copy] > :not(.invisible)')).toHaveText('the head of its branch, as last copied')
+    await expect(panel.locator('[data-fact="reviewed"]')).toContainText('no review of this commit')
+    await expect(panel.locator('[data-of-lead]')).toContainText('notes.txt has its second line.')
+  })
+
+  await step(17, 'the user agrees to the merge', PAGE, async () => {
+    const panel = middle.locator('[data-task-panel]')
+    await panel.getByRole('radio', { name: /^Yes/ }).click() // neither is picked at first
+    await panel.getByRole('button', { name: 'Submit' }).click()
+    await expect(panel.locator('[data-answer="confirmed"]')).toContainText('Yes')
+    await expect(number(i1)).toHaveCount(0)
+  })
+
   /** The project's merge requests, all of them: the case has one. */
   const merge = middle.locator('[data-merges]').getByRole('listitem')
   const toMerges = async () => {
     await left.getByRole('button', { name: /^Project page/ }).click()
     await view('Merges')
   }
-  let commit = ''
 
-  await step(16, 'the line closed, a merge asked', TURN, async () => {
+  await step(18, 'the line closed, a merge asked', TURN, async () => {
     await toMerges()
     await expect(merge).toHaveCount(1)
-    await expect(merge).toContainText(/notes\s*feat\/second-line\s*[0-9a-f]{8}\s*no result yet/)
+    await expect(merge).toContainText(new RegExp(`notes\\s*feat/second-line\\s*${commit}\\s*no result yet`))
     await expect(merge).toContainText('no review of this commit')
-    commit = /feat\/second-line\s*([0-9a-f]{8})/.exec(await merge.innerText())![1]!
     await i1.click()
     // Opened after the request is there: one that comes while the key is drawn waits until it is drawn again.
     await view('Flow')
@@ -372,12 +397,12 @@ test('the product path', async ({ page, beside, c }) => {
     await expect(line.locator('[data-result]')).toHaveAttribute('data-result', 'requested')
   })
 
-  await step(17, 'the manager says to merge', TURN, async () => {
+  await step(19, 'the manager says to merge', TURN, async () => {
     c.release('M1')
     await toAgent('merge now', m => expect(m).toContainText(/manager.*→ teamlead/))
   })
 
-  await step(18, 'merged; the team is finished', TURN, async () => {
+  await step(20, 'merged; the team is finished', TURN, async () => {
     await toMerges()
     await expect(merge).toHaveCount(1)
     await expect(merge).toContainText(`merged ${commit} (fast-forward)`)
@@ -387,7 +412,7 @@ test('the product path', async ({ page, beside, c }) => {
     expect(readFileSync(join(c.notes, 'notes.txt'), 'utf8')).toBe('one\ntwo\n')
   })
 
-  await step(19, 'the teamlead is closed, the manager told', TURN, async () => {
+  await step(21, 'the teamlead is closed, the manager told', TURN, async () => {
     await i1.click()
     await view('Agents')
     await middle.getByRole('button', { name: /^closed/ }).click()
@@ -395,18 +420,18 @@ test('the product path', async ({ page, beside, c }) => {
     await toAgent('The team is closed: the intent can be done.')
   })
 
-  await step(20, 'the intent is done, the user told', TURN, async () => {
+  await step(22, 'the intent is done, the user told', TURN, async () => {
     c.release('M2')
     await left.getByRole('button', { name: /ended \(1\)/ }).click()
     await says('i1 Second line S', 'Done', 'case-host')
     await left.getByRole('button', { name: 'All projects' }).click()
     await expect(number(project)).toHaveText('1')
-    // Not its channel yet, which reads it (step 21).
+    // Not its channel yet, which reads it (step 23).
     await openNeeds()
     await expect(right.getByRole('listitem')).toContainText(/i1 is done: notes\.txt has its second line\..*manager.*Case notes, its channel/s)
   })
 
-  await step(21, 'the user reads it; nothing is left running', PAGE, async () => {
+  await step(23, 'the user reads it; nothing is left running', PAGE, async () => {
     await project.click()
     await right.getByRole('tab', { name: 'Conversation' }).click()
     await expect(message('i1 is done: notes.txt has its second line.')).toBeVisible()

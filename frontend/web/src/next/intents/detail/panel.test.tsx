@@ -24,11 +24,15 @@ import { LoosePanel } from './Loose'
 import { TaskPanel } from './Panel'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn(), link: vi.fn(), unlink: vi.fn(), commits: undefined as unknown, read: [] as string[] }))
+const got = vi.hoisted(() => ({ task: undefined as unknown, message: undefined as unknown, output: undefined as unknown, asked: [] as string[], cards: {} as Record<string, unknown>, went: [] as unknown[], drop: vi.fn(), add: vi.fn(), link: vi.fn(), unlink: vi.fn(), commits: undefined as unknown, read: [] as string[], code: undefined as unknown }))
 vi.mock('../../api/calls', () => ({
   lineCommits: async (line: string) => {
     got.read.push(line)
     return got.commits
+  },
+  lineCode: async () => {
+    if (got.code instanceof Error) throw got.code
+    return got.code
   },
   linkCommit: got.link,
   unlinkCommit: got.unlink,
@@ -94,7 +98,7 @@ afterEach(() => {
   host.remove()
 })
 const settle = () => act(async () => await new Promise(r => setTimeout(r, 0)))
-async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = new Map([['l1', { items: [], more: false }]]) as Commits | undefined, on = line, unread = false } = {}) {
+async function draw(answer: unknown, { agent = worker(), lead: leads = lead as Agent | undefined, read = true, decider = 'teamlead' as Decider, approvals = [] as unknown[], node = undefined as ReactNode, list = rows as TaskRow[] | undefined, failed = undefined as { error: unknown; retry: () => void } | undefined, intent = 'delegated' as IntentState, team = 'working' as TeamState | null, commits = new Map([['l1', { items: [], more: false }]]) as Commits | undefined, on = line, lines = undefined as Line[] | undefined, unread = false } = {}) {
   got.task = answer
   const agents = { byId: read ? new Map([agent, ...(leads ? [leads] : [])].map(a => [a.id, a])) : undefined, error: undefined, retry: () => {} }
   const needs = { data: { approvals } as unknown as AllNeeds, error: undefined, retry: () => {} }
@@ -104,7 +108,7 @@ async function draw(answer: unknown, { agent = worker(), lead: leads = lead as A
         <LiveContext.Provider value={live}>
           <SharedAgents.Provider value={{ project: 'p', intent: 'i1', agents }}>
             <SharedNeeds.Provider value={needs}>
-              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={[on]} rows={failed || unread ? undefined : list} commits={commits} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
+              <ShowConversation.Provider value={show}><Answered>{node ?? <TaskPanel key={live as never} address={at} task={ID(1)} intentNo={14} decider={decider} intent={intent} team={team ?? undefined} lines={lines ?? [on]} rows={failed || unread ? undefined : list} commits={commits} failed={failed} narrow={false} />}</Answered></ShowConversation.Provider>
             </SharedNeeds.Provider>
           </SharedAgents.Provider>
         </LiveContext.Provider>
@@ -797,6 +801,285 @@ describe('its output', () => {
     await press(link())
     await settle()
     expect(shown()!.querySelector('[data-output-body]')!.textContent).toBe(words)
+  })
+})
+
+// Its upper part is workriver's record, and says only what that knows; the teamlead's text is set apart from it (page.md 5.1a).
+describe('a merge gate', () => {
+  const sha = (c: string) => c.repeat(40)
+  const [asked, before] = [sha('b'), sha('c')]
+  const commit = (hash: string, subject = `subject ${hash[0]}`): Commit => ({ hash, subject, author: 'a', date: '', task: null })
+  const shows = (o: object = {}) => ({ implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 }, ...o })
+  const gate = (merge: object = {}, o: object = {}) =>
+    whole({ kind: 'gate', subkind: 'merge', state: 'waiting', agent: null, text: 'I recommend: yes, because', reviewed_sha: asked, merge: { branch: 'feat/a', base: 'main', repository: 'shop-server', dropped: false, shows: shows(), ...merge }, ...o } as unknown as Partial<TaskDetail>)
+  /** What the flow read of the line's copy: the newest first. */
+  const copy = (items: Commit[], o: object = {}): Commits => new Map([['l1', { items, more: false, to: items[0]?.hash, pair: 'p1', ...o }]]) as Commits
+  const held = (o: object = {}): LineCode => ({ line: 'l1', copy: { state: 'held', pair: 'p1', current: true }, machine: { id: 'm', name: 'nas', link: { state: 'connected' } }, ...o }) as LineCode
+  const refused = (code: string): Commits => new Map([['l1', { error: new Refused(422, { kind: 'invalid', code, message: code } as never) }]])
+  const facts = () => host.querySelector('[data-merge-facts]')!
+  const fact = (k: string) => facts().querySelector(`[data-fact="${k}"]`)
+  const sentence = () => seen(fact('commit')!.querySelector('[data-copy]')!)
+  const since = () => seen(fact('before')!.querySelector('[data-since]')!)
+  const links = (k: string) => [...fact(k)!.querySelectorAll('button[data-commit-link]')].map(b => b.textContent)
+  const radio = (k: number) => host.querySelectorAll<HTMLButtonElement>('[data-gate-form] [role=radio]')[k]!
+  const HEAD = 'the head of its branch, as last copied', NOT = 'could not be verified in the copy', NONE = 'The commits between them cannot be shown.'
+  beforeEach(() => { got.code = held() })
+
+  it('has from records alone what it is about, and under that, as the teamlead’s, what the teamlead wrote', async () => {
+    await draw(gate(), { commits: copy([commit(asked)]) })
+    expect(head().textContent).toBe('Merge · Waiting for you')
+    expect(head().querySelector('svg')!.classList).toContain('lucide-git-merge')
+    expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
+    expect(fact('commit')!.textContent).toContain(asked)
+    expect(fact('before')).toBeNull()
+    expect(facts().textContent).not.toContain('I recommend')
+    const lead = input().querySelector('[data-of-lead]')!
+    expect(lead.textContent).toBe('The teamlead’sI recommend: yes, because')
+    expect(facts().compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it.each<[string, Parameters<typeof draw>[1], unknown]>([
+    ['the intent was read before the line got its base', { on: { ...line, branch: 'feat/old', base: 'staging' } }, held()],
+    ['the intent was read before the line was made', { lines: [] }, held()],
+    ['the intent’s tasks are not read', { lines: [], unread: true }, held()],
+    ['the intent’s tasks could not be read', { lines: [], failed: { error: new Unreachable('lost'), retry: () => {} } }, held()],
+    ['the code could not be read', {}, new Unreachable('lost')],
+  ])('what the user says yes to is the gate’s own read: %s', async (_, o, code) => {
+    got.code = code
+    await draw(gate(), o)
+    expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
+    expect(fact('commit')!.textContent).toContain(asked)
+    expect(host.querySelector('[data-gate-form] label')!.textContent).toContain('exactly this commit into main,')
+    expect(host.textContent).not.toMatch(/staging|feat\/old/)
+  })
+
+  it('a copy that does not answer keeps it back two seconds at most', async () => {
+    got.code = new Promise(() => {})
+    await draw(gate(), { commits: undefined })
+    expect(host.querySelector('[data-merge-facts]')).toBeNull()
+    await act(() => new Promise(r => setTimeout(r, 2050)))
+    expect(fact('merge')!.textContent).toBe('feat/a into main (shop-server)')
+    expect(sentence()).toBe(NOT)
+  })
+
+  it('the teamlead’s text, and what was added to it, are whole: nothing to unfold before the yes; another gate’s is cut as before', async () => {
+    const text = [...Array.from({ length: 30 }, (_, k) => `Paragraph ${k}.`), 'The last one: what can go wrong.'].join('\n\n')
+    const asks = { text, notes: [note(0, text)] }
+    await draw(gate({}, asks), { commits: copy([commit(asked)]) })
+    expect(input().querySelector('[data-of-lead]')!.textContent).toContain('The last one: what can go wrong.')
+    expect(input().querySelector('ul[aria-label="Added to what it asks"]')!.textContent).toContain('The last one: what can go wrong.')
+    expect(input().querySelector('.prose-fold')).toBeNull()
+    act(() => root.render(null))
+    await draw(gate({}, { ...asks, subkind: 'test', merge: undefined }))
+    expect(input().querySelectorAll('.prose-fold')).toHaveLength(2)
+  })
+
+  it('its checks are the teamlead’s: in that part, whole, above the answer, and one that comes while it is open waits with the additions; another gate’s stay under its form', async () => {
+    const check = (id: string, command: string) => ({ id, task: ID(1), by: 'lead', command, result: 'green', outcome: 'passed' })
+    const one = check('e1', `workriver: whole suite ${'of this commit '.repeat(20)}`), o = { notes: [note(0, 'see the pull request')] }
+    await draw(gate({}, { ...o, evidence: [one] } as never), { commits: copy([commit(asked)]) })
+    const lead = input().querySelector('[data-of-lead]')!
+    expect(lead.querySelector('.check')!.textContent).toBe(`Passed${one.command}green`)
+    expect([lead.querySelector('.truncate'), output().querySelector('.check')]).toEqual([null, null])
+    await again(gate({}, { ...o, evidence: [one, check('e2', 'a second')] } as never))
+    expect([...lead.querySelectorAll('.check')].map(c => c.hasAttribute('data-held'))).toEqual([false, true])
+    expect(input().querySelector('[data-came]')!.textContent).toBe('1 new addition')
+    await press(input().querySelector('[data-came]'))
+    expect(input().querySelectorAll('[data-held], [data-came]')).toHaveLength(0)
+    act(() => root.render(null))
+    await draw(gate({}, { subkind: 'test', merge: undefined, evidence: [one] } as never))
+    expect([input().querySelector('.check'), output().querySelectorAll('.check').length]).toEqual([null, 1])
+  })
+
+  it('the first check to come waits with its list, as the first addition does: where the answer is under it, and with several causes at any width', async () => {
+    const cause = (n: number) => ({ id: `f${n}`, task: ID(3), no: n, name: `P2-${n}`, level: 'p2', text: 'Read twice', impact: 'i', places: ['a.rs'], state: 'accepted', decided_note: null, notes: [] })
+    const one = { id: 'e1', task: ID(1), by: 'lead', command: 'npm test', result: 'green', outcome: 'passed' }
+    for (const [causes, wide] of [[[cause(1)], true], [[cause(1), cause(2)], false]] as const) {
+      const of = (evidence: object[]) => gate({}, { evidence, causes: causes.map(c => c.id), cause_findings: causes } as never)
+      await draw(of([]), { commits: copy([commit(asked)]) })
+      await again(of([one]))
+      const list = input().querySelector('[data-of-lead] ul')!
+      for (const e of [list, list.querySelector('li')!]) expect([e.classList.contains('hidden'), e.classList.contains('@min-[560px]/task:flex')]).toEqual([true, wide])
+      await press(input().querySelector('[data-came]'))
+      for (const e of [list, list.querySelector('li')!]) expect(e.classList.contains('hidden')).toBe(false)
+      act(() => root.render(null))
+    }
+  })
+
+  it('while it waits the user is not offered to call it no longer needed: a no is there for it', async () => {
+    const drop = () => [...host.querySelectorAll('[data-foot] button')].map(b => b.textContent).includes('No longer needed')
+    for (const [o, offered] of [[{}, false], [{ state: 'todo' }, true], [{ subkind: 'test', merge: undefined }, true]] as const) {
+      await draw(gate({}, o as Partial<TaskDetail>), { commits: copy([commit(asked)]) })
+      expect(drop(), JSON.stringify(o)).toBe(offered)
+      act(() => root.render(null))
+    }
+    // What was begun before it waited is there, and is not sent.
+    await draw(gate({}, { state: 'todo' }), { commits: copy([commit(asked)]) })
+    await press([...host.querySelectorAll('[data-foot] button')].find(b => b.textContent === 'No longer needed')!)
+    await again(gate())
+    expect(host.querySelector('[data-foot] [data-late="merge"]')!.textContent).toBe('It waits for your yes or no: this cannot be sent')
+    expect(host.querySelector<HTMLInputElement>('[data-foot] input:not([type=file])')!.readOnly).toBe(true)
+  })
+
+  const cut = { machine: { id: 'm', name: 'nas', link: { state: 'cut_off', since_ms: 0 } } }
+  const failed = { failed: { kind: 'timed_out', machine: 'nas' } }
+  it.each<[string, Commits | undefined, unknown, string, boolean]>([
+    ['the head', copy([commit(asked), commit(before)]), held(), HEAD, true],
+    ['not the head, and listed', copy([commit(before), commit(asked)]), held(), `the head last copied is another: ${before}`, true],
+    ['not listed', copy([commit(before)]), held(), `the head last copied is another: ${before}`, false],
+    // What was copied before the machine went, or before a copy failed, is still what was last copied.
+    ['its machine away', copy([commit(asked)]), held(cut), HEAD, true],
+    ['the last copy failed', copy([commit(asked)]), held(failed), HEAD, true],
+    ['its machine away, nothing copied', refused('diff.not_arrived'), held({ ...cut, copy: { state: 'none' } }), NOT, false],
+    ['a copy that cannot be read', refused('diff.unreadable'), held({ copy: { state: 'unreadable' } }), NOT, false],
+    // The line has another branch or base since: what was read is not of the line as it is now.
+    ['a copy of another branch or base', copy([commit(asked)]), held({ copy: { state: 'held', pair: 'p1', current: false } }), NOT, false],
+    ['another copy than the one read', copy([commit(asked)]), held({ copy: { state: 'held', pair: 'p2', current: true } }), NOT, false],
+    ['what there is not read', copy([commit(asked)]), new Unreachable('lost'), NOT, false],
+  ])('of its commit says what the copy knows: %s', async (_, commits, code, words, linked) => {
+    got.code = code
+    await draw(gate(), { commits })
+    expect(sentence()).toBe(words)
+    expect(links('commit')).toEqual(linked ? [asked] : [])
+  })
+
+  it('a line that has ended is read by the panel itself', async () => {
+    got.commits = { commits: [commit(asked)], more_commits: false, to: asked, pair: 'p1' }
+    await draw(gate({}, { state: 'answered' }), { on: { ...line, state: 'closed' }, commits: new Map() })
+    expect(sentence()).toBe(HEAD)
+  })
+
+  const yes = { before: { gate: ID(2), no: 2, commit: before } }
+  it('an earlier yes: to which commit, in which gate, and the commits since, the oldest first, each a link to its code', async () => {
+    await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before), commit(sha('e'))]) })
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#2\./)
+    expect(since()).toBe('Since then, 2 commits:')
+    expect(links('before')).toEqual(['cccccccc', 'dddddddd', 'bbbbbbbb'])
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
+    await press(fact('before')!.querySelectorAll('button[data-commit-link]')[1]!)
+    expect(got.went).toEqual([{ kind: 'intent', project: 'p', intent: 'i1', view: 'code', line: 'l1', commit: sha('d') }])
+  })
+
+  it.each<[string, Commits, string[]]>([
+    ['rebased: the earlier one is not listed', copy([commit(asked), commit(sha('d'))]), []],
+    ['this one is not listed', copy([commit(sha('d')), commit(before)]), ['cccccccc']],
+    ['in the other order', copy([commit(before), commit(asked)]), ['cccccccc']],
+    ['no copy', refused('diff.not_arrived'), []],
+  ])('the commits since are shown only when the copy lists both, in order: %s', async (_, commits, linked) => {
+    await draw(gate(yes), { commits })
+    expect(since()).toBe(NONE)
+    expect(fact('before')!.querySelector('li')).toBeNull()
+    expect(links('before')).toEqual(linked)
+  })
+
+  it('what is read of the copy while it is open moves nothing: the sentence changes in its room, commits wait behind a button', async () => {
+    await draw(gate(yes), { commits: refused('diff.not_arrived') })
+    const room = () => fact('commit')!.querySelector('[data-copy]')!.children.length
+    const had = room()
+    const now = copy([commit(asked), commit(before)])
+    await draw(gate(yes), { commits: now })
+    expect([sentence(), room()]).toEqual([HEAD, had])
+    expect(since()).toBe(NONE)
+    await press(host.querySelector('[data-act="redraw"]'))
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
+    // One more in the same comparison waits as well.
+    await draw(gate(yes), { commits: copy([commit(asked), commit(sha('d')), commit(before)]) })
+    expect(since()).toBe('Since then, 1 commit:')
+    expect(fact('before')!.querySelectorAll('li')).toHaveLength(1)
+  })
+
+  it('the commits since belong to one comparison: when the copy lists an end no more they go, and leave their room until the list is drawn anew', async () => {
+    const rows = () => ['ul:not(.invisible) li', 'ul.invisible li'].map(of => fact('before')!.querySelectorAll(of).length)
+    const now = copy([commit(asked), commit(before)])
+    await draw(gate(yes), { commits: now })
+    expect(rows()).toEqual([1, 0])
+    for (const gone of [copy([commit(sha('d'))]), copy([commit(asked), commit(sha('d'))]), refused('diff.not_arrived')]) {
+      await draw(gate(yes), { commits: gone })
+      expect(since()).toBe(NONE)
+      expect(rows()).toEqual([0, 1])
+      await draw(gate(yes), { commits: now })
+      expect(since()).toBe('Since then, 1 commit:')
+      expect(rows()).toEqual([1, 0])
+    }
+    await draw(gate(yes), { commits: copy([commit(sha('d'))]) })
+    await press(host.querySelector('[data-act="redraw"]'))
+    expect(rows()).toEqual([0, 0])
+  })
+
+  it('another yes before it, given while it is open, is another comparison: its own commits, and none of the old one’s', async () => {
+    const commits = copy([commit(asked), commit(sha('d')), commit(before)])
+    await draw(gate(yes), { commits })
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['dddddddd subject d', 'bbbbbbbb subject b'])
+    await again(gate({ before: { gate: ID(3), no: 3, commit: sha('d') } }))
+    expect(fact('before')!.textContent).toMatch(/^You said yes to dddddddd in i14#3\./)
+    expect(since()).toBe('Since then, 1 commit:')
+    expect([...fact('before')!.querySelectorAll('li')].map(l => l.textContent)).toEqual(['bbbbbbbb subject b'])
+    await again(gate({ before: { gate: ID(3), no: 3, commit: sha('e') } }))
+    expect(since()).toBe(NONE)
+    expect(fact('before')!.querySelector('li')).toBeNull()
+  })
+
+  it('the reviews and the tests of this commit, apart, and the findings of the whole line', async () => {
+    const ran = (n: number, kind: string, subkind?: string) => ({ task: ID(n), no: n, kind, subkind, asked: null, ran_model: null })
+    const of = (reviews: object[], findings: object = {}) => gate({ shows: shows({ reviews, findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0, ...findings } }) })
+    await draw(of([ran(2, 'review', 'code-review'), ran(3, 'tests')], { accepted: 3, rejected: 1 }), { commits: copy([commit(asked)]) })
+    expect(fact('reviewed')!.textContent).toBe('Code review i14#2 · Tests i14#3 (this commit)')
+    expect(fact('findings')!.textContent).toBe('0 open · 3 accepted, all handled · 1 rejected (the whole line)')
+    await again(of([ran(3, 'tests')], { open: 1, accepted: 3, unhandled: 3 }))
+    expect(fact('reviewed')!.textContent).toBe('no review of this commit · Tests i14#3 (this commit)')
+    expect(fact('findings')!.textContent).toBe('1 open · 3 accepted, 2 not handled (the whole line)')
+    await again(of([]))
+    expect(fact('reviewed')!.textContent).toBe('no review of this commit')
+    expect(fact('findings')!.textContent).toBe('no finding')
+  })
+
+  it.each<[string, Parameters<typeof draw>[1]]>([
+    ['as another names them', { list: [row(1), row(2, { kind: 'review', title: 'i14#9 passed · Findings: none' }), row(4, { kind: 'gate', title: 'all green' })] }],
+    ['before the intent’s tasks are read', { unread: true, lines: [] }],
+    ['when they could not be read', { failed: { error: new Unreachable('lost'), retry: () => {} } }],
+  ])('the record names a task by its kind and number alone, each a way to it: %s', async (_, o) => {
+    const reviews = [{ task: ID(2), no: 2, kind: 'review', subkind: 'security-review', asked: null, ran_model: null }]
+    await draw(gate({ before: { gate: ID(4), no: 4, commit: before }, shows: shows({ reviews }) }), o)
+    expect(fact('reviewed')!.textContent).toBe('Security review i14#2 (this commit)')
+    expect(fact('before')!.textContent).toMatch(/^You said yes to cccccccc in i14#4\./)
+    const names = [...facts().querySelectorAll('button')].filter(b => b.textContent!.startsWith('i14#'))
+    for (const b of names) await press(b)
+    expect(got.went).toEqual([ID(4), ID(2)].map(task => ({ kind: 'intent', project: 'p', intent: 'i1', task })))
+  })
+
+  it('its two answers, each with what follows from it', async () => {
+    await draw(gate(), { commits: copy([commit(asked)]) })
+    const options = [...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)
+    expect(options).toEqual([
+      'Yes The team may request the merge of exactly this commit into main, also after a failed try, and of no other.',
+      'No The team may not, until you say yes to a new gate. The teamlead gets your note, which is needed.',
+    ])
+    expect([radio(0), radio(1)].map(r => r.getAttribute('aria-checked'))).toEqual(['false', 'false'])
+    expect(output().textContent).not.toMatch(/\b(Done|Problem|OK|Needs changes)\b/)
+    await press(radio(1))
+    await press(host.querySelector('[data-gate-form] [type=submit]'))
+    expect(host.querySelector('[data-gate-form] [role=alert]')!.textContent).toBe('A no needs a note: it goes to the teamlead.')
+  })
+
+  it('on a line that was dropped, both answers say that no merge of it can be requested any more', async () => {
+    await draw(gate({ dropped: true }), { commits: copy([commit(asked)]) })
+    const says = 'The line is dropped: no merge of it can be requested any more.'
+    expect([...host.querySelectorAll('[data-gate-form] [role=radiogroup] label')].map(l => l.textContent)).toEqual([`Yes ${says}`, `No ${says}`])
+  })
+
+  it.each([['done', 'Yes'], ['problem', 'No']] as const)('answered %s, its head, its answer and its output say %s', async (result, word) => {
+    const o = version(2, 1, { gate: true, task_no: 6 })
+    got.output = { output: o, answer: { result }, text: 'after the release', files: [] }
+    await draw(gate({}, { state: 'answered', output: o, answers: [
+      { id: 'a0', task: ID(1), result: 'problem', text: 'late', at: '2026-11-20T10:00:00Z', progress: 'not_accepted', reason: 'already_answered', files: [] },
+      { id: 'a1', task: ID(1), result, text: 'after the release', at: '2026-11-20T10:00:00Z', progress: 'confirmed', reason: null, files: [] },
+    ] }), { commits: copy([commit(asked)]) })
+    expect(head().textContent).toBe(`Merge · ${word}`)
+    expect(output().querySelector('[data-answer="confirmed"]')!.textContent).toMatch(new RegExp(`^${word} · `))
+    await press(output().querySelector('[data-output]')!)
+    await settle()
+    expect(document.querySelector('[data-output-body]')!.textContent).toBe(`Result${word}Your wordsafter the release`)
+    expect(fact('merge')!.textContent, 'what it was about stays').toContain('into main')
   })
 })
 

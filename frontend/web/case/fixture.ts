@@ -13,7 +13,7 @@ const BINARY = process.env.WORKRIVER_PRODUCT ?? join(process.env.CARGO_TARGET_DI
 /** The user's own service (services.md 10): never this run's. */
 const PRODUCT_PORT = 47820
 /** Where the stand-in holds (product-path.md 3). */
-const HOLDS = ['teamlead', 'L1', 'M1', 'M2', 'W2'] as const
+const HOLDS = ['teamlead', 'L1', 'L3', 'M1', 'M2', 'W2'] as const
 export type Hold = (typeof HOLDS)[number]
 
 /** The work of a case, which its stand-in reads: what differs from one case to another. */
@@ -58,7 +58,7 @@ export const NOTES: Story = {
   asks: false,
   delivered: 'Added the line two to notes.txt.',
   done: 'notes.txt has its second line.',
-  holds: ['teamlead', 'L1', 'M1', 'M2'],
+  holds: ['teamlead', 'L1', 'L3', 'M1', 'M2'],
 }
 
 /** One run of the case. Nothing is on the disk before `prepare`; `end` ends whatever there is. */

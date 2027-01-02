@@ -1,5 +1,5 @@
 // The work of an intent as a task's panel draws it, whatever the service's rows call things: shapes.ts makes it.
-import type { Attachment, External, GateResult, GivenOutput, HandedIn, OutputVersion, ReceiptCode, Said, Suggestion } from '../../api/wire'
+import type { Attachment, External, GateResult, GivenOutput, HandedIn, MergeAsked, OutputVersion, ReceiptCode, Said, Suggestion } from '../../api/wire'
 import type { Choice } from '@/content/choice/surface'
 import type { Kinded } from '../kinds'
 
@@ -71,6 +71,7 @@ export interface Note {
 
 /** A check run on a piece of work: the command and its result, e.g. "12 passed". */
 export interface Evidence {
+  id: string;
   command: string;
   /** Not there when the agent did not say it. */
   result?: 'passed' | 'failed';
@@ -111,7 +112,7 @@ export interface Unit {
 }
 
 /** Done or dropped, the intent over, or its team not at work. */
-export type Late = 'done' | 'dropped' | 'intent' | 'team';
+export type Late = 'done' | 'dropped' | 'intent' | 'team' | 'merge';
 
 /** One piece of work handed to one agent (implement, review) or to the user (gate). */
 export interface Task {
@@ -144,7 +145,9 @@ export interface Task {
     notes: Note[];
     /** A review: the task whose changes it looks at, and at which commit. */
     of?: string;
+    /** Or the commit a merge gate asks about; what workriver has of it, and what it would go into. */
     sha?: string;
+    merge?: MergeAsked;
     /** The versions the teamlead gave it; of a gate, what it asks about. */
     given: GivenOutput[];
     /** A gate: a task before it was dropped. */

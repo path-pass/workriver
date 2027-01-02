@@ -936,12 +936,12 @@ for (const lang of LANGS)
   for (const width of [1440, 970])
     test(`where the lines stand changes, and the picked one ends elsewhere (${lang}, ${width} px): the key, its strip and the graph stay`, async ({ page, d, net }) => {
       const c = codeLine(d.data)
-      const AT = ['working', 'waiting', 'ready']
+      const AT = ['working', 'waiting', 'unreviewed', 'ready']
       let later = false
       await page.route(`**/api/intents/${c.intent}`, r => rewrite(r, b => {
         b.lines.filter((l: { state: string }) => l.state === 'open').forEach((l: { id: string }, n: number) => {
-          if (!later) Object.assign(l, { standing: AT[n % 3], purpose: 'What it is for.' })
-          else if (l.id !== c.line) Object.assign(l, { standing: AT[(n + 1) % 3] })
+          if (!later) Object.assign(l, { standing: AT[n % 4], purpose: 'What it is for.' })
+          else if (l.id !== c.line) Object.assign(l, { standing: AT[(n + 1) % 4] })
           else Object.assign(l, { state: 'closed', standing: undefined, purpose: long.repeat(4), handoff: b.team.lead, ended: { by: b.team.lead, at: '2026-12-29T01:00:00Z', why: long.repeat(3) } })
         })
       }))

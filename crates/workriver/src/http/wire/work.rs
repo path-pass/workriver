@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 use super::chat::{Attachment, Said};
 use super::inputs::GateAnswer;
+use super::merges::MergeAsked;
 use super::projects::Model;
 use crate::inputs;
 use crate::files::Owner;
@@ -430,6 +431,10 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub answers: Option<Vec<GateAnswer>>,
+    /// A merge gate's: what its commit and its line show. In the task's own read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub merge: Option<MergeAsked>,
     // The delivery is longer than the beginning returned with the task.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -567,6 +572,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             predecessor_dropped: d.predecessor_dropped,
             waits_for: d.waits_for.clone(),
             answers: None,
+            merge: None,
         }
     }
 }
@@ -588,6 +594,7 @@ impl From<&TaskParts> for TaskDetail {
             evidence: t.detail.evidence.iter().map(|e| Evidence { files: files(Owner::Evidence(e.id.clone())), ..Evidence::from(e) }).collect(),
             answers: t.answers.as_ref().map(|a| a.iter().map(answer).collect()),
             notes: t.detail.notes.iter().map(note).collect(),
+            merge: t.merge.as_ref().map(MergeAsked::from),
             cause_findings: if t.causes.len() > 1 { t.causes.iter().map(finding).collect() } else { Vec::new() },
             cause_finding: if let [one] = &t.causes[..] { Some(Box::new(finding(one))) } else { None },
             findings: t.detail.findings.iter().map(|f| { let to = led_to(f); Finding { fix_task: to.as_deref().and_then(one_of), leads_to: to, ..finding(f) } }).collect(),

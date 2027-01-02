@@ -291,6 +291,8 @@ impl Fx {
     /// first team, the worker).
     fn with(extra: impl FnOnce(&World, &Team, &(workriver::access::AgentRef, Calling))) -> Fx {
         let w = World::new();
+        // What the tests do with a merge request needs no yes: what asks for one turns it on.
+        w.merges_need(projects::MergeYes::None);
         let team = w.team("first");
         let other = w.team("second");
         let line = w.own_line(&team);
@@ -299,10 +301,10 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", &sha("a1")).unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/x", &sha("a1")).unwrap();
         let other_line = w.line(&other, &w.remote);
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", &sha("q1")).unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/x", &sha("q1")).unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         // X17, in a pass.
@@ -806,6 +808,27 @@ fn the_subscription_is_registered_before_the_first_event() {
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "renamed"})));
     let notice = stream.change("projects");
     assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string()]), "a notice carries the kinds alone");
+}
+
+/// W2: whether a merge needs the user's yes is changed by a page's session alone, to one of two words.
+#[test]
+fn the_user_alone_turns_whether_a_merge_needs_their_yes() {
+    let (fx, s, user) = served();
+    let path = format!("/api/projects/{}/edit", fx.w.project.as_str());
+    let stored = || -> String {
+        let c = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        c.query_row("SELECT merge_yes FROM project WHERE id = ?1", [fx.w.project.as_str()], |r| r.get(0)).unwrap()
+    };
+    refused_but(&fx, &s, &user, &path, &json!({"merge_yes": "user"}), &["the user"], "W2");
+    assert_eq!(stored(), "none");
+    refused_in_state(post(s.port, &path, &user, &json!({"merge_yes": "teamlead"})), "one of user, none");
+    for to in ["user", "none"] {
+        ok(post(s.port, &path, &user, &json!({"merge_yes": to})));
+        assert_eq!(stored(), to);
+        for token in [&user, &fx.manager] {
+            assert_eq!(ok(get(s.port, &format!("/api/projects/{}", fx.w.project), token))["project"]["merge_yes"], to, "the project says it");
+        }
+    }
 }
 
 /// Every event until none comes for `quiet`.
@@ -2311,8 +2334,10 @@ fn the_commits_of_a_line_say_what_each_changed() {
     git(&r.dir, &["switch", "-q", "main"]);
     copied(&fx, &r.dir);
     let path = format!("/api/lines/{}/diff?patches=no", fx.line.as_str());
+    let held = ok(get(s.port, &format!("/api/lines/{}/code", fx.line.as_str()), &user))["copy"]["pair"].clone();
     for token in [&user, &fx.teamlead, &fx.worker] {
         let d = ok(get(s.port, &path, token));
+        assert!(held.is_string() && d["pair"] == held, "which code it is of: {held}, {}", d["pair"]);
         assert_eq!((&d["files"]["items"], d.get("paths"), d.get("reading").is_some(), &d["more_commits"]), (&json!([]), None, true, &json!(false)), "{d}");
         assert_eq!(hashes(&d), [merge.as_str(), &r.c2, &r.c1]);
         let did: Vec<_> = d["commits"].as_array().unwrap().iter().map(|c| c["changed"].clone()).collect();
@@ -3232,7 +3257,7 @@ fn t12_to_t13a_merges_through_http() {
     refused_in_state(post(s.port, &path, tl, &json!({})), "is withdrawn");
     // T12 merge request: the closed line again; never an open line.
     let path = format!("/api/lines/{}/merge-requests", fx.line.as_str());
-    let new = json!({"branch": "feat/a", "head_sha": sha("a2")});
+    let new = json!({"branch": "feat/x", "head_sha": sha("a2")});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T12");
     let r = ok(post(s.port, &path, tl, &new));
     let b = r["merge_request"]["id"].as_str().unwrap().to_string();

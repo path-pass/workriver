@@ -21,16 +21,16 @@ export interface CodeLine {
   dir: string
 }
 
-/** The first open line of an intent on this machine, in a repository to clone: the store in `data` is only read, served or not. */
-export function codeLine(data: string): CodeLine {
+/** The first open line of an intent on this machine (`no`: of those with this number), in a repository to clone: the store in `data` is only read, served or not. */
+export function codeLine(data: string, no: number | null = null): CodeLine {
   const db = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
     const found = db.prepare(`
       SELECT intent.project_id AS project, intent.id AS intent, line.id AS line, line.branch, repository.name
       FROM line JOIN intent ON intent.id = line.intent_id JOIN machine ON machine.id = intent.machine_id JOIN repository ON repository.id = line.repository_id
-      WHERE machine.local = 1 AND line.state = 'open' AND repository.source_kind = 'remote'
+      WHERE machine.local = 1 AND line.state = 'open' AND repository.source_kind = 'remote' AND intent.no = coalesce(?, intent.no)
         AND NOT EXISTS (SELECT 1 FROM line AS before WHERE before.intent_id = line.intent_id AND before.no < line.no AND before.state = 'open')
-      ORDER BY intent.project_id, intent.no LIMIT 1`).get() as (Omit<CodeLine, 'dir'> & { name: string }) | undefined
+      ORDER BY intent.project_id, intent.no LIMIT 1`).get(no) as (Omit<CodeLine, 'dir'> & { name: string }) | undefined
     if (!found) throw new Error('the seed has no open line on this machine in a repository to clone')
     const { name, ...c } = found
     return { ...c, dir: join(data, 'repos', c.project, name) }
@@ -95,8 +95,7 @@ export function commitMore(c: CodeLine, name: string, text: string) {
  * just under the 512 KiB read whole); one added, one deleted, a binary one changed. Made once:
  * a folder already there is kept as it is.
  */
-export function makeRepository(data: string) {
-  const c = codeLine(data)
+export function makeRepository(data: string, c = codeLine(data)) {
   if (existsSync(c.dir)) return
   mkdirSync(c.dir, { recursive: true })
   const git = gitIn(c)

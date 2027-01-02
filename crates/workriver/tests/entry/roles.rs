@@ -87,6 +87,53 @@ fn brief_by_role() {
     }
 }
 
+/// Whether a new merge request needs the user's yes is for those who order and make merges: the
+/// manager and the teamlead, with or without a request in the list. A worker is told nothing of it.
+#[test]
+fn a_brief_says_whether_a_merge_needs_the_users_yes() {
+    const ON: &str = "Each new merge request needs the user's yes in a merge gate for its commit. Requests already made go on.";
+    const OFF: &str = "A new merge request without a merge gate needs no yes of the user's. A no already given holds until a yes to a new gate. \
+        A merge gate is made if the user asked to be asked, or after a no if the merge is still wanted. It blocks while it waits; the teamlead may drop it.";
+    let (mut fx,s,user) = served_up();
+    resume(&mut fx,&s,&user,false);
+    resume(&mut fx,&s,&user,true);
+    let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
+    // What the command prints of another service's answer.
+    let printed = |token: &str,answer: &Value| {
+        let body = answer.to_string();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut stream = listener.accept().unwrap().0;
+                for line in std::io::BufReader::new(&stream).lines() { if line.unwrap().is_empty() { break } }
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            });
+            run(&mut agent(listener.local_addr().unwrap().port(),token,&["brief"]),0)
+        })
+    };
+    let request = fx.requests[0].as_str();
+    for (yes,says) in [("user",ON),("none",OFF)] {
+        ok(post(s.port,&format!("/api/projects/{}/edit",fx.w.project),&user,&json!({"merge_yes":yes})));
+        for token in [&fx.manager,&fx.teamlead] {
+            let (mut answer,text) = both(&fx,&s,token);
+            assert_eq!(answer["merge_yes"],yes);
+            assert!(text.contains(&format!("\nMerge requests: {says}\n  ")) && text.contains(request),"{text}");
+            // A data service from before the switch says nothing of it, and nothing is printed of it.
+            let mut older = answer.clone();
+            older.as_object_mut().unwrap().remove("merge_yes");
+            let text = printed(token,&older);
+            assert!(text.contains(request) && !text.contains(ON) && !text.contains(OFF),"{text}");
+            answer["merges"] = json!({"items":[],"more":0});
+            let text = printed(token,&answer);
+            // The next section begins on the very next line: no request is listed.
+            assert!(text.lines().skip_while(|l| *l != format!("Merge requests: {says}")).nth(1).is_some_and(|l| !l.starts_with(' ')),"{text}");
+        }
+        for token in [&fx.worker,&fx.blind] {
+            let (answer,text) = both(&fx,&s,token);
+            assert!(answer.get("merge_yes").is_none() && !text.to_lowercase().contains("merge"),"{text}");
+        }
+    }
+}
+
 #[test]
 fn a_worker_s_tasks_and_their_threads() {
     let mut pairs = Vec::new();
@@ -311,7 +358,7 @@ fn brief_edges_across_lists() {
             w.n.ask(&worker.0.id,n);
             let line = w.line(t, &w.remote);
             w.work().close_line(&t.tl,&line,&title).unwrap();
-            w.merges().request(&t.tl,&line,&format!("feat/{n}"),&sha("sha")).unwrap();
+            w.merges().request(&t.tl,&line,"feat/x",&sha("sha")).unwrap();
             w.task(t,Kind::Gate,None);
         }
         w.pass();

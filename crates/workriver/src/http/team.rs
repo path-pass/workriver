@@ -398,6 +398,9 @@ pub(super) struct TaskIn {
     /// A gate: the task it is put before.
     #[serde(default)]
     blocks: Option<String>,
+    /// A `merge` gate: the full id of the commit it asks about.
+    #[serde(default)]
+    commit: Option<String>,
     /// The one a command line of an earlier build names, or its null.
     #[serde(default)]
     #[ts(skip)]
@@ -422,6 +425,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
         causes: x.causes.iter().chain(&x.cause).map(|f| finding_id(f)).collect::<Result<_, _>>()?,
         options: x.options,
         blocks: x.blocks.as_deref().map(task_id).transpose()?,
+        commit: x.commit,
     };
     blocking(move || {
         let made = e.parts.work.add_task(&called.caller, &id, &new)?;

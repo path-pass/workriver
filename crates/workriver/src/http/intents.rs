@@ -124,6 +124,10 @@ pub(super) struct TaskOne {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     no_gate_after: bool,
+    /// To its teamlead: a merge gate for a merge that needs no yes of the user's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    yes_not_needed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     names: Option<Names>,
@@ -133,14 +137,15 @@ async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     let id = id_task(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let (t, names, intent, no_gate_after) = b.read(|v| {
+        let (t, names, intent, no_gate_after, yes_not_needed) = b.read(|v| {
             let (t, names) = views::task_alone(b, v, e.parts.work.others, e.parts.chat, &called.caller, &id)?;
             let intent = if names.is_some() { work::intent(b, v, &t.detail.task.intent)? } else { None };
             let no_gate_after = work::no_gate_after(b, v, &called.caller, &t.detail.task)?;
-            Ok::<_, crate::access::Error>((t, names, intent, no_gate_after))
+            let yes_not_needed = work::yes_not_needed(b, v, &called.caller, &t.detail.task)?;
+            Ok::<_, crate::access::Error>((t, names, intent, no_gate_after, yes_not_needed))
         })?;
         let name = intent.map(|i| views::names::task_name(i.no, t.detail.task.no));
-        Ok(axum::Json(TaskOne { task: (&t).into(), name, no_gate_after, names: names.as_ref().map(Names::from) }))
+        Ok(axum::Json(TaskOne { task: (&t).into(), name, no_gate_after, yes_not_needed, names: names.as_ref().map(Names::from) }))
     })
     .await
 }
