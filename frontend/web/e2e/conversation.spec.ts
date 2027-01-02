@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { asks, atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, settled, test } from './fixtures'
+import { asks, atFirstMeasured, expect, idleTeamlead, inputMethodKey, managersRestarted, placeOf, positioned, rewrite, says, settled, test } from './fixtures'
 
 interface Message {
   author: { kind: string }
@@ -635,12 +635,8 @@ async function sentAndHeld(page: Page, d: Daemon) {
   return { ...b, jump }
 }
 
-test('a thread read elsewhere while its root is on a page beside the view: the root has no mark when it comes into the view', async ({ page, d }) => {
-  const unread = (await d.api.get<{ items: Message[] }>('/api/unread')).items.filter(m => m.place.root !== null)
-  const { root, channel: { id: intent } } = unread[0]!.place
-  const upto = Math.max(...unread.filter(m => m.place.root === root).map(m => m.pos))
-  const { id: harbor } = await project(d, 'harbor')
-  // Small pages, so that the list keeps some that the view does not meet.
+/** The list in pages of five, so that it keeps some that the view does not meet; set before the page is opened. The ids of each page read, and the reader's wheel. */
+async function smallPages(page: Page) {
   const pages: string[][] = []
   await page.route(u => u.pathname === '/api/chat', async route => {
     const url = new URL(route.request().url())
@@ -650,7 +646,6 @@ test('a thread read elsewhere while its root is on a page beside the view: the r
     pages.push(body.messages.map(m => m.id))
     await route.fulfill({ response, json: body })
   })
-  await open(page, d, `/p/${harbor}/i/${intent}`)
   const list = page.locator('[data-conversation-list]')
   const above = async (id: string) => {
     const b = await boxes(list, id)
@@ -668,6 +663,51 @@ test('a thread read elsewhere while its root is on a page beside the view: the r
       expect(await done()).toBe(true)
     }).toPass({ intervals: [50] })
   }
+  return { pages, above, inView, wheelUntil }
+}
+
+test('a question settled while its card is on a page beside the view: it has no form when it comes into the view', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  const id = await asks(d, b.intent, 'Which name?')
+  const { above, inView, wheelUntil } = await smallPages(page)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  const card = page.locator(`[data-conversation-list] [data-message="${id}"]`)
+  const answer = card.getByRole('button', { name: 'Answer', exact: true })
+  await expect(answer).toBeVisible()
+  // A turn that waits for the user's leave, and behind it the word to settle: when that runs no message comes, only the question changes. So long a text that the card stays out of view when the request's form goes.
+  const needs = () => d.api.get<{ approvals: { approval: { id: string; options: { id: string }[] } }[]; questions: { message: string }[] }>('/api/needs')
+  const before = new Set((await needs()).approvals.map(a => a.approval.id))
+  await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, to: 'teamlead', text: `${'a line\n\n'.repeat(60)}ask_command` })
+  const request = async () => (await needs()).approvals.map(a => a.approval).find(a => !before.has(a.id))
+  await expect.poll(request).toBeDefined()
+  await says(d, b.intent, `/api/questions/${id}/settle`, {})
+  await wheelUntil(-100, () => inView(id))
+  await wheelUntil(40, () => above(id))
+  await settled(page)
+  const read: string[][] = []
+  page.on('request', r => void (new URL(r.url()).pathname === '/api/messages' && read.push(new URL(r.url()).searchParams.get('ids')!.split(','))))
+  const { id: wait, options } = (await request())!
+  expect((await d.api.post(`/api/approvals/${wait}/answer`, { option: options[0]!.id })).status).toBe(200)
+  await expect.poll(async () => (await needs()).questions.map(q => q.message)).not.toContain(id)
+  await settled(page)
+  // once: the notices have been read, each of the rows in the view, which the card is not.
+  expect([read.length > 0, read.flat().includes(id)]).toEqual([true, false])
+  await wheelUntil(-40, () => inView(id))
+  await expect(card.locator('[data-ended="settled"]')).toHaveText('Settled by teamlead')
+  await expect(answer).toHaveCount(0)
+  await settled(page)
+  // once: nothing more is asked; all those notices cost the card one read.
+  expect(read.filter(ids => ids.includes(id))).toHaveLength(1)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a thread read elsewhere while its root is on a page beside the view: the root has no mark when it comes into the view', async ({ page, d }) => {
+  const unread = (await d.api.get<{ items: Message[] }>('/api/unread')).items.filter(m => m.place.root !== null)
+  const { root, channel: { id: intent } } = unread[0]!.place
+  const upto = Math.max(...unread.filter(m => m.place.root === root).map(m => m.pos))
+  const { id: harbor } = await project(d, 'harbor')
+  const { pages, above, inView, wheelUntil } = await smallPages(page)
+  await open(page, d, `/p/${harbor}/i/${intent}`)
   const reply = page.locator(`[data-message="${root}"] [data-reply]`)
   await wheelUntil(-200, () => inView(root!))
   await expect(reply).toHaveText(/ · unread$/)
