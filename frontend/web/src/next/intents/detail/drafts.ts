@@ -2,6 +2,7 @@
 import { createContext, useContext, useState, type ReactElement } from 'react'
 import type { GateResult } from '../../api/wire'
 import type { Local } from '../../attachments/bytes'
+import { written } from '../../chat/compose'
 
 export type GateDraft = {
   /** None until the user picks one, in a merge gate; every other gate opens with one picked. */
@@ -11,6 +12,9 @@ export type GateDraft = {
   note?: string
   files: Local[]
 }
+
+/** Whether the user put anything in. */
+export const wrote = (d: GateDraft | undefined) => d !== undefined && (d.result !== undefined || d.files.length > 0 || written(d.note) !== '')
 
 export type GateDrafts = Map<string, GateDraft>
 

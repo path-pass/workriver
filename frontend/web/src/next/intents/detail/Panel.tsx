@@ -49,13 +49,13 @@ export function TaskPanel({ address, task, intentNo, decider, intent, team, line
   const close = () => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow' })
   useEscape('panel', close)
   // A gate this page found over after an answer no reply came for: drawn so until this read is as new.
-  const { sent, close: forget } = useContext(AnswersContext)!
+  const { sent, stop } = useContext(AnswersContext)!
   const found = sent[task]?.delivery
   const own = read.data?.task
   useEnded(address.intent, { intent, team }, own && [own])
   const stale = own?.state === 'waiting' && found?.step === 'over'
   const caught = own !== undefined && !stale && found?.step === 'over'
-  useEffect(() => { if (caught) forget(task) }, [caught, forget, task])
+  useEffect(() => { if (caught) stop(task) }, [caught, stop, task])
   const names = read.data?.names
   const lookup = useMemo<Lookup>(() => ({ project: address.project, names, agents }), [address.project, names, agents])
   const t = stale ? found.gate : own

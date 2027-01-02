@@ -158,13 +158,33 @@ describe('an unsent gate draft', () => {
     expect(note()).toBe('Another gate')
   })
 
-  it('goes once the gate no longer waits, answered elsewhere', async () => {
+  it.each(['done', 'dropped'] as const)('the gate %s elsewhere: it stays under the answer that stands, to be read, copied or discarded, and no more', async state => {
+    const over = gateOf({ state }, [{ id: 'a9', result: 'done', at: '2026-11-21T10:00:00Z', files: [] }])
     await open()
+    await click(W.gate.needsChanges)
     typeText('mine')
-    await open(gateOf({ state: 'done' }))
+    await choose(file('mine.png'))
+    const field = el.querySelector('textarea')!
+    field.focus()
+    await open(over)
+    expect([el.querySelector('textarea') === field, document.activeElement === field]).toEqual([true, true])
+    const stays = () => {
+      expect([picked(), note(), files(), el.querySelector('textarea')!.readOnly]).toEqual([W.gate.needsChanges, 'mine', ['mine.png'], true])
+      expect(el.querySelector('[data-answer="confirmed"]')!.compareDocumentPosition(form()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect([...form()!.querySelectorAll('button')].filter(b => !b.disabled && !b.closest('.invisible') && !b.dataset.file).map(b => b.textContent)).toEqual(['Copy the text', 'Discard'])
+    }
+    stays()
+    await away()
+    await open(over)
+    stays()
+    await act(async () => form()!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await pass(HOLD_MS)
+    expect(posts()).toEqual([])
+    await click('Discard')
+    expect([form(), held.drafts.has('g1'), el.querySelectorAll('[data-answer]').length]).toEqual([null, false, 1])
+    await away()
+    await open(over)
     expect(form()).toBeNull()
-    await open()
-    expect(note()).toBe('')
   })
 
   it('takes files pasted, dropped and picked, of any kind, each with its way out', async () => {
@@ -343,11 +363,12 @@ describe('an answer the service did not take', () => {
   it('shows the record of a gate that ended over this page’s failed attempt', async () => {
     svc.answer = () => Promise.reject(new Unreachable('lost'))
     await open()
+    typeText('Mine')
     await click(W.gate.submit)
     await pass(HOLD_MS)
     await open(gateOf({ state: 'done' }, [{ id: 'a9', result: 'done', at: '2026-11-21T10:00:00Z', files: [] }]))
     expect(el.textContent).not.toContain(W.deliver.failed)
-    expect(el.querySelectorAll('[data-answer]')).toHaveLength(1)
+    expect([el.querySelectorAll('[data-answer]').length, note()]).toEqual([1, 'Mine'])
   })
 })
 
@@ -372,11 +393,12 @@ describe('an answer no reply came back for', () => {
     expect(line()).not.toContain(W.deliver.pending)
   })
 
-  /** What the page knows of its own answer once the gate is read as over: nothing it says of it. */
+  /** What the page knows of its own answer once the gate is read as over: nothing it says of it, and what was sent is there, files too. */
   const over = () => {
     expect(held.sent.g1!.delivery.step).toBe('over')
-    expect([form(), el.querySelector('[data-sent]'), el.querySelector('[data-answer="here"]')]).toEqual([null, null, null])
-    expect([held.drafts.has('g1'), held.sent.g1!.files, posts().length]).toEqual([false, [], 1])
+    expect([el.querySelector('[data-sent]'), el.querySelector('[data-answer="here"]')]).toEqual([null, null])
+    expect([picked(), note(), files(), el.querySelector('textarea')!.readOnly, button('Discard') !== undefined]).toEqual([W.gate.needsChanges, 'It is blank', ['blank.png'], true, true])
+    expect([held.sent.g1!.files, posts().length]).toEqual([[], 1])
   }
 
   it.each([
@@ -635,6 +657,17 @@ describe('an answer recorded and not accepted', () => {
     await open(read)
     expect([el.querySelectorAll('[data-answer]').length, note()]).toEqual([1, 'Mine'])
     expect(svc.reads, 'a receipt needs no other read').toBe(0)
+  })
+
+  it('on a gate another answer ended: what was sent stays under it, files too', async () => {
+    svc.answer = async () => ({ answer: { id: 'a1', progress: 'not_accepted' }, task: {} })
+    await open()
+    typeText('Mine')
+    await choose(file('mine.png'))
+    await click(W.gate.submit)
+    await pass(HOLD_MS)
+    await open(gateOf({ state: 'done' }, [{ id: 'a0', result: 'done', at: '2026-11-21T10:00:00Z', files: [] }, { id: 'a1', result: 'done', note: 'Mine', at: '2026-11-21T10:01:00Z', files: [], refused: 'already_answered' }]))
+    expect([note(), files(), button('Discard') !== undefined, el.querySelector('[data-sent]')]).toEqual(['Mine', ['mine.png'], true, null])
   })
 
   it('an answer written without its record is one not known, and the gate is read', async () => {

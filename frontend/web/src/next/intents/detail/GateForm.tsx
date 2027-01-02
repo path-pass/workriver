@@ -24,7 +24,7 @@ import { asksForApproval, asksForMerge, gateResult } from '../kinds'
 import { useIntentText } from '../text'
 import { AnswersContext, gateMessage } from './answers'
 import { DeliveryLine } from './DeliveryLine'
-import { DraftText, useGateDraft, type GateDraft } from './drafts'
+import { DraftText, useGateDraft, wrote, type GateDraft } from './drafts'
 import { OutputLink } from './Output'
 import { Prose } from './Prose'
 import { Left, Room, Why } from './late'
@@ -72,7 +72,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
   const choice = gate.input.choice
   const merge = asksForMerge(gate.its)
   const blank: GateDraft = { result: merge ? undefined : choice ? 'answered' : 'done', files: [] }
-  const { sent, submit: send, close } = useContext(AnswersContext)!
+  const { sent, submit: send, discard } = useContext(AnswersContext)!
   const [draft, save, saved] = useGateDraft(gate.id)
   const current = () => saved() ?? blank
   const { result, picked, files } = draft ?? blank
@@ -157,7 +157,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
       </ToggleGroup>
       )}
       {asked ? <ChoiceSurface choice={asked} picked={picked} disabled={late !== undefined} onPick={v => { update({ picked: v }); setNoteMissing(false) }}>{noteBlock}</ChoiceSurface> : noteBlock}
-      <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => close(gate.id)} /></>}>
+      <Room instead={late && <><Why late={late} /><Left text={readNote()} discard={() => discard(gate.id)} /></>}>
         <Button type="submit" size="sm" className="rounded-sm" disabled={late !== undefined || !result || (asked && !picked)}>{asked ? shared('choice.answer') : t('gate.submit')}</Button>
       </Room>
     </form>
@@ -198,11 +198,12 @@ function Given({ unit, gate, a }: { unit: Unit; gate: Task; a: Answer }) {
 
 /**
  * A gate's output: every answer written, oldest first, and the form while it waits. The answer
- * given here stands in the form's place from the press until the read has it.
+ * given here stands in the form's place from the press until the read has it. What was being
+ * written when it ended otherwise stays, to be read, copied or discarded.
  */
 export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const { t } = useIntentText()
-  const { sent, close, drafts } = useContext(AnswersContext)!
+  const { sent, stop, drafts } = useContext(AnswersContext)!
   const mine = sent[gate.id]
   const step = mine?.delivery.step
   const list = gate.output.answers ?? []
@@ -212,15 +213,17 @@ export function GateOutput({ unit, gate }: { unit: Unit; gate: Task }) {
   const past = step === 'over'
   const held = mine !== undefined && step !== 'failed' && !past && !read && (waits || step === 'pending')
   const over = (gate.state === 'done' || gate.state === 'dropped') && step !== 'pending' && step !== 'sending' && !past
-  useEffect(() => { if (over) close(gate.id) }, [over, close, gate.id])
+  useEffect(() => { if (over) stop(gate.id) }, [over, stop, gate.id])
+  const late: Late | undefined = unit.abandoned ? 'intent' : over || past ? (gate.state === 'dropped' ? 'dropped' : 'done') : undefined
   const given = (all: Answer[]) => all.length > 0 && <ol className="my-2 flex flex-col gap-3 first:mt-0" data-answers="">{all.map(a => <Given key={a.id ?? 'here'} unit={unit} gate={gate} a={a} />)}</ol>
   return (
     <>
       {held && given([{ result: mine.result, picked: mine.picked, note: mine.note, files: mine.files, at: mine.at }])}
-      {/* No answer is accepted in an abandoned intent; what was being written for one stays, to be read, copied or discarded. */}
-      {waits ? !held && !past && (unit.abandoned && !drafts.has(gate.id) ? <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} late={unit.abandoned ? 'intent' : undefined} />) : gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
+      {over && given(list)}
+      {((waits && !held) || over) && (late && !wrote(drafts.get(gate.id)) ? unit.abandoned && !over && <div className="text-xs text-ink-2">{t('task.late.intent')}</div> : <GateForm intent={unit.id} gate={gate} answers={list} late={late} />)}
+      {gate.state === 'todo' && <div className="text-xs text-ink-2">{t('io.notWaiting')}</div>}
       {/* Under the form: one that arrives moves nothing the user is about to press. */}
-      {given(list)}
+      {!over && given(list)}
     </>
   )
 }
