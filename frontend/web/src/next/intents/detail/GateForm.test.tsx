@@ -713,6 +713,11 @@ describe('the one list', () => {
     expect(alert(), 'a space is no text').toBe(app.choice.needNote)
     typeText('Because')
     expect([alert(), field.getAttribute('aria-invalid')]).toEqual([undefined, null])
+    // Ended elsewhere, nothing is missing any more.
+    typeText('')
+    await send()
+    await open(question({ state: 'done' }, [{ id: 'a9', result: 'answered', picked: 'short', at: '2026-11-21T10:00:00Z', files: [] }]))
+    expect([picked(), alert(), field.getAttribute('aria-invalid')]).toEqual(['Long', undefined, null])
   })
 
   it('the keys answer from inside the form, once for one press; an input method’s do nothing', async () => {

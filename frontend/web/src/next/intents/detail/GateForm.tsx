@@ -120,6 +120,7 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
 
   const row = draft && rowOf(draft)
   const words = needed(row)
+  const lacks = missing && !late && words !== undefined
   const prompt = words?.prompt ?? t('gate.note')
   const picks = { picked: row, onPick: pick, disabled: late !== undefined, missing: !late && row === undefined && written(draft?.note) !== '' }
   const said = (r: 'done' | 'problem') => gateResult(t, gate.its, r)
@@ -145,11 +146,11 @@ export function GateForm({ intent, gate, answers, late }: { intent: string; gate
       <DraftText read={readNote} save={write}>
         {(text, onText) => <DraftTextarea
           ref={field} className="field scroll-mb-8" rows={2} readOnly={late !== undefined} value={text} placeholder={prompt} aria-label={prompt}
-          aria-required={words !== undefined || undefined} aria-invalid={missing || undefined}
+          aria-required={words !== undefined || undefined} aria-invalid={lacks || undefined}
           onChange={e => onText(e.target.value)} onPaste={onPaste}
         />}
       </DraftText>
-      {missing && words && <p className="text-xs text-del" role="alert">{words.missing}</p>}
+      {lacks && <p className="text-xs text-del" role="alert">{words.missing}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <AttachButton onAdd={add} disabled={late !== undefined} />
         <span className="text-xs text-ink-2">{t('attach.hint')}</span>
