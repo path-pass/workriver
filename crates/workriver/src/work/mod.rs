@@ -855,7 +855,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// W16 `intent split`: a new intent made in the source's project with `split_from`; the
-    /// source delegated. Nothing more is recorded or checked (README 7.2).
+    /// source delegated. While the source takes work its teamlead is told that the part is the
+    /// new one's, which it may read (R4). Nothing is checked of its letting go (README 7.2).
     pub fn split(&self, c: &Caller<'_, B>, source: &IntentId, new: &NewIntent) -> Result<IntentId, Error> {
         c.write(self.b, |unit| {
             let view = B::view(unit);
@@ -868,6 +869,11 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             intent.split_from = Some(source.clone());
             self.b.insert_intent(O, unit, &intent)?;
             self.others.make_teamlead(unit, &intent.project, &intent.id)?;
+            if takes_work(&from, self.b.teams_of(O, B::view(unit), std::slice::from_ref(source))?.first()) {
+                let new = &intent.id;
+                let text = format!("A part of this intent is now that of intent {new}, which was split from this one. Read its title and goal with `workriver intent show {new}`. Stop what you and your workers have begun of that part, and begin none of it. If it is unclear where the part ends, ask the manager.");
+                self.posts.lead_told(unit, &system()?, &channel(&from), source, &text)?;
+            }
             Ok(intent.id)
         })
     }
@@ -2572,13 +2578,12 @@ impl<B: WorkStore + ProjectsStore + MergesStore> SchedulePosts<B> for Work<'_, B
 }
 
 /// R4 an intent: the user; its project's manager; its teamlead and workers; and a teamlead,
-/// the intent its own supersedes or was split from.
+/// the intent its own supersedes or was split from, and those split from its own.
 pub fn show_intent<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &IntentId) -> Result<Intent, Error> {
     let p = c.principal(view)?;
     let intent = found("intent", id, b.intent(O, view, id)?)?;
     let (followed_by, _) = followers(b, view, std::slice::from_ref(id))?.remove(id).unwrap_or_default();
-    let target = Target { followed_by, ..Target::intent(&intent.project, id) };
-    authorize(&p, Action::ReadIntent, &target)?;
+    authorize(&p, Action::ReadIntent, &to_read(&intent, followed_by))?;
     Ok(intent)
 }
 
@@ -3020,12 +3025,16 @@ fn followers<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[IntentId]) -> Resul
     Ok(out)
 }
 
+/// R4's target: an intent, with what follows it ([`followers`]) and what it was split from.
+fn to_read(intent: &Intent, followed_by: Vec<IntentId>) -> Target {
+    Target { followed_by, split_from: intent.split_from.clone(), ..Target::intent(&intent.project, &intent.id) }
+}
+
 /// An intent the caller may read (R4), given what follows it ([`followers`]), with whether it
 /// is an earlier attempt; none when R4 refuses it, as for an intent that is not here (page.md
 /// 3.4: an id carries no right).
 fn readable_intent(p: &Principal<'_>, intent: Intent, (followed_by, earlier): (Vec<IntentId>, bool)) -> Result<Option<(Intent, bool)>, Error> {
-    let target = Target { followed_by, ..Target::intent(&intent.project, &intent.id) };
-    match authorize(p, Action::ReadIntent, &target) {
+    match authorize(p, Action::ReadIntent, &to_read(&intent, followed_by)) {
         Ok(_) => Ok(Some((intent, earlier))),
         Err(Error::NotAllowed(_)) => Ok(None),
         Err(e) => Err(e),

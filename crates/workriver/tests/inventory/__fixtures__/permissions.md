@@ -104,7 +104,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R2a | A project's repositories | Each one's name, source kind, source, its machine for a local path, state | user; manager; teamlead; worker | its project / the project of its intent (blind worker: refused) |
 | R2b | A project's rules | Of each of the three texts the version in force, its text and since when; the open suggestion with its text, its agent and its message. Of a message that shows a suggestion or a version, open or past: which text it is of | user | — |
 | R3 | Machines, harnesses and quota | Name, state, version, `machine_harness` rows | user; manager; teamlead; worker | — (blind worker: refused) |
-| R4 | An intent | The `intent` row. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |
+| R4 | An intent | The `intent` row. A teamlead also: the row of the intent its own supersedes or was split from, and of each intent split from its own | user; manager; teamlead; worker | its project / its intent |
 | R5 | A team | The `team` row written by the intent's machine | user; manager; teamlead; worker | its project / its intent |
 | R6 | Lines of an intent; one line | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
 | R7 | Tasks of an intent; one task | Text, state, agent, models, the delivery note's text, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |

@@ -496,6 +496,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An expired sign-in (its harness cannot be used, reason `sign_in`) | No message. The fact is on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6). For both reasons above, Claude sets the fact only before model output. The CLI's words stay in the agent's output | — |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
+| An intent split from this one, whose team has not finished or stopped (W16): the new intent by its id, never its title or goal, which the manager may have written; where to read them; stop what is begun of that part and begin none of it; ask the manager where it ends. Its record is the source (`intent`) | The source's channel | The source's teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |
 | A change of one of the project's texts of rules suggested (`rules`, W2c): the manager's own message, its text the reason, its record the suggestion | The project channel | The user |
 | A text of the rules in force by the user's save (`rules`, W2b); a suggestion accepted or declined (W2d) | The project channel; an answer: the suggestion's thread | The manager |

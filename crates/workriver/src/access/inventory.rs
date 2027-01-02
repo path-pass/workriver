@@ -348,6 +348,8 @@ pub enum Scope {
     RaisedIt,
     /// R4, a teamlead: the intent it supersedes or was split from.
     SourceOfOwnIntent,
+    /// R4, a teamlead: an intent split from its own.
+    SplitFromOwnIntent,
     /// "its blind task".
     BlindTask,
     /// chat.md section 5, to read: the places the caller's chat scope reads (a blind
@@ -421,6 +423,8 @@ pub struct Target {
     pub second: Option<Box<Target>>,
     /// The intents that supersede this one or were split from it.
     pub followed_by: Vec<IntentId>,
+    /// The intent this one was split from.
+    pub split_from: Option<IntentId>,
 }
 
 impl Target {
@@ -505,6 +509,7 @@ fn within(p: &Principal<'_>, scope: Scope, t: &Target) -> bool {
         AgentOfIntent => t.agent.as_ref().is_some_and(|a| same(a.intent.as_ref(), p.intent())),
         RaisedIt => t.agent.as_ref().is_some_and(|a| Some(&a.id) == p.agent_id()),
         SourceOfOwnIntent => p.intent().is_some_and(|own| t.intent.is_some() && t.followed_by.contains(own)),
+        SplitFromOwnIntent => t.intent.is_some() && same(t.split_from.as_ref(), p.intent()),
         BlindTask => p.blind().is_some_and(|b| t.task.as_ref().is_some_and(|k| k.id == b.task)),
         ChatRead => t.place.as_ref().is_some_and(|place| chat::places(p).is_ok_and(|(_, s)| chat::holds(&s, t.project.as_ref(), place, t.message.as_ref()))),
         // A post goes to a place; a message named beside it opens nothing.
@@ -633,7 +638,7 @@ static INVENTORY: &[Row] = &[
     row("R2a", Read, &[A::ReadRepositories], &[(User, ANY), (Manager, PROJECT), (Teamlead, PROJECT), (Worker, PROJECT)]),
     row("R2b", Read, &[A::ReadRules], USER),
     row("R3", Read, &[A::ReadMachines], &[(User, ANY), (Manager, ANY), (Teamlead, ANY), (Worker, ANY)]),
-    row("R4", Read, &[A::ReadIntent], &[(User, ANY), (Manager, PROJECT), (Teamlead, &[S::OwnIntent, S::SourceOfOwnIntent]), (Worker, INTENT)]),
+    row("R4", Read, &[A::ReadIntent], &[(User, ANY), (Manager, PROJECT), (Teamlead, &[S::OwnIntent, S::SourceOfOwnIntent, S::SplitFromOwnIntent]), (Worker, INTENT)]),
     row("R5", Read, &[A::ReadTeam], INTENT_READ),
     row("R6", Read, &[A::ReadLines], INTENT_READ),
     row("R7", Read, &[A::ReadTasks], INTENT_READ),

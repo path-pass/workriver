@@ -268,6 +268,26 @@ fn source_handoff() {
     }
 }
 
+/// R4 alone: of an intent split from its own a teamlead gets the row, by the command its message names.
+#[test]
+fn of_an_intent_split_from_its_own_a_teamlead_reads_the_row() {
+    let (fx,s,user) = served();
+    let split = format!("/api/intents/{}/split",fx.team.intent);
+    let made = ok(post(s.port,&split,&user,&json!({"title":"the part","goal":"what goes"})));
+    let id = made["intent"]["id"].as_str().unwrap();
+    ok(post(s.port,&format!("/api/intents/{id}/delegate"),&user,&json!({"machine":fx.w.n.me.as_str()})));
+    let path = format!("/api/intents/{id}");
+    let all = ok(get(s.port,&path,&user));
+    let seen = ok(get(s.port,&path,&fx.teamlead));
+    assert!(all.as_object().unwrap().len() > 1,"{all}");
+    assert_eq!(seen,json!({"intent":all["intent"]}));
+    let text = run(&mut agent(machine_port(&fx,&s),&fx.teamlead,&["intent","show",id]),0);
+    assert!(text.contains("the part") && text.contains("what goes") && text.contains(&format!("Split from intent {}",fx.team.intent)),"{text}");
+    for (who,token) in [("its worker",&fx.worker),("its blind reviewer",&fx.blind),("another intent's teamlead",&fx.other_teamlead),("another intent's worker",&fx.other_worker)] {
+        assert_eq!(get(s.port,&path,token).status,403,"{who}");
+    }
+}
+
 fn large() -> String {
     let mut text = String::from("start\n\"\u{1b}");
     let bytes = serde_json::to_vec(&text).unwrap().len();

@@ -360,6 +360,74 @@ fn w16_split_needs_a_delegated_source() {
     not_allowed(w.work().split(&t.tl, &t.intent, &new_intent("x")));
 }
 
+#[test]
+fn w16_the_teamlead_of_the_source_is_told_while_it_takes_work() {
+    for (state, is_told) in [("not started", true), ("working", true), ("finished", false)] {
+        let w = World::new();
+        let source = match state {
+            "not started" => {
+                let id = w.intent("one");
+                w.work().delegate(&w.mc, &id, &w.n.me, None, None).unwrap();
+                id
+            }
+            "working" => w.team("one").intent,
+            _ => {
+                let t = w.team("one");
+                w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+                t.intent
+            }
+        };
+        let before = w.n.messages().len();
+        let new = NewIntent { goal: "words of the manager".into(), ..new_intent("name by the manager") };
+        let part = w.work().split(&w.mc, &source, &new).unwrap();
+        let told = w.n.messages().split_off(before);
+        assert_eq!(told.len(), usize::from(is_told), "{state}: {told:?}");
+        let Some(m) = told.first() else { continue };
+        assert_eq!((m.author.as_str(), m.recipient.as_deref(), m.intent.as_ref(), &m.root, m.record.as_deref()), ("system", Some("teamlead"), Some(&source), &None, Some(source.as_str())), "{state}");
+        for said in [&format!("`workriver intent show {part}`") as &str, "title and goal", "Stop", "begin none of it", "ask the manager"] {
+            assert!(m.text.contains(said), "{said}\n--\n{}", m.text);
+        }
+        assert!(![&new.title, &new.goal].iter().any(|t| m.text.contains(t.as_str())), "it quotes nobody: {}", m.text);
+    }
+}
+
+#[test]
+fn r4_a_teamlead_reads_the_intents_split_from_its_own_and_nothing_else_of_them() {
+    let w = World::new();
+    let t = w.team("source");
+    let (_, worker) = w.worker(&t, &model("codex", None));
+    let other = w.team("unrelated");
+    let part = w.work().split(&w.mc, &t.intent, &new_intent("part")).unwrap();
+    let show = |c: &Caller<'static, _>, id: &IntentId| w.n.b.read(|v| work::show_intent(w.n.b, v, c, id));
+    let named = |c: &Caller<'static, _>, id: &IntentId| w.n.b.read(|v| work::named_intents(w.n.b, v, c, std::slice::from_ref(id))).unwrap().len();
+    assert_eq!(show(&t.tl, &part).unwrap().goal, "the goal of part");
+    assert_eq!(named(&t.tl, &part), 1);
+    for (who, c) in [("its worker", &worker), ("an unrelated teamlead", &other.tl)] {
+        assert!(matches!(show(c, &part), Err(Error::NotAllowed(_))), "{who}");
+        assert_eq!(named(c, &part), 0, "{who}");
+    }
+    // What the part's own team has is not the source's to read.
+    w.work().delegate(&w.mc, &part, &w.n.me, None, None).unwrap();
+    w.pass();
+    w.launched(&part, Ok(()));
+    not_allowed(w.n.b.read(|v| work::show_team(w.n.b, v, &t.tl, &part)));
+    not_allowed(w.n.b.read(|v| work::lines(w.n.b, v, &t.tl, &part)));
+    not_allowed(w.n.b.read(|v| work::tasks(w.n.b, v, &t.tl, &part)));
+    not_allowed(w.n.b.read(|v| workriver::merges::of_intent(w.n.b, v, &t.tl, &part)));
+    w.n.b.read(|v| {
+        let scope = workriver::access::chat::scope(&t.tl.principal(v)?)?;
+        let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(part.clone()));
+        assert!(w.n.chat.read(v, &scope, place, None, 50).is_err(), "its channel");
+        Ok::<_, Error>(())
+    }).unwrap();
+    // Nor an intent split from the part, or one that supersedes it.
+    let further = w.work().split(&w.mc, &part, &new_intent("further")).unwrap();
+    let instead = w.work().supersede(&w.mc, &part, &new_intent("instead"), None).unwrap();
+    for id in [&further, &instead] {
+        not_allowed(show(&t.tl, id));
+    }
+}
+
 // --- the team (X1, X2, X11, W13) ---
 
 #[test]
