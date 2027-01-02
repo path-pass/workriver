@@ -38,7 +38,7 @@ pub enum RecordKind {
     TaskHeld,
     /// Something was added to a finding.
     FindingNoted,
-    /// The user decided a finding, to the teamlead.
+    /// The user decided a finding, to the teamlead; once its team has finished, to the manager too.
     FindingDecided,
     /// A line closed, with its handoff.
     Line,
@@ -160,8 +160,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
         self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingNoted, id: finding.to_string() })
     }
 
-    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::FindingDecided, id: finding.to_string() })
+    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, to: Recipient, finding: &FindingId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, to, Post { place: thread, agent: None, text, kind: RecordKind::FindingDecided, id: finding.to_string() })
     }
 
     fn task_told(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, kind: RecordKind, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error> {

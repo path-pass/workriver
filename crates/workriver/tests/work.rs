@@ -1601,6 +1601,73 @@ fn w36_the_user_decides_a_finding_and_changes_a_decision() {
     assert_eq!((g.decided_by, g.decided_before), (Some(By::Human), Some(FindingState::Revised)));
 }
 
+/// W36 once the team has finished, or the intent is done: nobody of the team acts on a decision,
+/// so the manager is told of one that makes work or calls it off, beside what the teamlead is told
+/// while the intent is delegated. Nobody new is told while the team is at work, and nobody at all
+/// of an abandoned intent.
+#[test]
+fn w36_a_decision_after_the_team_finished_is_told_the_manager() {
+    use FindingState::{Accepted, Deferred, Rejected, Revised};
+    let (lead, both, manager, nobody): (&[&str], &[&str], &[&str], &[&str]) = (&["teamlead"], &["teamlead", "manager"], &["manager"], &[]);
+    for (state, of_work, of_none) in [("working", lead, lead), ("finished", both, lead), ("done", manager, nobody), ("abandoned", nobody, nobody)] {
+        let w = World::new();
+        let t = w.team("one");
+        let (review, f, _) = found(&w, &t, &[Level::P1, Level::P1, Level::P2, Level::P2, Level::P3]);
+        w.work().decide(&t.tl, &f[2], Accepted, Some("real")).unwrap();
+        w.work().decide(&t.tl, &f[3], Deferred, Some("later")).unwrap();
+        let fix = w.work().add_task(&t.tl, &t.intent, &NewTask { causes: vec![f[2].clone()], ..w.new_task(&t, Kind::Research, "fix") }).unwrap();
+        w.work().start_task(&t.tl, &fix).unwrap();
+        w.work().deliver(&t.tl, &fix, &note("fixed")).unwrap();
+        if state != "working" {
+            let reviewer = task_of(&w, &w.user, &review).unwrap().task.agent.unwrap();
+            w.n.set_life(&reviewer, "closed", false);
+            w.work().close_line(&t.tl, &w.own_line(&t), "the line's handoff").unwrap();
+            w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();
+            w.n.set_life(&t.lead.id, "closed", false);
+        }
+        match state {
+            "done" => w.work().done(&w.mc, &t.intent, None).unwrap(),
+            "abandoned" => w.work().abandon(&w.mc, &t.intent, None).unwrap(),
+            _ => {}
+        }
+        let mut heard = 0;
+        for (k, to, words, makes_work) in [
+            (0, Accepted, None, true),
+            (1, Rejected, Some("no harm"), false),
+            // What was to be done is called off; what was not to be done stays so.
+            (2, Rejected, Some("not needed after all"), true),
+            (3, Rejected, None, false),
+            (4, Deferred, None, false),
+            (4, Revised, Some("Use a set"), true),
+        ] {
+            // Sent again after a lost answer, it is told once.
+            for _ in 0..2 {
+                w.work().decide(&w.user, &f[k], to, words).unwrap();
+            }
+            let told = w.n.posted("finding_decided").split_off(heard);
+            heard += told.len();
+            let who: Vec<_> = told.iter().map(|m| m.recipient.as_deref().unwrap()).collect();
+            assert_eq!(who, if makes_work { of_work } else { of_none }, "{state}: finding {k} {to:?}");
+            let Some(m) = told.iter().find(|m| m.recipient.as_deref() == Some("manager")) else { continue };
+            assert_eq!((m.author.as_str(), m.record.as_deref()), ("system", Some(f[k].as_str())));
+            // What it names, where to read it, and the ways on; the user's own words last.
+            for part in [f[k].as_str(), review.as_str(), t.intent.as_str(), "workriver task show", &format!("workriver intent start-again {} --reopen", t.intent), "workriver todo add"] {
+                assert!(m.text.contains(part), "{state}: {part}\n--\n{}", m.text);
+            }
+            assert!(words.is_none_or(|n| m.text.ends_with(&format!("\n\n{n}"))), "{}", m.text);
+            if k == 2 {
+                assert!(m.text.contains("it was accepted") && m.text.contains(&format!("{fix} (delivered)")), "{}", m.text);
+            }
+            w.n.b.read(|v| {
+                let scope = workriver::access::chat::scope(&w.mc.principal(v)?)?;
+                assert_eq!(w.n.chat.full(v, &scope, m.id.clone())?.text, m.text);
+                Ok::<_, Error>(())
+            }).unwrap();
+            assert!(task_of(&w, &w.mc, &review).unwrap().findings.iter().any(|x| x.id == f[k]), "the manager reads what it names");
+        }
+    }
+}
+
 /// Findings put off, as the present version has them (its `deferred_batches`): several done
 /// together are told the teamlead once and `scheduled`, and are `done` when a task they caused
 /// is delivered; or one is dropped, with its reason. All the user's alone (W37).

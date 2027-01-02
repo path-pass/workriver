@@ -208,8 +208,8 @@ pub trait Posts<B: Backend>: Send + Sync {
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, finding: &Finding) -> Result<MessageId, Error>;
     /// What a finding's reviewer added to it, in the review's thread, to the teamlead.
     fn finding_noted(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
-    /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead.
-    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
+    /// What the user decided of a finding, in the review's thread (a blind one's: the intent's channel), to the teamlead or the manager.
+    fn finding_decided(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, to: Recipient, finding: &FindingId, text: &str) -> Result<MessageId, Error>;
     /// What was added to a task, that it was dropped, or of a gate put before one (`kind`), in `thread`, to `agent` or, with none, the teamlead.
     fn task_told(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, kind: RecordKind, agent: Option<&AgentRef>, text: &str) -> Result<MessageId, Error>;
     /// That the finding which caused `task` was added to, in `task`'s thread, to `agent`.
@@ -1851,8 +1851,9 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// T11 `finding decide`: the teamlead, once, with its reason, while the intent's findings
     /// are its to decide. W36: the user, any finding, and again after a decision, the
-    /// teamlead's or their own; the teamlead is told while the intent is under way. A fix is a
-    /// task added with the finding as its cause.
+    /// teamlead's or their own; the teamlead is told while the intent is under way, and the
+    /// manager once the team has finished, done or not, of what makes work or calls it off. A fix
+    /// is a task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
         use FindingState::{Accepted, Deferred, Done, Dropped, Open, Rejected, Revised, Scheduled};
         c.write(self.b, |unit| {
@@ -1893,11 +1894,19 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Err(Error::Invalid(format!("{row}: a decision needs its reason").into()));
             }
             self.b.decide_finding(O, unit, id, decision, &by, note, before)?;
-            if user && intent.state == IntentState::Delegated {
-                let text = self.user_decided(B::view(unit), &finding, decision, note, before)?;
-                // It names other tasks and their states, and a blind review's thread is read by its reviewer.
-                let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
-                self.posts.finding_decided(unit, &system()?, &place, id, &text)?;
+            if !user || !matches!(intent.state, IntentState::Delegated | IntentState::Done) {
+                return Ok(());
+            }
+            // It names other tasks and their states, and a blind review's thread is read by its reviewer.
+            let place = if task.blind { channel(&intent) } else { thread(&intent, &task) };
+            if intent.state == IntentState::Delegated {
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before, None)?;
+                self.posts.finding_decided(unit, &system()?, &place, Recipient::Teamlead, id, &text)?;
+            }
+            let work = [Some(decision), before].iter().any(|s| matches!(s, Some(Accepted | Revised)));
+            if work && !takes_work(&intent, self.b.teams_of(O, B::view(unit), std::slice::from_ref(&intent.id))?.first()) {
+                let text = self.user_decided(B::view(unit), &finding, decision, note, before, Some(&intent.id))?;
+                self.posts.finding_decided(unit, &system()?, &place, Recipient::Manager, id, &text)?;
             }
             Ok(())
         })
@@ -1987,26 +1996,39 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// What the teamlead is told of the user's decision: the decision, what it changes and what
-    /// was made for the earlier one, what is next, then the user's note.
-    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>) -> Result<String, Error> {
+    /// was made for the earlier one, what is next, then the user's note. Or what the manager is,
+    /// once the team of the intent `ended` has finished: also where the finding is, and the ways
+    /// to have work done there.
+    fn user_decided(&self, view: &B::View<'_>, f: &Finding, decision: FindingState, note: Option<&str>, before: Option<FindingState>, ended: Option<&IntentId>) -> Result<String, Error> {
         let (name, id) = (f.name(), &f.id);
         let word = |s: FindingState| format!("{s:?}").to_lowercase();
         let mut said = match decision {
             FindingState::Revised => format!("The user wants finding {name} fixed their way: follow what the user wrote below, not the finding's suggestion."),
             d => format!("The user {} finding {name}.", word(d)),
         };
+        if let Some(intent) = ended {
+            said += &format!("\nIt is finding {id} of task {} in intent {intent}, whose team has finished. Read it with `workriver task show {} --full`.", f.task, f.task);
+        }
         if let Some(was) = before {
             said += &format!("\nThis changes the earlier decision (it was {}); the user's decision stands.", word(was));
             let caused: Vec<TaskId> = self.b.caused_by(O, view, std::slice::from_ref(id))?.into_iter().map(|(_, task)| task).collect();
             let made: Vec<String> = self.b.tasks_in(O, view, &caused)?.iter().map(|t| format!("{} ({})", t.id, format!("{:?}", t.state).to_lowercase())).collect();
             if !made.is_empty() {
-                said += &format!(" Work already handed out for it: {}. Stop or adjust what is still open, and tell its agents.", made.join(", "));
+                said += &format!(" Work already handed out for it: {}.", made.join(", "));
+                if ended.is_none() {
+                    said += " Stop or adjust what is still open, and tell its agents.";
+                }
             }
         }
-        said += match decision {
-            FindingState::Rejected => "\nNo work is needed for it; tell whoever waits on it, if anyone does.",
-            FindingState::Deferred => "\nLeave it for now, until the user picks it.",
-            _ => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.",
+        let wanted = matches!(decision, FindingState::Accepted | FindingState::Revised);
+        said += &match (ended, decision) {
+            (Some(intent), _) => format!(
+                "\nNext: {} open the intent again with `workriver intent start-again {intent} --reopen` and post the work to its teamlead, or put it on a to-do with `workriver todo add`.",
+                if wanted { "this is work to do:" } else { "the work for it is not wanted now: take it off any to-do it is on. If what was done must be taken back," }
+            ),
+            (None, FindingState::Rejected) => "\nNo work is needed for it; tell whoever waits on it, if anyone does.".into(),
+            (None, FindingState::Deferred) => "\nLeave it for now, until the user picks it.".into(),
+            (None, _) => "\nNext: make a task for it with `workriver task add`, this finding its `--cause`, and assign it. See `workriver guide review`.".into(),
         };
         Ok(note.map_or(said.clone(), |n| format!("{said}\n\n{n}")))
     }
