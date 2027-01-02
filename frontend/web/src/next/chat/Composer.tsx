@@ -6,10 +6,11 @@
 // An agent named in the text is a reference only, and a line under the box says that it does not get
 // the message. "#" opens the completion (the open intent's tasks, then the project's intents). A name
 // typed is looked up as the user types, for the line under the box; one that resolves to nothing
-// is sent as written, and the line says so. The draft is kept per place across a reload. Sending
+// is sent as written, and the line says so. The draft is kept per place across a reload, its files as
+// long as the page is there (outbox.ts). Sending
 // hands the text over and the box is empty at once: the message is drawn at once, and the names
 // in it are resolved when it is sent (outbox.ts, compose.ts `made`).
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { proseSpans } from '@/content/proseSpans'
 import { visible } from '@/content/visible'
@@ -29,7 +30,7 @@ import type { Agents } from './agents'
 import type { ChannelOf } from './Channel'
 import { made, namedAgents, problem, typedNames } from './compose'
 import { RowContext } from './Message'
-import { drawn, type Outbox } from './outbox'
+import { drawn, useOutboxes, type Outbox } from './outbox'
 import { useChatText } from './text'
 import { TooMuch } from './TooMuch'
 import { appended, OpenBoxContext } from './openBox'
@@ -91,7 +92,9 @@ export function Composer({ place, agents, outbox, kind, about }: { place: Place;
   const first = useMemo(() => readDraft(key), [key])
   const [text, setText] = useState(first.text)
   const [to, setTo] = useState<To | null>(first.to)
-  const [files, setFiles] = useState<File[]>([])
+  const outboxes = useOutboxes()
+  const files = useSyncExternalStore(outboxes.subscribe, () => outboxes.files(key))
+  const setFiles = (to: readonly File[]) => outboxes.attach(key, to)
   const [picking, setPicking] = useState(false)
   const [resolved, setResolved] = useState<ReadonlyMap<string, Resolution>>(new Map())
   const [failed, setFailed] = useState<unknown>(undefined)
@@ -223,7 +226,7 @@ export function Composer({ place, agents, outbox, kind, about }: { place: Place;
     setFailed(undefined)
     const draft = crypto.randomUUID()
     const conversation: calls.Conversation = { channel: place.intent ? 'intent' : 'project', id: place.intent ?? place.project, root: place.root }
-    const handed = { to: conversation, recipient: to ?? undefined, text, draft, files, project: place.project, agents: named, known: resolved }
+    const handed = { to: conversation, recipient: to ?? undefined, text, draft, files: [...files], project: place.project, agents: named, known: resolved }
     const outgoing = { draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) }
     follow.current = place.root ? null : draft
     outbox.add(outgoing, id => setWritten({ draft, id }))
@@ -479,7 +482,7 @@ function Picker({ place, owner, agents, to, onPick }: { place: Place; owner: Rol
   )
 }
 
-function AttachedFiles({ files, remove }: { files: File[]; remove: (k: number) => void }) {
+function AttachedFiles({ files, remove }: { files: readonly File[]; remove: (k: number) => void }) {
   const { t, lang } = useChatText()
   return (
     <div className="mt-1 flex flex-wrap gap-1" data-attached="">

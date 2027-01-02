@@ -526,3 +526,72 @@ describe('the input box', () => {
     expect(box().value).toBe('')
   })
 })
+
+describe('the files attached and not sent', () => {
+  const names = () => [...host.querySelectorAll('[data-attached] > *')].map(f => f.firstElementChild!.textContent)
+  /** Whether the browser would ask before the page is left. */
+  const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  const there: Place = { ...place, root: 'r1' }
+  // The page's own goes with the page.
+  beforeEach(() => void vi.spyOn(window, 'addEventListener'))
+  afterEach(() => {
+    for (const [what, on] of vi.mocked(window.addEventListener).mock.calls) if (what === 'beforeunload') window.removeEventListener(what, on as () => void)
+    vi.restoreAllMocks()
+  })
+
+  it('stay with the draft of their conversation as its text does, and are in no other; taken off or sent, they are gone', async () => {
+    await draw()
+    await type('see these')
+    await attach('one.png', 'two.png')
+    const go = async (p: Place) => {
+      await act(async () => root.render(<></>))
+      await draw(p)
+    }
+    await go(there)
+    expect(names()).toEqual([])
+    await attach('three.png')
+    await go({ project: 'other' })
+    expect(names()).toEqual([])
+    await go(place)
+    expect([box().value, names()]).toEqual(['see these', ['one.png', 'two.png']])
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove one.png"]')!.click())
+    await go(there)
+    await go(place)
+    expect(names()).toEqual(['two.png'])
+    await send()
+    await flush()
+    expect(sent.map(p => p.files.map(f => f.name))).toEqual([['two.png']])
+    await go(there)
+    expect(names()).toEqual(['three.png'])
+    await go(place)
+    expect([box().value, names()]).toEqual(['', []])
+  })
+
+  it('while there are some the browser asks before the page is left, and no more once the last is taken off or sent', async () => {
+    await draw()
+    expect(asks()).toBe(false)
+    await attach('one.png')
+    await act(async () => root.render(<></>))
+    expect(asks()).toBe(true)
+    await draw()
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove one.png"]')!.click())
+    expect(asks()).toBe(false)
+    await attach('two.png')
+    await type('here')
+    expect(asks()).toBe(true)
+    await send()
+    await flush()
+    expect(asks()).toBe(false)
+  })
+
+  it('are written nowhere: of a reload the text is left alone', async () => {
+    await draw()
+    await type('see this')
+    await attach('one.png')
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('one.png')
+    await act(async () => root.render(<></>))
+    outboxes = new Outboxes()
+    await draw()
+    expect([box().value, names()]).toEqual(['see this', []])
+  })
+})
