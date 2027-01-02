@@ -2390,6 +2390,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sha2",
  "subtle",
  "sysinfo",
@@ -2411,6 +2412,7 @@ dependencies = [
 name = "workriver-chat"
 version = "0.3.0"
 dependencies = [
+ "regex",
  "serde",
  "workriver-unit",
 ]

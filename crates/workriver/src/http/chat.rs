@@ -8,7 +8,9 @@
 //! conversation, another thread, or the other way, it is the invalid-position refusal. A root carries `replies`, its
 //! thread's replies, and for the user `replies_unread`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -19,6 +21,7 @@ use axum::routing::{get, post};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::Semaphore;
 use ts_rs::TS;
 use workriver_chat::{self as wc, Channel, Cursor, Place};
 use workriver_unit::{Backend, Fault, FaultKind};
@@ -29,7 +32,7 @@ use super::projects::{Params, body, limit};
 use super::wire::chat::{MessageItems, MessagePage, Names, Records, names};
 use super::wire::{self, id};
 use crate::access::chat;
-use crate::access::{self, Action, Target};
+use crate::access::{self, Action, Target, Why};
 use crate::views;
 use crate::ids::{DraftId, IntentId, MessageId, ProjectId};
 use crate::files;
@@ -45,6 +48,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 pub(super) fn reads() -> super::Operations {
     vec![
         ("/api/chat", get(read)),
+        ("/api/chat/find", get(find)),
         ("/api/messages", get(beginnings)),
         ("/api/messages/{id}", get(full)),
     ]
@@ -142,6 +146,75 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
             newer: page.newer.map(|newer| wire::position(FORWARD, &of, json!(newer.to_text()))),
             names: names(&parts),
         }))
+    })
+    .await
+}
+
+/// How long a search reads before it answers with what it has, and how long the next one waits.
+const READS: Duration = Duration::from_secs(10);
+const WAITS: Duration = Duration::from_secs(10);
+static ONE: Semaphore = Semaphore::const_new(1);
+
+/// `GET /api/chat/find?words=&words=…` with `place=` (no `root`), `by=user` or `by=agent:<id>`,
+/// `since=`, `until=`, `all`, `before=<message id>` and `limit=` (R29): the messages and the gates
+/// in which every phrase stands, newest first, 10 by default, clamped to 1..50.
+async fn find(State(e): State<Arc<Entry>>, called: Called, Query(q): Query<Vec<(String, String)>>) -> Answer<views::find::Found> {
+    alone(&ONE, WAITS, move || {
+        // The patterns are work of the search's, done before its time and its connection are taken.
+        let s = search(q)?;
+        let from = Instant::now();
+        let time = || from.elapsed() < READS;
+        Ok(axum::Json(e.parts.b.read(|v| views::find::find(e.parts.b, v, e.parts.chat, &called.caller, &s, &time))?))
+    })
+    .await
+}
+
+/// What is asked of a search. No refusal says the phrases again.
+fn search(q: Vec<(String, String)>) -> Result<views::find::Search, Refusal> {
+    let (words, q): (Vec<_>, Vec<_>) = q.into_iter().partition(|(name, _)| name == "words");
+    let words = wc::Words::of(&words.into_iter().map(|(_, phrase)| phrase).collect::<Vec<_>>())
+        .ok_or_else(|| Refusal::invalid("http.bad_words", "give 1 to 5 phrases of at most 100 characters, each of which shows something"))?;
+    let q: HashMap<String, String> = q.into_iter().collect();
+    let by = match q.get("by").map(String::as_str) {
+        None => None,
+        Some("user") => Some(wc::Author::Human),
+        Some(s) => {
+            let agent = s.strip_prefix("agent:").and_then(|a| wc::AgentId::parse(a).ok());
+            Some(wc::Author::Agent(agent.ok_or_else(|| Refusal::invalid("http.bad_author", format!("{s:?} is not user or agent:<id>")))?))
+        }
+    };
+    Ok(views::find::Search {
+        words,
+        channel: q.get("place").map(|at| place(Some(at), None)).transpose()?.map(|at| at.channel),
+        sought: wc::Sought {
+            by,
+            all: q.contains_key("all"),
+            since: q.get("since").map(|t| moment(t)).transpose()?,
+            until: q.get("until").map(|t| moment(t)).transpose()?,
+            before: q.get("before").map(|m| id(m, MessageId::parse, "message id")).transpose()?,
+            ..wc::Sought::default()
+        },
+        limit: if q.contains_key("limit") { limit(&q, 50)? as usize } else { 10 },
+    })
+}
+
+/// A day or a minute in UTC, as the command line prints times: `2027-01-02`, `2027-01-02T14:32Z`.
+fn moment(s: &str) -> Result<String, Refusal> {
+    let t = s.strip_suffix('Z').unwrap_or(s);
+    let real = matches!(t.len(), 10 | 16) && t.parse::<jiff::civil::DateTime>().is_ok_and(|d| d.to_string().starts_with(t));
+    if real { Ok(t.into()) } else { Err(Refusal::invalid("http.bad_time", format!("{s:?} is not a day or a minute in UTC: 2027-01-02 or 2027-01-02T14:32Z"))) }
+}
+
+/// One search at a time: together they hold one read connection and one processor core at most. The
+/// next takes neither while it waits, for `wait` at most, and is then told. The permit ends with the
+/// reading, not with the request.
+async fn alone<T: Send + 'static>(one: &'static Semaphore, wait: Duration, f: impl FnOnce() -> Result<T, Refusal> + Send + 'static) -> Result<T, Refusal> {
+    let Ok(permit) = tokio::time::timeout(wait, one.acquire()).await else {
+        return Err(Fault::unavailable(Why::new("chat.find_busy", "another search is running: try again in a moment")).into());
+    };
+    blocking(move || {
+        let _permit = permit.expect("the searches' semaphore stays open");
+        f()
     })
     .await
 }
@@ -424,3 +497,110 @@ async fn take_back(State(e): State<Arc<Entry>>, called: Called, Path(m): Path<St
 }
 
 type B = crate::store::Sqlite;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(q: &[(&str, &str)]) -> Result<views::find::Search, Refusal> {
+        search(q.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
+
+    /// One search reads at a time. The next waits, then is told; what is no search reads meanwhile;
+    /// and the first holds its place until it has read, also when nobody waits for its answer.
+    #[tokio::test]
+    async fn a_second_search_waits_and_is_told_so_and_nothing_else_does() {
+        // Its own: the searches through the route have theirs.
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let dir = tempfile::tempdir().unwrap();
+        let b: &'static B = Box::leak(Box::new(B::open_main(dir.path()).unwrap()));
+        let (reached, mut reads) = tokio::sync::mpsc::unbounded_channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let first = tokio::spawn(alone(&ONE, Duration::ZERO, move || {
+            b.read(|_| {
+                reached.send(()).unwrap();
+                let _ = held.recv();
+                Ok(())
+            })
+        }));
+        reads.recv().await.unwrap();
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+
+        let told = alone(&ONE, Duration::ZERO, || Ok(())).await.expect_err("two at once").body().refused;
+        assert_eq!((told.kind.as_str(), told.code.as_str()), ("unavailable", "chat.find_busy"));
+        blocking(move || b.read(|_| Ok(()))).await.unwrap();
+
+        let next = alone(&ONE, Duration::from_secs(600), || Ok(()));
+        tokio::pin!(next);
+        tokio::select! {
+            biased;
+            _ = &mut next => panic!("two at once"),
+            _ = std::future::ready(()) => release.send(()).unwrap(),
+        }
+        next.await.unwrap();
+    }
+
+    /// Through the routes: while another search reads, one waits its time, is told so, and has made
+    /// no pattern by then, for a phrase that is none is not refused before; `chat read` answers
+    /// meanwhile. The clock stands still, and goes on by itself when all there is waits for it.
+    #[test]
+    fn the_route_lets_one_search_read_and_chat_read_beside_it() {
+        use hyper::service::Service;
+        let r = crate::commands::Rig::new();
+        let app = hyper_util::service::TowerToHyperService::new(crate::http::agent_reads(r.entry.clone()));
+        let token = r.w.n.agent_token(&r.w.manager);
+        let get = async |path: &str| {
+            let asked = axum::http::Request::builder().uri(path).header("host", "localhost").header("authorization", format!("Bearer {token}")).body(axum::body::Body::empty()).unwrap();
+            let answer = app.call(asked).await.unwrap();
+            let status = answer.status().as_u16();
+            let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap();
+            (status, body["refused"]["code"].as_str().unwrap_or_default().to_string())
+        };
+        let (busy, read) = ((503, "chat.find_busy".to_string()), (200, String::new()));
+        let channel = format!("/api/chat?place=project:{}", r.w.project);
+        tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap().block_on(async {
+            let another = ONE.acquire().await.unwrap();
+            let from = tokio::time::Instant::now();
+            assert_eq!(tokio::join!(get("/api/chat/find?words=a"), get(&channel)), (busy.clone(), read.clone()));
+            assert!((WAITS..2 * WAITS).contains(&from.elapsed()), "{:?}", from.elapsed());
+            assert_eq!(get("/api/chat/find?words=").await, busy);
+            drop(another);
+            assert_eq!(get("/api/chat/find?words=a").await, read);
+            assert_eq!(get("/api/chat/find?words=").await, (422, "http.bad_words".into()));
+        });
+    }
+
+    #[test]
+    fn a_search_is_asked_by_day_or_minute_and_by_whom() {
+        let agent = "0193a000-0000-7000-8000-000000000001";
+        let s = asked(&[("words", "a b"), ("words", "备份"), ("place", &format!("intent:{agent}")), ("by", &format!("agent:{agent}")), ("since", "2026-12-31"), ("until", "2027-01-02T14:32Z"), ("before", agent), ("limit", "500"), ("all", "")]).unwrap();
+        assert!(s.words.stand_in(&["备 份, a **b**"]) && !s.words.stand_in(&["备份"]));
+        assert_eq!(s.channel.unwrap(), Channel::Intent(IntentId::parse(agent).unwrap()));
+        assert_eq!((s.sought.since.as_deref(), s.sought.until.as_deref(), s.sought.all, s.limit), (Some("2026-12-31"), Some("2027-01-02T14:32"), true, 50));
+        assert_eq!((s.sought.by.unwrap(), s.sought.before.unwrap().as_str()), (wc::Author::Agent(workriver_chat::AgentId::parse(agent).unwrap()), agent));
+        let plain = asked(&[("words", "a"), ("by", "user")]).unwrap();
+        assert!(plain.channel.is_none() && plain.sought.by == Some(wc::Author::Human) && !plain.sought.all && plain.limit == 10);
+    }
+
+    /// What was looked for is in no refusal: a refusal is printed and may be kept.
+    #[test]
+    fn what_cannot_be_searched_is_refused_without_the_words() {
+        let long = "secret".repeat(20);
+        let refused = |q: &[(&str, &str)]| {
+            let r = asked(q).err().unwrap_or_else(|| panic!("{q:?}")).body().refused;
+            assert!(!r.message.contains("secret") && r.params.values().all(|v| !v.contains("secret")), "{}", r.message);
+            r.code
+        };
+        for q in [&[][..], &[("words", " \u{200b}")], &[("words", "secret"), ("words", "")], &[("words", &long)], &[("words", "secret"); 6]] {
+            assert_eq!(refused(q), "http.bad_words");
+        }
+        for when in ["yesterday", "2026-02-30", "2026-1-02", "2026-12-31T25:00", "2026-12-31T14", "2026-12-31 14:32", "2026-12-31T14:32:10", "", "Z"] {
+            assert_eq!(refused(&[("words", "secret"), ("since", when)]), "http.bad_time", "{when}");
+            assert_eq!(refused(&[("words", "secret"), ("until", when)]), "http.bad_time", "{when}");
+        }
+        for by in ["human", "manager", "agent:me", ""] {
+            assert_eq!(refused(&[("words", "secret"), ("by", by)]), "http.bad_author", "{by}");
+        }
+    }
+}

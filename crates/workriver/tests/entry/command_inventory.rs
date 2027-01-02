@@ -31,7 +31,7 @@ fn inventory_complete() {
 
     let expected = [
         ("brief", "R18"), ("guide", ""), ("kept", "R25"),
-        ("chat post", "W23 W23a T18 T18a T19 W32 T20"), ("chat settle", "W23b T18b"), ("chat read", "R14"), ("chat show", "R14 R16"),
+        ("chat post", "W23 W23a T18 T18a T19 W32 T20"), ("chat settle", "W23b T18b"), ("chat read", "R14"), ("chat show", "R14 R16"), ("chat find", "R29"),
         ("output list", "R26"), ("output show", "R27"),
         ("task show", "R7 R8"), ("task list", "R7 R8"), ("task start", "T8"),
         ("task deliver", "T9 T20"), ("task evidence", "T10 T20"), ("task note", "T10 T20"),

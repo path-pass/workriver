@@ -20,7 +20,7 @@ and the restart notice. Section 2 is the full design.
    *start guide* (in the system prompt): who it is and the few rules it needs before any
    command. The *brief*: the state of its work, read now. A *recipe*: how to do one thing.
 2. **Every word of the start guide is paid at every start.** It holds no command's
-   options, no recipe and no state. Its budget is 240 words for a role.
+   options, no recipe and no state. Its budget is 240 words for a role, 260 for the manager.
 3. **The command line knows no role**: one tree; the service refuses (permissions rule 2).
 4. **One write is one row and one request.** The machine service keeps it (L3).
 5. **Standing facts are in the brief; commands are for acting and for what changes.**
@@ -89,6 +89,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 
 | Command | Route | Row |
 |---|---|---|
+| `chat find WORDS... [--project P \| --intent I] [--by user\|agent:ID] [--since T] [--until T] [--all] [--before MESSAGE] [--limit N]` (no worker's) | `GET /api/chat/find`, each phrase a `words=` | R29 |
 | `intent show INTENT [--full]` | `GET /api/intents/{id}`: the intent, its team, its lines, its merge requests with results | R4, R5, R6, R9 |
 | `output list INTENT [--task TASK]` | `GET /api/intents/{id}/outputs`, with `task=` | R26 |
 | `output show OUTPUT` | `GET /api/outputs/{id}`, then `GET /api/outputs/{id}/files/{n}` for each of its files | R27 |
@@ -204,6 +205,9 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint but t
    lines, then `[cut: workriver chat show ID]`. A delivery note over 1,200 characters or 12 lines
    comes as that beginning, with `delivery_long` in the task detail only then: one bound for this
    and for the page. No cut names the command it is in.
+   **`chat find`** prints of each hit one line of its text, and says at the end what the answer does
+   not hold ([chat.md](chat.md) section 10). Nothing found is an answer: the exit is 0. `--by agent:ID`
+   narrows what is searched by default; that agent's deliveries, findings and handoffs come with `--all`.
 3. **A list the route answers whole is printed whole**, one line a row, with no row count limit:
    `task list` (`--state` narrows it), `agent list`, `todo list`, `intent list`.
    The manager chose the same order and quoting for a row as in the brief. Each
@@ -370,7 +374,7 @@ says it is blind. **A Claude agent goes on reading the settings and hooks of the
 it works in** (the user, 2026-12-12): the start guide is added to them, replacing none.
 
 **The part every role gets** (the user, 2026-12-13; that a reply stays in its thread,
-2026-12-10). With the manager's part it is at 239 of the 240 words.
+2026-12-10). With the manager's part it is at 256 of the 260 words.
 
 ```
 workriver started you. It records a project's work and carries messages between user and agents.
@@ -390,8 +394,12 @@ workriver started you. It records a project's work and carries messages between 
 You are the manager of one project. You face the user, manage to-dos, decide which
 intents run where and set the merge order. Never read or change code or merge. Follow
 the user's word. Teams know project, intent and repository rules only. Put any check the
-user asks for before merge in the brief. `workriver guide manager-work`.
+user asks for before merge in the brief. Before you propose or ask, find what was
+decided: `workriver chat find WORDS`, then read it whole. `workriver guide manager-work`.
 ```
+
+The search is in the start guide and not in a recipe: nobody opens a recipe to learn that
+something was decided before ([chat.md](chat.md) section 10).
 
 **The teamlead's part**
 
@@ -845,15 +853,15 @@ one put before a task with `--blocks` takes no `--after` (T5a).
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
-| `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | New topics in the channel, one matter each, replies in the original thread; `--to` and who each word reaches; asking the user with `--ask`, settling it, and what is a gate instead; a here-document; `--attach`; one's own copies of a message's files by `chat show`; where a blind reviewer writes | 250 |
+| `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 260, 240, 240 |
+| `chat` | All | New topics in the channel, one matter each, replies in the original thread; `--to` and who each word reaches; asking the user with `--ask`, settling it, and what is a gate instead; a here-document; `--attach`; one's own copies of a message's files by `chat show`; `chat find` by its name, its `--help` has the rest; where a blind reviewer writes | 250 |
 | `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding | 385 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, a gate too; gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings, adding to one; a fix task with `--cause`; reading the delivered review with `task show --full` | 300 |
 | `merge` | Teamlead | The target taken in and the checks passed; a merge gate's yes for the exact commit, where the project needs it or the user asked; close a line with its handoff; request; on "merge now": as the repository's agent instructions say, or else fetch, merge that commit, push; `merge done`; a failed push; what is checked after the merge, as a task; `team finish`, its six conditions, the lines' worktrees removed once the workers are closed, the pending card; that finishing ends the work, and what an intent opened again asks | 350 |
 
-Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
+Nine names, at most 2,740 words. Count words separated by whitespace, excluding a
 leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a
 person starts by hand. It is separate from the nine guides.
 Each recipe gives a short explanation and examples as typed.
@@ -879,7 +887,7 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 |---|---|---|
 | `cli/mod.rs`: the command tree (clap, derive) | New | 430 |
 | `cli/print.rs`: section 3's printing, one function a record kind; the prefix | New | 450 |
-| `guides.rs` embeds and joins `guides/*.md` for both the machine service and `cli/guide.rs` | New | 60, and 2,700 words |
+| `guides.rs` embeds and joins `guides/*.md` for both the machine service and `cli/guide.rs` | New | 60, and 2,740 words |
 | `http/brief.rs`, `views/brief.rs`: R18 for four roles, from the reads that exist | New | 480 |
 | `Launch.guide` filled from the role (`agents/sidecars/files.rs`) | Wiring | 50 |
 | `Chat::form`: the head of 5.2 | Change | 40 |

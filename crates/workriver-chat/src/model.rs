@@ -258,6 +258,40 @@ impl Message {
     }
 }
 
+/// What a search reads (chat.md 10): whose texts, of which kinds and times, and from where on. A
+/// kind of record is its owner's word, so the caller names it.
+#[derive(Clone, Debug, Default)]
+pub struct Sought {
+    /// One author's alone. The user's are also the notices of `told`.
+    pub by: Option<Author>,
+    /// Every kind of message; else what is written in the chat, what an agent asks the user, and
+    /// the notices of `told`.
+    pub all: bool,
+    /// The kinds of record whose notices, which workriver writes, may hold the user's words.
+    pub told: Vec<String>,
+    /// The kind of record whose id comes with its messages.
+    pub of: Option<String>,
+    /// The first and the last day or minute, as a message's time is written.
+    pub since: Option<String>,
+    pub until: Option<String>,
+    /// Only messages of a smaller id.
+    pub before: Option<MessageId>,
+}
+
+/// A message a search passes.
+#[derive(Clone, Debug)]
+pub struct Passed {
+    pub id: MessageId,
+    pub intent: Option<IntentId>,
+    pub created_at: String,
+    /// Its text, whole, when it is sought.
+    pub text: Option<String>,
+    /// What it asks the user, as stored beside that text.
+    pub asks: Option<String>,
+    /// Its record's id, when that is of the kind sought and the time is too.
+    pub of: Option<String>,
+}
+
 /// A root's thread: how many replies it has, how many of them are not between agents, and
 /// whether one of them is unread (chat.md 3.3), which is said to the user alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

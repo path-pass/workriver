@@ -31,6 +31,7 @@ pub mod store;
 
 mod model;
 mod text;
+mod words;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ use workriver_unit::{Fault, FaultKind};
 pub use model::*;
 pub use store::ChatChanged;
 pub use text::{beginning, clean, one_line, shows_nothing};
+pub use words::Words;
 
 /// Calls `f` after every committed change to chat's records, outside the unit: `node`
 /// connects the other owners' reactions to it once, as to every owner's notice (code.md 4.5).
@@ -47,7 +49,7 @@ pub fn watch<B: ChatStore>(b: &B, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
     b.watch(OWN, f)
 }
 
-use store::{ChannelKey, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
+use store::{ChannelKey, Cut, MentionFrom, MentionPlace, NewMessage, Over, Own, Port};
 
 /// Chat's storage port, as a bound: every backend that implements the port, inside this crate,
 /// has it. Its methods are not reachable through it.
@@ -437,6 +439,20 @@ impl<B: ChatStore, P> Chat<B, P> {
     /// Like beginnings, without the page's cut for a long message.
     pub fn whole(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>> {
         self.batch(read, scope, messages, Cut { whole_up_to: i64::MAX as usize, prefix: 0 })
+    }
+
+    /// For a search (chat.md 10): calls `f` with each message `scope` may read, or of `channel`
+    /// alone, the one with the largest id first, until it gives false. Only an agent's scope: the
+    /// user's holds more than one project.
+    pub fn pass(&self, read: &B::View<'_>, scope: &Scope, channel: Option<Channel>, sought: &Sought, f: &mut dyn FnMut(Passed) -> std::result::Result<bool, Fault>) -> Result<()> {
+        let channel = match (channel, &scope.read) {
+            (None, Places::Project(p)) => return Ok(self.b.pass(OWN, read, Over::Project(p), sought, f)?),
+            (None, Places::Intent(i)) => Channel::Intent(i.clone()),
+            (Some(named), _) => named,
+            (None, Places::All | Places::Thread { .. }) => return refuse(Refusal::OutOfScope),
+        };
+        let key = self.reach(read, &scope.read, &Place::main(channel))?;
+        Ok(self.b.pass(OWN, read, Over::Channel(&key), sought, f)?)
     }
 
     fn batch(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId], cut: Cut) -> Result<Vec<Message>> {

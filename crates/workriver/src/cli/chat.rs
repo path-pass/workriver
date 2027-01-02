@@ -24,6 +24,7 @@ pub enum Command {
         #[arg(value_parser = id)]
         message: String,
     },
+    Find(super::find::Find),
     #[command(group(clap::ArgGroup::new("place").required(true).args(["project","intent"])))]
     #[command(group(clap::ArgGroup::new("whom").required(true).args(["to","ask"])))]
     Post {
@@ -153,6 +154,7 @@ impl Command {
                 out.write_all(text.as_bytes()).or_else(output_error)?;
                 return copies(one.message.attachments.iter().map(|a| (&a.file,format!("/api/attachments/{}",a.id))),out)
             }
+            Self::Find(find) => return find.run(out),
             Self::Settle { question } => {
                 request(&format!("/api/questions/{question}/settle"),Some(b"{}"))?;
                 return writeln!(out,"question {question} settled").or_else(output_error)
@@ -186,7 +188,7 @@ impl Command {
     }
 }
 
-fn id(s: &str) -> Result<String, &'static str> {
+pub(super) fn id(s: &str) -> Result<String, &'static str> {
     crate::ids::canonical_id("id",s).map(str::to_owned).map_err(|_|"use a full id")
 }
 

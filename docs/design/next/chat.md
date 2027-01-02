@@ -266,6 +266,10 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
     pub fn full(&self, read: &B::View<'_>, scope: &Scope, message: MessageId) -> Result<Message>;
     /// Several messages by id, each as a page gives it: a long one as its beginning.
     pub fn beginnings(&self, read: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<Message>>;
+    /// For a search (section 10): `f` gets each message in scope, or of `channel` alone, the largest
+    /// id first, until it gives false. `Words` is its phrases: what each matches, and the excerpt.
+    pub fn pass(&self, read: &B::View<'_>, scope: &Scope, channel: Option<Channel>, sought: &Sought,
+                f: &mut dyn FnMut(Passed) -> Result<bool, Fault>) -> Result<()>;
     /// The user's unread messages in these projects, per place that has any.
     pub fn unread(&self, read: &B::View<'_>, scope: &Scope, projects: &BTreeSet<ProjectId>) -> Result<Vec<Unread>>;
 }
@@ -396,6 +400,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 | `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | The notice to the sender under [delivery.md](delivery.md) section 9. (The message a close leaves in the agent's place is written by `agents`, in the unit that records the agent closed, also for a close the machine service ended; a stop that took effect leaves none as built: [permissions.md](permissions.md) X7) |
 | `delivery` | `Addressed`, through the `Deliver` it built; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
 | `node` | `new` with `work`'s `team_of` and `delivery::deliverer`; `reader` for the modules not built yet | Assemble |
+| The view of a search | `pass`, `beginnings`, `Words`, with the caller's scope | `chat find` (section 10) |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and the routing (`Routed`) | Section 5 |
 
 ## 5. Who reads, who posts **[one-way]**
@@ -641,7 +646,7 @@ message and the form it is given in; the user's read position; system messages.
 - reactions
 - editing, edit history, deleting
 - direct messages
-- search
+- a search box for the user (an agent's search: section 10)
 - presence, "is typing"
 - push notifications
 - several devices for one user
@@ -666,3 +671,94 @@ picks one recipient. The owner appears once, as the default. The page hides mess
 signed by workriver to an agent or role by default, preserving links and thread roots
 ([page.md](page.md) 7.1 and 8.1, the user, 2026-12-24). This is a display choice only.
 The messages, their positions and their deliveries stay the same.
+
+## 10. Searching by words
+
+`workriver chat find` finds a message, or a gate, by words that stand in it, for a manager or a
+teamlead whose memory was cut down and who needs what was decided, word for word. It ranks
+nothing, sums up nothing and keeps nothing of its own: no index, no second copy of a text.
+
+**Who** (permissions.md R29): a manager in its project, a teamlead in its intent, by role. Without
+a place it searches all its caller reads; `--intent` is one intent's channel with its threads,
+`--project` the project's own channel without its intents. Only rows of those places leave the
+query, so no count, time or place to go on from tells of another.
+
+**What is searched**
+
+| | Default | `--by user` | `--all` |
+|---|---|---|---|
+| What the user and the agents post; questions of `--ask` with their titles and options | yes | the user's | yes |
+| The notices that may hold the user's words | yes | yes | yes |
+| A gate's title, text and options | yes | no | yes |
+| Deliveries, findings, handoffs, notes, workriver's other notices, a schedule's runs | no | no | yes |
+
+- **The notices that may hold the user's words** are workriver's, of six kinds of record:
+  `gate_answered`, `finding_decided`, `finding_noted`, `task_noted`, `task_dropped`, `intent`. What
+  the user writes with such an act stands in them unchanged. The kinds are a filter, no proof of who
+  wrote: an agent's act can cause one. So each is shown as workriver's notice, "which may hold the
+  user's words", and only the user's own post is shown as theirs.
+- `--by agent:ID` is that author's alone: of the default's kinds, or with `--all` of every kind.
+- A gate's words are in its task alone. It is matched at the message of its making, the root of its
+  thread, and only if its intent and its root are that message's. An option picked is said to be an
+  agent's words.
+- **Two marks keep a post of the user's from being taken for an instruction**: it was asked back;
+  or it answers a question, whose words and choices are the asking agent's. The post's draft names
+  the question, also once that is open again.
+- Ended and abandoned intents are searched like any other.
+
+**What is never found**, also not with `--all`, and the command that shows it. So nothing found is no
+proof that the user never decided it.
+
+| | |
+|---|---|
+| To-dos, goals, briefs, the project's rules | `todo list`, `todo show`, `intent show`, `brief` |
+| A note on a finding, and a decision of one changed, once its intent has ended; why a finding that was put off is dropped | `task show --full` |
+| The note with an intent that is done, abandoned or replaced | `intent show` |
+| What was answered to an approval | – |
+| The names of files and what they hold | a hit says how many files it has, as in `chat read` |
+
+**What matches.** One to five phrases of at most 100 characters; all must stand in the same message or
+gate, none from a title into the text or from one option into another.
+
+- Upper and lower case are the same. So are full and half width of Latin letters, digits and signs
+  (`ＰＲ`, `pr`), not of kana.
+- Between two characters of which one is Chinese, Japanese or Korean, blanks, the marks `* _ ~`, the
+  backtick and one line end, with the `>` after it, are skipped, in any order. Between two others only
+  the marks are, and a space in the phrase stands for a blank or a line end, with any more blanks and
+  marks around it and at most one line end.
+- What hides in a text or turns its order of reading is taken out of a gate's and a question's words
+  before, as it is of a post when it is written.
+- Nothing reaches over an empty line or from one cell of a table into the next. Simplified and
+  traditional characters are not the same, nor are two words of one meaning.
+
+Each phrase is a pattern of the crate `regex`, every character escaped, so its time is linear in the
+text. Turned down: SQLite's trigram index, which finds no word of two characters, the usual length
+in Chinese, and says no error; `instr` and `LIKE`, which miss a word with a mark or a line end in it.
+
+**The answer**
+
+- Newest first, 10 hits, `--limit` up to 50. One message is one hit: where its gate matches, the gate.
+  Of a title or an option the answer holds the beginning; it is matched whole.
+- A hit has its head as in `chat read` (a gate its id, time, title and how it was answered), the marks,
+  the intent's title and the record's name, and one line of at most 120 characters around the
+  first place of the first phrase. What others wrote is behind the prefix or in quotes.
+- The end says how many were found and shown, how far back was read, what was left out, and with
+  more to come `Older: the same command with --before ID`.
+- `--since` and `--until` are a day or a minute in UTC, the last one whole, and go by the time written.
+
+**How it reads**
+
+- **One order for reading, showing and going on: the id.** It is the search's alone, for a project's
+  rows have no common `pos`. `--before` is a bound on it: the last hit shown, if more were found; else
+  the last message read, when the time was over. So every hit comes once.
+- It reads for about 10 seconds, one message at least, then answers with what it has. Of a hit it keeps
+  what is shown, never the text. A gate or a question that cannot be read is a fault, not a miss.
+- **One search at a time** in the data service, the making of its patterns with it. The next waits up
+  to 10 seconds, without a thread or a connection, then is told that another runs
+  (`chat.find_busy`). The permit ends with the reading, not with the request.
+- The phrases are in no log and no error.
+
+**When an index pays**: when a usual search often ends before the beginning. On made-up messages and
+a busy Mac the default took 5 to 11 ms over 36 hours of them, about 0.7 s over six months (725,000
+messages, 1.5 GB), and the first search of all from the disk 8 to 13 s. Then, first a partial index of
+the rows with the user's words, and after it pairs of characters as a sieve before the pattern.
