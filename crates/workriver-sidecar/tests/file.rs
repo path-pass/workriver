@@ -113,22 +113,25 @@ fn a_file_of_a_format_this_version_does_not_know_is_not_touched() {
 
 /// A file that has tables and no `format` is no new file: nothing says how its rows are to be
 /// read, so no writer takes it up and nothing in it is changed, its journal mode included. Red: a
-/// file of format 3 that lost the key marked as one of format 4, which no row can be written to.
+/// file of format 3 that lost the key, or the table it is in, marked as one of format 4, which no
+/// row can be written to.
 #[test]
 fn a_file_with_tables_and_no_format_is_not_touched() {
-    let dir = output_dir();
-    let path = dir.path().join("output.sqlite");
-    old_file(&path)
-        .execute_batch("INSERT INTO event(generation, turn, kind, at, body, raw) VALUES (1, 0, 'message', 't', '{}', '{}');
-                        DELETE FROM meta WHERE key = 'format'; PRAGMA journal_mode = DELETE;")
-        .unwrap();
-    let before = std::fs::read(&path).unwrap();
-    let refused = [Writer::open(&path, 2).err(), Reader::open(&path).err()];
-    assert!(std::fs::read(&path).unwrap() == before, "the file was written to");
-    for e in refused {
-        assert_eq!(e.unwrap().to_string(), "the output file has tables and no format");
+    for lost in ["DELETE FROM meta WHERE key = 'format'", "DROP TABLE meta"] {
+        let dir = output_dir();
+        let path = dir.path().join("output.sqlite");
+        old_file(&path)
+            .execute_batch(&format!("INSERT INTO event(generation, turn, kind, at, body, raw) VALUES (1, 0, 'message', 't', '{{}}', '{{}}');
+                                     {lost}; PRAGMA journal_mode = DELETE;"))
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let refused = [Writer::open(&path, 2).err(), Reader::open(&path).err()];
+        assert!(std::fs::read(&path).unwrap() == before, "the file was written to: {lost}");
+        for e in refused {
+            assert_eq!(e.map(|e| e.to_string()).as_deref(), Some("the output file has tables and no format"), "{lost}");
+        }
+        assert!(!dir.path().join("output.sqlite-wal").exists(), "{lost}");
     }
-    assert!(!dir.path().join("output.sqlite-wal").exists());
 }
 
 /// A file with nothing in it is made new, as one that is not there: a start that ended before its
@@ -360,7 +363,7 @@ fn a_damaged_frame_is_its_row_s_error_alone() {
     let empty = zstd::bulk::compress(b"", 3).unwrap();
     let text = String::from_utf8(plain.clone()).unwrap();
     type Value<'a> = &'a dyn rusqlite::ToSql;
-    let cases: [(&str, i64, Value, Value); 17] = [
+    let cases: [(&str, i64, Value, Value); 18] = [
         ("a byte of the checksum", 2, &sent, &changed(&|b| b[end] ^= 1)),
         ("a byte of the content", 2, &sent, &changed(&|b| b[end / 2] ^= 1)),
         ("cut", 2, &sent, &changed(&|b| b.truncate(end))),
@@ -371,6 +374,7 @@ fn a_damaged_frame_is_its_row_s_error_alone() {
         ("more bytes than said", 2, &(sent - 1), &blob),
         ("fewer bytes than said", 2, &(sent + 1), &blob),
         ("as large as it is kept", 2, &blob.len(), &blob),
+        ("the frame of nothing, which is larger", 2, &0, &empty),
         ("an empty BLOB", 2, &sent, &Vec::<u8>::new()),
         ("a BLOB of no size", 2, &rusqlite::types::Null, &blob),
         ("a size that is no number", 2, &"many", &blob),

@@ -1425,8 +1425,9 @@ fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
 
 /// T9 (Lines; M3's delta methods): a `delta` row says of which row kind its item is (4.3: `of`),
 /// so a reader joins it to that item's block: a message's and a plan's text, a reasoning's, a
-/// command's or a file change's output. Evidence of the adapter's rule, never of Codex. Red: a
-/// reasoning's or a command's output taken for a message's text.
+/// command's or a file change's output. It has the piece's text, and no frame that would have it
+/// too. Evidence of the adapter's rule, never of Codex. Red: a reasoning's or a command's output
+/// taken for a message's text; the text of one method lost.
 #[test]
 fn t9_a_delta_names_the_kind_of_its_item() {
     let mut l = rig(launch(None, None));
@@ -1440,21 +1441,20 @@ fn t9_a_delta_names_the_kind_of_its_item() {
         ("item/fileChange/outputDelta", "call_2", "output"),
     ];
     for (method, id, _) in deltas {
-        l.line(nf(method, json!({"threadId": "th1", "turnId": "t1", "itemId": id, "delta": "x"})));
+        l.line(nf(method, json!({"threadId": "th1", "turnId": "t1", "itemId": id, "delta": format!("text of {method}")})));
     }
     l.flush();
-    let got: Vec<(String, String)> = l.rows("delta").iter().map(|r| (r.body["item"].as_str().unwrap_or_default().to_owned(), r.body["of"].as_str().unwrap_or_default().to_owned())).collect();
-    let want: Vec<(String, String)> = deltas.iter().map(|(_, id, of)| ((*id).to_owned(), (*of).to_owned())).collect();
-    assert_eq!(got, want);
+    let got: Vec<(Value, Option<Vec<u8>>)> = l.rows("delta").into_iter().map(|r| (r.body, r.raw)).collect();
+    assert_eq!(got, deltas.map(|(method, id, of)| (json!({"item": id, "of": of, "text": format!("text of {method}")}), None)));
     // Each `of` is of the page's type, whose reader fails at once on any other.
     let page = workriver_sidecar::testing::page_delta_of();
-    assert!(got.iter().all(|(_, of)| page.contains(of)), "{got:?} against the page's DeltaOf {page:?}");
+    assert!(deltas.iter().all(|(_, _, of)| page.iter().any(|p| p == of)), "the page's DeltaOf: {page:?}");
 }
 
 /// T9 (Lines; frames the binary was not made to send). A delta loses its frame only for a piece
-/// that is kept (4.1): one that names no item, or whose text is missing or no string, is the
-/// frame, whole. Evidence of the adapter's rule, never of Codex. Red: a `delta` row of no item or
-/// with a null text, and the frame gone.
+/// that is kept (4.1): one that does not name its thread, its turn and its item, or whose text is
+/// missing or no string, is the frame, whole. An empty name is none. Evidence of the adapter's
+/// rule, never of Codex. Red: a `delta` row of no item or with a null text, and the frame gone.
 #[test]
 fn t9_a_delta_with_no_piece_is_kept_whole() {
     let mut l = rig(launch(None, None));
