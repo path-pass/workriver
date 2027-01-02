@@ -9,13 +9,13 @@ For an agent the user starts by hand. Read the reason with the user.
 Explain what each choice costs. Leave any decision to close an agent,
 remove a machine or replace data to the user.
 
-**Move nothing and end nothing by hand**, except in the last part, "Go back
-to the version before an upgrade". Stopping the services leaves agents
-running. A dev server, watcher or background build an agent left running can
-keep changing project files. Workriver's sweep can find such a command only
-by the marker in its environment. If the marker is gone or unreadable, the
-sweep cannot find it. Moving the directory takes away the records the sweep
-needs.
+**Move nothing and end nothing by hand**, except as (b), (c) and the last part,
+"Go back to the version before an upgrade", say. Ctrl+C in a terminal that runs
+workriver leaves the agents running; stopping the Linux services ends them too.
+A dev server, watcher or background build an agent left running can keep
+changing project files. Workriver's sweep can find such a command only by the
+marker in its environment. If the marker is gone or unreadable, the sweep
+cannot find it. Moving the directory takes away the records the sweep needs.
 
 ## Which record is older?
 
@@ -26,11 +26,14 @@ needs.
   after restart. Other machines and the page can still write. Read the
   machine log. An affected agent can check its own pending request with
   `workriver kept N`. A missing answer can mean the write already took
-  effect. Do not repeat it. The always-on machine cannot be removed or
-  given a new table under the same id. See (a) and (c).
-- **One agent's file.** Only that agent is refused. The user closes it and
-  starts a new agent with a new file. Work still waiting in the old file
-  will not be done. There is no reason to replace the machine for this.
+  effect. Do not repeat it. No machine is given a new table under the same
+  id. Another computer is removed and joins again, see (b). The always-on
+  machine cannot be removed, see (a) and (c).
+- **One agent's file.** Only that agent's present start is refused. The user
+  closes it. A manager or a teamlead can be started again with the same
+  file; a message that file still holds to do may then be done twice. A
+  worker's teamlead starts another worker, and what waited for the closed
+  one is not done. There is no reason to replace the machine for this.
 - **The data service's records.** The page says “This data is older than
   what machines have applied” and names the machine and what the data lacks.
   “Work assignments are paused, but you can still read everything.”
@@ -63,22 +66,55 @@ appears afterwards, that proves nothing. Workriver makes no backup.
 
 Without a newer copy, this keeps the records that remain. Missing records
 stay missing. This choice is unavailable for the always-on machine.
-Removal and rejoining are still to come.
-- **Other computers (L4 and L7).** The user removes each machine that gave
-  proof and joins it again with a new id. Its agents close, running turns
-  end and pending starts fail. Its intents must be superseded and delegated
-  again. Unpushed work stays on that computer. A mirror can keep code whose
-  line the older data no longer knows.
+
+**A removed machine never comes back under its old id.** The same computer
+joins again as a new machine, with a new and empty data directory. First step
+1 for every machine that gave proof, then the others for each:
+
+1. In **Machines** the user opens the menu of its card, clicks **Remove** and
+   reads what it says. Its agents are marked closed, running turns are lost
+   and pending starts fail. When the last machine that gave proof is removed,
+   work can be assigned again. Until then no machine can be added.
+2. On a Mac the user presses Ctrl+C in workriver's terminal there, starts
+   `machine` once more with the old directory and stops it: that ends the
+   agents the removal left running. On Linux step 3 ends them.
+3. The user clicks **＋ machine**, enters a name and the ssh name, clicks
+   **Add** and **Copy the command that joins it**. They paste it on that
+   computer with ` --data /a/new/directory` at its end: an absolute path that
+   does not exist yet, in a folder that does. Without it the command finds
+   the old directory and refuses. If it asks whether the agents may start
+   again, the answer is `y`. On a Mac the user runs the command it prints.
+4. The new card says **connected**. The user clicks **Add harness** on it.
+
+The old directory stays where it is, and nobody deletes it: its `repos/` holds
+the work not pushed. A mirror can keep code whose line the older data no
+longer knows.
+
+Nothing of the old machine starts by itself on the new one:
+
+- An intent under way there: the user or the manager supersedes it and
+  delegates its successor. If its team had finished, it can be opened again
+  on another machine instead:
+  `workriver intent start-again INTENT --reopen --machine MACHINE`.
+- A manager that ran there: in **Project settings** the user clicks **Change
+  machine** and, if the page says so, starts the manager again.
 
 ### (c) Start with new data
 
-Only if the user accepts losing **every record**. The first step will be
-to end the old agents through workriver. Until then, services started on
-another directory leave the old agents running and unseen. Keep the old
-directory. With separate service directories a fresh start needs two
-new directories. The old machine's `repos/` holds the agents' unpushed work. The user must
-register every project and join every machine again. This cannot get the
-user back to work yet. Password sign-in comes in C3.
+Only if the user accepts losing **every record**. The old directory stays: its
+`repos/` holds the work not pushed.
+
+1. Stop workriver on every machine and end the agents, as in step 1 of the
+   last part. Services started on another directory neither end nor show
+   agents that still run.
+2. On the always-on machine, or the one Mac, the user runs the installed
+   version's installer with a directory that does not exist yet, in a folder
+   that does: `~/workriver/VERSION/install.sh --data /a/new/directory`. On a
+   Mac they then run the two start commands it prints.
+3. They set the page's password with the `account password` command it
+   prints, and sign in.
+4. They join every other machine again, as in step 3 of (b), each with a new
+   directory too, and add the harnesses and every project.
 
 ## Go back to the version before an upgrade
 
