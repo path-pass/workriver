@@ -4223,6 +4223,28 @@ fn x3_s_notice_is_written_when_the_teamlead_s_close_is_accounted_not_when_it_is_
     t.no_failures();
 }
 
+/// X3 leaves a finished team's teamlead open while a question of its own waits for the user: closed,
+/// it would take the question off the user's list. Settled, it is closed.
+#[test]
+fn x3_leaves_a_teamlead_whose_question_waits_open() {
+    let t = up();
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    t.turn_done(&lead, "h0");
+    let card = asks_the_user(&t, &lead, "Who deletes the old rows?");
+    finish(&t);
+    t.handle(Event::Changed);
+    t.run();
+    assert!(closes_by(&t, &lead).is_empty(), "its question waits");
+    let n = &t.k.w.n;
+    workriver::inputs::question::settle(n.b, n.chat, &n.caller_of(&workriver::agents::reference(&t.agent(&lead))), &card).unwrap();
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!(closes_by(&t, &lead), ["workriver"]);
+    t.no_failures();
+}
+
 /// X3 leaves open a finished team's teamlead that a request of its own waits on (an approval
 /// pending with the user), and a teamlead the user closed is not closed again.
 #[test]

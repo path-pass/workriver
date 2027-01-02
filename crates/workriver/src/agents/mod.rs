@@ -1443,8 +1443,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     }
 
     /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by
-    /// workriver once it is idle, none of its requests is pending and no delivery to it is
-    /// waiting or in progress (permissions.md 7.3; README 5.2), all read in its own unit. What
+    /// workriver once it is idle, none of its requests is pending, no question of its own waits
+    /// for the user and no delivery to it is waiting or in progress (permissions.md 7.3; README 5.2), all read in its own unit. What
     /// waits for it keeps it open: X3 runs again when that is settled. The manager is told
     /// when the close is accounted, not here ([`Agents::team_closed`]). Run again, it closes
     /// none twice.
@@ -1461,7 +1461,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 if !work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
                     return Ok(());
                 }
-                if inputs::pending_of(self.b, view, id)? || !delivery::waiting(self.b, view, id)?.is_empty() {
+                if inputs::pending_of(self.b, view, id)? || !inputs::question::waiting(self.b, view, Some(id))?.is_empty() || !delivery::waiting(self.b, view, id)?.is_empty() {
                     return Ok(());
                 }
                 let g = a.generation;
