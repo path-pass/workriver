@@ -562,7 +562,7 @@ fn a_question_not_waited_for_has_one_card_however_often_its_row_comes() {
 
 /// A row of a sidecar from before the questions, one that asks nothing and one whose form this
 /// build does not read are the output they are; one in which nothing shows is left out, and one whose
-/// text alone shows nothing has the first title that does. None of them holds up what comes after.
+/// text alone shows nothing has the first title that does, in the list too. None of them holds up what comes after.
 /// Red: a fault, which would stop the copy at that row for good.
 #[test]
 fn a_row_that_can_be_no_card_is_passed_over() {
@@ -580,4 +580,6 @@ fn a_row_that_can_be_no_card_is_passed_over() {
     ]);
     let cards = questions(&w);
     assert_eq!(cards.iter().map(|c| c.5.as_str()).collect::<Vec<_>>(), ["How many?", "Which colour?\n- red\n- blue"]);
+    let list = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap().questions;
+    assert_eq!(list.iter().map(|q| (q.title.as_str(), q.more)).collect::<Vec<_>>(), [("How many?", 1), ("Which colour?", 1)], "the list names it as its card does");
 }

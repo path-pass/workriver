@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
-use workriver_chat::{Chat, ChatStore, Message, Quiet, RecordRef, clean, one_line};
+use workriver_chat::{Chat, ChatStore, Message, Quiet, RecordRef, clean, one_line, shows_nothing};
 use workriver_unit::{Fault, FaultKind};
 
 use super::store::Own;
@@ -55,9 +55,11 @@ impl Asked {
         serde_json::from_str(stored).ok()
     }
 
-    /// The first thing it asks, which names it in a list.
+    /// What names it in a list: the first title that shows something, else the first.
     pub fn title(&self) -> &str {
-        self.questions.first().map_or("", |q| &q.title)
+        let mut titles = self.questions.iter().map(|q| q.title.as_str());
+        let first = titles.next().unwrap_or_default();
+        if shows_nothing(first) { titles.find(|t| !shows_nothing(t)).unwrap_or(first) } else { first }
     }
 }
 
@@ -211,7 +213,7 @@ pub(super) fn ask<B: InputsStore + AgentsStore + WorkStore + ProjectsStore + Cha
         let ids = waits.join(", ");
         return Err(Error::Invalid(Why::new("inputs.questions_full", format!("You have {} open questions: message {ids}. Settle one, or wait for an answer.", waits.len())).with("questions", &ids)));
     }
-    let text = if workriver_chat::shows_nothing(&p.text) { ask.title.clone() } else { format!("{}\n\n{}", ask.title, p.text) };
+    let text = if shows_nothing(&p.text) { ask.title.clone() } else { format!("{}\n\n{}", ask.title, p.text) };
     let asked = Asked { questions: vec![ask], at: humantime::format_rfc3339_millis(crate::ids::now()).to_string() };
     put(b, chat, unit, by, agent, p.place.clone(), &text, &asked, p.draft.as_ref().map(|d| d.as_str()))
 }

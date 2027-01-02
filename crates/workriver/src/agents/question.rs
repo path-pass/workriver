@@ -59,8 +59,7 @@ pub fn cards<'r, B: AgentsStore + InputsStore + WorkStore + ChatStore>(b: &B, ch
         }
         let questions = questions.into_iter().map(|q| Question { title: line(&q.title), options: q.options.iter().map(|o| line(o)).collect() }).collect();
         let asked = Asked { questions, at: row.at.to_string() };
-        // Of a text that shows nothing the card says the first title that does.
-        let text = std::iter::once(&text).chain(asked.questions.iter().map(|q| &q.title)).find(|t| !shows_nothing(t)).unwrap_or(&text);
+        let text = if shows_nothing(&text) { asked.title() } else { &text };
         match card(b, chat, agent, &draft(file, generation, row.seq), text, &asked) {
             Ok(()) => {}
             Err(Error::Fault(f)) => return Err(f),
