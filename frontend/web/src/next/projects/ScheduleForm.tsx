@@ -56,9 +56,14 @@ export function ScheduleForm({ project, schedule, next, onSaved, onCancel }: { p
   const misread = of(first.error) !== undefined
   const error = act.error ?? (misread ? first.error : null)
   const refusal = (at: ReturnType<typeof of>) => error !== null && of(error) === at && <RefusalLine error={error} />
+  // What is put back to what the schedule has is not changed, and goes on as it is now.
+  const write = (v: string) => {
+    act.clear()
+    setWritten(v === schedule?.text ? null : v)
+  }
   const pick = (r: ScheduleRule) => {
     act.clear()
-    setPut(r)
+    setPut(schedule && sameRule(r, schedule.rule) ? null : r)
   }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -72,7 +77,7 @@ export function ScheduleForm({ project, schedule, next, onSaved, onCancel }: { p
       {/* While it is being saved it is what is saved: no change, no Cancel. */}
       <fieldset disabled={act.busy} className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-col gap-1">
-          <Field label={t('schedules.text')} value={text} onChange={v => (act.clear(), setWritten(v))} lines={6} required />
+          <Field label={t('schedules.text')} value={text} onChange={write} lines={6} required />
           {refusal('text')}
         </div>
         <RadioGroup value={rule.kind} onValueChange={k => pick(schedule?.rule.kind === k ? schedule.rule : start(k))} className="flex gap-4">

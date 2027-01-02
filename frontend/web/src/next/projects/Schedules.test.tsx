@@ -417,6 +417,39 @@ describe('the form', () => {
     expect(svc.posts).toEqual([['edit', 'a', { rule: { ...rule, at: '11:00' } }], ['edit', 'a', { text: 'another text' }]])
   })
 
+  it.each([['', null], [', also after a refused save', refused('projects.not_open')]])('a field put back to what the schedule has is not changed: it shows and keeps what another page wrote%s', async (_, refuse) => {
+    const rule = { kind: 'daily', at: '08:00', zone: 'Etc/GMT+4' } as const
+    const now = schedule('a', { rule })
+    const save = async () => {
+      svc.refuse = refuse
+      if (refuse) await press(button('Save'))
+      Object.assign(svc, { refuse: null, posts: [] })
+    }
+    svc.list = list(now)
+    await show()
+    await change('a')
+    await write(area(), `${now.text}!`)
+    await save()
+    await write(area(), now.text)
+    await write(time(), '11:00')
+    await reread(list({ ...now, text: 'do a\nas another page has it' }))
+    expect(area().value).toBe('do a\nas another page has it')
+    await press(button('Save'))
+    expect(svc.posts).toEqual([['edit', 'a', { rule: { ...rule, at: '11:00' } }]])
+
+    svc.list = list(now)
+    await reread(svc.list)
+    await change('a')
+    await write(time(), '11:00')
+    await save()
+    await write(time(), '08:00')
+    await write(area(), 'do a, in other words')
+    await reread(list({ ...now, rule: { ...rule, at: '10:00' } }))
+    expect(time().value).toBe('10:00')
+    await press(button('Save'))
+    expect(svc.posts).toEqual([['edit', 'a', { text: 'do a, in other words' }]])
+  })
+
   it('shows a refusal beside what it is of, until that is changed; any other by Save', async () => {
     await add()
     await write(area(), 'x')
