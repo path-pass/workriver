@@ -1388,9 +1388,10 @@ fn t9_an_mcp_call_that_failed_has_its_error_as_its_output() {
 
 /// T9 (Lines; an MCP result as Codex's schema has it: `content`, `structuredContent`, `_meta`).
 /// A picture an MCP call returned is in the frame its row keeps, and not in its `body` a second
-/// time (4.1). Only one in the `content` of a result: the rest of it, an error, an input and a
-/// dynamic tool's output stay as they came. Evidence of the adapter's rule, never of Codex. Red:
-/// the picture's base64 in the body; an object that looks like one changed elsewhere.
+/// time (4.1). Only one in the `content` of a result, of a call that ended `completed`: the rest
+/// of it, an error, a failed call's result, an input and a dynamic tool's output stay as they
+/// came. Evidence of the adapter's rule, never of Codex. Red: the picture's base64 in the body;
+/// an object that looks like one changed elsewhere; a failed call that lost its picture.
 #[test]
 fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
     let mut l = rig(launch(None, None));
@@ -1401,12 +1402,13 @@ fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
     let noted = json!({"type": "image", "data": data, "mimeType": "image/jpeg", "annotations": null});
     let whole = json!({"content": [image], "image": image});
     let result = json!({"content": [text, image, noted], "structuredContent": whole, "_meta": whole});
-    let mcp = |id: &str, result: Value, error: Value| json!({"type": "mcpToolCall", "id": id, "server": "s", "tool": "t", "status": "completed", "arguments": whole, "result": result, "error": error});
-    let frame = item("completed", "t1", mcp("mcp_1", result, Value::Null));
+    let mcp = |id: &str, status: &str, result: Value, error: Value| json!({"type": "mcpToolCall", "id": id, "server": "s", "tool": "t", "status": status, "arguments": whole, "result": result, "error": error});
+    let frame = item("completed", "t1", mcp("mcp_1", "completed", result, Value::Null));
     l.line(frame.clone());
-    l.line(item("completed", "t1", mcp("mcp_2", Value::Null, whole.clone())));
-    l.line(item("started", "t1", mcp("mcp_3", whole.clone(), Value::Null)));
+    l.line(item("completed", "t1", mcp("mcp_2", "completed", Value::Null, whole.clone())));
+    l.line(item("started", "t1", mcp("mcp_3", "inProgress", whole.clone(), Value::Null)));
     l.line(item("completed", "t1", json!({"type": "dynamicToolCall", "id": "dyn_1", "tool": "t", "arguments": whole, "contentItems": [image]})));
+    l.line(item("completed", "t1", mcp("mcp_4", "failed", whole.clone(), Value::Null)));
     l.flush();
     let rows = l.rows("tool");
     let short = json!({"type": "image", "mimeType": "image/jpeg", "bytes": 5000, "sha256": sha256});
@@ -1416,6 +1418,7 @@ fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
     assert!(rows[1].body["output"] == whole, "an error");
     assert!(rows[2].body["output"] == whole, "a call that has not ended");
     assert!(rows[3].body["output"] == json!([image]), "a dynamic tool's output");
+    assert!(rows[4].body["output"] == whole, "a failed call's result");
     assert!(rows.iter().all(|r| r.body["input"] == whole), "an input");
     assert!(rows[1..].iter().all(|r| r.body.get("pictures").is_none()), "a row that lost none");
 }

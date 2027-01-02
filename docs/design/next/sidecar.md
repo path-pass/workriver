@@ -968,7 +968,7 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   | From | The list | The block |
   |---|---|---|
   | Claude | `output` | `{"type": "image", "source": {"type": "base64", "media_type", "data"}}` |
-  | Codex, an MCP call's result | `output.content` | `{"type": "image", "data", "mimeType"}` |
+  | Codex, the result of an MCP call of status `completed` | `output.content` | `{"type": "image", "data", "mimeType"}` |
 
   Only when its type is `image/…`, its `data` is longer than 4 KiB and base64 throughout, and
   **this very row keeps the frame** and fits a page with it (4 MiB, the frame counted as
@@ -978,10 +978,11 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   has to fit. A reader goes by it alone and never by a block's shape: a tool can itself return
   the length and the SHA-256 of a picture it did not give. Of several results in one
   frame the first row alone keeps it, so the others keep their pictures. Everything else stays as
-  it came: a request and its options, a tool's `input`, `structuredContent`, `_meta`, an error.
-  The adapter says where the blocks are, since it knows the shapes; the core, which knows the row
-  that took the frame, takes the bytes out. The harness's own frame may hold the picture twice, as Claude's does; compressed
-  (below), both together take less room than one as base64.
+  it came: a request and its options, a tool's `input`, `structuredContent`, `_meta`, an error,
+  the result of a call that failed. The adapter says where the blocks are, since it knows the
+  shapes; the core, which knows the row that took the frame, takes the bytes out. The harness's
+  own frame may hold the picture twice, as Claude's does; compressed (below), both together take
+  less room than one as base64.
 - **"As received" at the edges.** `raw` holds the line's bytes whether or not they are
   valid UTF-8: SQLite stores the bytes as given, compressed or not, and the reader hands
   them back as bytes (the page shows a byte that is no text as a replacement mark). A line

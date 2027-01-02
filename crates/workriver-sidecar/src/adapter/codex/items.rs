@@ -158,7 +158,7 @@ impl Codex {
             ("mcpToolCall", _) => {
                 let title = format!("{}/{}", item["server"].as_str().unwrap_or_default(), item["tool"].as_str().unwrap_or_default());
                 let mut call = tool("mcp", json!(title), json!({"input": item.get("arguments"), "output": item.get("result").filter(|r| !r.is_null()).or(item.get("error"))}));
-                if let Fact::Output(e) = &mut call && !started {
+                if let Fact::Output(e) = &mut call && !started && item["status"] == "completed" {
                     e.pictures = pictures(&item["result"]);
                 }
                 Some(call)
