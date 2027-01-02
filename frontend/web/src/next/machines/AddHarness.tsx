@@ -1,8 +1,8 @@
 // W33. An automatic choice stays a search on the machine, even when
 // its result fills the field. Only an edit supplies a path to execute.
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Plus } from 'lucide-react'
-import { editedStrict, visible, visibleStrict } from '@/content/visible'
+import { visible, visibleLine } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { Input } from '@/ui/primitives/input'
@@ -32,6 +32,7 @@ function Programs({ machine, onAdded, close }: { machine: Machine; onAdded: (har
   const { t } = useMachinesText()
   const { t: form } = useProjectsText()
   const act = useAct()
+  const id = useId()
   const [choices, setChoices] = useState<Program[]>([])
   const [found, setFound] = useState<Inspection>()
   const [changed, setChanged] = useState(false)
@@ -73,6 +74,7 @@ function Programs({ machine, onAdded, close }: { machine: Machine; onAdded: (har
             const selected = choices.find(p => p.harness === harness)
             const result = found?.programs.find(p => p.harness === harness)
             const path = (result ?? selected)?.path ?? ''
+            const shown = visibleLine(path)
             return (
               <div key={harness} className="flex flex-col gap-2 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -84,11 +86,13 @@ function Programs({ machine, onAdded, close }: { machine: Machine; onAdded: (har
                   {result?.version && <span className="min-w-0 break-all font-mono text-xs">{visible(result.version)}</span>}
                 </div>
                 {selected && (
-                  <Input aria-label={t('programPath', { program: t(harness) })} data-path={harness} disabled={act.busy}
+                  <Input aria-label={t('programPath', { program: t(harness) })} aria-describedby={`${id}${harness}`} data-path={harness} disabled={act.busy}
                     className="font-mono text-xs" spellCheck={false} placeholder={t('pathHint')}
-                    value={visibleStrict(path)}
-                    onChange={e => choose(choices.map(p => p === selected ? { harness, path: editedStrict(path, e.target.value) } : p), harness)} />
+                    value={path}
+                    onChange={e => choose(choices.map(p => p === selected ? { harness, path: e.target.value } : p), harness)} />
                 )}
+                {/* The field holds the path that is sent, its hidden signs with it: here they are seen. */}
+                {selected && shown !== path && <p id={`${id}${harness}`} data-path-shown="" className="break-all font-mono text-xs text-ink-2">{shown}</p>}
                 {result?.reason && <p className="text-xs text-ink-2" data-reason={result.reason}>{t(`reason.${result.reason}`)}</p>}
               </div>
             )

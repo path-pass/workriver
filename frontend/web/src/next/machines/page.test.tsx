@@ -687,39 +687,37 @@ it('checks only the chosen program, draws its version as text and invalidates th
   expect(harnesses).toHaveBeenCalledTimes(1)
 })
 
-it('a found path with signs that nobody sees: shown by their marks, and what is sent after an edit is the path, not its marks', async () => {
+it('the path in the field is the path that is sent; one with signs that nobody sees stands under it by their marks', async () => {
   const { harnesses } = await import('../api/calls')
   const at = (path: string) => ({ request: 'one', machine: 'here', programs: [{ harness: 'claude', path, version: null, reason: 'not_found' }] }) as never
-  // A path that is written with the letters of a mark is that path.
-  for (const path of [...Array<string>(3).fill('/opt/a\u202eb\u00a0c/claude'), '/opt/⟨U+202E⟩/claude', '']) vi.mocked(harnesses).mockResolvedValueOnce(at(path))
+  vi.mocked(harnesses).mockResolvedValueOnce(at('/opt/a\u200bb\u00a0c/claude'))
   await show()
   await act(async () => card('here').querySelector<HTMLButtonElement>('[data-add-harness]')!.click())
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
   await act(async () => dialog.querySelector<HTMLInputElement>('input[value="claude"]')!.click())
   const field = dialog.querySelector<HTMLInputElement>('[data-path="claude"]')!
-  const edit = (change: (v: string) => string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, change(field.value))
+  const put = (path: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, path)
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  const shown = () => dialog.querySelector('[data-path-shown]')?.textContent
   const sent = async () => {
     await act(async () => dialog.querySelector<HTMLButtonElement>('[data-check]')!.click())
     return (vi.mocked(harnesses).mock.lastCall![1] as { programs: { path: string }[] }).programs[0]!.path
   }
-  expect(field.value).toBe('/opt/a⟨U+202E⟩b⟨U+00A0⟩c/claude')
-  await edit(v => `${v}-2`)
-  expect(field.value).toBe('/opt/a⟨U+202E⟩b⟨U+00A0⟩c/claude-2')
-  await edit(v => v.replace('/opt', '/usr'))
-  expect(await sent()).toBe('/usr/a\u202eb\u00a0c/claude-2')
-  // The end of a mark taken away takes its sign with it; one that is typed or pasted is shown by its mark.
-  await edit(v => v.replace('⟨U+202E⟩', '⟨U+202E'))
-  expect(field.value).toBe('/opt/ab⟨U+00A0⟩c/claude')
-  await edit(v => v.replace('/ab', '/a\u200bb'))
-  expect(field.value).toBe('/opt/a⟨U+200B⟩b⟨U+00A0⟩c/claude')
-  expect(await sent()).toBe('/opt/a\u200bb\u00a0c/claude')
-  await edit(() => '/x')
-  await sent()
-  await edit(v => `${v}!`)
-  expect(await sent()).toBe('/opt/⟨U+202E⟩/claude!')
+  expect([field.value, shown()]).toEqual(['/opt/a\u200bb\u00a0c/claude', '/opt/a⟨U+200B⟩b⟨U+00A0⟩c/claude'])
+  expect(document.getElementById(field.getAttribute('aria-describedby')!)!.textContent).toBe(shown())
+  await put(`${field.value}-2`)
+  vi.mocked(harnesses).mockResolvedValueOnce(at('/opt/\nx/claude'))
+  expect(await sent()).toBe('/opt/a\u200bb\u00a0c/claude-2')
+  // A field of one line has no line end: the path that was found has.
+  expect([field.value, shown()]).toEqual(['/opt/x/claude', '/opt/␊x/claude'])
+  // The letters of a mark are letters.
+  for (const path of ['/opt/a⟨U+200B⟩b/other', '/usr/bin/claude']) {
+    await put(path)
+    vi.mocked(harnesses).mockResolvedValueOnce(at(path))
+    expect([await sent(), shown()]).toEqual([path, undefined])
+  }
 })
 
 it('closes the dialog when the machine answers that the program was added', async () => {

@@ -46,22 +46,8 @@ export function visibleStrict(s: string): string {
   return s.replace(EVERY, symbol)
 }
 
-/**
- * What `s` is once what visibleStrict() shows of it was edited into `shown`, in a field: what was
- * left as it was is its own, a mark the character it stands for; what was put in is as it came. A
- * mark that lost one of its letters is gone, as the character it stands for would be.
- */
-export function editedStrict(s: string, shown: string): string {
-  const own = [...s].map(c => ({ c, as: visibleStrict(c) }))
-  const text = (part: typeof own) => part.map(o => o.c).join('')
-  let [i, j, from, to] = [0, own.length, 0, shown.length]
-  for (; i < j && shown.startsWith(own[i]!.as, from); i++) from += own[i]!.as.length
-  for (; i < j && shown.slice(from, to).endsWith(own[j - 1]!.as); j--) to -= own[j - 1]!.as.length
-  const put = shown.slice(from, to)
-  const mark = j - i === 1 ? own[i]!.as : ''
-  const cut = put !== '' && [...mark].some((_, k) => mark.slice(0, k) + mark.slice(k + 1) === put)
-  return text(own.slice(0, i)) + (cut ? '' : put) + text(own.slice(j))
-}
+/** `s` as visibleStrict() draws it, where it is of one line: a tab and a line end are marked too. */
+export const visibleLine = (s: string) => visibleStrict(s).replace(/[\t\n]/g, symbol)
 
 /** What visible() draws, in the pieces a shortening keeps or leaves out whole: a `⟨U+…⟩` mark, any other code point. */
 export function pieces(s: string): string[] {
