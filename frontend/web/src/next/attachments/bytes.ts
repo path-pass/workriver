@@ -7,6 +7,7 @@
 // - A text kind is decoded here and drawn by the page as text.
 // - Anything downloaded is a blob of `application/octet-stream` with `download`.
 // - Never a tab, a frame or a new window made from a blob.
+import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
 import type { Attachment } from '../api/wire'
 
@@ -47,12 +48,12 @@ export async function text(a: Attachment, cap: number): Promise<{ text: string; 
   return { text: new TextDecoder().decode(bytes.slice(0, cap)), size: bytes.byteLength }
 }
 
-/** Downloads the file under its name, as bytes no browser opens. */
+/** Downloads the file under its name as the page shows it, as bytes no browser opens: a name whose end is turned round is not saved as what it looks like. */
 export async function download(a: Attachment): Promise<void> {
   const url = URL.createObjectURL(new Blob([await read(a)], { type: 'application/octet-stream' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = a.name
+  link.download = visible(a.name)
   link.click()
   // The download has taken the URL once the click's task is over.
   setTimeout(() => URL.revokeObjectURL(url), 0)
