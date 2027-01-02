@@ -19,5 +19,7 @@ COPY claude.cjs /home/me/.local/bin/
 RUN cd /home/me/.local/bin && chown -R me:me /home/me/.local && \
     echo 'process.on("SIGTERM", () => { fs.writeFileSync(`${__dirname}/termed`, ""); process.exit() })' >> claude.cjs && \
     printf '#!/bin/sh\n[ "$1" = --version ] && exec echo "2.1.340 (Claude Code)"\nexec node "$0.cjs" "$@"\n' > claude && chmod 755 claude
+# What puts a machine's data back to the first version of the databases.
+COPY first.cjs main-schema-1.sql output-schema-1.sql /srv/
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

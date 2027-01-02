@@ -37,7 +37,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U16 | On the read of a dead sidecar's file and on "generation" (the user repeated both points and went on) | **Changed by decisions 170 and 172 (2026-12-07)**: the next start of the agent reads the entries of the agent's file and states what a dead start left of them; a message waiting is the agent's and goes on; nothing is ended at the death. The data service and the machine service still read nothing of that file for a delivery, leftover processes are still found by the marker, and "generation" has no rules of its own. It was: Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Asked whether the sweep before a spawn still reads a dead start's tool rows: «b», it does not. A sidecar that died is replaced by a new one that resumes the session; messages still waiting are handed to it as usual; the one message that was being handed at the death ends `unknown` and its sender is told. "Generation" is no concept with rules of its own; only the number of each start remains |
 | U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7). workriver installs nothing by itself: the user pastes the command that runs the package's script (the page gives it for every other machine), without sudo and into their own directories (section 10; confirmed 2026-12-29) |
 | U18 | «workriver使用的文件目录的path需要能自定义»; «够了» | One data directory is the default for everything; two places can be set on their own, the database and the repositories with their worktrees; in a configuration file |
-| U19 | «备份先不做» | No backup and no restore in this version, and none before the step that brings a file to a newer schema ([data.md](data.md) section 5) |
+| U19 | «备份先不做» | workriver makes no backup and restores none in this version, also not before the step that brings a file to a newer schema ([data.md](data.md) section 5). Before an upgrade with such a step the installer gives the user the commands for a copy of their own, and a skill goes back with it, on one computer only (section 10) |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
 | U21 | «先这样吧» | A change notice carries only the kind of what changed. Each view that cares reads again |
 | U22 | «问题9我的意思是这一版可以»; «可以»; «可以» | For this version a harness's frame as received (`raw`) stays on the agent's machine; streamed pieces (`delta`) are all kept at the data service; an attachment's bytes are kept at the data service |
@@ -794,7 +794,21 @@ output of every agent of every machine.
     itself, only this account can enter or change.
   - run again, goes on with an install that stopped. From a newer version it upgrades: the link
     moves, the services start again. It asks first when the machine service runs, since that
-    machine's agents start again; without a `y` nothing is changed.
+    machine's agents start again; without a `y` nothing is changed. Where the format of the data
+    changes, the question of the next point takes the place of this one.
+  - before its first write asks the new program, by `check-data --data DIR`, whether that version
+    would change the format of the data ([data.md](data.md) section 5). The answer is the exit
+    status: 0 no, or no data yet; 3 yes; anything else, a program that was killed too, that it
+    cannot be told or that the data are newer, and nothing is changed. At 3 the one question says
+    that the older version cannot open the data after that, and gives the commands to stop
+    workriver and to copy the directory. It takes `yes` in full: a `y`, which an agent may send for
+    the restart, never stands for the change of the data. The user makes the copy, not the installer
+    (the user, 2027-01-01). If one of the two databases is a link, the script stops before the
+    question: a copy would hold the link alone. `check-data --stopped` is another question: 0 only
+    when nobody holds the lock of either service or of any agent. Neither makes a directory, a lock
+    or a database, or changes a record. SQLite may make or rewrite its two side files (`-wal`,
+    `-shm`); what it writes there holds no record. The way back, for a workriver on one computer
+    only, is in [the recovery skill](../../../skills/workriver-recover/SKILL.md).
   - takes the data directory from `--data`, an absolute path; else from the installed unit; else
     it is `~/workriver-data`. **Stated limit**: macOS has no unit, so who has the data elsewhere
     there gives `--data` at every run. A run without it stops when the link `bin` is there and
@@ -816,7 +830,8 @@ output of every agent of every machine.
     before it could be told; the line leaves nothing to which of the two ends first.
   - asks for the page's password in the run that wrote the always-on machine's settings; every
     other run prints the command that sets it.
-  - on macOS and without systemd prints the commands that start the services, and starts none.
+  - on macOS and without systemd prints the commands that start the services, and starts none. After
+    an upgrade it adds that what runs keeps its version until it is stopped and started again.
     On day one start the Mac's machine service from a terminal or a login item.
     Decide its normal startup arrangement after cutover (the user, 2026-12-13).
     The always-on Linux machine uses systemd.

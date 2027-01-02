@@ -76,17 +76,8 @@ impl Store {
         let guard = Guard::install(&mut conn)?;
         let tx = local::begin(&conn)?;
         conn.execute_batch(local::TABLES)?;
-        let stored = match local::meta(&conn, VERSION_KEY)? {
-            None => 0,
-            Some(v) => v.parse::<i64>().ok().filter(|v| *v >= 1).ok_or(Error::BadMeta(VERSION_KEY))?,
-        };
         tx.commit()?;
-        if stored > schema.latest() {
-            return Err(Error::SchemaTooNew { stored, known: schema.latest() });
-        }
-        if stored > 0 {
-            check_database(&conn, &schema.version(stored).tables)?;
-        }
+        let stored = stored(&conn, schema)?;
         for n in stored + 1..=schema.latest() {
             migrate(&conn, &guard, schema, n)?;
         }
@@ -132,6 +123,22 @@ impl Drop for Store {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// The version the database is at, 0 for none yet. It is refused when it is newer than `schema`, or
+/// when its real tables are not those registered at that version.
+pub(super) fn stored(conn: &Connection, schema: &Schema) -> Result<i64> {
+    let stored = match local::meta(conn, VERSION_KEY)? {
+        None => 0,
+        Some(v) => v.parse::<i64>().ok().filter(|v| *v >= 1).ok_or(Error::BadMeta(VERSION_KEY))?,
+    };
+    if stored > schema.latest() {
+        return Err(Error::SchemaTooNew { stored, known: schema.latest() });
+    }
+    if stored > 0 {
+        check_database(conn, &schema.version(stored).tables)?;
+    }
+    Ok(stored)
 }
 
 /// Version `n`'s step, in one transaction with the version's change and the check of the

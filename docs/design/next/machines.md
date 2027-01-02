@@ -1214,6 +1214,9 @@ after cutover («人手动复制不如main切换之后提供机器迁移功能�
 The user on 2026-12-14: «指引反正也是开agent做，写成个skill就行».
 An agent the user starts by hand can read [the recovery skill](../../../skills/workriver-recover/SKILL.md).
 The page shows the reason and the pause.
+The skill also goes back to the version before an upgrade that changed the format of the data,
+with the copy the user made then (services.md section 10). That is for one computer only: the
+other machines would be ahead of the data put back, and only the ways above are left.
 
 ## 8. The failures
 

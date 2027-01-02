@@ -11,6 +11,8 @@ mod node;
 mod account;
 #[path = "entry/product.rs"]
 mod product;
+#[path = "entry/first_release.rs"]
+mod first_release;
 #[path = "entry/harnesses.rs"]
 mod harnesses;
 #[path = "entry/brief.rs"]
@@ -897,11 +899,13 @@ fn store(fx: &Fx) -> workriver::store::rusqlite::Connection {
 /// as well as an intent's, and the store holds one message at a channel's `pos` (chat.md 3.1).
 #[test]
 fn a_channel_has_one_message_at_each_pos() {
-    let (fx, s, user) = served();
+    let (fx, s, _) = served();
     let c = store(&fx);
     let pos = |id: &Value| -> i64 { c.query_row("SELECT pos FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap() };
     for place in [format!("project:{}", fx.w.project), format!("intent:{}", fx.team.intent)] {
-        let say = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": text})))["message"]["id"].clone();
+        // From the manager and to nobody: a message to an agent may bring a notice that it did not
+        // take effect into the channel, between the two.
+        let say = |text: &str| ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place": place, "text": text})))["message"]["id"].clone();
         let (one, two) = (say("one"), say("two"));
         assert_eq!(pos(&two), pos(&one) + 1, "{place}");
         let again = c.execute(
@@ -4367,6 +4371,13 @@ fn waiting_for_the_user_and(extra: impl FnOnce(&World, &Team)) -> Fx {
     })
 }
 
+/// Closes the reviewer of `team`'s blind review, for a test that counts what needs the user. Of one
+/// whose process only ended, the review stands still after 60 s and is counted too.
+fn close_reviewer(w: &World, team: &Team) {
+    let id: String = w.n.raw().query_row("SELECT agent_id FROM task WHERE blind AND intent_id = ?1", [team.intent.as_str()], |r| r.get(0)).unwrap();
+    w.n.set_life(&AgentId::parse(&id).unwrap(), "closed", true);
+}
+
 /// The same thing failing inside the data service again and again is one line of "needs you",
 /// with since when and the machine the service runs on (runtime.md 12.7). Here the pass cannot
 /// make a gate wait: the store refuses it. The service goes on, what failed is not skipped,
@@ -4674,7 +4685,7 @@ fn offer_manager_start_again() {
 /// intent's, how many ended, and the other projects' sum; the machines whose sign-in expired.
 #[test]
 fn the_left_columns_numbers_are_the_needs_counted() {
-    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    let (fx, s, user) = serve_fx(waiting_for_the_user_and(close_reviewer));
     let p = fx.w.project.as_str();
     let unread = walk(&s, "/api/unread", &user, 200);
     let in_intent = |i: &str| unread.iter().filter(|m| m["place"]["channel"] == json!({"kind": "intent", "id": i})).count() as u64;
@@ -4742,7 +4753,10 @@ fn a_gate_of_an_abandoned_intent_needs_nobody() {
     // The intent's teamlead is closed from the start. To one that lives the abandoning is a message,
     // and the user may be told that it did not take effect, at any moment after it or never: one
     // unread more, between two of the reads here.
-    let (fx, s, user) = serve_fx(waiting_for_the_user_and(|w, team| w.n.set_life(&team.lead.id, "closed", true)));
+    let (fx, s, user) = serve_fx(waiting_for_the_user_and(|w, team| {
+        w.n.set_life(&team.lead.id, "closed", true);
+        close_reviewer(w, team);
+    }));
     let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
     // The gates, and whether this intent is there as one without a teamlead.
     let needs = || {

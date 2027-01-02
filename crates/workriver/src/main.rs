@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use workriver::{machine::Machine, node, settings};
+use workriver::{check_data, machine::Machine, node, settings};
 use workriver_sidecar::{adapter, host};
 
 #[derive(Parser)]
@@ -43,6 +43,15 @@ enum Command {
     Machine {
         #[arg(long)]
         data: PathBuf,
+    },
+    /// Whether this version would change the format of the data (exit status 3) or not (0). With
+    /// --stopped: whether nothing runs on them (0). Anything else is neither.
+    #[command(hide = true)]
+    CheckData {
+        #[arg(long)]
+        data: PathBuf,
+        #[arg(long)]
+        stopped: bool,
     },
     #[command(hide = true)]
     Host {
@@ -95,6 +104,12 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Machine { data } => {
             let data = node::data_dir(&std::path::absolute(data)?)?;
             Machine::open(&data, 0)?.run()
+        }
+        Command::CheckData { data, stopped } => {
+            let given = std::path::absolute(data)?;
+            let (status, said) = if stopped { check_data::stopped(&given)? } else { check_data::format(&given)? };
+            println!("{said}");
+            std::process::exit(status)
         }
         Command::Host { dir, lock_fd } => {
             std::process::exit(host::run(&dir, Some(lock_fd), &|l, e| adapter::make(&l.harness, l, e)));

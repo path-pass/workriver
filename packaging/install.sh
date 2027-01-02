@@ -13,6 +13,8 @@ umask 077
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
+quoted() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; } # one word of a command to paste
+
 # One service's unit, whole or not at all: a full disk leaves the one that was there. The login
 # shell gives it the PATH and the variables a terminal has.
 unit() { # NAME COMMAND [LINE]
@@ -33,7 +35,7 @@ END
 }
 
 main() {
-    here=$(cd "$(dirname "$0")" && pwd -P)
+    here=$(cd -P "$(dirname "$0")" && pwd -P)
     top=$(dirname "$here") units=$HOME/.config/systemd/user ssh='' join='' given=''
     bin=$top/bin installed=$units/workriver-machine.service
     data=$(sed -n 's/^ExecStart=.* --data \([^"]*\)"$/\1/p' "$installed" 2>/dev/null) || :
@@ -50,7 +52,7 @@ main() {
     done
 
     # Everything that can refuse comes before anything is written.
-    [ "$top" = "$(cd "$HOME/workriver" 2>/dev/null && pwd -P)" ] || die "Unpack this package in ~/workriver and run it there, not in $top. Nothing is installed."
+    [ "$top" = "$(cd -P "$HOME/workriver" 2>/dev/null && pwd -P)" ] || die "Unpack this package in ~/workriver and run it there, not in $top. Nothing is installed."
     case $data in /*) ;; *) die "--data takes an absolute path, not $data" ;; esac
     case $bin$data in *[!A-Za-z0-9/._-]*) die "use paths of letters, digits and / . _ - only, not $bin and $data" ;; esac
     case ${ssh:+s}${join:+j} in s | j) die "--ssh and --join go together" ;; esac
@@ -90,22 +92,68 @@ main() {
         die "$data has files that are not this workriver's. Move them away first. Nothing is installed."
     fi
     [ -L "$bin" ] || [ ! -e "$bin" ] || die "$bin is not this workriver's link. Nothing is installed."
-    if [ -n "$units" ] && systemctl --user -q is-active workriver-machine; then
-        printf 'The agents on this machine start again: a turn that is running is lost. Go on? [y/N] '
+    # Only the new program knows whether it would change the format of the data, which no older one
+    # can open then. It answers by its status: silence, or a program that was killed, is no answer.
+    question='' yes=y status=0
+    formats=$("$program" check-data --data "$data") || status=$?
+    case $status in
+        0) ;;
+        3) # The copy is of the real path: of a link, cp takes the link alone. Without -P, cd takes
+            # `link/..` for the folder that holds the link, and that is not where the services go.
+            real=$(cd -P "$data" && pwd -P) || die "$data cannot be entered. Nothing is changed."
+            for file in workriver.sqlite output.sqlite; do
+                [ ! -L "$real/$file" ] ||
+                    die "This version changes the format of the data, and $real/$file is a link. A copy of the directory would hold the link alone, and there would be no way back. Nothing is changed."
+            done
+            from=${formats#*: version }
+            copy=$real-database-${from%%[!0-9]*}-$(date +%Y%m%d-%H%M%S)
+            cp='cp -Rp' stop='systemctl --user stop workriver-machine workriver-data'
+            [ "$(uname -s)" != Darwin ] || cp='cp -cRp' # a clone: it takes no room
+            [ -n "$units" ] || stop='Press Ctrl+C in the windows of `serve` and `machine`. Start `machine` alone once more and stop it: that ends the agents.'
+            [ "$(readlink "$bin")" != "$here/$build" ] || formats="$formats
+This version is installed here already; this change is still to come."
+            yes=yes # in full: the `y` that lets the agents start again is never this one
+            question="This version changes the format of the data in $real:
+$formats
+A workriver that knows only the old format cannot open them then. The only way back is a copy made before, and going
+back loses all that is recorded after the copy. Copy or not, a running turn is lost when workriver starts again.
+
+To make a copy, answer n and stop workriver, on joined machines too:
+  $stop
+Then run this. It says what still runs; if it goes on saying so, restart the computer and stop workriver again.
+  $program check-data --data $(quoted "$real") --stopped && mkdir -m 700 $(quoted "$copy") && $cp $(quoted "$real") $(quoted "$copy/unfinished") && mv $(quoted "$copy/unfinished") $(quoted "$copy/data") && echo \"The copy is complete.\"
+If it stops before \"The copy is complete.\", nothing of yours has changed: paste nothing more until you know why.
+After it, paste the command that brought you here once more, and answer yes. Keep the copy. To go back, start an agent
+yourself with the skill workriver-recover. It can go back on one computer only, not when machines have joined it.
+
+Answer yes, in full, once you have seen \"The copy is complete.\", or if you want no copy. " ;;
+        *) die "${formats:+$formats
+}This version cannot open the data in $data, or cannot tell. Nothing is changed." ;;
+    esac
+    if [ -z "$question" ] && [ -n "$units" ] && systemctl --user -q is-active workriver-machine; then
+        question='The agents on this machine start again: a turn that is running is lost. '
+    fi
+    if [ -n "$question" ]; then
+        printf '%sGo on? [%s/N] ' "$question" "$yes"
         read -r answer || answer=''
-        [ "$answer" = y ] || die "Nothing is changed. Paste the command again when they are idle."
+        case $answer in
+            "$yes") ;;
+            y) die "This question takes yes in full. Nothing is changed. Paste the command again when you are ready." ;;
+            *) die "Nothing is changed. Paste the command again when you are ready." ;;
+        esac
     fi
 
+    new='' upgrade=''
+    [ -e "$data/workriver.json" ] || new=yes
+    [ -n "$new" ] || [ ! -L "$bin" ] || upgrade=yes
     # It refuses, and writes nothing, when the settings there are another machine's.
-    new=''
     if [ -n "$join" ]; then
         "$program" init --data "$data" --ssh "$ssh" --join "$join" >/dev/null
-    elif [ ! -e "$data/workriver.json" ]; then
+    elif [ -n "$new" ]; then
         "$program" init --data "$data" --name "$(uname -n)" >/dev/null
-        new=yes
     fi
-    services='data machine' account="$bin/workriver account password $(id -un) --data $data"
-    ! grep -q '"ssh" *:' "$data/workriver.json" || services=machine account=''
+    services='data machine' both='`serve` and `machine` are both' account="$bin/workriver account password $(id -un) --data $data"
+    ! grep -q '"ssh" *:' "$data/workriver.json" || services=machine both='`machine` is' account=''
 
     chmod 700 "$top" # what runs here is for this account alone to change
     ln -sfn "$here/$build" "$bin"
@@ -114,6 +162,7 @@ main() {
         [ -z "$account" ] || printf '  %s\n' "$bin/workriver serve --data $data"
         printf '  %s\n' "$bin/workriver machine --data $data"
         [ -z "$account" ] || printf 'Then set the password of the page:\n  %s\n' "$account"
+        [ -z "$upgrade" ] || printf 'What runs now keeps its version until %s stopped with Ctrl+C and started again.\n' "$both"
         return
     fi
     mkdir -p "$units"

@@ -19,6 +19,7 @@ mod alone;
 
 pub mod access;
 pub mod agents;
+pub mod check_data;
 pub mod cli;
 pub mod code;
 pub mod delivery;
