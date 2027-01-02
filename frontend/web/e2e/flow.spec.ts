@@ -5,7 +5,7 @@ import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Locator, Page } from '@playwright/test'
 import { codeLine, commitMore, copied, makeRepository } from './code'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, pressOutside, rewrite, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -1353,7 +1353,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(page.locator(`[data-task-panel="${three}"]`)).toBeVisible()
   await legend.click()
   await expect(lines).toHaveCount(5)
-  await page.locator(`[data-task-panel="${three}"]`).click({ position: { x: 5, y: 5 } })
+  await pressOutside(page, () => page.locator(`[data-task-panel="${three}"]`).click({ position: { x: 5, y: 5 } }))
   await expect(lines).toHaveCount(0)
   await page.reload()
   await expect(legend).toBeVisible()

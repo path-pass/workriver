@@ -200,6 +200,14 @@ export async function act(page: Page, name: string, action: string | RegExp) {
   await page.getByRole('button', { name: action, exact: typeof action === 'string' }).click()
 }
 
+/** Presses outside the open window or popover, in the page's corner or as `press` does. Its library
+ *  listens for that from a timer set as it is drawn, so that the press that opened it does not close
+ *  it: a timer set after it fires after it. */
+export async function pressOutside(page: Page, press = () => page.mouse.click(4, 4)) {
+  await page.evaluate(() => new Promise<void>(ok => setTimeout(ok)))
+  await press()
+}
+
 /** Waits until the page has read nothing for a while (the daemon's start settles: agents
  *  brought back make notices for a second or two). */
 export async function settled(page: Page) {
