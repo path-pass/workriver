@@ -72,10 +72,12 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
-  /** A notice of chat came while the list did not reach the newest: said on "to the newest". */
+  /** A message came that the reader has not met: a notice of chat while the list did not reach the newest, or one dropped with its page (`keep`). Said on "to the newest". */
   marked = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
+  /** The list's newest message when the view last met its last row. */
+  met: string | undefined
   /** The ids read since the last notice: asked for after it. A notice makes a new set. */
   fresh = new Set<string>()
   constructor(readonly n: number) {}
@@ -97,8 +99,8 @@ export class Reads {
     /** The message the list opens around, once. */
     private at: string | undefined,
     /**
-     * What to show: the list (with which list it is: a list read anew is a new one, and whether a
-     * notice was heard while it did not reach the newest), or a failure.
+     * What to show: the list (with which list it is: a list read anew is a new one, and whether
+     * "to the newest" says that something came: `marked`), or a failure.
      */
     private readonly shown: (held: Held | undefined, error?: unknown, made?: number, heard?: boolean) => void,
   ) {}
@@ -163,11 +165,15 @@ export class Reads {
     })
   }
 
-  /** The rows the list draws now, by id: those the reader's read reads again, now if a notice came since one was read. */
-  drawn(ids: readonly string[]): void {
+  /**
+   * The rows the list draws now, by id: those the reader's read reads again, now if a notice came since one was read.
+   * `met`: the newest message of the list drawn, while the view meets its last row.
+   */
+  drawn(ids: readonly string[], met?: string): void {
     const g = this.gen
     if (g === null) return
     g.drawn = ids
+    g.met = met ?? g.met
     if (!this.reading && g.held?.items.some(m => !g.fresh.has(m.id) && ids.includes(m.id))) this.deps.again()
   }
 
@@ -177,7 +183,10 @@ export class Reads {
     const h = g?.held
     if (g == null || h === undefined || h !== drawn) return
     const k = keep(h, from, to)
-    if (k !== h) this.set(g, k)
+    if (k === h) return
+    // The newest goes with its page and the view never met it: it came while the reader was up.
+    if (h.end && !k.end) g.marked = h.items.at(-1)!.id !== g.met
+    this.set(g, k)
   }
 
   /** One page back from the top of the list drawn, when it is the list held, there is one and none is on its way. */

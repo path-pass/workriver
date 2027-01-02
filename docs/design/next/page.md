@@ -1689,8 +1689,10 @@ conversation stays the one that was open.
   pages were dropped), a control "to the newest" stands at its bottom: it reads the list anew
   from the newest and opens it at its bottom (after a jump, the address then names no
   message, so back returns to it). It is marked once a notice of messages came
-  (a notice says nothing of where: it may be another conversation's); it carries no count,
-  since nothing there knows how many. A message sent from
+  (a notice says nothing of where: it may be another conversation's), and from the start when the
+  newest message went with its page before the view met it, as one does that comes while the reader
+  is far up; one the reader saw before going up marks nothing. It carries no count, since nothing
+  there knows how many. A message sent from
   such a list does the same, and its row is then drawn at the bottom. A page read on below a
   list that does not reach the newest is not new messages: the list does not follow it (following would draw its last rows and read on
   again, down to the newest, without the reader): the scroller follows only while the list

@@ -183,10 +183,34 @@ describe('to the newest (page.md 7.1)', () => {
     await s.answer(page(['y'], { upto: 'u2' }))
     expect(c.last().held!.end).toBe(true)
     expect(c.last().heard).toBe(false)
-    // Its last page dropped (the reader went up): away again, with no notice since.
+    // The view meets its last row, then the reader goes up and its last page is dropped: away again, with no notice since.
+    c.r.drawn(['y'], 'y')
+    c.r.drawn(['x'])
     c.r.keep(c.last().held!, 0, 0)
     expect(c.last().held!.end).toBe(false)
     expect(c.last().heard).toBe(false)
+  })
+
+  it.each([
+    ['came while the reader was up: it is said', false],
+    ['was seen before the reader went up: it is not said', true],
+  ])('a newest message dropped with its page that %s', async (_, met) => {
+    const s = service()
+    const c = reads(s)
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { upto: 'u1' }))
+    c.r.drawn(['x'], 'x')
+    c.r.drawn(['x'])
+    // Its notice says nothing: the list reaches the newest and reads it.
+    c.r.heard(of('chat'))
+    void c.r.read(ALWAYS)
+    await s.answer(page(['y'], { upto: 'u2' }))
+    expect(ids(c.last().held)).toEqual(['x', 'y'])
+    if (met) c.r.drawn(['y'], 'y')
+    c.r.drawn(['x'])
+    c.r.keep(c.last().held!, 0, 0)
+    expect(c.last().held!.end).toBe(false)
+    expect(c.last().heard).toBe(!met)
   })
 
   it('asked again before the newest has come, it reads it once', async () => {

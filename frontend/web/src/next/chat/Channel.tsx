@@ -256,17 +256,17 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
     const r = reads()
     if (r === null || m.first < 0) return
     const page = (row: number) => pageOf(sizes, row)
+    const drawn = rowsOf(box.current!)
     // A first reply that is shown brings a folded root back, even on a page kept just outside the view.
     const first = page(m.first)
     const last = page(m.last)
     r.drawn(held.pages.flatMap((p, k) => {
       if (k >= first && k <= last) return p.items.map(x => x.id)
       return p.items.filter(x => x.place.root === null && betweenAgents(x) && !x.replies_shown).map(x => x.id)
-    }))
+    }), m.last === drawn.length - 1 ? held.items.at(-1)!.id : undefined)
     // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
     // zone reaches past (window.ts). The ends of a selection keep their pages too, and those
     // between them and the zone, until it is collapsed; the reads go on.
-    const drawn = rowsOf(box.current!)
     const w = windowOf(sizes, drawn.length, m.zone, held.end)
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
@@ -358,7 +358,7 @@ function Rows({ held, rows: items, sizes, at, reads, heard, toNewest, unfold }: 
           ))}
         </MessageScrollerContent>
       </MessageScrollerViewport>
-      {/* Away from the newest: the way back to it, marked once a notice came (nothing knows how many). */}
+      {/* Away from the newest: the way back to it, marked once something came (nothing knows how many). */}
       {!held.end && (
         <Button size="sm" variant="secondary" className="absolute right-4 bottom-3 shadow-sm" data-to-newest="" data-heard={heard ? '' : undefined} aria-label={heard ? t('toNewestHeard') : undefined} onClick={toNewest}>
           {t('toNewest')}
