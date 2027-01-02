@@ -69,7 +69,7 @@ export function FailedLine({ error, retry }: { error: unknown; retry: () => void
   const { t } = useAppText()
   const said = t('couldNotRead', { words: words(error) })
   return (
-    <p role="alert" className="flex min-w-0 gap-2 text-ink" data-failed="">
+    <p role="alert" className="flex min-w-0 items-start gap-2 text-ink" data-failed="">
       <span className="min-w-0 truncate" title={said}>{said}</span>
       <button type="button" className="flex-none underline underline-offset-2" onClick={retry}>{t('tryAgain')}</button>
     </p>
