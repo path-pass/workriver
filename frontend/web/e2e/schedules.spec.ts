@@ -215,7 +215,7 @@ test('a suggestion is opened by its card, read whole and accepted; one that come
   await card('Look').getByRole('button', { name: 'answer it' }).click()
   await expect(page).toHaveURL(new RegExp(`view=schedules&schedule=${one.id}`))
   await expect(box(page, one.id)).toBeFocused()
-  await expect(box(page, one.id).locator('[data-words]')).toHaveText('Look⟨U+00A0⟩at the issues.\n\nThen reply', { useInnerText: true })
+  await expect.poll(() => box(page, one.id).locator('[data-words]').innerText()).toBe('Look⟨U+00A0⟩at the issues.\n\nThen reply')
   // 08:00 four hours west of Greenwich, in this browser's time.
   await expect(box(page, one.id)).toContainText(/Daily at 08:00 \(Etc\/GMT\+4\).*First run if you accept now: .* 9:00/)
 

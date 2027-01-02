@@ -244,7 +244,7 @@ describe('a row', () => {
   it('the second click of a double click on Pause does not resume', async () => {
     svc.list = list(schedule('a', { state: 'paused', next_at_ms: null }))
     await show()
-    await fire(button('Resume', row('a')), new MouseEvent('click', { bubbles: true, detail: 2 }))
+    for (const e of [new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }), new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }), new MouseEvent('click', { bubbles: true, detail: 2 })]) await fire(button('Resume', row('a')), e)
     expect(svc.posts).toEqual([])
   })
 

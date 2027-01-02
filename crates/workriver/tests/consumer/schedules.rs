@@ -669,8 +669,9 @@ fn paragraph(rule: &str, due: &str, sent: &str, before: &str, text: &str) -> Str
 fn a_run_says_when_it_was_due_what_became_of_the_last_and_the_whole_instruction() {
     if alone::in_parent() { return }
     let (t, m) = with_manager("07:30");
-    // As long as an instruction may be, with what chat and the rules take out of a text.
-    let long = format!("first\r\nseconds\u{7}\u{2028}{}\u{202e}", "長".repeat((projects::INSTRUCTION_MOST - 14) / 3));
+    // As long as an instruction may be, with what chat and the rules take out of a text,
+    // and a space that could pass for the plain one, which they leave.
+    let long = format!("first\r\nsee\u{a0}it\u{7}\u{2028}{}\u{202e}", "長".repeat((projects::INSTRUCTION_MOST - 14) / 3));
     let clean = long.replace("\r\n", "\n").replace('\u{2028}', "\n").replace(['\u{7}', '\u{202e}'], "");
     assert_eq!(clean.len(), projects::INSTRUCTION_MOST);
     let w = &t.k.w;
