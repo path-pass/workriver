@@ -145,6 +145,7 @@ test('an omitted repositories part draws no repositories at all', async ({ page,
   const p = await project(d, 'harbor')
   await page.route(`**/api/projects/${p.id}`, r => rewrite(r, b => void delete b.repositories))
   await enter(page, d, 'harbor')
+  await page.getByRole('button', { name: 'Project menu' }).click()
   await page.getByRole('button', { name: 'Project settings' }).click()
   await expect(page.getByRole('dialog').getByRole('region', { name: 'General' })).toBeVisible()
   await expect(page.getByText('No repository yet.')).toHaveCount(0)

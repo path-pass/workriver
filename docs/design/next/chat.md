@@ -532,8 +532,10 @@ the channel when it should be.
 A change written before a delegation is in the brief the teamlead starts with; one after it is told,
 also when the team has not started. A team that finished is told nothing: when its intent is opened
 again, that notice says to run `workriver brief` first. Workers are told by their teamlead, who
-knows which work a change touches. The intent's ordinary workers can read the notice there (R14),
-and so learn that the rules changed and their version, never their text.
+knows which work a change touches and can stop a turn. Not by the service: its message would wait
+for the end of the worker's turn, and a worker mostly does its task in one. The intent's ordinary
+workers can read the notice there (R14), and so learn that the rules changed and their version,
+never their text.
 
 **A role that is closed is not written the system's "an agent stopped" notices of that
 time** (the user, 2026-12-12, «a», after asking what the rule adds). The decision is of

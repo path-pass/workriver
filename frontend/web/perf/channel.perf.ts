@@ -303,6 +303,8 @@ function scroll(page: Page) {
     const rest = rows()
     let most = rest
     const ends: number[] = []
+    // The browser keeps 250 requests, and the year's page makes more while it opens.
+    performance.clearResourceTimings()
     const t0 = performance.now()
     // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
     s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))

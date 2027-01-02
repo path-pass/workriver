@@ -99,6 +99,21 @@
 .id-hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .id-hint:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 2px; }
 
+/* A channel (page.md 7.1): its topics and the cards one answers are blocks; what workriver says
+   lies on the ground between them. There a quiet fill is the blocks' colour: in light the ground
+   is the quiet fill itself. */
+.talk-ground { background: var(--talk-ground); }
+.talk-ground :is([data-placeholder], [data-message]:not([data-talk-block])) { --sunken: var(--talk-block); --muted: var(--talk-block); --who-ground: var(--talk-ground); }
+[data-talk-block] { margin: 6px 12px; padding: 12px 14px; border-radius: 10px; background: var(--talk-block); }
+[data-talk-block].picked::before { top: 10px; bottom: 10px; }
+/* A heading stands over who wrote it and when, which are read first. */
+[data-message] .md-first { margin-bottom: 2px; font-size: 14px; font-weight: 650; line-height: 20px; }
+.md-first strong { font-weight: inherit; }
+[data-topic] { display: flex; flex-direction: column; }
+[data-topic] :is([data-text], .md) { display: contents; }
+[data-topic] .md-first { order: -1; }
+[data-topic] .md-first + p { margin-top: 0; }
+
 /* A message's text in lines of whole pixels (presentation.md, Type): the shared compact Markdown
    has 1.5 at the row's 13 px, half a pixel a line, and the list could not be scrolled to its
    last pixel. A system message's line is 12 px. */

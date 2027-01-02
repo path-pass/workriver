@@ -150,7 +150,8 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
 ## 5. Schema changes
 
 **The first schema of each file is released: it stays as it is**, and so does every later one
-once it is released.
+once it is in the branch `main`: a trial version made from there may have taken a user's file
+through it.
 Every schema change needs a new version or sidecar format. Removing an allowed value
 or narrowing its range counts too, even if only the reader changes. It could leave old
 rows unreadable.
@@ -164,7 +165,7 @@ at open (section 4 item 4) would miss. It cannot detect a change to a reader alo
 `second_schema_is_kept` does the same for the main file at version 2, with
 `main-schema-2.sql`, and `third_schema_is_kept` at version 3, with `main-schema-3.sql`.
 
-**Until a version is released**, a change may still edit its step. Recreate any affected
+**Until a version is in `main`**, a change may still edit its step. Recreate any affected
 development databases, and write its SQL file again:
 
 ```sh
@@ -172,8 +173,9 @@ WORKRIVER_SAVE_SCHEMA_3=1 cargo test -p workriver --lib third_schema_is_kept
 ```
 
 The test deliberately fails after saving the file. Review the SQL changes, unset
-`WORKRIVER_SAVE_SCHEMA_3` and run the test again. Version 2's file has the same switch under its own
-number, version 1's files have none.
+`WORKRIVER_SAVE_SCHEMA_3` and run the test again. The switch is for before the merge alone: nobody
+uses it once version 3 is in `main`. Version 2 is, so its own switch is used no more; version 1's
+files have none.
 
 **The main file is at version 3.** Version 2 added `project_rules`, version 3 the column
 `project.merge_yes`, `user` in every project there was (section 6.1).
@@ -203,7 +205,7 @@ A change takes four steps for each affected database in this group. N is the new
    `store/schema.rs` lists which of the two each version takes.
 3. Save the new `*-schema-N.sql` and check every version at its own step. Keep the SQL of the
    versions before and their steps intact.
-4. Test the upgrade by filling every table of a file made from the released SQL, upgrading and
+4. Test the upgrade by filling every table of a file made from the kept SQL, upgrading and
    reading every row back. A new store runs the same steps starting at version 1.
 
 ### Sidecar files
@@ -306,6 +308,10 @@ the manager suggests: (new) --> proposed --> in_force             (the user acce
   characters that hide or reorder text go, by the function that takes them out of a message
   (`clean` of the chat crate); white space at the end goes, and a text that shows nothing is the
   empty one. So the stored text, the one the user reads and the one a brief prints are the same.
+  Such a character is removed and not refused: it comes with a text pasted from elsewhere, and
+  nobody can look for what does not show. What `clean` leaves, the joiners that emoji and some
+  scripts need, the spaces that could pass for the plain one and a few rare ones, the page marks in
+  a change it draws ([page.md](page.md) 4).
 - The row in force is ended before the next one takes its place; it is in force since its
   `updated_at`. The history is kept. The page does not show it.
 

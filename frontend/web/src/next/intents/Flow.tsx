@@ -32,7 +32,7 @@ import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
 import { LAYOUT_BOUND_MS, LayoutTimedOut, useLaidOut, type LayoutState } from './laid'
 import { useEscape } from '../lib/escape'
 import { Handoff } from './Handoff'
-import { kindIcon, kindName, kindShort } from './kinds'
+import { kindIcon, kindName, kindShort, looseName } from './kinds'
 import { LineKey } from './LineKey'
 import { drawingOf, looseNodes, type EdgeCache, type FlowNode, type NodeCache } from './nodes'
 import { useEnded } from './detail/ended'
@@ -118,7 +118,7 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
   const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
   useEnded(address.intent, { intent: intent.state, team }, tasks.data)
   const commits = useCommits(address.intent, useMemo(() => lines.filter(l => l.state === 'open'), [lines]), tasks.data)
-  const loose = useMemo(() => (commits && tasks.data ? looseOf(commits, ownersOf(tasks.data, intentNo)) : []), [commits, tasks.data, intentNo])
+  const loose = useMemo(() => (commits && tasks.data ? looseOf(commits, ownersOf(tasks.data, intentNo), tasks.data) : []), [commits, tasks.data, intentNo])
   const first = useRef(true)
   useEffect(() => {
     if (tasks.data && first.current) {
@@ -132,6 +132,7 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
     : tasks.error !== undefined ? <FailedRead error={tasks.error} retry={tasks.retry} />
     : <Placeholder rows={4} />
   const picked = address.task ?? address.commit
+  const failed = tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }
   const least = narrow && picked ? PANEL_MIN : GRAPH_MIN + (picked ? PANEL_MIN : 0)
   return (
     <div className="flex flex-1 flex-col" style={{ minHeight: least }}>
@@ -139,8 +140,8 @@ function Tasks({ address, intentNo, intent, team, lines, pickedLine }: { address
       {!(narrow && picked) && <div className="flex min-h-0 flex-1 flex-col">{graph}</div>}
       {picked && (
         <Under whole={narrow}>
-          {address.task ? <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} commits={commits} failed={tasks.error === undefined ? undefined : { error: tasks.error, retry: tasks.retry }} narrow={narrow} />
-            : <LoosePanel key={picked} address={address} hash={picked} intentNo={intentNo} lines={lines} rows={tasks.data} commits={commits} narrow={narrow} />}
+          {address.task ? <TaskPanel key={address.task} address={address} task={address.task} intentNo={intentNo} decider={intent.findings} intent={intent.state} team={team} lines={lines} rows={tasks.data} commits={commits} failed={failed} narrow={narrow} />
+            : <LoosePanel key={picked} address={address} hash={picked} intentNo={intentNo} lines={lines} rows={tasks.data} commits={commits} failed={failed} narrow={narrow} />}
         </Under>
       )}
     </div>
@@ -213,7 +214,7 @@ function Graph({ address, intentNo, lines, tasks, loose, agents, pickedLine }: {
             zoomOnScroll={false}
             zoomOnDoubleClick={false}
             ariaLabelConfig={aria}
-            onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', ...(n.data.look === 'loose' ? { commit: n.id } : { task: n.id }) })}
+            onNodeClick={(_, n) => go({ kind: 'intent', project: address.project, intent: address.intent, view: 'flow', ...(n.data.look === 'loose' || n.data.look === 'quiet' ? { commit: n.id } : { task: n.id }) })}
           >
             <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
             <Center id={picked} pos={nodes.find(n => n.id === picked)?.position} />
@@ -323,7 +324,8 @@ function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } 
  */
 function TaskNode({ data }: NodeProps<FlowNode>) {
   const { t } = useIntentText()
-  const [full, short] = data.look === 'loose' ? [t('graph.unregistered'), t('graph.unregistered')] : [kindName(t, data), kindShort(t, data)]
+  const loose = looseName(t, data.look)
+  const [full, short] = loose ? [loose, loose] : [kindName(t, data), kindShort(t, data)]
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} />

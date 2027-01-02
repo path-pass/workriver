@@ -125,7 +125,8 @@ and click **Sign in**. You'll see **Add your first project**.
    on **this machine**. For **Teamlead** choose the one on the Mac. Click **Add**. The
    project opens and its manager starts.
 3. **Add a repository before assigning work.** Click **…** beside the project name on the
-   left, then **Add** under **Repositories**. Enter a name such as `notes` and choose the source.
+   left, then **Project settings**, and under **Repositories** click **Add**. Enter a name
+   such as `notes` and choose the source.
 
    - **A remote address** if the repository has a remote, for example on GitHub. Enter that
      address. Agents work in their own clone inside workriver's data directory and leave your
@@ -142,6 +143,27 @@ and click **Sign in**. You'll see **Add your first project**.
    Mac. For work that goes on with the Mac's lid closed, select the Linux machine instead,
    with a repository added by its remote address. When an agent needs approval, an answer
    or a step only you can take, open **Needs you** on the right and select the item.
+
+**Write down what always holds.** Click **…** beside the project name, then **Project rules**.
+There are three texts, each on its own tab and saved by itself. What you save reaches the agents
+by itself, also after the manager was replaced and when you delegate without a word to it.
+Agents are given the rules to work by, and nothing stops one that does not keep them: what
+workriver does enforce is in the table under
+[What agents can do](security.md#what-agents-can-do).
+
+- **Rules for everyone**: read by the manager, the teamleads and the workers, but not by reviewers
+  that work blind. For what all must keep to: what may not be in a public repository, how to
+  compile, what tests may touch.
+- **Rules for running the work**: read by the manager and the teamleads. For how to branch, review
+  and merge, and when to ask you.
+- **Rules for the manager**: read by the manager alone. For what comes first, what it may decide
+  and how it reports.
+
+When a text changes, workriver tells the manager and the teamleads at work that read it, and a
+teamlead tells its workers what bears on their tasks. Write no password or token there: what
+you write can reach any worker. The manager can suggest a change, which arrives as its message
+in the project's channel. Nothing changes until you open it and click **Accept** under the
+change.
 
 ## 6. Update, stop and troubleshoot
 

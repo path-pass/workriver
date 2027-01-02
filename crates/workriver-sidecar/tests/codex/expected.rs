@@ -20,13 +20,13 @@ pub enum Kind {
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
 /// The 48 original cases gave the same 199 verdicts on all three versions.
-/// Automatic compaction, a message into a running turn, a resume with another model, the guide
-/// after a resume and a compaction, and a command that outlives its turn were measured only on
-/// 0.179.0.
+/// Automatic compaction, the sentence after one, a message into a running turn, a resume with
+/// another model, the guide after a resume and a compaction, a command that outlives its turn, and
+/// a sub-agent beside the agent's turn were measured only on 0.179.0.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("0.174.0", &[V0_174_0]),
     ("0.177.4", &[V0_174_0]),
-    ("0.179.0", &[V0_174_0, COMPACTION, INTO, RESUMED_MODEL, RESUMED_GUIDE, OUTLIVES]),
+    ("0.179.0", &[V0_174_0, COMPACTION, REMINDER, INTO, RESUMED_MODEL, RESUMED_GUIDE, OUTLIVES, SUB_AGENT]),
 ];
 
 const OUTLIVES: &[Entry] = &[
@@ -34,8 +34,27 @@ const OUTLIVES: &[Entry] = &[
     ("m25_a_command_past_its_turn", "a turn interrupted: its command's item completes later, by the same id and thread", Found, Checked),
 ];
 
+const SUB_AGENT: &[Entry] = &[
+    ("m26_a_sub_agent_beside_our_turn", "a sub-agent's frames come on our connection, each under its own thread and turn", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "the sub-agent ends first: the agent works on, and a message that waits is written at its own end", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "a stop beside the sub-agent's turn: our own turn ends, the sub-agent's runs on", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "a stop after the sub-agent's end: our own turn ends", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "the agent ends first: idle at its own end, the sub-agent's turn running on", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "an approval inside a sub-agent: a card, under its thread and turn, and Codex takes the answer", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "a sub-agent that ends while the agent is idle starts no turn of ours", Found, Checked),
+    ("m26_a_sub_agent_beside_our_turn", "the automatic review sends nothing of a thread of its own", Found, Checked),
+];
+
 const COMPACTION: &[Entry] = &[
     ("compaction_at_the_automatic_limit", "automatic compaction in turn four, then another turn", Found, Checked),
+];
+
+const REMINDER: &[Entry] = &[
+    ("t14_the_sentence_after_a_compaction", "T14 a thread started, compacted before a turn's first request: one turn/steer of its turn, and a later request of the turn holds the sentence", Found, Checked),
+    ("t14_the_sentence_after_a_compaction", "T14 a thread started, compacted between two commands: one turn/steer of its turn, and a later request of the turn holds the sentence", Found, Checked),
+    ("t14_the_sentence_after_a_compaction", "T14 a thread resumed, compacted before a turn's first request: one turn/steer of its turn, and a later request of the turn holds the sentence", Found, Checked),
+    ("t14_the_sentence_after_a_compaction", "T14 a thread resumed, compacted between two commands: one turn/steer of its turn, and a later request of the turn holds the sentence", Found, Checked),
+    ("t14_the_sentence_after_a_compaction", "T14 a turn that ended before the sentence: Codex refuses it, and the next message goes on as if nothing was written", Found, Checked),
 ];
 
 const RESUMED_MODEL: &[Entry] = &[

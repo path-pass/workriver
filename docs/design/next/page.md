@@ -59,11 +59,20 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
 
 ## 2. The present page: kept, changed, dropped
 
-The present page is `frontend/web`. What this page keeps of its rules is in
-[DESIGN.md](../../../DESIGN.md) and `docs/design/ui/`.
-[code.md](code.md) section 4.4 gives N4's folders: `app/`, `api/`, `projects/`,
-`intents/`, `chat/`, `agents/`, `code/`, `attachments/`, `machines/`, `session/`,
-`content/`, `ui/`, `i18n/`.
+The present page is the one N4 replaced; its code is removed from `frontend/web` (21.4). What
+this page keeps of its rules is in [DESIGN.md](../../../DESIGN.md) and `docs/design/ui/`.
+
+**The table is the plan as it was made.** The folders there are now are in
+[code.md](code.md) section 4.4. What the table keeps and the tree does not have:
+
+- `lib/text-drafts`: what holds a draft keeps it (`src/next/chat/Composer.tsx`,
+  `src/next/intents/detail/drafts.ts`).
+- `api/http.ts` and the page-load performance log: the calls are in `src/next/api/`, and the
+  log was not carried over ([perf.md](perf.md) section 5).
+- `@antv/layout`: the flow is laid out by `@dagrejs/dagre`.
+- The chips of a task and an agent in `content/Chips`: they are `src/next/chat/refs.tsx`.
+- The parts of `ui/` and `content/` that only the old page used, but for
+  `ui/primitives/tabs.tsx`: a window of this page that is being built takes it up.
 
 | Present | In N4 | Why |
 |---|---|---|
@@ -186,6 +195,9 @@ reader may not read, is drawn as "不在这里"** (the id's first 8 characters i
 no title, no link): an id carries no right, and its name and title come only through the
 reader's scope, the one `access` builds for the reader ([permissions.md](permissions.md)
 rules 3 and 4; chat.md section 5).
+**A chip stays in its sentence**: its number never breaks, and a title is cut at 12 em with
+an ellipsis, whole on hover and on focus. Only a thread's head, which has the line to
+itself, has the title whole.
 
 **One rule for code** (the user, 2026-12-03, answering PROPOSED 21: «行，按你的»): **an id in
 a message's prose is drawn as its name; an id inside code (a fenced block or inline
@@ -309,7 +321,8 @@ the intents are the list under it.
   elsewhere still shows and the number says whose it is (the user, 2026-12-02: yes for
   now). Esc on the left column also goes back.
   - The project's name as the column's title (larger than a row's title, 17 px against
-    13 px) and its menu "⋯" (settings, W2, W2a, W3, W5: title, the manager's and the teamlead's
+    13 px) and its menu "⋯" with two entries: **the project's rules** (below) and, under it,
+    its settings (W2, W2a, W3, W5: title, the manager's and the teamlead's
     default harness and model, whether a merge needs the user's yes, **where the manager runs** (decision 185: the manager's machine, not the project's; the always-on machine by default; an
     `active` one; changed only while the manager is closed or stopped, [services.md](services.md) 6.5),
     repositories, archive). Starting the manager again is not in it: it is the manager's action, on the
@@ -363,6 +376,55 @@ the intents are the list under it.
 - **A superseded number is one row**: the present attempt. Its earlier attempts are under
   it when it is picked: "earlier attempt, abandoned", a link (decision 81). A split has its
   own number and row.
+
+**A project's rules** (`projects/RulesWindow.tsx`, `RulesTabs.tsx`): three texts the user writes, each
+for certain readers ([data.md](data.md) 6.1), in a window wider than the settings', opened from
+the menu "⋯" or from a suggestion's card (8.1).
+
+- **Three tabs**: "Everyone", "Running the work", "The manager". Each has one line on who reads it
+  and what belongs there; its version and since when, "none yet" when it was never in force; the
+  text in a field; that it is not kept from any agent, and that no password or token belongs in
+  it; the room left once less than a tenth is, counted as the service counts it, without the white
+  space at the end (the other characters that the service takes out still count, so it can say too
+  long for a text that just fits); and Save, for that text alone. A tab says when a suggestion waits
+  in it and when what is written in it is not saved; the room of both words is kept beside it while
+  they say nothing. The window opens on the tab it was asked for, else on the first. Its top stays
+  where it is and it grows downwards. So the tabs do not move under the pointer. In a narrow window
+  they take more lines, and none is hidden.
+- **What is written lives with the page, not with the window** (`projects/rules.ts`, held by
+  `RulesHome`): for each text, by project and audience, its draft and its save. A draft is the text
+  and the version it was started from, the one that was drawn. Neither another tab nor closing the
+  window loses one. An emptied text is a draft too (`lib/text-drafts` would drop it, and holds no
+  version); one that is again the text in force is none. "Discard my changes" takes one away.
+- **One save of a text at a time**, whichever window began it. A window opened again is in the save
+  that is on its way: Save and "Discard my changes" are off until it ends, typing goes on, and its
+  refusal is shown there. What follows when it ends is done once, by the page. What was typed
+  meanwhile stays, the text from before it too. It goes on from the version that was made only when
+  the text read back is the one sent, white space at its end aside: else another window can have
+  written since. Refused, whatever the reason, what is written stays as it is, with the version it
+  was started from.
+- **A suggestion stands above the field**: who suggested it, a link to its message, every line of
+  both texts in the code view's colours, never folded or cut, and below its end Accept, Decline
+  and Edit. Both sides are drawn by `visibleStrict`, as the command of an approval is: a rule can hold
+  a path or a command, and two that differ must not look the same. So a character that shows nothing
+  and that the one normal form leaves ([data.md](data.md) 6.1) has its mark, inside an emoji too, and
+  so has a space that could pass for the plain one; plain white space at a line's end has none.
+  The field has the text without marks. Edit puts the suggested text into the field, but never in the
+  place of a draft; saving it is the user's own save.
+- **Nothing is answered that was not read.** A tab keeps the suggestion it was opened with, drawn
+  against the text it was opened with. When another suggestion, another text in force or an answer
+  from elsewhere is read, the change stays as it is, a line beside the buttons says that it no
+  longer stands, Accept and Decline are off, and a button opens the present one. One that comes
+  while the tab shows none is drawn when the user asks for it. An answer names the one drawn.
+  After a button that draws one, the keyboard is at its beginning, and the second click of a
+  double click answers nothing. What is read moves nothing in the window.
+- **A save from an older window is refused** (`projects.rules_changed`): the line says so, the
+  user's text stays in the field, and "show the present text" draws the present text against it
+  by the same lines. A save beside it takes the place of the version shown. That version goes with
+  the comparison, and the draft keeps the one it was started from: once the window was closed, a
+  save is refused and compared again. So no save takes the place of a text that was not shown.
+- The rules are read once for the window and the cards, and only while one of them is open
+  (`RulesHome`).
 
 **Colour means state; violet marks where you act** (the user, 2026-12-02, asked what the
 two fills of the left column meant, then: «这两个颜色都不需要»; and 2026-12-03, to the
@@ -500,7 +562,7 @@ everywhere (section 3.4).
 - **Counts by state** in one line ("2 doing · 1 gate waiting · 5 delivered"), from the
   intent read itself (section 14.1).
 - **The graph**: every task of the intent is a node, every dependency an edge, laid out
-  top to bottom by `@antv/layout`'s dagre (as today, with the direction turned): a task
+  top to bottom by `@dagrejs/dagre` (as today, with the direction turned): a task
   with no incoming edge is at the top. Each task sits below its prerequisites
   and a review below the work it reviews. A task that answers findings sits below
   each task that reported them.
@@ -634,7 +696,8 @@ the present page's panel: the same order, words and marks, on what the new recor
   "Nothing yet." or "No problems found.". Tests' start with their note, then what they found. A gate's before its
   turn says that it does not wait for the user yet; then it is as below.
 - **What a task was given** is under its text, what it is to change with the rest, a link each, by its number and title, to its text; beside one whose document
-  has a newer version, "v2 exists", a link to that; what a review reads apart, above its text. With none: "Given no output: the text alone."
+  has a newer version, "v2 exists", a link to that, whose window stays at the version it was opened with: when the next one
+  comes it offers "v3" in its head, in room kept for it, and only a press goes there; what a review reads apart, above its text. With none: "Given no output: the text alone."
 - **A gate shows what it asks about**: the versions it was given (task-panel.md 2.15), before it waits, while it does
   and once it is answered; the answer never waits for one to be opened or read. With none it is a plain question, and nothing is said of it.
 - **A gate is answered here and nowhere else** (W26). A manual test and a design confirmation
@@ -764,7 +827,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   for the flow, the link is taken as it is); else the one its message's trailer names, `Task: i14#9`, in the
   line's own intent; else no task's. A merge that names no task is not counted among those: git writes its message, and
   each merge of the base would be one. The page works it out from the tasks' rows (`linked`) and the
-  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow, the panels and "Unregistered".
+  commits read (`task`), so a link shows with the tasks' read, and no git is run for it: one rule for the flow and the panels.
 - **In the panel**, at the head of Output, the oldest first: its subject, how many files, lines added and removed; "linked by hand" and
   "Unlink" of one that was. In the Input of a review, the files the reviewed task's commits changed, each once, merges aside; none
   while the review is open: "No changes yet", said by the counts of what was read last, whatever waits behind "list changed" or
@@ -772,10 +835,12 @@ the present page's panel: the same order, words and marks, on what the new recor
   the panel of a commit of no task too. One with more commits than are listed says so under its task's. A commit linked to a review stands in that review's own Output.
 - **They move nothing** (10): the panel waits for them, 2 s at most, before it is drawn. One that comes after that, over what was handed in or in a
   review's Input, waits behind "list changed" (10), in a place that was there.
-- **A commit of no task has a node** in the flow: dashed, red, its id's first 8 digits, "Unregistered", its subject, its branch. It has no
+- **A commit of no task has a node** in the flow: dashed, its id's first 8 digits, its subject, its branch, and what it is (the user, 2027-01-01). **Red, "Unregistered"**,
+  a gap to close, only once a task of its line was handed in (`delivered`) and none is under way (`doing`); **before that grey, "Commit"**: where nothing is handed in it stays so.
+  A review and a gate hand in no commits and do not count. The node, the small map and the panel's head read one answer (`intents/commits.ts` `looseOf`); before the tasks are read the head has no word. It has no
   line to a task and is not laid out with them: these nodes stand under the tasks, or at their right when the graph is higher than wide,
   and no task moves when they come. Picked, its panel says that its input is unknown and has the choice of a task of its line,
-  gates aside (W40); once it is one's, that task stands there, a link. Its conversation is the channel's.
+  gates aside (W40); once it is one's, that task stands there, a link, its head is "Commit" and no gap is named. Its conversation is the channel's.
 - **What is read**: `GET /api/lines/{id}/diff?patches=no` of each open line, one after another, when the flow opens,
   on a notice of `code` or `projects` (14.3), and when a line comes or changes its branch or base; of a closed line, by the panel of a task
   on it. It is the data service's copy, as in the code view, whatever machine the line is on ([machines.md](machines.md) 5): a commit
@@ -786,7 +851,7 @@ the present page's panel: the same order, words and marks, on what the new recor
   what was read last ("No changes yet", or nothing).
 - **Linked before it arrived** (the user, 2026-12-29): a commit's full id is recorded though the repository's copy does not have it, unchecked, and
   the command says so. One the copy has, by whatever line, is checked, though the task's own line has no code yet. The page shows only commits a line has: once it arrives it is the task's; an id written wrong shows nowhere, and the commit that was
-  meant stays "Unregistered".
+  meant stays of no task.
 
 ### 5.2 Code (decision 128)
 
@@ -1152,7 +1217,9 @@ the message's own place are how it shows.
   itself) is drawn as its text. Every other text is plain and preformatted,
   a notice too, folded as any. In every text a row gives (a notice, a tool's
   title, a request's summary, a stop's reason, the launch's fields, a process's command line,
-  which is drawn through the strict form, `visibleStrict`, with no emoji exception),
+  which is drawn through the strict form, `visibleStrict`, with no emoji exception, and with
+  the code point too of each space (Unicode's Zs) but the plain one and U+3000, which is seen as
+  wide, and of U+FFF9 to U+FFFC),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
   visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
   which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
@@ -1449,6 +1516,17 @@ conversation stays the one that was open.
   (`replies_shown`, counted by the service by the same rule, chat.md 3.4). The root of a
   task's own thread is not drawn in it, its head saying the same, unless an address names it.
   This changes neither "needs you" nor what counts as read nor what is delivered.
+- **In a channel a topic is a block** (`--talk-block` on `--talk-ground`), its replies line in
+  it; so is a card the user answers: a request, a question, a gate. What workriver says and a
+  run of folded messages lie on the ground between them, without one. A thread is one topic and
+  has no blocks.
+- **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
+  and in its thread; a question's card has its first question there. It ends at `。？！`, or at `.?!` before a space or
+  the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
+  code or emphasis ends it, and one that ends within 12 columns (a full-width character is two, a reference twelve)
+  goes on to the next. Without an end the paragraph is the heading whole, up to 160 characters, and above that there is none.
+  A heading or a wholly bold line at the start is it; a list, a table or code at the start: none. The source is never cut:
+  the parser's tree is (`content/first.ts`), so a link in it works wherever in what was read its address stands.
 - **Messages** are real rows: each message shown is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
   it is turned off: with it a jump to an old message ended out of view in Chromium). They are
@@ -1824,8 +1902,8 @@ record kind has no part in it.
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, an addition to one, a line closed, a team
 finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
-request, a notice), one kind to one drawing, whoever is its author. Where what happened is only
-in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
+request, a notice, a suggested change of the project's rules), one kind to one drawing,
+whoever is its author. Where what happened is only in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
 sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
 words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
 shows its task and finding as they are now. A notice to the user that something did not get
@@ -1843,6 +1921,8 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all". It is to the manager, so folded; its text is in the flow too (5.1) |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
+| A suggested change of the project's rules (`rules`, by the manager, to you) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. "Needs you" has no kind of its own for it: it is a row there as any unread message to the user. The user's answer is said in its thread, not on the card; one that ended without an answer has no word there ([chat.md](chat.md) 7) |
+| A change of the rules, to the manager or a teamlead (`rules`, by workriver) | Its sentence (chat.md) |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
@@ -1957,7 +2037,8 @@ One that waits already says so and is still answerable.
 
 **A question the agent does not wait for** (record `question`, chat.md 7; the user,
 2026-12-13 and 2026-12-29). There is no request and no approval (sidecar.md 5.5); the agent
-works on, and the card says so beside "send": "it goes on without waiting".
+works on, and the card says so beside "send": "it goes on without waiting". Its first question
+is the message's heading (7.1) and is not said again in the card; asked in a thread, it is in the form.
 
 - **Not answered**: the form below, its choices always one of several, with "another answer".
   "Send", once all are answered and the agents are read (before, a closed one is not known to
@@ -1965,7 +2046,7 @@ works on, and the card says so beside "send": "it goes on without waiting".
   each question its title as a quote, an empty line, the answer. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft: a card
   has one answer. A change of mind is written in the box.
-- **Answered**: "answered · You · <when>", the message sent with its state line (section 9),
+- **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
   is in (delivery.md section 5), so it takes effect while the agent works on.
 - **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
@@ -2128,7 +2209,7 @@ later; the conversation, an agent's output and the flow each need a design of th
   confirm, by its identity, one of a list of the agent's start before (5.3), or a harness it has no
   more, and the question says so in its place and sends nothing. It never takes another target instead.
 
-A menu "⋯" (an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
+A menu "⋯" (a project's, an intent's, a to-do's, a machine's, a file's: `ui/ActionMenu`) keeps the items it
 opened with until it closes, whatever is read meanwhile; its place follows its button. One thing
 of an item is live: it is disabled while a write is on its way. An act no longer allowed is sent
 all the same and refused in place.
@@ -2138,6 +2219,8 @@ all the same and refused in place.
 | W1 | Add a project | Left, level one, "＋" on the project list's head. The manager starts on the machine that serves the page (`this` in `GET /api/machines`). The form offers the manager the harnesses registered there and the teamlead those registered on any active machine. If none is registered here, the dialog names the machine and disables Add. When a later read no longer offers a pick, the form shows and sends the first harness registered here with the model cleared (the manager, 2026-12-23). | — | In place |
 | W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded: what the answer to the save says until a read that began after it comes, also when its question was closed meanwhile. So a refused press moves nothing. While one save is under way, on or off, the switch cannot be pressed, also after its question or the settings were closed and opened again | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
+| W2b | Save one of the project's three texts of rules | Left, level two's head, "⋯" → the project's rules (section 4) | — | In place; from an older version refused, with the way to the present text |
+| W2d | Accept or decline a suggested change of one | The same window, under the whole change; never on a card | — | In place; refused once it was answered or another text took its place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
 | W6 | Start the manager again | The manager's line (project middle, manager); its reference lines on the left, level one's project row and level two's head (3.2: the one action a reference may carry) | — | In place, then the line; refused for a removed machine (below) |
@@ -2300,8 +2383,12 @@ implementation or review is required for screen readers, ARIA, assistive technol
 or contrast conformance.
 
 Focus is visible: an ink ring (section 4; on the dark left column, its own ink). Every action is a named button; a state line is text,
-not only colour; the moving dot is still under "reduce motion". A card's buttons are
-reached by Tab in the harness's order.
+not only colour; the moving dot is still under "reduce motion". Closed, a window gives the focus
+back to what had it when it opened, one opened from a menu to the menu's button
+(`ui/primitives/dialog.tsx`, `ui/ActionMenu.tsx`); the window of the rules not when it closed to go
+to a message. Not in WebKit for one opened with the mouse from any other button than a menu's item or
+a card's link: a button pressed there gets no focus, so there is none to give back.
+A card's buttons are reached by Tab in the harness's order.
 A tooltip is only read: a press or the pointer over it goes to what lies under it, since one that
 the focus opened stays as long as the focus does, over the controls beside its own.
 
@@ -2335,6 +2422,7 @@ not designs of this file.
 | `GET /api/projects/{id}/intents?state=ended` | R4 | Ended intents | Whole | `intent` |
 | `GET /api/projects/{id}/intents?state=under_way` | R4 | Intents under way (draft, delegated) in rank order, without needs-you numbers: the agents' `intent list` ([agents-cli.md](agents-cli.md) 2.3); the page reads the sidebar | Whole | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
+| `GET /api/projects/{id}/rules` | R2b | The three texts of rules, for everyone, for running the work, for the manager: each with its version in force, its text and since when, and the suggestion that waits, with its text, its agent and its message; and the most bytes a text takes | Whole | `projects` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
 | `GET /api/projects/{id}/put-off` | R21 | The findings put off in every intent of the project, `deferred` or `scheduled`: the findings (`items`), each with its review's name and its intent's id, by level, then the longest put off; each of those intents once (`intents`): number, title, whether it can be given work (`takes`) | Whole | `intent(project_id)`, `task(intent_id)`, `finding(task_id)` |
@@ -2448,7 +2536,7 @@ four, with files or without, is at most 1 MiB (`http.texts_too_large`). A task's
 | 13 First open to usable | 2.5 / 5 s | The left column and the current view's reads first; Mermaid, jsdiff and the layout library loaded when first needed, the Markdown parser with the page (34 KB compressed): the box needs it to send (3.4 (b)), and waits for no module; no task on open over 50 ms |
 | 14 Agent output, one machine | 500 ms / 2 s | The output notice, then a read after the last position (including late rows of earlier starts) |
 | 15 Partial refresh | as 9 | The notice of its kind, then the open views of that kind read again (14.3); the script counts the requests each change makes |
-| 16 Flow's first layout, large intent | 1 / 1.5 s | One DAG of 1,500 nodes laid out in a Web Worker (`@antv/layout`'s dagre, top to bottom); a placeholder where the graph will be until then. To measure first in N4: dagre on 1,500 nodes in one graph, which the per-line columns of the second draft avoided |
+| 16 Flow's first layout, large intent | 1 / 1.5 s | One DAG of 1,500 nodes laid out in a Web Worker (`@dagrejs/dagre`, top to bottom); a placeholder where the graph will be until then. To measure first in N4: dagre on 1,500 nodes in one graph, which the per-line columns of the second draft avoided |
 | 20 (page half) | items 6, 7, 9 hold | Notices by kind; a view reads at most once per 0.2 s (14.3) |
 | Many things changing at once | items 1, 2, 3, 12 hold | Each view reads at most once per 0.2 s; rows keyed so only changed rows draw |
 
@@ -2653,8 +2741,8 @@ steps 5 to 8 (21.5).
 
 - 21.2's four rules.
 - Each slice is its own branch from `next`, mergeable alone, with the whole suite green:
-  `cargo test --workspace`, the old page's `pnpm test`, and the new page's tests. The old
-  system on `next` is not touched except where a table says so.
+  `cargo test --workspace` and the page's tests. Until the cutover that was also the old
+  page's `pnpm test`, and the old system on `next` was not touched except where a table says so.
 - **Only before the cutover** may a schema change edit the first schema and regenerate
   its saved SQL. From the day `next` replaces `main`, changes to the main, output or
   machine database require a new version and an upgrade step. Changes to the sidecar
@@ -2664,7 +2752,7 @@ steps 5 to 8 (21.5).
   paths, nothing put into the HTML by the service, nothing read from the process, the
   files and the API under one origin. So the page's files, and later the layer that serves
   its data, can be split out without changing the page. It also decides the sample data:
-  **the page has no mock mode**; `dev:mock` and `mock/demo.json` go, and the demo is a
+  **the page has no mock mode**; `dev:mock` and `mock/demo.json` are gone, and the demo is a
   profile of the generator (`demo`), read through the real services.
 - A dependency before hand-written code (code.md 4.1), each named in its delivery.
 
@@ -2880,8 +2968,8 @@ that builds it, as that slice's first commit, and reviewed with it.
    cannot be reached"; the ink mark (`--ink`), "what is picked, and focus". **And its
    section "States"**, which says the opposite today (keyboard focus and selected both a
    violet ring): focus is an ink ring, selected is the ink mark, and its examples and
-   tokens with them. The old page on `next` keeps drawing a selection in violet until it
-   is deleted, and nobody ships it.
+   tokens with them. The old page kept drawing a selection in violet until it
+   was deleted.
 
 ### 21.3 The slices of the API (Rust)
 
@@ -2927,22 +3015,26 @@ then says which of this table it had.
 
 ### 21.4 The slices of the page
 
-**Where the new page lives until the cutover: in the same package, beside the old one.**
-`frontend/web/src/next/` holds the new page's own folders (`app/`, `api/`, `projects/`,
-`intents/`, `chat/`, `agents/`, `code/`, `machines/`, `attention/`), with an entry of its
-own, `next.html`, which the new `http` serves at `/`; the old `index.html` and its folders
-stay as they are for the old binary. What section 2 keeps is **one copy, used by both**,
-changed in place. At the cutover the old folders are deleted and `src/next/*` moves up
-one level: a move, no rewrite. Turned down: a new directory `frontend/next/` (the kept
-half would be copied and drift for weeks); rewriting in place (the old page's tests and
-the old binary's page would break on `next` before the cutover removes them).
+**Where the page lives: `frontend/web/src/next/`.** It holds the page's own folders (`app/`,
+`api/`, `projects/`, `intents/`, `chat/`, `agents/`, `code/`, `machines/`, `attachments/`,
+`attention/`), with the entry `next.html`, which `http` serves at `/`. What it is built on
+is beside it in `frontend/web/src/`, one copy ([code.md](code.md) 4.4). Until the cutover the
+old page stood in the same package, with the entry `index.html`, and used that copy too; its
+entry, its folders and what only it used are removed (section 2 names the one part that
+stays). **Moving `src/next/*` up one level, which this section put at the cutover, was not made
+with the removal**: the folder, `next.html` and the paths in these files stand. Turned down at the time: a new directory `frontend/next/` (the kept half would be copied
+and drift for weeks); rewriting in place (the old page's tests and the old binary's page would
+break on `next` before the cutover removes them).
 
-**What is kept imports nothing of the old page.** A kept folder may import kept folders
-only. The old session component and its mock login stay with the old entry.
-The new page uses its own form and API. The caller supplies the chips' lookups.
-The new entry's module graph is tested for the absence of mock mode (decision 141).
+**What is kept imports nothing of `src/next/`**, but for a test. A kept folder may import kept folders only.
+The sign-in is the page's own form and API. The caller supplies the chips' lookups.
+The entry's module graph is tested for the absence of mock mode (decision 141).
 
-**Reused, adapted, dropped**: section 2's table stands. What it does not say:
+**Reused, adapted, dropped**: section 2's table, and here what it does not say. This table too
+is the plan as it was made; what there is now is in [code.md](code.md) 4.4. Of its first row
+`attachments/`, `machines/format.tsx`, `api/http.ts` and the load log are not in the tree (a
+message's files are `src/next/attachments/`), nor is `lib/text-drafts`. P0's result was another
+layout library, `@dagrejs/dagre`.
 
 | | |
 |---|---|

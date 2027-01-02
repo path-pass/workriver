@@ -10,7 +10,7 @@ use super::registry::Table;
 /// Every registered table of `main`:
 /// - has the registered name exactly, exactly the registered columns in order, and the
 ///   registered key in order. It is what refuses a directory made by another build (the
-///   schema version cannot: version 1 is edited in place while nothing is kept in it);
+///   schema version cannot: a version's step may be edited until it is in the branch `main`);
 /// - is not `WITHOUT ROWID`: SQLite's update hook, from which the store notes what a write
 ///   changed, is not called for such a table, so its changes would send no notice.
 pub(crate) fn check_database(conn: &Connection, tables: &[Table]) -> Result<()> {

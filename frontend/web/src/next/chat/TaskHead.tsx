@@ -8,7 +8,7 @@ export function TaskHead({ intentNo, task }: { intentNo?: string; task: Pick<Tas
   const lookup = useContext(RefsContext)!
   return (
     <div className="flex-none border-b border-line px-4 py-2 text-sm" data-task-head={task.id}>
-      <Chip id={task.id} n={{ kind: 'task', name: `${intentNo}#${task.no}`, title: task.title, project: lookup.project, intent: task.intent, earlier: false }} />
+      <Chip whole id={task.id} n={{ kind: 'task', name: `${intentNo}#${task.no}`, title: task.title, project: lookup.project, intent: task.intent, earlier: false }} />
     </div>
   )
 }

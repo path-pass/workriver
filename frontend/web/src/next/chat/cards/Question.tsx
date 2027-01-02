@@ -56,7 +56,7 @@ function One({ q, g, set }: { q: Question; g: Given; set: (g: Given) => void }) 
   return (
     <fieldset className="flex flex-col gap-1" data-question={q.id}>
       {q.header !== undefined && <legend className="text-xs font-[600] text-ink">{visible(q.header)}</legend>}
-      <p className="text-sm whitespace-pre-wrap">{visible(q.text)}</p>
+      {q.text !== '' && <p className="text-sm wrap-anywhere whitespace-pre-wrap">{visible(q.text)}</p>}
       {(q.options ?? []).map(o => (
         <label key={o.label} className="flex items-baseline gap-2 text-sm">
           <input type={q.multi ? 'checkbox' : 'radio'} name={name} checked={g.picked.includes(o.label)} onChange={e => pick(o.label, e.target.checked)} />

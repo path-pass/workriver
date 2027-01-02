@@ -29,7 +29,7 @@ describe('a stored choice', () => {
     const before: Choice = { surface: { version: '1.0', createSurface: { components: [{}, { component: 'ChoicePicker', options: [{ label: 'A', value: 'a' }, { label: 'Else', value: 'other' }] }] } } }
     expect([isOther(before, OTHER), needsNote(before, OTHER), labelOf(before, OTHER)]).toEqual([false, false, 'Else'])
   })
-  it('counts a note that shows nothing once cleaned for a terminal as none, as core does', () => {
+  it('counts a note that shows nothing as none, as the service does', () => {
     expect(['', ' \n', '\u200b', '\u200b\u200f\u202a\u202e\u2066\u2069\ufeff \t', '\u0000\u001b'].map(showsNothing)).toEqual([true, true, true, true, true])
     expect(['x', '\u200bx', '‹›'].map(showsNothing)).toEqual([false, false, false])
   })

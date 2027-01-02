@@ -53,7 +53,7 @@ describe('whose a commit is', () => {
     const of = (t: TaskRow) => (commitsOf(t, all, owner) as TaskCommits).items.map(c => [c.hash, c.byHand])
     expect(of(rows[0]!)).toEqual([['c1', false], ['c5', false]])
     expect(of(rows[1]!)).toEqual([['c4', true]])
-    expect(looseOf(all, owner).map(c => [c.hash, c.line])).toEqual([['c2', 'l1'], ['m2', 'l1']])
+    expect(looseOf(all, owner, rows).map(c => [c.hash, c.line])).toEqual([['c2', 'l1'], ['m2', 'l1']])
   })
 
   it('a line not read yet, and one that cannot be read, are not a line with no commits', () => {
@@ -69,7 +69,7 @@ describe('whose a commit is', () => {
     const all = read({ l1: [commit('c8')] })
     const owner = ownersOf(rows, 14)
     expect(commitsOf(rows[0], all, owner)).toEqual({ items: [], more: false })
-    expect(looseOf(all, owner).map(c => c.hash)).toEqual(['c8'])
+    expect(looseOf(all, owner, rows).map(c => c.hash)).toEqual(['c8'])
   })
 
   describe('one linked by hand counts where the line of the task it was linked to has it', () => {
@@ -77,7 +77,7 @@ describe('whose a commit is', () => {
     const whose = (lines: Record<string, Commit[] | Refused>, rows: TaskRow[] = [a, b]) => {
       const [all, owner] = [read(lines), ownersOf(rows, 14)]
       const of = (t: TaskRow) => { const made = commitsOf(t, all, owner); return made && 'items' in made ? made.items.map(c => [c.hash, c.byHand]) : made && 'error' }
-      return { of: rows.map(of), loose: looseOf(all, owner).map(c => c.hash) }
+      return { of: rows.map(of), loose: looseOf(all, owner, rows).map(c => c.hash) }
     }
 
     it('not where another line alone has it: there it is whose its message says, or no task’s', () => {
@@ -174,16 +174,42 @@ describe('when they are read', () => {
   })
 })
 
+describe('whether a commit of no task is a gap to close', () => {
+  const quiet = (...rows: TaskRow[]) => looseOf(read({ l1: [commit('c1')] }), () => null, rows).map(c => c.quiet)
+  const [handedIn, doing] = [{ state: 'delivered' }, { state: 'doing' }] as const
+
+  it('not before a task of its line was handed in, nor while one is under way', () => {
+    expect(quiet()).toEqual([true])
+    expect(quiet(task(1), task(2, { state: 'dropped' }))).toEqual([true])
+    expect(quiet(task(1, doing))).toEqual([true])
+    expect(quiet(task(1, handedIn), task(2, doing))).toEqual([true])
+    expect(quiet(task(1, handedIn))).toEqual([false])
+    expect(quiet(task(1, handedIn), task(2), task(3, { state: 'dropped' }))).toEqual([false])
+  })
+
+  it('by the tasks that can hand in commits alone: no review, no gate', () => {
+    expect(quiet(task(1, { kind: 'review', ...handedIn }), task(2, { kind: 'gate', state: 'answered' }))).toEqual([true])
+    expect(quiet(task(1, handedIn), task(2, { kind: 'review', ...doing }), task(3, { kind: 'gate', state: 'waiting' }))).toEqual([false])
+    expect(quiet(task(1, { kind: 'design', ...handedIn }))).toEqual([false])
+  })
+
+  it('by those of its own line', () => {
+    const all = read({ l1: [commit('c1')], l2: [commit('c2')] })
+    const rows = [task(1, handedIn), task(2, { line: 'l2', ...handedIn }), task(3, { line: 'l2', ...doing })]
+    expect(looseOf(all, ownersOf(rows, 14), rows).map(c => [c.hash, c.quiet])).toEqual([['c1', false], ['c2', true]])
+  })
+})
+
 describe('the node of a commit that is no task’s', () => {
   const pos: Positions = new Map([['t1', { x: 0, y: 0 }], ['t2', { x: 200, y: 120 }]])
   const around = { intentNo: 14, branchOf: (l: string) => `feat/${l}`, agents: new Map(), picked: null as string | null, pickedLine: null as string | null, nodeRole: 'task' }
-  const loose = [{ ...commit('0123456789abcdef'), line: 'l1' }, { ...commit('fedcba9876543210'), line: 'l2' }]
+  const loose = [{ ...commit('0123456789abcdef'), line: 'l1', quiet: false }, { ...commit('fedcba9876543210'), line: 'l2', quiet: true }]
 
   it('stands beside the tasks, which keep their places, with its short id, subject and branch, and no line', () => {
     const nodes = looseNodes(loose, pos, around, new Map())
     expect(nodes.map(n => [n.id, n.data.name, n.data.title, n.data.branch, n.data.look])).toEqual([
       ['0123456789abcdef', '01234567', 'subject 0123456789abcdef', 'feat/l1', 'loose'],
-      ['fedcba9876543210', 'fedcba98', 'subject fedcba9876543210', 'feat/l2', 'loose'],
+      ['fedcba9876543210', 'fedcba98', 'subject fedcba9876543210', 'feat/l2', 'quiet'],
     ])
     // Wider than high: under them; higher than wide: at their right.
     expect(nodes.map(n => n.position)).toEqual([{ x: 0, y: 240 }, { x: 192, y: 240 }])

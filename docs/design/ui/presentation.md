@@ -57,8 +57,7 @@ never name a raw colour.
   keeping its start and its extension ("2026-11-16-new-acc…source.md"), and cut at the end
   only if even that does not fit; the whole name is in its tooltip and read out by screen
   readers. A long path inside running text (an answer) breaks where it must.
-- Pickers are Radix Select in our colours, never the system's menu: on the left column in
-  its colours, elsewhere in the page's.
+- Pickers are Radix Select in the page's colours, never the system's menu.
 
 ## Lines between tasks
 

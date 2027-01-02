@@ -319,9 +319,11 @@ fn the_manager_suggests_a_text_with_the_words_of_its_line() {
         let said = call(&leads(after,path),&fx.manager,1);
         assert!(said.starts_with("refused: ") && said.ends_with(&format!("{why}\n")),"{said}");
     }
+    // A text that would be taken, and no reason.
+    std::fs::write(&file,"four reviews\n").unwrap();
     let mut wrong = leads("3",path);
     wrong[10] = " ".into();
-    assert!(call(&wrong,&fx.manager,1).starts_with("refused: "),"a suggestion says why");
+    assert_eq!(call(&wrong,&fx.manager,1),"refused: chat: the text is empty\n","a suggestion says why");
     let before = count(&fx);
     for (at,value) in [(4,"workers"),(6,"-1"),(6,"newest"),(8,"/no/such/file")] {
         let mut wrong = leads("3",path);

@@ -1,4 +1,4 @@
-// What the keyboard gives the page, for both of its versions.
+// What the keyboard gives the page.
 
 /**
  * Whether a press belongs to an input method: it picks, confirms or gives up the word being

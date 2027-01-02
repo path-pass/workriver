@@ -44,7 +44,7 @@ use claude::client::{self, Claude, Exit, allow, new_session, product, product_re
 use claude::home::{GUIDE, Home};
 use claude::point::{Point, Seen};
 use claude::stream::{self, Call, Queue, Reply, Stream, bash, says, text, tool};
-use claude::product::{p1_message, p2_stop, p3_resume, p4_never_given, p5_failed_call, p6_unchecked, p7_approvals, p8_question, p9_open_at_a_stop};
+use claude::product::{p1_message, p2_stop, p3_resume, p4_never_given, p5_failed_call, p6_unchecked, p7_approvals, p8_question, p9_open_at_a_stop, p10_the_sentence_after_a_compaction};
 use claude::{Case, STEP, Verdict};
 use serde_json::{Value, json};
 
@@ -6786,6 +6786,7 @@ mod run {
         p7_approvals,
         p8_question,
         p9_open_at_a_stop,
+        p10_the_sentence_after_a_compaction,
     );
 }
 

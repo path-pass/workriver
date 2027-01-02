@@ -60,7 +60,7 @@ its clones of remote repositories. Records are not deleted; they end by a state.
 | `crates/workriver-sidecar/` | The sidecar, with an adapter each for Claude Code and Codex |
 | `crates/workriver-scan/` | Reading git, and the copies of code |
 | `crates/workriver-unit/` | What the crates share: a unit of work, and ids |
-| `frontend/web/src/next/` | The page. It shares `content/`, `ui/`, `lib/` and `i18n/` in `frontend/web/src/` with the old page, whose code is still in the other folders and will be removed |
+| `frontend/web/src/next/` | The page. What it is built on is beside it in `frontend/web/src/`: `content/`, `ui/`, `lib/` and `i18n/` |
 | `frontend/desktop/` | The desktop client (Tauri) |
 | `packaging/` | The installer, and the scripts that build a release |
 | `skills/` | Instructions for an agent you start by hand: `workriver-install` installs, joins and upgrades, `workriver-recover` is for recovery |

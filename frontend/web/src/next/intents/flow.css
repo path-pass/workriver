@@ -1,7 +1,7 @@
 /* An intent's flow (page.md 5.1): a node keeps today's shapes and state colours (presentation.md):
    square corners for implementing, a pill for a review, a double frame for a gate; water done,
    amber under way, violet waiting for the user, neutral not started; a dropped task greyed and
-   dashed; a commit of no task dashed in red. Picked: a 2 px ink ring on its border. The picked line: a 2 px ink frame 2 px outside
+   dashed; a commit of no task dashed, in red once it is a gap to close. Picked: a 2 px ink ring on its border. The picked line: a 2 px ink frame 2 px outside
    its nodes, the others at 35 %. Lines have no colour. */
 .flow-graph .react-flow__handle { opacity: 0; pointer-events: none; }
 .flow-graph .react-flow__attribution { background: transparent; color: var(--ink-2); font-size: 10px; }
@@ -39,6 +39,7 @@
 .fnode[data-kind="gate"][data-look="you"] .nm { color: var(--you-ink); }
 .fnode[data-look="dropped"] { border-style: dashed; background: var(--surface); color: var(--ink-2); }
 .fnode[data-look="dropped"] .tt { color: var(--ink-2); text-decoration: line-through; }
+.fnode[data-look="quiet"] { border: 1.5px dashed var(--flow-line); }
 .fnode[data-look="loose"] { border: 1.5px dashed var(--del); }
 .fnode[data-look="loose"] :is(.nm, .kd, .nt > .ic) { color: var(--del); }
 .fnode[aria-pressed="true"] { outline: none; box-shadow: 0 0 0 2px var(--ink), var(--shadow); }

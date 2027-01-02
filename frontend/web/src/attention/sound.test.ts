@@ -1,12 +1,7 @@
 // The sound for Needs you: a new row plays, what was there on load does not, several at once
-// play once (in all open tabs), with the sound off nothing plays, and the user's own act
-// plays nothing.
+// play once (in all open tabs), with the sound off nothing plays.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chime, claim, QUIET_MS, rowSound, soundMissed, type Sounding } from './sound'
-import { soundingRows } from './inboxSound'
-import { inbox } from './select'
-import { NO_EDITS, withEdits } from '@/workspace/edits'
-import type { Workspace } from '@/workspace/types'
+import { chime, claim, QUIET_MS, rowSound, type Sounding } from './sound'
 
 // Rows by key, each coming once.
 const rows = (...keys: string[]): Sounding[] => keys.map(key => ({ key, once: `${key}@1` }))
@@ -56,129 +51,10 @@ describe('when Needs you plays', () => {
     expect(play(rows('gate:u1:2'), true)).toBe(false)
     expect(play(rows('gate:u1:2', 'gate:u1:3'), true)).toBe(true)
   })
-
-  it('counts what waits on the user, not gaps or chores', () => {
-    const gate = { id: '2', kind: 'gate', gate: 'test', state: 'waiting', title: 'Try it', since: '2026-11-21T10:00:00Z', inputs: [], input: { text: '', causes: [] }, output: {}, plans: [] }
-    const loose = { id: '3', kind: 'implement', state: 'unregistered', title: '', inputs: [], input: { text: '', causes: [] }, output: { commits: ['c1'] }, plans: [] }
-    const ws = {
-      intents: [{
-        id: 'i1', title: 'Hardening', state: 'active', manager: 'm', chores: [{ id: 'c1', state: 'open', title: 'Log in', since: '2026-11-21T10:00:00Z' }],
-        units: [{ id: 'u1', title: 'One', tasks: [gate, loose], commits: [{ id: 'c1', date: '2026-11-21T10:00:00Z' }] }],
-      }],
-      sessions: [{ agent: 'impl', session: 's1', blockedSince: '2026-11-21T10:00:00Z' }],
-      alerts: [{ machine: 'here', metric: 'swap', level: 'warn', since: '2026-11-21T10:00:00Z' }],
-      messages: [],
-    } as unknown as Workspace
-    const box = inbox(ws)
-    expect(box.gaps).toHaveLength(1)
-    expect(box.later).toHaveLength(1)
-    // An agent's row is its wait.
-    expect(soundingRows(box).map(r => r.key).sort()).toEqual([`agent:s1@${Date.parse('2026-11-21T10:00:00Z')}`, 'gate:u1:2', 'machine:here:swap'])
-  })
 })
 
 describe('what plays', () => {
   beforeEach(() => localStorage.clear())
-  const gate = { id: '2', kind: 'gate', gate: 'test', state: 'waiting', title: 'Try it', since: '2026-11-21T10:00:00Z', inputs: [], input: { text: '', causes: [] }, output: {}, plans: [] }
-  const base = (extra: object = {}) => ({
-    intents: [{ id: 'i1', title: 'H', state: 'active', manager: 'm', chores: [], units: [{ id: 'u1', title: 'One', tasks: [gate], commits: [] }] }],
-    sessions: [], alerts: [], messages: [], ...extra,
-  }) as unknown as Workspace
-
-  it("plays nothing for the user's own gate result with a problem", () => {
-    const play = tab(() => 10_000_000)
-    const ws = base()
-    play(soundingRows(inbox(ws)), true)
-    const finding = { severity: 'P2', problem: 'broken', impact: '', evidence: '' }
-    const passed = withEdits(ws, { ...NO_EDITS, gates: { 'u1:2': { result: 'problem', note: '', attachments: [], findings: [finding as never], at: '2026-11-22T00:00:00Z' } } })
-    expect(inbox(passed).decisions).toHaveLength(1)
-    expect(play(soundingRows(inbox(passed)), true)).toBe(false)
-  })
-
-  const said = (replies: { at: string; unread: boolean }[]) =>
-    base({ messages: [{ id: 'm1', workspace: 'w1', manager: 'mg', text: 'hi', at: '2026-11-22T00:00:00Z', byManager: false, unread: false, replies: replies.map(r => ({ by: 'mg', text: 'a', ...r })) }] })
-
-  it("plays for a manager's new word while an older one is unread, not for reading them", () => {
-    let t = 10_000_000
-    const play = tab(() => t)
-    play(soundingRows(inbox(said([]))), true)
-    expect(play(soundingRows(inbox(said([{ at: '2026-11-22T00:01:00Z', unread: true }]))), true)).toBe(true)
-    t += 60_000
-    expect(play(soundingRows(inbox(said([{ at: '2026-11-22T00:01:00Z', unread: true }, { at: '2026-11-22T00:05:00Z', unread: true }]))), true)).toBe(true)
-    t += 60_000
-    expect(play(soundingRows(inbox(said([{ at: '2026-11-22T00:01:00Z', unread: false }, { at: '2026-11-22T00:05:00Z', unread: false }]))), true)).toBe(false)
-  })
-
-  it("plays for a manager's second reply recorded in the same second as the first", () => {
-    const play = tab(() => 10_000_000)
-    const one = { at: '2026-11-22T00:01:00Z', unread: true }
-    play(soundingRows(inbox(said([one]))), true)
-    const two = inbox(said([one, { ...one }]))
-    expect(two.messages[0].talk?.count).toBe(2)
-    expect(play(soundingRows(two), true)).toBe(true)
-  })
-
-  // Two messages in one workspace, the older first, each with its replies.
-  const two = (older: { at: string; unread: boolean }[], newer: { at: string; unread: boolean }[]) => base({
-    messages: [
-      { id: 'm1', workspace: 'w1', manager: 'mg', text: 'one', at: '2026-11-22T00:00:00Z', byManager: false, unread: false, replies: older.map(r => ({ by: 'mg', text: 'a', ...r })) },
-      { id: 'm2', workspace: 'w1', manager: 'mg', text: 'two', at: '2026-11-22T00:00:30Z', byManager: false, unread: false, replies: newer.map(r => ({ by: 'mg', text: 'b', ...r })) },
-    ],
-  })
-
-  it('plays for a reply under an older message in the same second as an unread reply under a newer one', () => {
-    let t = 10_000_000
-    const play = tab(() => t)
-    const at = '2026-11-22T00:01:00Z'
-    play(soundingRows(inbox(two([], [{ at, unread: true }]))), true)
-    const both = inbox(two([{ at, unread: true }], [{ at, unread: true }]))
-    expect(both.messages[0].talk?.count).toBe(2)
-    expect(play(soundingRows(both), true)).toBe(true)
-    // Reading one, then the other, is not news.
-    t += 60_000
-    expect(play(soundingRows(inbox(two([{ at, unread: false }], [{ at, unread: true }]))), true)).toBe(false)
-    expect(play(soundingRows(inbox(two([{ at, unread: false }], [{ at, unread: false }]))), true)).toBe(false)
-  })
-
-  const blocked = (since: string | null) => base({ sessions: since ? [{ agent: 'impl', session: 's1', blockedSince: since }] : [] })
-
-  it('plays for an agent that waits again, even when no read saw it working between', () => {
-    let t = 10_000_000
-    const play = tab(() => t)
-    play(soundingRows(inbox(blocked(null))), true)
-    expect(play(soundingRows(inbox(blocked('2026-11-22T00:00:05Z'))), true)).toBe(true)
-    // The same wait read again: nothing new.
-    t += QUIET_MS + 100
-    expect(play(soundingRows(inbox(blocked('2026-11-22T00:00:05Z'))), true)).toBe(false)
-    // It went on and waits on something else; the hidden tab did not read in between.
-    t += QUIET_MS + 100
-    expect(play(soundingRows(inbox(blocked('2026-11-22T00:00:13Z'))), true)).toBe(true)
-  })
-
-  const talked = (turns: { at: string; answeredAt: string }[]) => {
-    const design = {
-      id: '3', kind: 'design', state: 'done', title: 'D', agent: 'impl', inputs: [], input: { text: '', causes: [] }, output: {}, plans: [],
-      threads: [{ discuss: true, turns: turns.map((x, k) => ({ text: `q${k}`, answer: `a${k}`, answerBy: 'impl', unread: true, ...x })) }],
-    }
-    return base({ intents: [{ id: 'i1', title: 'H', state: 'active', manager: 'm', chores: [], units: [{ id: 'u1', title: 'One', tasks: [design], commits: [] }] }] })
-  }
-
-  it("plays for a discussion's new answer while an older one is unread", () => {
-    let t = 10_000_000
-    const play = tab(() => t)
-    const turn = (n: number) => ({ at: `2026-11-22T00:0${n}:00Z`, answeredAt: `2026-11-22T00:0${n}:30Z` })
-    play(soundingRows(inbox(talked([turn(1)]))), true)
-    t += 60_000
-    expect(inbox(talked([turn(1), turn(2)])).messages).toHaveLength(1)
-    expect(play(soundingRows(inbox(talked([turn(1), turn(2)]))), true)).toBe(true)
-  })
-
-  it("plays for a discussion's second answer in the same second as the first", () => {
-    const play = tab(() => 10_000_000)
-    const turn = { at: '2026-11-22T00:01:00Z', answeredAt: '2026-11-22T00:01:30Z' }
-    play(soundingRows(inbox(talked([turn]))), true)
-    expect(play(soundingRows(inbox(talked([turn, { ...turn }]))), true)).toBe(true)
-  })
 
   it('plays once for the same row in two open tabs', () => {
     let t = 10_000_000
@@ -232,19 +108,17 @@ describe('the sound', () => {
     return started
   }
 
-  it('plays two notes, or says it could not when the browser holds it back', async () => {
+  it('plays two notes, or none and says so when the browser holds it back', async () => {
     vi.resetModules()
     const held = fake('suspended', false)
     const blocked = await import('./sound')
-    expect(await blocked.chime()).toBe(false)
-    expect(blocked.soundMissed()).toBe(true)
+    expect(await blocked.chime(['gate:u1:2@1'])).toBe(false)
     expect(held).toEqual([])
 
     vi.resetModules()
     const notes = fake('suspended', true)
     const allowed = await import('./sound')
-    expect(await allowed.chime()).toBe(true)
-    expect(allowed.soundMissed()).toBe(false)
+    expect(await allowed.chime(['gate:u1:2@1'])).toBe(true)
     expect(notes).toEqual([660, 880])
   })
 
@@ -269,7 +143,6 @@ describe('the sound', () => {
 
   it('without Web Audio, says it could not', async () => {
     vi.stubGlobal('AudioContext', undefined)
-    expect(await chime()).toBe(false)
-    expect(soundMissed()).toBe(true)
+    expect(await chime(['gate:u1:2@1'])).toBe(false)
   })
 })

@@ -1,7 +1,7 @@
 // i18n through i18next: typed keys (i18next.d.ts), interpolation and plurals from the
 // library, the language detected from the browser with a remembered override, and numbers
 // and dates through Intl with the active locale.
-import i18n, { type TFunction } from 'i18next'
+import i18n from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { useMemo } from 'react'
 import { initReactI18next, useTranslation } from 'react-i18next'
@@ -23,7 +23,6 @@ export type Lang = (typeof LANGS)[number]['id']
  */
 export const contentLang = (s: string | null | undefined): string | undefined =>
   !s ? undefined : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(s) ? 'ja' : /\p{Script=Han}/u.test(s) ? 'zh-CN' : undefined
-export type T = TFunction
 const STORE = 'workriver.lang'
 
 i18n
@@ -33,9 +32,8 @@ i18n
     resources: { en: { translation: en }, 'zh-CN': { translation: zhCN }, ja: { translation: ja } },
     supportedLngs: LANGS.map(l => l.id),
     fallbackLng: 'en',
-    // React escapes. `runtime`: the agent runtime's name, for the texts that must name it
-    // (`{{runtime}}`); the service says it (setRuntime).
-    interpolation: { escapeValue: false, defaultVariables: { runtime: '' } },
+    // React escapes.
+    interpolation: { escapeValue: false },
     detection: {
       order: ['localStorage', 'navigator'],
       lookupLocalStorage: STORE,
@@ -50,12 +48,6 @@ i18n
 const syncHtml = (lng: string) => { document.documentElement.lang = lng }
 i18n.on('languageChanged', syncHtml)
 syncHtml(i18n.resolvedLanguage ?? 'en')
-
-/** The agent runtime's name as the service says it (`Workspace.runtime`): the texts that name
- *  the runtime take it from here. The page itself names none. */
-export function setRuntime(name: string) {
-  i18n.options.interpolation = { ...i18n.options.interpolation, defaultVariables: { runtime: name } }
-}
 
 function setLang(lang: Lang) {
   i18n.changeLanguage(lang)
@@ -75,9 +67,9 @@ function formatters(lang: string) {
   const spans = { minute: span('minute'), hour: span('hour'), day: span('day') }
   return {
     num: (n: number) => nf.format(n),
-    /** Formats the data's `YYYY-MM-DD HH:mm` strings; anything unparseable is shown as it is. */
+    /** Formats a time of the record (ISO 8601); anything unparseable is shown as it is. */
     date: (s: string, time = true) => {
-      const d = new Date(s.replace(' ', 'T'))
+      const d = new Date(s)
       return Number.isNaN(d.getTime()) ? s : (time ? minute : day).format(d)
     },
     /** How long since `since` (milliseconds), in its largest whole unit: 5m, 3h, 2d (5分, 3時間, 2日). */

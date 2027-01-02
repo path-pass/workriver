@@ -61,8 +61,21 @@ describe('visibleStrict: for a command, a folder, a path (no emoji exception)', 
     expect(visibleStrict('rm\u2028-rf\u2029x')).toBe('rm⟨U+2028⟩-rf⟨U+2029⟩x')
   })
 
-  it('draws as visible does where no emoji sequence is', () => {
+  it('shows a space that could pass for the plain one, and the marks of an annotation', () => {
+    expect(visibleStrict('rm -rf ./build\u00a0cache')).toBe('rm -rf ./build⟨U+00A0⟩cache')
+    const marked = [0x00a0, 0x1680, ...Array.from({ length: 11 }, (_, k) => 0x2000 + k), 0x202f, 0x205f, 0xfff9, 0xfffa, 0xfffb, 0xfffc]
+    for (const c of marked) expect(visibleStrict(`a${String.fromCodePoint(c)}b`)).toBe(`a⟨U+${c.toString(16).toUpperCase().padStart(4, '0')}⟩b`)
+  })
+
+  it('leaves the plain space, the tab and the wide space of Chinese and Japanese, at the end of a line too', () => {
+    const s = 'a b\tc\u3000\u4e2d \t\nd '
+    expect(visibleStrict(s)).toBe(s)
+  })
+
+  it('draws as visible does where no emoji sequence and no such space is', () => {
     const s = 'cd /tmp/\u200bx && echo \u202e\u0007'
     expect(visibleStrict(s)).toBe(visible(s))
+    // A message, a name and a line of code keep their spaces as written.
+    expect(visible('10\u00a0km\u202f\ufffc')).toBe('10\u00a0km\u202f\ufffc')
   })
 })
