@@ -594,7 +594,7 @@ mod tests {
             drop(db);
             // The table holds the two words, and the program before does not open the file.
             assert!(Connection::open(&path).unwrap().execute("UPDATE project SET merge_yes = 'x'", []).is_err());
-            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 3, .. })));
+            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 4, .. })));
         }
     }
 

@@ -48,8 +48,25 @@ fn version_3() -> Version {
     }
 }
 
+/// Version 4 adds the state of a question to the user. Each owner gives or takes what is its own.
+fn version_4() -> Version {
+    Version {
+        tables: [
+            super::access::V1, super::projects::TABLES, super::work::V1, super::merges::V1, super::agents::V1,
+            super::inputs::TABLES, super::files::V1, super::chat::V1, super::delivery::V1,
+        ].concat(),
+        step: |conn| {
+            let cards = super::chat::v4(conn)?.into_iter().map(|card| {
+                let nothing = card.answer.as_deref().map_or(Ok(false), |a| super::delivery::came_to_nothing(conn, a))?;
+                Ok((card, nothing))
+            });
+            super::inputs::v4(conn, &cards.collect::<rusqlite::Result<Vec<_>>>()?)
+        },
+    }
+}
+
 fn versions() -> Vec<Version> {
-    vec![version_1(), version_2(), version_3()]
+    vec![version_1(), version_2(), version_3(), version_4()]
 }
 
 /// The owners' schema.
@@ -152,13 +169,13 @@ fn second_schema_is_kept() {
         WORKRIVER_SAVE_SCHEMA_2=1 cargo test -p workriver --lib second_schema_is_kept");
 }
 
-/// The main file's third version, as a new directory gets it. Until it is in the branch
-/// `main` a change may still edit it; then it is kept as the first.
+/// The main file's third version, kept as the second.
 #[test]
 fn third_schema_is_kept() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
-    let actual = sql_of(&dir.path().join("workriver.sqlite"));
+    let file = dir.path().join("workriver.sqlite");
+    drop(super::Sqlite::open(&file, &schema_at(3)).unwrap());
+    let actual = sql_of(&file);
     let save = std::env::var("WORKRIVER_SAVE_SCHEMA_3").as_deref() == Ok("1");
     if save {
         std::fs::write(fixture("main-schema-3.sql"), &actual).unwrap();
@@ -166,6 +183,70 @@ fn third_schema_is_kept() {
     assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_3 and rerun the test.");
     assert_kept("main-schema-3.sql", &actual, "Only before it is in the branch `main`, save it again with \
         WORKRIVER_SAVE_SCHEMA_3=1 cargo test -p workriver --lib third_schema_is_kept");
+}
+
+/// The main file's fourth version, as a new directory gets it. Until it is in the branch
+/// `main` a change may still edit it; then it is kept as the first.
+#[test]
+fn fourth_schema_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 4);
+    let actual = sql_of(&dir.path().join("workriver.sqlite"));
+    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_4").as_deref() == Ok("1");
+    if save {
+        std::fs::write(fixture("main-schema-4.sql"), &actual).unwrap();
+    }
+    assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_4 and rerun the test.");
+    assert_kept("main-schema-4.sql", &actual, "Only before it is in the branch `main`, save it again with \
+        WORKRIVER_SAVE_SCHEMA_4=1 cargo test -p workriver --lib fourth_schema_is_kept");
+}
+
+/// Version 4 gives every question asked before it its state, by what its old answer came to, and
+/// its card and a suggested change of the rules are to the user no more: each has a row of its own
+/// in what waits. What else is there stays. Red: a card without a row, one answered that reads as
+/// open or the reverse, or a message to the user that is lost from what is unread.
+#[test]
+fn a_question_asked_before_version_4_has_its_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("workriver.sqlite");
+    drop(super::Sqlite::open(&file, &schema_at(3)).unwrap());
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    let (mut pos, asker) = (0, "0193a000-0000-7000-8000-0000000000aa");
+    let mut message = |id: &str, author: &str, intent: Option<&str>, kind: Option<&str>, recipient: Option<&str>, draft: Option<&str>| {
+        pos += 1;
+        conn.execute(
+            "INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, record_kind, record_id, recipient, void_at, order_no, pos, draft)
+             VALUES (?1, 'at ' || ?1, 'p', ?2, ?3, 'text', 'what', ?4, 'r', ?5, CASE WHEN ?1 = 'asked back' THEN 'then' END, CASE WHEN ?5 <> 'human' THEN 1000 END, ?6, ?7)",
+            rusqlite::params![id, intent, author, kind, recipient, pos, draft],
+        ).unwrap();
+    };
+    // Each card with what its one answer came to.
+    let ends = [("waiting", "waiting"), ("begun", "begun"), ("arrived", "effect"), ("unknown", "unknown"), ("asked back", "waiting"), ("taken back", "taken_back"), ("not done", "not_done")];
+    message("card unanswered", asker, None, Some("question"), Some("human"), None);
+    for (no, (answer, state)) in ends.iter().enumerate() {
+        let card = format!("card {answer}");
+        message(&card, asker, Some("i"), Some("question"), Some("human"), None);
+        message(answer, "human", Some("i"), None, Some("agent:x"), Some(&card));
+        conn.execute("INSERT INTO delivery(thing_id, created_at, updated_at, kind, origin, agent_id, order_no, no, state) VALUES (?1, 't', 't', 'message', 'row', 'x', 1000, ?2, ?3)", rusqlite::params![answer, no as i64, state]).unwrap();
+    }
+    // Not the user's, so no answer.
+    message("of an agent", "another", None, None, None, Some("card unanswered"));
+    message("suggested", "manager", None, Some("rules"), Some("human"), None);
+    message("told", "manager", None, None, Some("human"), None);
+    drop(conn);
+
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 4);
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    let rows = |sql: &str| conn.prepare(sql).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
+    let states = rows("SELECT concat_ws(' | ', id, state, opening, answer) FROM question ORDER BY rowid");
+    assert_eq!(states, [
+        "card unanswered | open | 1", "card waiting | answered | 1 | waiting", "card begun | answered | 1 | begun", "card arrived | answered | 1 | arrived",
+        "card unknown | answered | 1 | unknown", "card asked back | answered | 1 | asked back", "card taken back | open | 2", "card not done | open | 2",
+    ]);
+    assert_eq!(rows("SELECT DISTINCT concat_ws(' | ', agent_id, project_id, created_at = 'at ' || id, updated_at = created_at) FROM question"), [format!("{asker} | p | 1 | 1")]);
+    assert_eq!(rows("SELECT id FROM question WHERE intent_id IS NULL"), ["card unanswered"], "where its card stands");
+    assert_eq!(rows("SELECT id FROM message WHERE recipient = 'human'"), ["told"]);
+    assert_eq!(rows("SELECT id FROM message WHERE recipient = 'agent:x' ORDER BY pos").len(), ends.len());
 }
 
 /// A main file at `version`, made from the kept SQL alone, with a row in every table.
@@ -198,15 +279,15 @@ fn rows_of(file: &std::path::Path, version: usize) -> Vec<String> {
 
 #[test]
 fn a_released_file_is_upgraded_with_its_rows_as_they_were() {
-    for version in [1, 2] {
+    for version in [1, 2, 3] {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("workriver.sqlite");
         released_file(&file, version);
         let before = rows_of(&file, version);
         assert_eq!(before.len(), versions()[version - 1].tables.len());
-        assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+        assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 4);
         assert_eq!(rows_of(&file, version), before);
-        assert_kept("main-schema-3.sql", &sql_of(&file), "An upgraded file is as a new one.");
+        assert_kept("main-schema-4.sql", &sql_of(&file), "An upgraded file is as a new one.");
     }
 }
 
@@ -227,6 +308,6 @@ fn a_step_that_fails_leaves_the_released_file() {
     assert_eq!(rows_of(&file, 1), before);
     // The program before opens it, and the next start of this one runs the step.
     assert_eq!(super::Sqlite::open(&file, &Schema::new(vec![version_1()]).unwrap()).unwrap().schema_version(), 1);
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 4);
     assert_eq!(rows_of(&file, 1), before);
 }

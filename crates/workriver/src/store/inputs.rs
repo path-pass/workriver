@@ -6,6 +6,7 @@
 
 use serde_json::{Value, json};
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
+use crate::store::chat::Card;
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::{Fault, FaultKind};
 
@@ -27,8 +28,12 @@ const APPROVAL_ANSWER: Table = Table { name: "approval_answer", columns: &["id",
 const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "option", "text", "progress", "reason", "message_id"], key: &["id"] };
 const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "no", "processes", "progress", "result"], key: &["id"] };
 
+const QUESTION: Table = Table { name: "question", columns: &["id", "created_at", "updated_at", "agent_id", "project_id", "intent_id", "state", "opening", "answer"], key: &["id"] };
+
 /// The tables `inputs` registers at schema version 1.
 pub const V1: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP];
+/// Those of today, since schema version 4: what its notice is of.
+pub const TABLES: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP, QUESTION];
 
 /// Schema version 1 of `inputs`' tables. `offer` is a request's options or its form, as JSON,
 /// by `shape`; a sweep's `processes` and `result` are JSON lists. A gate answer's `no` is its
@@ -58,6 +63,28 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE UNIQUE INDEX sweep_machine ON sweep(machine_id, no);
          CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';",
     )
+}
+
+/// Schema version 4 adds `question`: the state of each question's card, whose id it has. `answer`
+/// is the message of the user that answers it at this `opening`, and only an answered one has it.
+/// `cards` are those asked before, each with whether its answer came to nothing: that opens it again.
+pub fn v4(conn: &Connection, cards: &[(Card, bool)]) -> SqlResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE question(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            agent_id TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT,
+            state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'settled')),
+            opening INTEGER NOT NULL DEFAULT 1, answer TEXT,
+            CHECK ((state = 'answered') = (answer IS NOT NULL)));
+         CREATE INDEX question_open ON question(agent_id, id) WHERE state = 'open';
+         CREATE INDEX question_answer ON question(answer) WHERE answer IS NOT NULL;",
+    )?;
+    let mut insert = conn.prepare("INSERT INTO question VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+    for (c, nothing) in cards {
+        let answer = c.answer.as_ref().filter(|_| !nothing);
+        insert.execute(params![c.id, c.at, c.agent, c.project, c.intent, if answer.is_some() { "answered" } else { "open" }, if *nothing { 2 } else { 1 }, answer])?;
+    }
+    Ok(())
 }
 
 fn settled(s: Settled) -> &'static str {
@@ -415,7 +442,7 @@ impl Port for Sqlite {
 
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, _| {
-            if Table::any_changed(V1, tables) {
+            if Table::any_changed(TABLES, tables) {
                 f();
             }
         });
