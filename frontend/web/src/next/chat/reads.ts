@@ -76,7 +76,7 @@ class Gen {
   marked = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
-  /** The list's newest message when the view last met its last row. */
+  /** The list's last message when the view last met its last row and the list reached the newest. */
   met: string | undefined
   /** The ids read since the last notice: asked for after it. A notice makes a new set. */
   fresh = new Set<string>()
@@ -167,7 +167,7 @@ export class Reads {
 
   /**
    * The rows the list draws now, by id: those the reader's read reads again, now if a notice came since one was read.
-   * `met`: the newest message of the list drawn, while the view meets its last row.
+   * `met`: the newest message, while the list drawn reaches it and the view meets its last row.
    */
   drawn(ids: readonly string[], met?: string): void {
     const g = this.gen
