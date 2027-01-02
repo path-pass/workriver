@@ -246,6 +246,12 @@
   /* In the narrow side panel (and on a narrow screen) a row takes two lines. */
   .sidepane .irow { grid-template-columns: 16px minmax(0, 1fr) auto; }
   .sidepane .irow .meta { grid-column: 2 / -1; grid-row: 2; }
+  /* What an agent asks comes right under who asks, then where. */
+  [data-row="question"] .irow .meta.top { font-size: 13px; }
+  /* A worker's name may be 40 characters, and its role and the page's word stand behind it: the title wraps. */
+  [data-row="question"] .irow .title { white-space: normal; overflow-wrap: anywhere; }
+  .sidepane [data-row="question"] .irow .meta { grid-row: 3; }
+  .sidepane [data-row="question"] .irow .meta.top { grid-row: 2; }
 
   /* A check run on the work: passed in the done tone, failed in the diff's red. */
   .check { display: flex; align-items: center; gap: 6px; font-size: 12px; }

@@ -426,10 +426,10 @@ fn the_manager_is_told_of_each_change_and_answer() {
         assert_eq!(notices(&w), told);
 
         let p = suggest(&w, a, 1, "two").unwrap();
-        assert_eq!(notices(&w), told, "a suggestion is the manager's own message");
+        assert_eq!(notices(&w), told, "a suggestion is the manager's own message, to nobody: its row is what waits");
         let m = posted(&w).pop().unwrap();
         assert_eq!((m.id.clone(), m.author.as_str(), m.recipient.as_deref(), m.intent, m.root, m.text.as_str(), m.record.as_deref()),
-            (p.message.clone(), w.manager.id.as_str(), Some("user"), None, None, "why it helps", Some(p.id.as_str())));
+            (p.message.clone(), w.manager.id.as_str(), None, None, None, "why it helps", Some(p.id.as_str())));
 
         save(&w, a, 1, "three").unwrap();
         told.push(manager(None, 3, changed(a, 3) + to_manager(a) + " Your suggestion was not answered and no longer stands."));
@@ -445,6 +445,30 @@ fn the_manager_is_told_of_each_change_and_answer() {
         told.push(manager(Some(&p), 5, format!("The user declined your change. This project's {} stay as they were.", named(a))));
         assert_eq!(notices(&w), told);
     }
+}
+
+/// A suggestion is one row and one of the project's number while it is not answered, and never an
+/// unread message.
+#[test]
+fn a_suggestion_waits_for_the_user_as_one_row() {
+    use workriver::views::needs;
+    let w = World::new();
+    let waits = || w.n.b.read(|v| {
+        let counts = needs::counts(w.n.b, v, w.n.chat, &w.user, &needs::open(w.n.b, v, &w.user)?)?;
+        let list = needs::needs(w.n.b, v, w.n.chat, &w.user, 50)?;
+        assert!(list.messages.items.is_empty());
+        Ok::<_, Error>((list.rules.iter().map(|r| (r.audience, r.no, r.suggested.as_ref().unwrap().message.clone())).collect::<Vec<_>>(), counts.of_project(&w.project)))
+    }).unwrap();
+    assert_eq!(waits(), (vec![], 0));
+    let one = suggest(&w, Audience::Leads, 0, "one").unwrap();
+    let two = suggest(&w, Audience::Everyone, 0, "two").unwrap();
+    assert_eq!(waits(), (vec![(Audience::Leads, 1, one.message), (Audience::Everyone, 1, two.message)], 2));
+    let again = suggest(&w, Audience::Leads, 1, "better").unwrap();
+    assert_eq!(waits().1, 2, "in place of the first");
+    answer(&w, &two.id, true).unwrap();
+    assert_eq!(waits(), (vec![(Audience::Leads, 2, again.message)], 1));
+    projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
+    assert!(waits().0.is_empty());
 }
 
 /// A teamlead of any intent that takes work hears of a change once, whatever became of its

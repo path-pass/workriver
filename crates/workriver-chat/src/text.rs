@@ -25,6 +25,12 @@ pub fn shows_nothing(text: &str) -> bool {
     text.chars().all(|c| c.is_whitespace() || c.is_control() || hides(c) || matches!(c, '\u{200C}' | '\u{200D}'))
 }
 
+/// Whether `text` is one line of 1 to `most` characters that shows something: what a person reads
+/// in one place, beside workriver's own words (a name).
+pub fn one_line(text: &str, most: usize) -> bool {
+    !shows_nothing(text) && text.chars().count() <= most && !text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
 fn hides(c: char) -> bool {
     matches!(c,
         // Bidirectional embeddings, overrides, isolates and marks.
@@ -77,13 +83,10 @@ impl Message {
             Channel::Project(p) => format!("--project {p}"),
             Channel::Intent(i) => format!("--intent {i}"),
         };
-        let thread = match (&self.place.root, &self.author) {
-            (Some(root), _) => format!(" --thread {root}"),
-            (None, Author::System) if !blind => String::new(),
-            (None, _) => format!(" --thread {}", self.id),
-        };
+        let thread = self.place.root.as_ref().unwrap_or(&self.id);
         let mut about = String::new();
-        if let Some(record) = &self.record {
+        // A question's card is no notice: its record is who asked, named already.
+        if let Some(record) = self.record.as_ref().filter(|r| r.kind != "question") {
             // Task cards distinguish events on the page. Each names the same kind of record.
             let kind = match record.kind.as_str() {
                 "assigned" | "delivered" | "gate" | "gate_answered" => "task",
@@ -93,7 +96,7 @@ impl Message {
             };
             about = format!(" · about {kind} {}", record.id);
         }
-        format!("[workriver] from {who} · message {}{about} · reply: {channel}{thread}{to}", self.id)
+        format!("[workriver] from {who} · message {}{about} · reply: {channel} --thread {thread}{to}", self.id)
     }
 }
 

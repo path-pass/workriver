@@ -1,6 +1,7 @@
 // What the user sent and the list has not shown written yet (page.md 7.1, 15 item 6). Sending
 // hands the box's text over at once: the item is drawn at the bottom from its draft, "not
-// delivered", and replaced by the written row by its draft id; what it posts is made here when
+// delivered", and replaced by the written row by its draft id (an answer in a question's card, by
+// the message its own receipt names: another window may have answered under the same draft); what it posts is made here when
 // it is sent (the names in it resolved then, compose.ts). The box never waits for an earlier
 // message; the posts of the whole page, of every conversation and recipient, go to the service
 // one at a time, in the order sent (`Turns`), each once the one before is settled: answered,
@@ -8,12 +9,13 @@
 // One held or refused keeps its state and the ones after it go on. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
 // and sent again under the same draft id when the stream is back, so a lost answer never posts
 // twice; a refused one stays with its refusal. Either way its row offers "send again" and
-// "remove". The outboxes are the page's (made where `Live` is, main.tsx): leaving a place loses
+// "remove". An answer whose question no longer waits for it is let go: sent again it would never
+// arrive, its card says what stands, and its words are in the card's draft (opened.ts). The outboxes are the page's (made where `Live` is, main.tsx): leaving a place loses
 // nothing that is not written yet. A reload loses it, and nothing is stored for it (the user,
 // 2026-12-10): while a post is held or sending, the page asks for the browser's own leave
 // warning, registered only then.
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { notRead, SignedOut, Unreachable } from '../api/client'
+import { notRead, Refused, SignedOut, Unreachable } from '../api/client'
 import { post, type Post } from '../api/conversation'
 import type { Message } from '../api/messages'
 
@@ -22,6 +24,8 @@ interface Shown {
   draft: string
   /** The row drawn for it: the user's message, from the draft. */
   message: Message
+  /** An answer in a question's card: only the message its own receipt names is it, as another window may answer under the same draft. Told that message's id, whichever post it was. */
+  byReceipt?: (id: string) => void
 }
 
 /** What sending hands over: what its row shows, and how its post is made when sent. */
@@ -30,8 +34,14 @@ export interface Outgoing extends Shown {
   post: () => Promise<Post>
 }
 
-/** An item: one not sent keeps how its post is made; a sent one only what its row shows. */
-export type Pending = (Outgoing & { state: 'sending' | 'held' | 'refused'; error?: unknown }) | (Shown & { state: 'sent' })
+/** An item: one not sent keeps how its post is made; a sent one only what its row shows, and the message its receipt names. */
+export type Pending = (Outgoing & { state: 'sending' | 'held' | 'refused'; error?: unknown }) | (Shown & { state: 'sent'; id?: string })
+
+/** The message of `messages` that `p` was written as, if it is among them. */
+export const writtenAs = (p: Pending, messages: readonly Message[]) =>
+  messages.find(m => (p.byReceipt ? p.state === 'sent' && p.id === m.id : p.draft === m.draft))
+
+const shownOf = ({ draft, message, byReceipt }: Shown): Shown => ({ draft, message, ...(byReceipt && { byReceipt }) })
 
 /**
  * Whether `pending` holds a draft `before` did not (one sent since), and the drafts the next is
@@ -120,19 +130,23 @@ export class Outbox {
     this.set(this.items.filter(i => i.draft !== draft))
   }
 
-  /** The rows the list now shows written: their drafts are no longer drawn from here, and a
-   *  post shown written is settled, its answer come or not. */
+  /** The rows the list now shows written: what was written as one of them is no longer drawn from
+   *  here, and its post is settled, its answer come or not. */
   written(messages: readonly Message[]) {
-    const drafts = new Map(messages.map(m => [m.draft, m.id]))
-    if (this.items.some(i => drafts.has(i.draft))) this.set(this.items.filter(i => !drafts.has(i.draft)))
-    for (const [d, id] of drafts) if (d !== null) this.settle(d, id)
+    const as = new Map(this.items.flatMap(i => {
+      const m = writtenAs(i, messages)
+      return m ? [[i, m.id] as const] : []
+    }))
+    if (as.size === 0) return
+    this.set(this.items.filter(i => !as.has(i)))
+    for (const [i, id] of as) this.settle(i.draft, id)
   }
 
   /** Sends `o` after every post of the page asked for before it; at the success, what made its
    *  post is let go (the row keeps what it shows). */
-  private go({ draft, message, post }: Outgoing, written?: (id: string) => void) {
-    this.put({ draft, message, post, state: 'sending' })
-    this.turns.add(() => this.post(draft, written))
+  private go(o: Outgoing, written?: (id: string) => void) {
+    this.put({ ...shownOf(o), post: o.post, state: 'sending' })
+    this.turns.add(() => this.post(o.draft, written))
   }
 
   /** Makes and sends the post of `draft`, at its turn, if it is still there to be sent (one
@@ -141,7 +155,8 @@ export class Outbox {
   private post(draft: string, written?: (id: string) => void): Promise<void> {
     const i = this.items.find(i => i.draft === draft)
     if (i === undefined || i.state !== 'sending') return Promise.resolve()
-    const { message, post } = i
+    const { post } = i
+    const shown = shownOf(i)
     const settled = new Promise<void>(ok => {
       this.settling.set(draft, id => {
         ok()
@@ -152,9 +167,11 @@ export class Outbox {
       let id: unknown
       try {
         id = await this.send(await post())
-        this.put({ draft, message, state: 'sent' })
+        if (typeof id === 'string') shown.byReceipt?.(id)
+        this.put({ ...shown, state: 'sent', ...(typeof id === 'string' && { id }) })
       } catch (error) {
-        this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error })
+        if (shown.byReceipt && error instanceof Refused && error.refusal.code.startsWith('inputs.question_')) this.remove(draft)
+        else this.put(error instanceof Unreachable || error instanceof SignedOut ? { ...shown, post, state: 'held' } : { ...shown, post, state: 'refused', error })
       }
       this.settle(draft, id)
     })()

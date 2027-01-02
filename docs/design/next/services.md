@@ -524,7 +524,7 @@ names that machine as it was called when the notice was written.
 ## 7. An agent's commands
 
 **Built in L3.** In both builds the machine listens on loopback for
-its agents and sidecars. It keeps and sends the 45 writes in
+its agents and sidecars. It keeps and sends the 46 writes in
 permissions.md section 2 (machines.md 3.3, M6). It passes on the listed
 reads except for R25, which it answers itself. The agent client and
 `workriver kept [N]` are built. The other commands follow in

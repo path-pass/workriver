@@ -322,7 +322,7 @@ function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } 
  * A task's node: its name in mono, its kind's icon and word (a reviewer's short one), its title (two lines at most), its line's branch, cut from
  * the left, and "blind"; the agent's mark. Its shape says its kind, its colour its state.
  */
-function TaskNode({ data }: NodeProps<FlowNode>) {
+export function TaskNode({ data }: NodeProps<FlowNode>) {
   const { t } = useIntentText()
   const loose = looseName(t, data.look)
   const [full, short] = loose ? [loose, loose] : [kindName(t, data), kindShort(t, data)]

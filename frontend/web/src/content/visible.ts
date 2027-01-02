@@ -48,6 +48,9 @@ export function visibleStrict(s: string): string {
   return s.replace(EVERY, symbol)
 }
 
+/** `s` as visibleStrict() draws it, where it is of one line: a tab and a line end are marked too. */
+export const visibleLine = (s: string) => visibleStrict(s).replace(/[\t\n]/g, symbol)
+
 /** What visible() draws, in the pieces a shortening keeps or leaves out whole: a `⟨U+…⟩` mark, any other code point. */
 export function pieces(s: string): string[] {
   return s.match(/\u27e8U\+[0-9A-F]{4,6}\u27e9|[^]/gu) ?? []

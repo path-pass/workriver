@@ -62,7 +62,7 @@ pub const V2: &[Table] = &[MACHINE, PROJECT_V1, REPOSITORY, TODO, PROJECT_RULES]
 /// The tables at schema version 3.
 pub const V3: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES];
 
-/// The tables as they are now, at schema version 4: whose commits [`Port::watch`] tells of.
+/// The tables as they are now, since schema version 4: whose commits [`Port::watch`] tells of.
 pub const TABLES: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES, SCHEDULE];
 
 /// Schema version 4 of `projects`' tables: a project's schedules. The table holds a rule to one
@@ -645,6 +645,11 @@ impl Port for Sqlite {
         row.map(rules).transpose()
     }
 
+    fn suggestions(&self, _: Own, view: &View<'_>) -> Result<Vec<Rules>, Fault> {
+        let mut st = view.conn().prepare_cached(&format!("SELECT {RULES_COLUMNS} FROM project_rules WHERE state = 'proposed' ORDER BY updated_at, rowid")).map_err(fault)?;
+        st.query_map([], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?.into_iter().map(rules).collect()
+    }
+
     fn standing_rules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Rules>, Fault> {
         let mut st = view.conn().prepare_cached(&standing_sql()).map_err(fault)?;
         let rows = st.query_map([project.as_str()], rules_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
@@ -747,7 +752,7 @@ mod tests {
             drop(db);
             // The table holds the two words, and the program before does not open the file.
             assert!(Connection::open(&path).unwrap().execute("UPDATE project SET merge_yes = 'x'", []).is_err());
-            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 4, .. })));
+            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 5, .. })));
         }
     }
 

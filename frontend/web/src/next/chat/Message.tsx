@@ -18,6 +18,7 @@ import { MarkdownView } from '../app/MarkdownView'
 import { PICKED } from '../app/roles'
 import { RefusalLine } from '../app/frames'
 import { useMinute } from '../lib/clock'
+import { headingOf } from './compose'
 import { pendingId, type Outbox, type Pending } from './outbox'
 import type { Seen } from './seen'
 import { Card, type Carded } from './cards/Card'
@@ -93,7 +94,7 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   const system = m.author.kind === 'system'
   // A topic's first sentence, and the question of a card, are its heading: over who and when.
   const topic = m.place.root === null && m.kind === 'text'
-  const asked = m.place.root === null ? m.record?.question?.questions[0]?.title : undefined
+  const asked = m.place.root === null && m.record?.question ? headingOf(m.record.question.questions)?.title : undefined
   const block = openThread !== undefined && (topic || answered(m))
   return (
     <div ref={watch} className={cn('relative px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state} data-talk-block={block ? '' : undefined}>
@@ -111,9 +112,9 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   )
 }
 
-/** A card the user answers: a request, a question, a gate, a schedule the manager suggests (workriver's word on its answer shows the same record). */
+/** A card the user answers: a request, a question, a gate, a suggested change of the rules, a suggested schedule (workriver's own word on a version or on an answer shows the same record). */
 const answered = ({ record: r, author }: Message) =>
-  r?.kind === 'approval' || r?.kind === 'question' || (r?.kind === 'task' && r.task?.kind === 'gate') || (r?.kind === 'schedule_suggestion' && author.kind === 'agent')
+  r?.kind === 'approval' || r?.kind === 'question' || (r?.kind === 'task' && r.task?.kind === 'gate') || ((r?.kind === 'rules' || r?.kind === 'schedule_suggestion') && author.kind === 'agent')
 
 /** A post held while the service cannot be reached ("not sent yet"), or refused: send again, or remove it. */
 export function NotSent({ p, outbox }: { p: Exclude<Pending, { state: 'sent' }>; outbox: Outbox }) {

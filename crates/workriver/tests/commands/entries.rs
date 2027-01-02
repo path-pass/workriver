@@ -142,6 +142,40 @@ fn a_kept_suggestion_from_another_is_refused_the_same_with_and_without_rules() {
     r.one("SELECT count(*)=2 FROM project_rules", &[]);
 }
 
+/// `--ask` and `chat settle` of an agent cut off: applied in their order, also after it was started
+/// again; a settling the user's answer came before is refused, and both are once the agent is closed.
+#[test]
+fn a_kept_question_and_its_settling_are_applied_after_a_restart_and_refused_after_a_close() {
+    let r = Rig::new();
+    let w = &r.w;
+    let m = &w.manager.id;
+    let kept = |path: &str, body: Value| {
+        let mut h = r.command(m, path);
+        h["kept"] = json!(true);
+        r.send(&h, &body.to_string(), 200)
+    };
+    let ask = |title: &str| kept("/api/chat/post", json!({"place":format!("project:{}", w.project),"text":"","ask":{"title":title}}));
+    let settle = |card: &str| kept(&format!("/api/questions/{card}/settle"), json!({}));
+    let mut row = w.n.row_of(m);
+    row.generation += 1;
+    w.n.put_row(&row);
+    let [one, two] = ["One?", "Two?"].map(|title| id(ask(title)["recorded"].clone()));
+    assert_eq!(settle(&one).get("refused"), None);
+    let card = crate::ids::MessageId::parse(&two).unwrap();
+    let answer = crate::inputs::Post {
+        place: workriver_chat::Place::thread(workriver_chat::Channel::Project(w.project.clone()), card),
+        to: Some(workriver_chat::Recipient::Agent(m.clone())), text: "yes".into(), draft: Some(crate::ids::DraftId::parse(&two).unwrap()), files: vec![], ask: None,
+    };
+    crate::inputs::post(w.n.b, w.n.chat, &w.user, &answer).unwrap();
+    assert!(settle(&two)["refused"].as_str().unwrap().contains("was answered by the user"));
+    r.one("SELECT count(*)=2 FROM question WHERE id=?1 AND state='settled' OR id=?2 AND state='answered'", &[&one, &two]);
+    w.n.set_life(m, "closed", true);
+    for refused in [ask("Three?"), settle(&two)] {
+        assert_eq!(refused["refused"], format!("agent {m} is closed"));
+    }
+    r.one("SELECT count(*)=2 FROM question", &[]);
+}
+
 #[test]
 fn delivery_returns_one_set_of_findings() {
     let r = Rig::new();
@@ -293,7 +327,9 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
         // A delivery's or a check's files wait for the caller's right: refused before the write.
         let asked_first = path != POST && media != "application/json";
         let denied = send(if by == m { &outside.id } else { &other.lead.id }, usize::from(!asked_first));
-        assert!(denied["refused"].as_str().is_some_and(|s| s.contains("outside")), "{rows} {route}: {denied}");
+        // A question's asker alone hears of it: to the others it is as one that is not there.
+        let why = if route == "questions/{}/settle" { "not a message of this channel" } else { "outside" };
+        assert!(denied["refused"].as_str().is_some_and(|s| s.contains(why)), "{rows} {route}: {denied}");
         let a = send(by, 1);
         let result = a.get("recorded").unwrap_or_else(|| panic!("{rows} {route}: {a}"));
         seen.extend(rows.split_whitespace());
@@ -418,6 +454,12 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     }
     // With the check's, the two deliveries' and the two notes', each once though its command was sent twice.
     r.one("SELECT count(*)=9 FROM attachment", &[]);
+    for (by, place, [ask, settle]) in [(m, format!("project:{p}"), ["W23a W32", "W23b"]), (lead, format!("intent:{intent}"), ["T18a T20", "T18b"])] {
+        let card = id(call(ask, by, "chat/post", "", json!({"place":place,"text":"why","ask":{"title":"Which?","options":["a","b"]}})));
+        r.one("SELECT count(*) FROM question JOIN message m USING(id) WHERE id=?1 AND agent_id=?2 AND state='open' AND m.text='Which?'||char(10,10)||'why' AND m.recipient IS NULL", &[&card, by.as_str()]);
+        assert_eq!(call(settle, by, "questions/{}/settle", &card, json!({})), Value::Null);
+        r.one("SELECT count(*) FROM question WHERE id=?1 AND state='settled'", &[&card]);
+    }
     r.one("SELECT count(*) FROM attachment WHERE owner='evidence' AND owner_id=?1", &[&e]);
     let stop = id(call("T15", lead, "agents/{}/stop", &worker, json!({"generation":2,"turn":1})));
     r.one("SELECT count(*) FROM delivery WHERE 'order:'||thing_id=?1 AND by=?2 AND generation=2 AND turn=1", &[&stop, lead.as_str()]);
@@ -427,5 +469,5 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let expected = access::rows().iter().filter(|row| matches!(row.section, Section::TeamMachine | Section::UserAndManagers)
         && row.allowed.iter().any(|(who, _)| *who != Who::User)).map(|row| row.id).collect::<BTreeSet<_>>();
     assert_eq!(seen, expected);
-    assert_eq!(paths.len(), 45, "{paths:?}");
+    assert_eq!(paths.len(), 46, "{paths:?}");
 }

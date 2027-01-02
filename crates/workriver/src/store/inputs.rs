@@ -6,14 +6,17 @@
 
 use serde_json::{Value, json};
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
-use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
+use crate::store::chat::Card;
+use crate::store::{NOW, Sqlite, json as list, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::{Fault, FaultKind};
 
+use crate::inputs::question::{self, State};
 use crate::inputs::store::{Answered, Approval, ApprovalState, Choice, GateAnswer, Offer, Own, Port, Settled, Sweep, Waiting};
+use crate::access::AgentRef;
 use crate::agents::{CloseOutcome, Listed};
 use crate::work::{GateRefusal, GateResult, Verdict};
 use crate::delivery::Answer;
-use crate::ids::{AgentId, ApprovalId, InputId, MachineId, MessageId, TaskId, ThingId};
+use crate::ids::{AgentId, ApprovalId, InputId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 
 const APPROVAL: Table = Table {
     name: "approval",
@@ -27,8 +30,12 @@ const APPROVAL_ANSWER: Table = Table { name: "approval_answer", columns: &["id",
 const GATE_ANSWER: Table = Table { name: "gate_answer", columns: &["id", "created_at", "updated_at", "task_id", "no", "result", "option", "text", "progress", "reason", "message_id"], key: &["id"] };
 const SWEEP: Table = Table { name: "sweep", columns: &["id", "created_at", "updated_at", "machine_id", "no", "processes", "progress", "result"], key: &["id"] };
 
+const QUESTION: Table = Table { name: "question", columns: &["id", "created_at", "updated_at", "agent_id", "project_id", "intent_id", "state", "opening", "answer"], key: &["id"] };
+
 /// The tables `inputs` registers at schema version 1.
 pub const V1: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP];
+/// Those of today, since schema version 5: what its notice is of.
+pub const TABLES: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP, QUESTION];
 
 /// Schema version 1 of `inputs`' tables. `offer` is a request's options or its form, as JSON,
 /// by `shape`; a sweep's `processes` and `result` are JSON lists. A gate answer's `no` is its
@@ -58,6 +65,28 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
          CREATE UNIQUE INDEX sweep_machine ON sweep(machine_id, no);
          CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';",
     )
+}
+
+/// Schema version 5 adds `question`: the state of each question's card, whose id it has. `answer`
+/// is the message of the user that answers it at this `opening`, and only an answered one has it.
+/// `cards` are those asked before, each with whether its answer came to nothing: that opens it again.
+pub fn v5(conn: &Connection, cards: &[(Card, bool)]) -> SqlResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE question(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            agent_id TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT,
+            state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'settled')),
+            opening INTEGER NOT NULL DEFAULT 1, answer TEXT,
+            CHECK ((state = 'answered') = (answer IS NOT NULL)));
+         CREATE INDEX question_open ON question(agent_id, id) WHERE state = 'open';
+         CREATE INDEX question_answer ON question(answer) WHERE answer IS NOT NULL;",
+    )?;
+    let mut insert = conn.prepare("INSERT INTO question VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+    for (c, nothing) in cards {
+        let answer = c.answer.as_ref().filter(|_| !nothing);
+        insert.execute(params![c.id, c.at, c.agent, c.project, c.intent, if answer.is_some() { "answered" } else { "open" }, if *nothing { 2 } else { 1 }, answer])?;
+    }
+    Ok(())
 }
 
 fn settled(s: Settled) -> &'static str {
@@ -134,6 +163,33 @@ fn offer_columns(o: &Offer) -> (&'static str, String) {
         ),
         Offer::Form(f) => ("form", f.to_string()),
     }
+}
+
+// --- question ---
+
+const QUESTION_COLUMNS: &str = "id, agent_id, project_id, intent_id, state, opening, answer";
+
+fn questions(view: &View<'_>, sql: &str, args: impl rusqlite::Params) -> Result<Vec<question::Row>, Fault> {
+    const T: &str = "question";
+    let mut st = view.conn().prepare_cached(sql).map_err(fault)?;
+    let rows = st.query_map(args, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?, r.get(5)?, r.get::<_, Option<String>>(6)?)))
+        .map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+    rows.into_iter().map(|(card, agent, project, intent, state, opening, answer)| {
+        let state = match (state.as_str(), answer) {
+            ("open", None) => State::Open,
+            ("settled", None) => State::Settled,
+            ("answered", Some(m)) => State::Answered(id(T, &m, MessageId::parse)?),
+            _ => return Err(broken(T, "a state")),
+        };
+        Ok(question::Row {
+            card: id(T, &card, MessageId::parse)?,
+            agent: id(T, &agent, AgentId::parse)?,
+            project: id(T, &project, ProjectId::parse)?,
+            intent: intent.map(|i| id(T, &i, IntentId::parse)).transpose()?,
+            state,
+            opening,
+        })
+    }).collect()
 }
 
 // --- approval_answer ---
@@ -413,9 +469,39 @@ impl Port for Sqlite {
         rows.into_iter().map(|(a, since)| Ok(Waiting { approval: approval(a)?, since })).collect()
     }
 
+    fn insert_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId, agent: &AgentRef, intent: Option<&IntentId>) -> Result<(), Fault> {
+        unit.conn().prepare_cached(&format!("INSERT INTO question(id, created_at, updated_at, agent_id, project_id, intent_id, state) VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, 'open')")).map_err(fault)?
+            .execute(params![card.as_str(), agent.id.as_str(), agent.project.as_str(), intent.map(|i| i.as_str())]).map(drop).map_err(fault)
+    }
+
+    fn questions_in(&self, _: Own, view: &View<'_>, cards: &[MessageId]) -> Result<Vec<question::Row>, Fault> {
+        questions(view, &format!("SELECT {QUESTION_COLUMNS} FROM question WHERE id IN (SELECT value FROM json_each(?1))"), [list(cards)])
+    }
+
+    fn open_questions(&self, _: Own, view: &View<'_>, agent: Option<&AgentId>) -> Result<Vec<question::Row>, Fault> {
+        match agent {
+            Some(a) => questions(view, &format!("SELECT {QUESTION_COLUMNS} FROM question WHERE state = 'open' AND agent_id = ?1 ORDER BY created_at, rowid"), [a.as_str()]),
+            None => questions(view, &format!("SELECT {QUESTION_COLUMNS} FROM question WHERE state = 'open' ORDER BY created_at, rowid"), []),
+        }
+    }
+
+    fn answer_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId, message: &MessageId) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE question SET state = 'answered', answer = ?2, updated_at = {NOW} WHERE id = ?1 AND state = 'open'"), [card.as_str(), message.as_str()]).map_err(fault)?;
+        one(n, "open question")
+    }
+
+    fn settle_question(&self, _: Own, unit: &mut Unit<'_>, card: &MessageId) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE question SET state = 'settled', updated_at = {NOW} WHERE id = ?1 AND state = 'open'"), [card.as_str()]).map_err(fault)?;
+        one(n, "open question")
+    }
+
+    fn reopen_question(&self, _: Own, unit: &mut Unit<'_>, message: &MessageId) -> Result<(), Fault> {
+        unit.conn().execute(&format!("UPDATE question SET state = 'open', opening = opening + 1, answer = NULL, updated_at = {NOW} WHERE answer = ?1"), [message.as_str()]).map(drop).map_err(fault)
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, _| {
-            if Table::any_changed(V1, tables) {
+            if Table::any_changed(TABLES, tables) {
                 f();
             }
         });

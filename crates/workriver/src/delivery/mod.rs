@@ -36,7 +36,8 @@ use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::Facts;
 use crate::agents::{self, AgentsStore};
-use crate::ids::{AgentId, MessageId, ThingId};
+use crate::ids::{AgentId, DraftId, MessageId, ThingId};
+use crate::inputs::InputsStore;
 use crate::projects::ProjectsStore;
 use crate::work::RecordKind;
 use store::{Change, Own, Port};
@@ -73,6 +74,9 @@ pub trait Notices<B: Backend>: Send + Sync {
     /// Section 9: whom to tell of a delivery that ended `not_done` or `unknown`. Chat posts the
     /// notice, if any.
     fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
+    /// What a message to an agent was for when it ended `not_done` or `taken_back`: the question it
+    /// answers is open again (`inputs`).
+    fn came_to_nothing(&self, unit: &mut B::Unit<'_>, message: &MessageId) -> Result<(), Fault>;
     /// The delivery began, or its begin was told again: a schedule's run covers the times that
     /// passed (runtime.md 6.1).
     fn begun(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
@@ -292,7 +296,7 @@ pub struct Deliveries<'a, B: ChatStore> {
 /// it is called from. `node` and the tests' world build it once, by this function.
 pub fn deliverer<B>(b: &'static B, things: &'static dyn Things<B>, facts: &'static dyn Facts<B>) -> Deliver<B>
 where
-    B: DeliveryStore + ChatStore + AgentsStore + ProjectsStore + crate::work::WorkStore + 'static,
+    B: DeliveryStore + ChatStore + AgentsStore + ProjectsStore + InputsStore + crate::work::WorkStore + 'static,
 {
     Deliver::new(move |chat: &Chat<B>, unit: &mut B::Unit<'_>, a: &Addressed| {
         let notices = ChatNotices { b, chat, facts, things };
@@ -442,9 +446,9 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     }
 
     /// The start in which `agent` asked, and did not wait for, the question `message` is the
-    /// user's answer to: its draft is the id of that question's card (chat.md 7).
+    /// user's answer to: its draft begins with the id of that question's card (chat.md 7).
     fn asked_for(&self, view: &B::View<'_>, message: &workriver_chat::Message, agent: &AgentId) -> Result<Option<u32>, Fault> {
-        let card = message.draft.as_deref().and_then(|d| MessageId::parse(d).ok()).filter(|_| message.author == Author::Human);
+        let card = message.draft.as_deref().and_then(|d| DraftId::parse(d).ok()).filter(|_| message.author == Author::Human).map(|d| d.opening().0);
         let card = card.map(|c| self.chat.given(view, &c).map_err(chat_fault)).transpose()?.flatten();
         let card = card.filter(|c| c.author == Author::Agent(agent.clone()) && c.record.as_ref().is_some_and(|r| r.kind == RecordKind::Question.code()));
         Ok(card.and_then(|c| agents::question::asked_in(c.draft.as_deref()?)))
@@ -481,9 +485,17 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         }
         let changed = |unit: &B::Unit<'_>| self.b.get(O, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} just changed is not there")));
         match s.state {
-            State::NotDone | State::Unknown => self.notices.failed(unit, &changed(unit)?)?,
+            State::NotDone | State::Unknown | State::TakenBack => {
+                let d = changed(unit)?;
+                if s.state != State::Unknown && let (Kind::Message, Ok(m)) = (d.kind, MessageId::parse(thing.as_str())) {
+                    self.notices.came_to_nothing(unit, &m)?;
+                }
+                if s.state != State::TakenBack {
+                    self.notices.failed(unit, &d)?;
+                }
+            }
             State::Begun => self.notices.begun(unit, &changed(unit)?)?,
-            State::Waiting | State::Effect | State::TakenBack => {}
+            State::Waiting | State::Effect => {}
         }
         Ok(None)
     }

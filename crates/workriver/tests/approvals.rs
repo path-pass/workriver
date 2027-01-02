@@ -465,7 +465,7 @@ fn w22_the_user_s_post_reaches_the_agent_s_harness_once_per_draft() {
     let t = up();
     let x = t.x();
     let place = workriver_chat::Place::main(workriver_chat::Channel::Intent(t.crew.team.intent.clone()));
-    let p = inputs::Post { place, to: Some(workriver_chat::Recipient::Agent(x.clone())), text: "look at the login page".into(), draft: Some(workriver::ids::DraftId::new()), files: Vec::new() };
+    let p = inputs::Post { place, to: Some(workriver_chat::Recipient::Agent(x.clone())), text: "look at the login page".into(), draft: Some(workriver::ids::DraftId::new()), files: Vec::new(), ask: None };
     let w = &t.k.w;
     let m = inputs::post(w.n.b, w.n.chat, &w.user, &p).unwrap();
     t.tell(Event::Changed);
@@ -499,12 +499,12 @@ fn questions(w: &World) -> Vec<Question> {
     st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap().map(Result::unwrap).collect()
 }
 
-/// Its card is the agent's own message to the user, where the agent is: the thread of the task
+/// Its card is the agent's own message, to nobody (its row is what waits), where the agent is: the thread of the task
 /// it does, else its intent's channel; a manager's in the project's; a blind worker's in its
 /// review's thread. It keeps what was asked and when. Red: a card out of its place, or one that
 /// a blind worker cannot make.
 #[test]
-fn a_question_not_waited_for_is_a_card_to_the_user_where_its_agent_is() {
+fn a_question_not_waited_for_is_a_card_where_its_agent_is() {
     let w = World::new();
     let team = w.team("first");
     let (doing, dc) = w.worker(&team, &node::world::model("codex", None));
@@ -523,7 +523,7 @@ fn a_question_not_waited_for_is_a_card_to_the_user_where_its_agent_is() {
     let cards = questions(&w);
     assert_eq!(cards.len(), 4, "{cards:?}");
     for ((a, intent, root), card) in places.iter().zip(&cards) {
-        assert_eq!((&card.1, &card.2, &card.3, card.4.as_deref()), (&a.to_string(), intent, root, Some("human")));
+        assert_eq!((&card.1, &card.2, &card.3, card.4.as_deref()), (&a.to_string(), intent, root, None));
         assert_eq!(card.5, "Which colour?\n- red\n- blue");
         let said: serde_json::Value = serde_json::from_str(&card.6).unwrap();
         assert_eq!(said, json!({"questions": [{"title": "Which colour?", "options": ["red", "blue"]}, {"title": "Why?"}], "at": "2026-12-28T14:02:00.000Z"}));
@@ -561,8 +561,9 @@ fn a_question_not_waited_for_has_one_card_however_often_its_row_comes() {
 }
 
 /// A row of a sidecar from before the questions, one that asks nothing and one whose form this
-/// build does not read are the output they are; a card that shows nothing is left out. None of
-/// them holds up what comes after. Red: a fault, which would stop the copy at that row for good.
+/// build does not read are the output they are; one in which nothing shows is left out, and one whose
+/// text alone shows nothing has the first title that does, in the list too. None of them holds up what comes after.
+/// Red: a fault, which would stop the copy at that row for good.
 #[test]
 fn a_row_that_can_be_no_card_is_passed_over() {
     let w = World::new();
@@ -573,9 +574,12 @@ fn a_row_that_can_be_no_card_is_passed_over() {
         (2, r#"{"item":"m","text":"none","questions":[]}"#),
         (3, r#"{"item":"m","text":"later","questions":{"a":1}}"#),
         (4, "not json"),
-        (5, "{\"item\":\"m\",\"text\":\"\u{200b}\",\"questions\":[{\"title\":\"x\"}]}"),
-        (6, TWO),
+        (5, "{\"item\":\"m\",\"text\":\"\u{200b}\",\"questions\":[{\"title\":\"\u{2060}\"}]}"),
+        (6, "{\"item\":\"m\",\"text\":\" \u{200b}\",\"questions\":[{\"title\":\"\u{200b}\"},{\"title\":\"How many?\"}]}"),
+        (7, TWO),
     ]);
     let cards = questions(&w);
-    assert_eq!(cards.iter().map(|c| c.5.as_str()).collect::<Vec<_>>(), ["Which colour?\n- red\n- blue"]);
+    assert_eq!(cards.iter().map(|c| c.5.as_str()).collect::<Vec<_>>(), ["How many?", "Which colour?\n- red\n- blue"]);
+    let list = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.chat, &w.user, 50)).unwrap().questions;
+    assert_eq!(list.iter().map(|q| (q.title.as_str(), q.more)).collect::<Vec<_>>(), [("How many?", 1), ("Which colour?", 1)], "the list names it as its card does");
 }

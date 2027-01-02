@@ -134,14 +134,15 @@ fn wait_before_start(short_runs: u32) -> Duration {
 /// (runtime.md 12.2; two-way: N2 sets it).
 pub const OBSERVE_AGAIN: Duration = Duration::from_secs(30);
 
-/// The agent waits on the user (runtime.md 6): an approval of it is pending (`inputs`), or a gate
-/// waits (`work`): any of its intent for a teamlead, one its held task depends on for a worker.
-pub(crate) fn waits_on_user<B: InputsStore + WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
+/// The agent waits on the user (runtime.md 6): an approval of it is pending or a question of it
+/// waits (`inputs`), or a gate waits (`work`): any of its intent for a teamlead, one its held task
+/// depends on for a worker.
+pub(crate) fn waits_on_user<B: AgentsStore + InputsStore + WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<bool, Fault> {
     let gate = match &a.scope {
         RoleScope::Teamlead(intent) => work::gates_in(b, view, intent)?.waits,
         _ => work::waits_on_gate(b, view, &a.id)?,
     };
-    Ok(gate || inputs::pending_of(b, view, &a.id)?)
+    Ok(gate || inputs::pending_of(b, view, &a.id)? || !inputs::question::waiting(b, view, Some(&a.id))?.is_empty())
 }
 
 /// What a reminder's message holds beside its text: how `delivery` knows it from something new.
@@ -175,7 +176,7 @@ fn worker_link(runtime: Option<&dyn Runtime>, machine: &MachineId) -> Result<(),
     Ok(())
 }
 
-impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
+impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + DeliveryStore + ChatStore> work::Others<B> for WorkFacts<'_, B> {
     fn ready(&self, view: &B::View<'_>, m: &projects::Machine, harness: &str) -> Result<(), Error> {
         let Some(link) = self.runtime.and_then(Runtime::machines) else { return Ok(()) };
         if !link.connected().contains(&m.id) {
@@ -205,6 +206,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
 
     fn pending_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
         inputs::pending_of(self.b, view, agent)
+    }
+
+    fn waiting_question(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Option<MessageId>, Fault> {
+        Ok(inputs::question::waiting(self.b, view, Some(agent))?.into_iter().next().map(|q| q.card))
     }
 
     fn unanswered_approval(&self, view: &B::View<'_>, agent: &AgentId) -> Result<bool, Fault> {
@@ -912,17 +917,31 @@ pub fn claim_teamlead<B: AgentsStore + InputsStore + AccessStore + DeliveryStore
     Ok(new_generation(b, unit, a).map_err(fault_of)?.id)
 }
 
+/// The most characters of a worker's name.
+const NAME: usize = 40;
+/// What the page, in its three languages (`i18n/next`), and the agents call somebody else: no
+/// worker's name, whatever its case.
+const NOT_A_WORKER: &[&str] = &["workriver", "user", "you", "human", "manager", "teamlead", "你", "あなた", "マネージャー", "チームリード"];
+
+/// Whether `name` may be a new worker's (the page says "NAME asks" in its own sentences). One that
+/// is there stays as it is.
+fn may_be_named(name: &str) -> bool {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    workriver_chat::one_line(name, NAME) && workriver_chat::clean(name) == name && words.join(" ") == name && !NOT_A_WORKER.contains(&name.to_lowercase().as_str())
+}
+
 /// The claim of a worker in the caller's unit, opened for this machine `me`, after the caller
 /// authorized it and found the team working: `agent start` (T14), and `task assign --new`
 /// (T6a) through `work`, which names the blind task `blind` the worker is made for (written
 /// with the row, never changed after). The harness registered on this machine (else refused
-/// with the list of what is); the name free in the intent. Its row `starting`, started by
+/// with the list of what is); the name one it may have, and free in the intent. Its row `starting`, started by
 /// `by`; X25 spawns it. The model is passed to the harness as it is.
 #[allow(clippy::too_many_arguments)]
 pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, row: &access::Row, project: &ProjectId, intent: &IntentId, new: &NewWorker, by: &AgentId, blind: Option<&TaskId>) -> Result<AgentId, Error> {
     let view = B::view(unit);
-    if workriver_chat::shows_nothing(&new.name) {
-        return Err(Error::Invalid("the name is empty".into()));
+    if !may_be_named(&new.name) {
+        let (last, others) = NOT_A_WORKER.split_last().expect("there are some");
+        return Err(Error::Invalid(format!("A worker's name is one line of 1 to {NAME} characters with something to read in it: words with a single space between them, none of the signs workriver takes out of a message (zero-width spaces, direction marks), and not {} or {last}.", others.join(", ")).into()));
     }
     nonempty("the harness", &new.harness)?;
     let registered: Vec<String> = b.harnesses(O, view, me)?.into_iter().filter(Harness::registered).map(|h| h.harness).collect();
@@ -1429,12 +1448,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         Ok(())
     }
 
-    /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by
-    /// workriver once it is idle, none of its requests is pending and no delivery to it is
-    /// waiting or in progress (permissions.md 7.3; README 5.2), all read in its own unit. What
-    /// waits for it keeps it open: X3 runs again when that is settled. The manager is told
-    /// when the close is accounted, not here ([`Agents::team_closed`]). Run again, it closes
-    /// none twice.
+    /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by workriver
+    /// once it is idle, none of its requests is pending, no question of its own waits for the user
+    /// and no delivery to it is waiting or in progress (permissions.md 7.3; README 5.2), all read
+    /// in its own unit. What waits for it keeps it open: X3 runs again when that is settled. The
+    /// manager is told when the close is accounted, not here ([`Agents::team_closed`]). Run again,
+    /// it closes none twice.
     #[deny(dead_code)]
     pub(crate) fn close_finished_teamleads(&self, ids: &[AgentId]) -> Result<Each<AgentId>, Error> {
         let one = |id: &AgentId| {
@@ -1448,7 +1467,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 if !work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
                     return Ok(());
                 }
-                if inputs::pending_of(self.b, view, id)? || !delivery::waiting(self.b, view, id)?.is_empty() {
+                if inputs::pending_of(self.b, view, id)? || !inputs::question::waiting(self.b, view, Some(id))?.is_empty() || !delivery::waiting(self.b, view, id)?.is_empty() {
                     return Ok(());
                 }
                 let g = a.generation;

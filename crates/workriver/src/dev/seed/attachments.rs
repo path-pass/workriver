@@ -238,7 +238,7 @@ impl Gen {
             }
             let text = words::message(&mut r, 0);
             let a = &self.machines[*x];
-            m("a post with files", inputs::post(a.b, a.chat, *c, &Post { place: place.clone(), to: None, text, draft: None, files: sent }))?;
+            m("a post with files", inputs::post(a.b, a.chat, *c, &Post { place: place.clone(), to: None, text, draft: None, files: sent, ask: None }))?;
         }
         Ok(())
     }

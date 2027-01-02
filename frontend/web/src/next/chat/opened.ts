@@ -29,6 +29,13 @@ export class Opened {
 export const OpenedContext = createContext<Opened | null>(null)
 
 /**
+ * What is written in the cards that are answered here, by the card's message: the page's, not the
+ * conversation's that is shown. Sending leaves it as it is, so nothing has to come back into a form
+ * that is there again; only an edit or "Discard" changes it. A test gives its own.
+ */
+export const CardDraftsContext = createContext(new Opened())
+
+/**
  * A row's part's open state, by its message's id: as `useState`, kept outside the row. `first`
  * is the part's default, one value for every row (a constant): set back to it, the part keeps
  * nothing.

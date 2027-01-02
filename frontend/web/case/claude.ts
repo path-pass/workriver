@@ -170,13 +170,22 @@ const teamlead: Rules = async ({ head, text, brief }) => {
     const sha = /^Asks about commit: "(\w+)"$/m.exec(answered)?.[1]
     if (sha === undefined) {
       hold('L3')
-      askToMerge(line)
+      if (story.question) {
+        const options = story.question.options.map(o => ` --option '${o}'`).join('')
+        run(`workriver chat post --intent ${intent} --ask '${story.question.ask}'${options}`)
+      } else askToMerge(line)
       return 'L3'
     }
     // Asked again about a merge that failed: its line is closed already.
     if (brief.includes(`line ${line} open `)) run(`workriver line close ${line} --text '${story.done}'`)
     run(`workriver merge request ${line} --branch ${branch} --sha ${sha}`)
     return 'L4'
+  }
+  const q = story.question
+  if (q && head.includes('from the user') && text === `> ${q.ask}\n\n${q.answer}`) {
+    hold('L3a')
+    askToMerge(read(brief, /line (\S+) open /))
+    return 'L3a'
   }
   if (/from agent \S+ \(manager\)/.test(head) && text === 'merge now') {
     const [, request, line, sha] = /(\S+) intent \S+ repository \S+ line (\S+) "[^"]+" sha "(\w+)" requested(?! result)/.exec(brief) ?? []

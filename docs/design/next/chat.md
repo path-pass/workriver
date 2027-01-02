@@ -46,11 +46,11 @@ order number, and gives the form it is given to the agent in.
 | `kind` | `text` / `system` |
 | `text` | Markdown |
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
-| `said?` | Beside a notice of an agent (stopped, started again, could not start, not started again, out of quota, closed): what its `text` says as a kind and values (`AgentNotice` in `agents/notice.rs`, JSON), for the page to say in the reader's language. Beside a `question`: what it asks, each question with its options, and when it was asked (`Asked` in `agents/question.rs`). Beside an idle reminder: that it is one, for the service alone ([runtime.md](runtime.md) section 6). Beside a `found_merged`: the line's number and branch, the commit, the base and the machine's name (`FoundMerged` in `merges/posts.rs`), for the page too; the text leaves out the branch and the base, which are names an agent gave. Only the service writes it: it is part of the record, which no post of an agent or the user can give. A row from before it, or a kind this build does not know, is shown by its `text`. The agents and the CLI read `text`, which is English |
+| `said?` | Beside a notice of an agent (stopped, started again, could not start, not started again, out of quota, closed): what its `text` says as a kind and values (`AgentNotice` in `agents/notice.rs`, JSON), for the page to say in the reader's language. Beside a `question`: what it asks, each question with its options, and when it was asked (`Asked` in `inputs/question.rs`). Beside an idle reminder: that it is one, for the service alone ([runtime.md](runtime.md) section 6). Beside a `found_merged`: the line's number and branch, the commit, the base and the machine's name (`FoundMerged` in `merges/posts.rs`), for the page too; the text leaves out the branch and the base, which are names an agent gave. Only the service writes it: it is part of the record, which no post of an agent or the user can give. A row from before it, or a kind this build does not know, is shown by its `text`. The agents and the CLI read `text`, which is English |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
 | `pos` INTEGER | Its place in its channel, given when it is written; one message per channel and `pos` (section 3.1) |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **A post computes it from the scope's `who`, once; nobody passes it and nothing changes it**. The table refuses a message to an agent or a role without one |
-| `draft?` | The page's draft id of the user's post (page.md P5): **one message per author and draft**. The one write every post goes through finds its author's message under that draft and returns it, writing nothing, whatever routes the post (with a delivery or quiet). The page sends one; the service gives its own to what it posts once, a `question` and a `found_merged` |
+| `draft?` | The page's draft id of the user's post (page.md P5): **one message per author and draft**. The one write every post goes through finds its author's message under that draft and returns it, writing nothing, whatever routes the post (with a delivery or quiet). The page sends one; the service gives its own to what it posts once, a `found_merged` and the card of a question of Codex's, by its output row. The draft of the user's answer to a question is its card's id, and from the second opening on that opening's number after it, `CARD:2` (section 7): under it other words, which elsewhere are the same post, are refused |
 | `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5). The one column that says so: a `give` reads its `void` here, and the delivery row has none |
 
 - Insert only. No edit, no delete. `void_at` is the one column that changes; the
@@ -151,7 +151,7 @@ tracked: the state says whether the message took effect, and what the agent wrot
 in the conversation.
 
 - An agent speaks only by `workriver chat post`, and by one thing taken from its output: a
-  question it asks and does not wait for (section 7).
+  question Codex asks and does not wait for (section 7).
 
 What the page shows for a message ([inputs.md](inputs.md) section 1.2 has the page's words):
 
@@ -486,7 +486,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate put before a task (`task_held`), by its agent or the teamlead: the record is the gate | The held task's thread | The teamlead, or the task's agent: the one who did not put it. None on a blind task |
 | A gate waiting | The task's thread | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
-| **A question its agent does not wait for** (`question`: Codex's `request_user_input_async`, [sidecar.md](sidecar.md) section 5.5): the record is the agent, the text what the harness wrote of it. Signed by the agent. Written once, when its output row arrives, whatever its age, before the row's copy counts as stored; a row whose card chat would refuse has none | As an approval's | The user: unread as any message to them, with no row of its own in "needs you" ([page.md](page.md) section 8.4). The user's answer is a message to that agent in the card's thread (the thread the card is in), its `draft` the card's id: a card has one answer. It goes into the turn the agent is in ([delivery.md](delivery.md) section 5) |
+| **A question its agent does not wait for** (`question`): asked with `chat post --ask`, or Codex's `request_user_input_async` ([sidecar.md](sidecar.md) section 5.5). The record is the agent, the text what it asks. Signed by the agent. Codex's is written once, when its output row arrives, whatever its age, before the row's copy counts as stored. Where its text shows nothing, the first title that shows something is the card's text; a row in which nothing shows has no card | `--ask`: a topic of its own, where the agent says. Codex's: as an approval's | None. Its own row and number tell the user, until it is answered or settled (below) |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
 | An agent stopped, closed, recovered (but by the next row), waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below). A quota used up is also a row of "needs you" while a message waits for the agent (the user, 2026-12-13; [page.md](page.md) 7.2) |
 | A manager or a teamlead that ended by itself is started again (X10) | Its intent's channel (its task's thread while it does one); a manager's, the project channel | None: it is there to be seen later. **That it stopped is not written too** |
@@ -495,7 +495,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |
-| A change of one of the project's texts of rules suggested (`rules`, W2c): the manager's own message, its text the reason, its record the suggestion | The project channel | The user |
+| A change of one of the project's texts of rules suggested (`rules`, W2c): the manager's own message, its text the reason, its record the suggestion | The project channel | None. Its own row tells the user, until it is answered or out of date |
 | A text of the rules in force by the user's save (`rules`, W2b); a suggestion accepted or declined (W2d) | The project channel; an answer: the suggestion's thread | The manager |
 | The rules for everyone, or for running the work, in force by the user's save or by an accepted suggestion (`rules`). Not a declined one | The channel of each intent that takes work (delegated, its team not finished or stopped for good) on a machine that is not removed, whatever became of its teamlead's process or its machine's connection | The teamlead |
 | Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, except for a stop with `turn_ended`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
@@ -507,6 +507,58 @@ request). A review's delivery is one notice and as many cards as it has findings
 In the manager's reading (2026-12-14), the fixed sentence rule covers what workriver
 signs (`author = system`), while `kind = system` also marks cards an agent signs with
 its own words (a delivery, handoff, finding, merge or question).
+
+**A question to the user** has a row beside its card, `question` ([inputs.md](inputs.md) 2.1), which
+`inputs` owns. Nothing else says how it stands: not that the card was read, nor what stands in its thread.
+
+| From | To | By |
+|---|---|---|
+| – | open, at opening 1 | Its agent: `--ask`, or Codex's tool; in the unit of its card |
+| open | answered | The user, in the form, and only so; in the unit of their message |
+| open | settled | Who asked it with `--ask`, by `chat settle`: the user answered in words, or it is no longer needed. Final |
+| answered | open, at the next opening | The delivery of that answer ended `taken_back` or `not_done`, in the unit that records it, and only while it is still the question's answer. `unknown`, and a take-back that is only asked for, change nothing |
+
+- **Settled claims no answer**: not that the user agreed, nor to what. Nothing is posted and nobody is told.
+  It gives no right, starts nothing and never stands for a gate's answer. What the user wrote and what the
+  agent made of it stand in the thread, each in its own words. Words there settle nothing by themselves.
+- **Whether an open question still waits is not stored, it is asked**: `inputs::question`'s `may_wait`. Its
+  agent is not closed, its card's intent is under way, its project is open. Every list, number and refusal asks
+  it. So nothing is written when one of these ends, and a question waits again when its intent is opened again
+  or its manager or teamlead is started again (the same agent). On the wire a card's `question` is what it asks
+  with its `state`, its `opening` and the `answer` that stands; an open one that does not wait is `over`.
+  `GET /api/needs` lists those that wait (`questions`).
+- **One answer to one opening.** The answer is a message of the user to who asked, in the thread the card is in,
+  its draft the card's id, and `CARD:2`, `CARD:3` from the second opening on. The same words again under the
+  draft of the answer that stands are that message: the reply had been lost. Anything else is refused and says
+  how the question stands. A question that is open again takes an answer under its new opening alone, so what a
+  window cut off sends late never answers it. Codex's own is answered into the turn the agent is in
+  ([delivery.md](delivery.md) section 5); one of `--ask` when the agent is free.
+- **`--ask` is held to bounds**, Codex's own is not: one matter in one line of 1 to 200 characters, 2 to 8 different
+  options or none (the rule a gate's options have), not the same title while it waits, and no new one while 8 of
+  the agent's wait. One that opens again is never held back, so more than 8 can wait.
+  Of Codex's own, each run of line ends and control characters in a title and an option becomes one space.
+  Nobody settles Codex's own: it is answered, or over with its agent or its intent.
+- **Who put a question of `--ask` or a gate before the user writes them no second message in its thread** while it
+  waits, unless the user wrote there after its card: by the place in the channel, not by the clock. Everyone else
+  does as ever. The refusal names a way its reader may go: to settle the question and ask again; to add a note to
+  the gate; for a worker, which may add none to a gate (T10), to write to the teamlead there. A thread of another
+  channel is refused as one that is not there, and nothing says what waits in it.
+- **What is refused says which**, by its code and what it names:
+
+  | `inputs.` | When | Names |
+  |---|---|---|
+  | `question_invalid` | `--ask` outside its bounds, in a thread or to somebody | – |
+  | `question_open` | The same title waits already | `question` |
+  | `questions_full` | 8 of the agent's wait | `questions`, all of them |
+  | `waits_in_thread` | A second message to the user beside what waits | `question` or `gate` |
+  | `question_answered` | An answer or a settling, and an answer stands | `question`, `message` (the answer) |
+  | `question_settled` | An answer, and it is settled | `question` |
+  | `question_opening` | An answer written for an earlier opening | `question` |
+  | `question_over` | An answer or a settling of one that is over; `--ask` where nothing waits for the user | `question`, of a card |
+
+  What is elsewhere, is no question, or is not there is `chat.root_elsewhere`, and the answer never says which.
+- A card from before the table got its row by the schema's step: open, or answered by the message under its
+  draft unless that came to nothing.
 
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
 2026-12-13, «a»). The rule keeps an agent's words from workriver's name. It has two
@@ -537,9 +589,8 @@ everyone", "rules for running the work" or "rules for the manager"; the number i
 
 They are written in the write that changes the rules, which fails when one of them does: `projects`
 posts through its port `RulesPosts`, which `work` implements, for it knows the teamleads at work.
-One suggestion of each text waits at a time, but each new one is a message to the user, as any
-other of the manager's. Finished work is not done again because of a change: the user says so in
-the channel when it should be.
+One suggestion of each text waits at a time, but each new one is a new row for the user. Finished
+work is not done again because of a change: the user says so in the channel when it should be.
 
 A change written before a delegation is in the brief the teamlead starts with; one after it is told,
 also when the team has not started. A team that finished is told nothing: when its intent is opened
