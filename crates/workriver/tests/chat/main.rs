@@ -5,6 +5,7 @@ mod common;
 mod beginnings;
 mod catching_up;
 mod for_delivery;
+mod pass;
 mod post;
 mod read;
 mod reads;

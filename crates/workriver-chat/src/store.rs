@@ -8,7 +8,7 @@
 
 use workriver_unit::{Backend, Fault};
 
-use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Pos, ProjectId, Recipient, RecordRef, Replies};
+use crate::model::{Addressed, Author, IntentId, Kind, Message, MessageId, Passed, Pos, ProjectId, Recipient, RecordRef, Replies, Sought};
 
 /// The witness of a call from inside chat.
 #[derive(Clone, Copy)]
@@ -58,6 +58,13 @@ pub struct MentionPlace {
 pub enum MentionFrom<'a> {
     Project(&'a ProjectId),
     After(&'a MentionPlace),
+}
+
+/// What a search passes over: every channel of a project, or one channel.
+#[derive(Clone, Copy, Debug)]
+pub enum Over<'a> {
+    Project(&'a ProjectId),
+    Channel(&'a ChannelKey),
 }
 
 /// That one of chat's tables changed (code.md 4.5; services.md U21), and whether messages
@@ -130,6 +137,10 @@ pub trait Port: Backend {
     /// How many messages for the user in the place lie after the user's read position there.
     /// It visits those only.
     fn unread_in(&self, own: Own, view: &Self::View<'_>, place: &MentionPlace) -> Result<u32, Fault>;
+
+    /// Calls `f` with the messages there, the one with the largest id first, until it gives false.
+    /// What is elsewhere never reaches it. A text, and what goes with it, is read only when sought.
+    fn pass(&self, own: Own, view: &Self::View<'_>, over: Over<'_>, sought: &Sought, f: &mut dyn FnMut(Passed) -> Result<bool, Fault>) -> Result<(), Fault>;
 
     /// Calls `f` after every committed change to chat's records, made here or not.
     fn watch(&self, own: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>);

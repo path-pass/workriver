@@ -16,8 +16,8 @@ use rusqlite::{self, Connection, OptionalExtension, Row, params, params_from_ite
 use super::{Sqlite, Table, Unit, View, fault, json};
 use workriver_unit::{Fault, FaultKind};
 
-use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Place, Pos, ProjectId, Recipient, RecordRef, Replies};
-use workriver_chat::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Own, Port};
+use workriver_chat::{Addressed, AgentId, Author, Channel, IntentId, Kind, Message, MessageId, Passed, Place, Pos, ProjectId, Recipient, RecordRef, Replies, Sought};
+use workriver_chat::store::{ChannelKey, ChatChanged, Cut, MentionFrom, MentionPlace, NewMessage, Over, Own, Port};
 
 const MESSAGE: Table = Table {
     name: "message",
@@ -452,6 +452,42 @@ impl Port for Sqlite {
             .map_err(fault)
     }
 
+    fn pass(&self, _: Own, view: &View<'_>, over: Over<'_>, sought: &Sought, f: &mut dyn FnMut(Passed) -> Result<bool, Fault>) -> Result<(), Fault> {
+        let (project, intent) = match over {
+            Over::Project(p) => (p, None),
+            Over::Channel(c) => (&c.project, Some(intent_text(c))),
+        };
+        let mut st = view.conn().prepare_cached(&pass_sql(intent.is_some(), sought)).map_err(fault)?;
+        let mut rows = st
+            .query(params![
+                project.as_str(),
+                intent,
+                // Past every id.
+                sought.before.as_ref().map_or("z", |m| m.as_str()),
+                sought.by.as_ref().map(author_code),
+                serde_json::to_string(&sought.told).expect("names as JSON"),
+                sought.since,
+                sought.until,
+                sought.of,
+            ])
+            .map_err(fault)?;
+        while let Some(r) = rows.next().map_err(fault)? {
+            let (message, intent): (String, Option<String>) = r.try_into().map_err(fault)?;
+            let passed = Passed {
+                id: id(MessageId::parse, &message)?,
+                intent: intent.as_deref().map(|i| id(IntentId::parse, i)).transpose()?,
+                created_at: r.get(2).map_err(fault)?,
+                text: r.get(3).map_err(fault)?,
+                asks: r.get(4).map_err(fault)?,
+                of: r.get(5).map_err(fault)?,
+            };
+            if !f(passed)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn(ChatChanged) + Send + Sync>) {
         self.on_commit(move |tables, _| {
             if Table::any_changed(V1, tables) {
@@ -496,6 +532,36 @@ fn page_sql(thread: bool, forward: bool) -> String {
               ORDER BY m.pos {order} LIMIT ?6"
         )
     }
+}
+
+/// The messages of a project (`?1`), or of one channel of it (`?2` its intent, or empty), below the
+/// id `?3`, the largest id first: each with its text, and what goes with it, only when sought.
+///
+/// One order for both, the id's. The project's rows are read on the key itself (the unary + keeps
+/// its index away), so the first come at once however many there are. A channel's ids are read first
+/// and kept in their order, in which the texts are then read: no text is sorted.
+fn pass_sql(channel: bool, sought: &Sought) -> String {
+    let chat = "(m.kind = 'text' OR m.record_kind = 'question')";
+    let told = "(m.author = 'system' AND m.record_kind IN (SELECT value FROM json_each(?5)))";
+    let wanted = match (&sought.by, sought.all) {
+        (None, true) => "1".to_string(),
+        (None, false) => format!("({chat} OR {told})"),
+        (Some(Author::Human), _) => format!("(m.author = ?4 OR {told})"),
+        (Some(_), true) => "m.author = ?4".to_string(),
+        (Some(_), false) => format!("(m.author = ?4 AND {chat})"),
+    };
+    let then = "(?6 IS NULL OR m.created_at >= ?6) AND (?7 IS NULL OR substr(m.created_at, 1, length(?7)) <= ?7)";
+    let rows = if channel {
+        "m.id IN (SELECT id FROM message INDEXED BY message_pos WHERE project_id = ?1 AND ifnull(intent_id, '') = ?2 AND id < ?3)"
+    } else {
+        "m.id < ?3 AND +m.project_id = ?1"
+    };
+    format!(
+        "SELECT m.id, m.intent_id, m.created_at, CASE WHEN {wanted} AND {then} THEN m.text END,
+                CASE WHEN m.record_kind = 'question' AND {wanted} AND {then} THEN m.said END,
+                CASE WHEN m.record_kind = ?8 AND {then} THEN m.record_id END
+           FROM message m WHERE {rows} ORDER BY m.id DESC"
+    )
 }
 
 /// The newest messages across the worker's task threads, roots included.
@@ -767,6 +833,21 @@ mod tests {
             assert!(p.contains("SEARCH m USING INDEX sqlite_autoindex_message_1 (id=?)"), "{p}");
             assert!(!p.contains("SCAN m"), "{p}");
         }
+    }
+
+    /// A search reads a project on the key, from its end, and a channel by the list of its ids: no
+    /// text is sorted for either.
+    #[test]
+    fn a_search_reads_by_the_key_and_sorts_no_text() {
+        let all = Sought { all: true, ..Sought::default() };
+        let p = plan(&db(), &pass_sql(false, &all));
+        assert_eq!(p, "SEARCH m USING INDEX sqlite_autoindex_message_1 (id<?)");
+        let p = plan(&db(), &pass_sql(true, &all));
+        assert_eq!(p.lines().collect::<Vec<_>>(), [
+            "SEARCH m USING INDEX sqlite_autoindex_message_1 (id=?)",
+            "LIST SUBQUERY 1",
+            "SEARCH message USING INDEX message_pos (project_id=? AND <expr>=?)",
+        ]);
     }
 
     /// A page of a place seeks the place index by `pos`, back and forward, and costs the same
