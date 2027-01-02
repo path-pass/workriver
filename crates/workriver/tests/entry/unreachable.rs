@@ -451,6 +451,8 @@ fn unreachable_after_a_restart() {
             child.kill().unwrap();
             child.wait().unwrap();
         }
+        node::released(&s.pair.data, node::DATA_LOCKS);
+        node::released(&s.pair.data, node::MACHINE_LOCK);
     };
     stop(&mut s);
     clock.write();

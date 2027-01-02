@@ -199,6 +199,7 @@ fn heard_lifecycle_restart() {
 
 #[test]
 fn refusals_are_independent() {
+    if crate::alone::in_parent() { return }
     let r = Rig::unbound();
     let opening = r.opening();
     let _first = r.opened(&opening);

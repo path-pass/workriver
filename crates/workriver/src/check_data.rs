@@ -168,6 +168,7 @@ mod tests {
 
     #[test]
     fn who_holds_a_lock_is_named_and_what_cannot_be_tried_is_no_yes() {
+        if crate::alone::in_parent() { return }
         let tmp = data();
         fs::create_dir_all(tmp.path().join("agents/a1")).unwrap();
         fs::create_dir(tmp.path().join("agents/a2")).unwrap();

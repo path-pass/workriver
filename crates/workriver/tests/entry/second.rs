@@ -51,6 +51,7 @@ impl Remote {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             child.wait().unwrap();
+            node::released(&self.data, node::MACHINE_LOCK);
         }
     }
 

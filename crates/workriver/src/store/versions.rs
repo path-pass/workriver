@@ -174,6 +174,7 @@ mod tests {
     /// leads to. The databases and the log keep their bytes.
     #[test]
     fn with_a_log_beside_it_the_newest_version_in_the_log_is_read() {
+        if crate::alone::in_parent() { return }
         let tmp = tempfile::tempdir().unwrap();
         for f in [MAIN, OUTPUT] { make(tmp.path(), f, 1); }
         let old = fs::read(tmp.path().join(MAIN)).unwrap();
@@ -196,6 +197,7 @@ mod tests {
     /// A step that fails leaves the version before it, and each program says so.
     #[test]
     fn after_a_step_that_failed_the_version_is_the_last_that_was_reached() {
+        if crate::alone::in_parent() { return }
         let tmp = tempfile::tempdir().unwrap();
         make(tmp.path(), MAIN, 1);
         assert!(Sqlite::open(&tmp.path().join(MAIN), &schema(3, true)).is_err());
