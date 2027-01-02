@@ -5,6 +5,7 @@ import { useContext, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { contentLang } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { visible, visibleStrict } from '@/content/visible'
 import { Icon, Mark } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
@@ -14,7 +15,8 @@ import { markRead } from '../api/conversation'
 import { useLive } from '../api/useLive'
 import type { Message } from '../api/messages'
 import { RefusalLine } from '../app/frames'
-import { TONE } from '../app/roles'
+import { OrderContext } from '../app/order'
+import { PICKED, TONE } from '../app/roles'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
 import { useCalled, useChatText, useFoundMerged } from '../chat/text'
@@ -26,7 +28,7 @@ import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
 import { GROUPS, LOG, type Group, type InboxRow } from './select'
-import { goToNeed, inConversation, type AllNeeds } from './shared'
+import { goToNeed, inConversation, useNeeds, type AllNeeds } from './shared'
 
 /** A row as the list holds it. */
 export interface Listed {
@@ -220,18 +222,30 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming): Drawn {
   }
 }
 
+const NO_MACHINES: Naming['machines'] = new Map()
+/** What a row that has a page is about, in its own words. */
+export function RowTitle({ r }: { r: InboxRow }) {
+  const { project_titles, names } = useNeeds().data!
+  const d = useDrawn(r, { titles: project_titles, names, machines: NO_MACHINES })
+  return <>{d.title}{d.under && ` ${d.under}`}</>
+}
+
 function Row({ l, naming, read }: { l: Listed; naming: Naming } & Acts) {
   const { t, waited, when } = useAttentionText()
   const { row: r, settled } = l
   const act = useAct()
   const d = useDrawn(r, naming)
+  const order = useContext(OrderContext)!
+  // Nothing is left to do for it: it has no ground of its own.
+  const quiet = settled || order.quiet(r)
+  const picked = order.opened === r.key
   return (
     <li data-row={r.kind} data-id={r.key.slice(r.key.indexOf(':') + 1)}>
-      <div className="irow-pair flex items-center gap-1">
-        {/* Settled, it has no ground of its own: nothing is left to do for it. */}
-        <button type="button" className="irow min-w-0" data-kind={settled ? undefined : d.kind} data-level={settled ? undefined : d.level} onClick={d.open}>
+      {/* Where "Next" leads has an outline, and nothing that is heard: the button has its title. */}
+      <div className={cn('irow-pair flex items-center gap-1', picked && PICKED, order.next?.key === r.key && 'outline -outline-offset-1 outline-(--mark)')} data-next={order.next?.key === r.key ? '' : undefined}>
+        <button type="button" className="irow min-w-0" data-kind={quiet ? undefined : d.kind} data-level={quiet ? undefined : d.level} aria-current={picked ? 'page' : undefined} onClick={d.open}>
           <Icon name={d.icon} />
-          <span className="title" lang={d.lang}>{d.title}</span>
+          <span className="title picked-title" lang={d.lang}>{d.title}</span>
           <span className="meta">
             {settled && <span className="flex-none font-semibold" data-done="">{t(l.here ? 'readHere' : 'settled')}</span>}
             {/* A quota that is back: nobody waits for it, and nothing is still to go on. */}

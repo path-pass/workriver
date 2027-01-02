@@ -39,7 +39,9 @@ import { useIntentText } from '../intents/text'
 import { Changes } from '../projects/Changes'
 import { RulesContext } from '../projects/rules'
 import { SuggestionButtons } from '../projects/RulesTabs'
-import { Block, Keeps, Page, useAnswerText, type Frame } from './Page'
+import { Next } from './Next'
+import { Block, Keeps, Page, type Frame } from './Page'
+import { useAnswerText } from './text'
 
 type At = Extract<Address, { kind: 'project' | 'intent' }>
 
@@ -197,7 +199,7 @@ function Rules({ m, audience, frame }: { m: Carded; audience: 'everyone' | 'lead
         body: <Keeps><MessageText m={m} />{text && <div className="mt-2"><Changes from={text.text} to={text.suggestion!.text} /></div>}{live.error !== undefined && <FailedRead error={live.error} retry={live.retry} />}</Keeps>,
       }}
       output={{
-        yours: text !== undefined && !answered,
+        yours: (live.data === undefined || text !== undefined) && !answered,
         body: text ? <><SuggestionButtons answer={answer} off={answered} busy={act.busy} onEdit={() => open(m.project, audience)} />{act.error !== null && <RefusalLine error={act.error} />}</>
           : live.data && <p className="text-xs text-ink-2" data-over="">{say('settled')}</p>,
       }}
@@ -223,6 +225,7 @@ function Report({ m, frame }: { m: Message; frame: Frame }) {
             <ListedRow m={m} at={false} />
           </SeenContext.Provider>
         </div>
+        <Next className="pt-3" />
       </Block>
     </Page>
   )

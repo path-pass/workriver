@@ -201,6 +201,7 @@ export class Outbox {
 export class Outboxes {
   private readonly by = new Map<string, Outbox>()
   private readonly turns = new Turns()
+  private readonly heard = new Set<() => void>()
   private warning = false
 
   constructor(private readonly send: (p: Post) => Promise<unknown> = sendPost) {}
@@ -215,8 +216,16 @@ export class Outboxes {
     return o
   }
 
+  readonly subscribe = (f: () => void) => {
+    this.heard.add(f)
+    return () => void this.heard.delete(f)
+  }
+  /** The drafts of the answers in questions' cards that were not refused: a text, alike while they are the same. */
+  readonly answers = () => [...this.by.values()].flatMap(o => o.snapshot().flatMap(i => (i.byReceipt && i.state !== 'refused' ? [i.draft] : []))).join(' ')
+
   /** The browser's leave warning while a post is held or sending, and only then. */
   private readonly changed = () => {
+    for (const f of this.heard) f()
     const unsent = [...this.by.values()].some(o => o.snapshot().some(i => i.state === 'held' || i.state === 'sending'))
     if (unsent === this.warning) return
     this.warning = unsent

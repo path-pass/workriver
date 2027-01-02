@@ -7,5 +7,7 @@ const zhCN: OneForm<typeof en> = {
   output: '输出',
   form_other: '{{agent}} 问了 {{count}} 个问题',
   waiting_other: '{{count}} 个任务在等它',
+  next: '下一个待回答',
+  nextRead: '下一条待读',
 }
 export default zhCN

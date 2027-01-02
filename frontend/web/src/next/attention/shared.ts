@@ -15,6 +15,7 @@ import { going } from '../api/live'
 import type { Needs } from '../api/messages'
 import { useLive, type LiveRead } from '../api/useLive'
 import { answerable, go, goToAnswer, goToMessage, goToSchedule } from '../app/route'
+import type { Right } from '../app/address'
 import type { InboxRow } from './select'
 
 export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents', 'projects'] as const
@@ -57,10 +58,11 @@ export function useNeeds(): LiveRead<AllNeeds> {
 export const inConversation = (r: InboxRow) => r.kind === 'message' && r.message.record?.kind === 'found_merged'
 
 /**
- * A row, opened where its thing is dealt with: what is answered or read, on its page. `right`: from
- * the list, which stays beside it, so that several can be gone through; else from a notification.
+ * A row, opened where its thing is dealt with: what is answered or read, on its page. `right`: what
+ * stays beside it, the list when it is from there, so that several can be gone through; none from a
+ * notification.
  */
-export function goToNeed(r: InboxRow, right?: 'needs') {
+export function goToNeed(r: InboxRow, right?: Right) {
   const by = right === undefined ? { outside: true } : { right }
   switch (r.kind) {
     case 'gate':

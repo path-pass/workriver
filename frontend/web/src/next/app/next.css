@@ -46,6 +46,10 @@
 /* A picked finding: the same mark, on a quiet ground in place of the present page's violet. */
 .frow.picked { background: var(--sunken); }
 
+/* The row of "needs you" whose page is open: the same, whatever waits there. */
+.irow-pair.picked { background: var(--sunken); }
+.irow-pair.picked .irow { background: none; color: inherit; }
+
 /* A switch's picked choice (the middle's views, the right column's two, the narrow bar's
    places): picked, so the ink mark, never violet; its line is drawn by each switch in
    var(--mark). */

@@ -1,7 +1,7 @@
 // A list that keeps its rows while it is open (page.md 10): the rows it was opened with, in that
 // order, each as it is now. A row that left keeps its place as it was last read, settled; one
 // that came is held. Both until the reader opens the list again: `again`, a new `opening`, their
-// own act on a row (`own`) once it is done and read, or a new mounting.
+// own act on a row (`own`) once it is done and read, or a new mounting. `take` takes in one alone.
 import { useLayoutEffect, useRef, useState } from 'react'
 
 const NONE: ReadonlySet<string> = new Set()
@@ -19,14 +19,28 @@ export function useKept<T>(rows: readonly T[] | undefined, key: (r: T) => string
   const last = useRef<ReadonlyMap<string, T>>(new Map())
   const now = new Map((rows ?? []).map(r => [key(r), r]))
   const drawn = opened ?? rows ?? []
-  const shown = drawn.map(first => {
+  const look = (first: T) => {
     const k = key(first)
     return { row: now.get(k) ?? last.current.get(k) ?? first, first, settled: !now.has(k), here: answered.has(k) }
-  })
+  }
+  const shown = drawn.map(look)
   const kept = new Set(drawn.map(key))
   const came = [...now.keys()].filter(k => !kept.has(k))
   const left = [...kept].filter(k => !now.has(k))
   const stay = [...kept].filter(k => now.has(k))
+  /** Those drawn and, each after the one it is read after, those that came since; of these, only `one`. */
+  const placed = (one?: string) => {
+    const all = [...drawn]
+    const there = new Set(kept)
+    ;(rows ?? []).forEach((r, i) => {
+      const k = key(r)
+      if (kept.has(k) || (one !== undefined && k !== one)) return
+      const before = rows!.slice(0, i).findLast(x => there.has(key(x)))
+      all.splice(before === undefined ? 0 : all.findIndex(x => key(x) === key(before)) + 1, 0, r)
+      there.add(k)
+    })
+    return all
+  }
   const again = () => {
     setOpened(rows ?? [])
     setAt(opening)
@@ -50,6 +64,10 @@ export function useKept<T>(rows: readonly T[] | undefined, key: (r: T) => string
     /** The reader themselves added or removed the row `k` (its write succeeded): the list is drawn anew once that is read. */
     own: (k: string, way: Way) => setOwned(o => new Map(o).set(k, way)),
     again,
+    /** Every row in its place, those that came since with them. */
+    all: () => placed().map(look),
+    /** Takes in `k`, which came since, and no other. */
+    take: (k: string) => setOpened(placed(k)),
   }
 }
 

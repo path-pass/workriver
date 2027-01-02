@@ -14,13 +14,16 @@ import { Live } from '../api/live'
 import type { Message, Needs as Answer } from '../api/messages'
 import type { Machine, ProjectList } from '../api/wire'
 import { LiveContext, type LiveRead } from '../api/useLive'
+import { OrderContext, useOrder } from '../app/order'
 import { ShowWork } from '../app/showConversation'
+import { Outboxes, OutboxesContext } from '../chat/outbox'
+import type { Answers } from '../intents/detail/answers'
 import { SharedProjects } from '../projects/shared'
 import cards from '../chat/cards/__fixtures__/cards.json'
 import fx from './__fixtures__/needs.json'
 import { Needs } from './Needs'
 import { useNeedsNews } from './news'
-import { SharedNeeds, useNeedsRead, type AllNeeds } from './shared'
+import { SharedNeeds, useNeeds, useNeedsRead, type AllNeeds } from './shared'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -102,6 +105,7 @@ beforeAll(async () => {
 let host: HTMLDivElement, root: Root
 const shown = vi.fn()
 beforeEach(() => {
+  on = { sent: {}, listed: true }
   shown.mockClear()
   host = document.createElement('div')
   document.body.append(host)
@@ -154,8 +158,15 @@ function frame(children: ReactNode, projects = f.waits.projects) {
     </LiveContext.Provider>
   )
 }
+/** What the page is of (App.tsx), and the answers given in it. */
+let on: { of?: string; sent: Record<string, { delivery: { step: string } }>; listed: boolean }
+const outboxes = new Outboxes()
+function Shell() {
+  const order = useOrder(useNeeds().data, { sent: on.sent, drafts: new Map() } as unknown as Answers, on.of)
+  return <OrderContext.Provider value={order}>{on.listed && <Needs />}</OrderContext.Provider>
+}
 const draw = (n: AllNeeds, projects = f.waits.projects) =>
-  act(async () => root.render(frame(<SharedNeeds.Provider value={{ data: n, error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>, projects)))
+  act(async () => root.render(frame(<SharedNeeds.Provider value={{ data: n, error: undefined, retry: () => {} }}><OutboxesContext.Provider value={outboxes}><Shell /></OutboxesContext.Provider></SharedNeeds.Provider>, projects)))
 const group = (k: string) => host.querySelector(`[data-group="${k}"]`)
 const rows = (k: string) => [...host.querySelectorAll(`[data-row="${k}"]`)]
 const head = (r: Element) => r.querySelector('button')!
@@ -442,6 +453,55 @@ describe('a row dealt with stays in its place until the list is opened again (P2
     await draw({ ...n, messages: n.messages.slice(1) })
     expect(rows('message').map(r => r.getAttribute('data-id'))).toEqual(n.messages.map(m => m.id))
     expect(rows('message')[0]!.textContent).toContain('no longer waits')
+  })
+})
+
+describe('the page that is open, in the list (5.4)', () => {
+  const held = { delivery: { step: 'pending' } }
+  const three = () => {
+    const n = waits(), g = n.gates[0]!
+    return { ...n, approvals: [], sign_in: [], gates: ['g1', 'g2', 'g3'].map(task => ({ ...g, task })), messages: n.messages.slice(0, 1) }
+  }
+
+  it('its row has the picked mark, and is the current one; the next has an outline, which is not heard', async () => {
+    on.of = 'g1'
+    await draw(three())
+    const [one, two] = rows('gate')
+    expect([one!.querySelector('.picked') !== null, head(one!).getAttribute('aria-current')]).toEqual([true, 'page'])
+    expect(host.querySelectorAll('.picked, [aria-current]')).toHaveLength(2)
+    expect(host.querySelector('[data-next]')).toBeNull()
+    const heard = two!.textContent
+    on.sent = { g1: held }
+    await draw(three())
+    expect(two!.querySelector('[data-next]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-next]')).toHaveLength(1)
+    expect(two!.textContent).toBe(heard)
+    expect(two!.querySelector('[aria-current], [aria-label]')).toBeNull()
+  })
+
+  it('the row of an answer that is held is quiet, without a word; taken back, it is as before', async () => {
+    await draw(three())
+    const before = rows('gate')[1]!.innerHTML
+    on.sent = { g2: held }
+    await draw(three())
+    const [, two, last] = rows('gate')
+    expect([head(two!).hasAttribute('data-kind'), head(last!).hasAttribute('data-kind')]).toEqual([false, true])
+    expect(two!.querySelector('[data-done]')).toBeNull()
+    expect(two!.textContent).toBe(last!.textContent)
+    on.sent = {}
+    await draw(three())
+    expect(rows('gate')[1]!.innerHTML).toBe(before)
+  })
+
+  it('the list shown again is opened again, whatever was open meanwhile', async () => {
+    const n = three()
+    await draw({ ...n, gates: n.gates.slice(0, 2) })
+    on.listed = false
+    await draw({ ...n, gates: n.gates.slice(1) })
+    on.listed = true
+    await draw({ ...n, gates: n.gates.slice(1) })
+    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual(['g2', 'g3'])
+    expect(host.querySelector('[data-fresh]')).toBeNull()
   })
 })
 

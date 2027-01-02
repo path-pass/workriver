@@ -24,6 +24,7 @@ import type { Agent, Line, QuestionCard, TaskRow } from './api/wire'
 import { details, FailedRead, RefusalLine } from './app/frames'
 import { Answer } from './answer/Answer'
 import { Files } from './attachments/Files'
+import { OrderContext, useOrder } from './app/order'
 import { Needs } from './attention/Needs'
 import { SharedNeeds, type AllNeeds } from './attention/shared'
 import { AgentName } from './chat/cards/Records'
@@ -180,6 +181,13 @@ describe('each place by itself', () => {
       </RefsContext.Provider>
     </LiveContext.Provider>,
   )
+  /** What waits, and the order of it, as the page holds them; the page that is open waits no more. */
+  function Waiting({ n, children }: { n: object; children: React.ReactNode }) {
+    const none = { project_titles: { p: X }, gates: [], approvals: [], questions: [], rules: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], messages: [], names: {} }
+    const needs = { ...none, ...n } as unknown as AllNeeds
+    const order = useOrder(needs, { sent: {}, drafts: new Map() }, 'settled')
+    return <SharedNeeds.Provider value={{ data: needs, error: undefined, retry: () => {} }}><OrderContext.Provider value={order}>{children}</OrderContext.Provider></SharedNeeds.Provider>
+  }
   const { open, answered } = (asks as unknown as { asked: Record<'open' | 'answered', Message> }).asked
   const by = (open.author as { agent: string }).agent
 
@@ -247,11 +255,12 @@ describe('each place by itself', () => {
     marked(4)
   })
 
-  it('the page of one thing: its project, its intent, its title, who asks, and what, of each kind', async () => {
+  it('the page of one thing: its project, its intent, its title, who asks, and what, of each kind; and what is next, who asks it and what', async () => {
+    const next = { questions: [{ message: 'm9', project: 'p', agent_name: X, role: 'worker', intent: null, title: X, more: 0, since: open.created_at }] }
     Object.assign(got, { title: X, agent: { id: by, name: X, role: 'worker', state: 'working' } })
     const Held = ({ children }: { children: React.ReactNode }) => {
       const answers = useAnswers()
-      return <SharedProjects.Provider value={{ data: { items: [{}, {}] } } as unknown as Projects}><AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider></SharedProjects.Provider>
+      return <SharedProjects.Provider value={{ data: { items: [{}, {}] } } as unknown as Projects}><Waiting n={next}><AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider></Waiting></SharedProjects.Provider>
     }
     const at = { kind: 'intent', project: 'p', intent: 'i', view: 'answer' } as const
     const m: Message = { ...open, id: 'm', project: 'p', text: X, record: null, place: { channel: { kind: 'intent', id: 'i' }, root: null } }
@@ -261,12 +270,12 @@ describe('each place by itself', () => {
       return record({ kind: 'approval', approval: { ...approval!, agent: by, summary: X, why: X } })
     }
     for (const [kind, of, times] of [
-      ['Question', { ...record({ kind: 'question', question: { ...open.record!.question!, questions: [{ title: X, options: [X, 'b'] }] } }), text: `${X}\n\n${X}` }, 7],
+      ['Question', { ...record({ kind: 'question', question: { ...open.record!.question!, questions: [{ title: X, options: [X, 'b'] }] } }), text: `${X}\n\n${X}` }, 9],
       // The command itself is drawn in the stricter form (`visibleStrict`).
-      ['Approval', asked('command'), 6],
-      ['Approval', asked('question'), 6],
-      ['Rules', record({ id: 'v2', kind: 'rules', rules: { audience: 'leads' } }), 7],
-      ['Message', m, 6],
+      ['Approval', asked('command'), 8],
+      ['Approval', asked('question'), 8],
+      ['Rules', record({ id: 'v2', kind: 'rules', rules: { audience: 'leads' } }), 9],
+      ['Message', m, 8],
     ] as [string, Message, number][]) {
       got.message = of
       await within(<Held><Answer key={kind + times} address={{ ...at, of: 'm' }} /></Held>)
@@ -275,21 +284,19 @@ describe('each place by itself', () => {
     }
     got.task = { id: 't', intent: 'i', no: 1, line: 'l', kind: 'gate', subkind: 'decide', choice: true, title: X, state: 'waiting', agent: null, after: [], text: X, options: [{ id: 'a', label: X }], thread_root: 'r', made_by: by, made_at: open.created_at, causes: [], evidence: [], findings: [], notes: [], answers: [] }
     await within(<Held><Answer key="gate" address={{ ...at, task: 't' }} /></Held>)
-    await vi.waitFor(() => marked(7))
+    await vi.waitFor(() => marked(9))
     expect(host.querySelector('h1')!.textContent).toMatch(/^Decision: /)
     got.title = ''
   })
 
   it('"needs you": who asks and what, the intent, the project, a command’s beginning', async () => {
     const at = { project: 'p', since: '2027-01-01T00:00:00Z', task: null, agent: by, agent_name: X }
-    const none = { gates: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], messages: [], names: {} }
     const waits = {
-      ...none, project_titles: { p: X },
       questions: [{ ...at, message: 'm1', role: 'worker', intent: { id: 'i', title: X }, title: X, more: 0 }],
       rules: [{ ...at, id: 'v1', audience: 'everyone', message: 'm2' }],
       approvals: [{ ...at, intent: 'i', approval: { id: 'a1', kind: 'command', summary: X, card: 'm3' } }],
-    } as unknown as AllNeeds
-    await within(<SharedNeeds.Provider value={{ data: waits, error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>)
+    }
+    await within(<Waiting n={waits}><Needs /></Waiting>)
     marked(8)
   })
 })

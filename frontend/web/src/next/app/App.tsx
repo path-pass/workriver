@@ -18,6 +18,7 @@ import { needsOverAll, SharedProjects, useProjectsRead } from '../projects/share
 import { ShowConversation, ShowWork } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
 import { useNeedsNews } from '../attention/news'
+import { OrderContext, useOrder } from './order'
 import { go, useAddress } from './route'
 import { ofInputMethod } from '@/lib/keys'
 import { remember } from '@/lib/storage'
@@ -68,6 +69,7 @@ export function App() {
   // What the user writes for a gate, and an answer in the seconds it can be taken back (intents/detail/answers.ts).
   const answers = useAnswers()
   const decisions = useDecisions()
+  const order = useOrder(needs.data, answers, answerOf(address))
   // Narrow, the conversation is shown first (page.md 13), but for an address of one thing's page.
   const [folds, setFoldsState] = useState<Folds>(() => readFolds(answerOf(address) === undefined ? 'conversation' : 'work'))
   const setFolds = (f: Folds) => {
@@ -159,20 +161,28 @@ export function App() {
   )
   return (
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
-      <SharedProjects.Provider value={projects}>
-        <SharedNeeds.Provider value={needs}>
-          <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
-            <ShowConversation.Provider value={showConversation}>
-              <ShowWork.Provider value={showWork}>
-                <RulesHome>
-                  <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={decisions}><Middle address={address} /></DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
-                </RulesHome>
-              </ShowWork.Provider>
-            </ShowConversation.Provider>
-          </SharedAgents.Provider>
-        </SharedNeeds.Provider>
-      </SharedProjects.Provider>
-      <ConnectionStrip older={projects.data?.older} />
+      <AnswersContext.Provider value={answers}>
+        <GateDraftsContext.Provider value={answers.drafts}>
+          <DecisionsContext.Provider value={decisions}>
+            <SharedProjects.Provider value={projects}>
+              <SharedNeeds.Provider value={needs}>
+                <OrderContext.Provider value={order}>
+                  <SharedAgents.Provider value={conversation && { ...conversation, agents }}>
+                    <ShowConversation.Provider value={showConversation}>
+                      <ShowWork.Provider value={showWork}>
+                        <RulesHome>
+                          <Columns width={width} folds={folds} setFolds={setFolds} left={left} middle={<Middle address={address} />} right={<Right address={address} conversation={conversation} />} needs={needsOverAll(projects)} />
+                        </RulesHome>
+                      </ShowWork.Provider>
+                    </ShowConversation.Provider>
+                  </SharedAgents.Provider>
+                </OrderContext.Provider>
+              </SharedNeeds.Provider>
+            </SharedProjects.Provider>
+            <ConnectionStrip older={projects.data?.older} />
+          </DecisionsContext.Provider>
+        </GateDraftsContext.Provider>
+      </AnswersContext.Provider>
       <GoTo open={goTo} onOpenChange={setGoTo} />
     </div>
   )

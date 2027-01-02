@@ -1,18 +1,17 @@
 // The frame of a page of one thing (page.md 5.4): over its title the way back, before it what it is, in a
 // word of ours; then its Input and its Output, halves of one height where the middle has the room,
 // else one under the other with the Output at the foot. What is in the blocks is handed to it.
-import { useCallback, useId, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
-import { useText } from '@/i18n/next'
-import type en from '@/i18n/next/answer/en'
 import { cn } from '@/lib/utils'
 import { Icon } from '@/ui/Icon'
 import type { Intent, Project } from '../api/wire'
+import { OrderContext } from '../app/order'
 import { useLedHere } from '../projects/Suggestion'
 import { useProjects } from '../projects/shared'
-
-export const useAnswerText = () => useText<typeof en>('answer')
+import { Next } from './Next'
+import { useAnswerText } from './text'
 
 /** What every page has: what it is of, and where that is. */
 export interface Frame {
@@ -37,6 +36,9 @@ export function Page({ of, project, intent, name = intent && `i${intent.no}`, ba
 }) {
   const { t } = useAnswerText()
   const head = useLedHere<HTMLHeadingElement>(of, true)
+  const { mark } = useContext(OrderContext)!
+  const answered = output?.yours === false
+  useEffect(() => mark(of, answered), [mark, of, answered])
   const several = (useProjects().data?.items.length ?? 0) > 1
   return (
     <div className="@container/page flex min-h-0 flex-1 flex-col">
@@ -58,7 +60,7 @@ export function Page({ of, project, intent, name = intent && `i${intent.no}`, ba
             <div className="flex flex-col gap-3 text-sm @min-[560px]/page:grid @min-[560px]/page:grid-cols-2">
               {/* Narrow, the Output covers the foot: what the keyboard goes to here stops above it. */}
               <Block name={t('input')} beside={input.beside} className="**:scroll-mb-[52dvh] @min-[560px]/page:**:scroll-mb-0">{input.body}</Block>
-              <Block name={t('output')} beside={output.beside} yours={output.yours} className="sticky bottom-0 z-10 max-h-[50dvh] scroll-pb-12 overflow-y-auto @min-[560px]/page:static @min-[560px]/page:max-h-none @min-[560px]/page:overflow-visible"><Keeps>{output.body}</Keeps></Block>
+              <Block name={t('output')} beside={output.beside} yours={output.yours} className="sticky bottom-0 z-10 max-h-[50dvh] scroll-pb-12 overflow-y-auto @min-[560px]/page:static @min-[560px]/page:max-h-none @min-[560px]/page:overflow-visible"><Keeps>{output.body}<Next className="sticky bottom-0 z-10 -mx-3 bg-surface px-3 pt-2" /></Keeps></Block>
             </div>
           )}
           {children}
@@ -97,5 +99,5 @@ export function Keeps({ children }: { children: ReactNode }) {
     watch.observe(el)
     return () => watch.disconnect()
   }, [])
-  return <div ref={box}>{children}</div>
+  return <div ref={box} className="flex flex-col">{children}</div>
 }

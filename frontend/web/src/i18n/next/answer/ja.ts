@@ -7,5 +7,7 @@ const ja: OneForm<typeof en> = {
   output: '出力',
   form_other: '{{agent}} から {{count}} 件の質問',
   waiting_other: '{{count}} 件のタスクが待っています',
+  next: '次の回答待ち',
+  nextRead: '次の未読',
 }
 export default ja

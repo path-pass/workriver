@@ -10,5 +10,8 @@ const en = {
   // Beside a gate's output: the tasks that come after it.
   waiting_one: '{{count}} task waits for this',
   waiting_other: '{{count}} tasks wait for this',
+  // Where the page leads once nothing is left to do on it, before the title of that.
+  next: 'Next to answer',
+  nextRead: 'Next to read',
 }
 export default en

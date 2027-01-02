@@ -14,6 +14,12 @@ function here(): Address {
   return parse(window.location.pathname, window.location.search, window.location.hash)
 }
 
+/** What the right column has in front, to stay there when the middle goes on. */
+export function rightNow(): Right {
+  const a = here()
+  return ('right' in a && a.right) || 'conversation'
+}
+
 /** The last place kept in this browser, when it is a place of this origin. */
 function lastPlace(): URL | null {
   const last = keptText(LAST)

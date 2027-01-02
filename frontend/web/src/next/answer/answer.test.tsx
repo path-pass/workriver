@@ -11,10 +11,11 @@ import { Live } from '../api/live'
 import type { Message } from '../api/messages'
 import { LiveContext } from '../api/useLive'
 import type { Agent, Approval, Project, ProjectRules, Record as Card, TaskDetail, TaskRow } from '../api/wire'
-import { parse } from '../app/address'
+import { answerOf, parse, type Address } from '../app/address'
 import { openMessage } from '../app/openMessage'
+import { OrderContext, useOrder } from '../app/order'
 import { goToAnswer } from '../app/route'
-import { goToNeed } from '../attention/shared'
+import { goToNeed, SharedNeeds, type AllNeeds } from '../attention/shared'
 import { Outboxes, OutboxesContext } from '../chat/outbox'
 import fixtures from '../chat/cards/__fixtures__/cards.json'
 import { AnswersContext, useAnswers } from '../intents/detail/answers'
@@ -68,7 +69,8 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   live = new Live({ hidden: () => false }, () => 0)
-  outboxes = new Outboxes()
+  outboxes = new Outboxes(() => new Promise(() => {}))
+  waits = undefined
   got.rows = [row('t1'), row('t2', { state: 'todo', after: ['t1'] }), row('t3', { state: 'todo', after: ['t1'] })]
   got.answerRules.mockReset().mockResolvedValue({})
 })
@@ -76,21 +78,29 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
 })
-/** What the page holds for its gates. */
-function Held({ children }: { children: ReactNode }) {
+/** What waits for the user, as the page last read it. */
+let waits: AllNeeds | undefined
+const since = '2026-12-28T14:02:00.000Z'
+const needs = (o: object) => ({ project_titles: { p1: 'harbor' }, names: {}, approvals: [], gates: [], questions: [], rules: [], stopped: [], leads: [], managers: [], findings: [], sign_in: [], quota: [], cut_off: [], messages: [], ...o }) as unknown as AllNeeds
+const gateWaits = (task: string, title: string) => ({ task, title, name: 'i14#24', subkind: 'test', project: 'p1', intent: 'i1', card: `of-${task}`, line: { title: 'Harden the fixtures' }, since })
+const asksToo = { message: 'm1', project: 'p1', intent: { id: 'i1', title: 'Harden the fixtures' }, agent_name: 'firefox', role: 'worker', title: 'Which colour?', more: 0, since }
+/** What the page holds for its gates, and the order of what waits. */
+function Held({ of, children }: { of?: string; children: ReactNode }) {
   const answers = useAnswers()
-  return <AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider>
+  const order = useOrder(waits, answers, of)
+  return <SharedNeeds.Provider value={{ data: waits, error: undefined, retry: () => {} }}><OrderContext.Provider value={order}><AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider></OrderContext.Provider></SharedNeeds.Provider>
 }
+const draw = (address: Address, key?: string) => root.render(
+  <TooltipProvider>
+    <LiveContext.Provider value={live}>
+      <SharedProjects.Provider value={two}><OutboxesContext.Provider value={outboxes}><RulesContext.Provider value={{ open: openRules } as never}><Held of={answerOf(address)}><Answer key={key ?? answerOf(address)} address={address as never} /></Held></RulesContext.Provider></OutboxesContext.Provider></SharedProjects.Provider>
+    </LiveContext.Provider>
+  </TooltipProvider>,
+)
+const here = () => parse(window.location.pathname, window.location.search, window.location.hash)
 async function open(url: string) {
   window.history.replaceState(null, '', url)
-  const { pathname, search, hash } = window.location
-  await act(async () => root.render(
-    <TooltipProvider>
-      <LiveContext.Provider value={live}>
-        <SharedProjects.Provider value={two}><OutboxesContext.Provider value={outboxes}><RulesContext.Provider value={{ open: openRules } as never}><Held><Answer key={url} address={parse(pathname, search, hash) as never} /></Held></RulesContext.Provider></OutboxesContext.Provider></SharedProjects.Provider>
-      </LiveContext.Provider>
-    </TooltipProvider>,
-  ))
+  await act(async () => draw(here(), url))
   await act(async () => await new Promise(r => setTimeout(r, 0)))
 }
 const again = () => act(async () => {
@@ -230,4 +240,84 @@ it('a task that is no gate, or a message that is not there, has no page', async 
   got.m = new Refused(404, { kind: 'missing', code: 'chat.message', message: 'no such message' } as never)
   await open(M1)
   expect(host.textContent).toContain('not here')
+})
+
+const nextOne = () => host.querySelector<HTMLButtonElement>('[data-next]')
+const press = (b: HTMLElement) => act(async () => { b.focus(); b.click() })
+const pick = (words: string) => press([...host.querySelectorAll<HTMLElement>('[role=radio], [type=radio]')].find(r => r.closest('label')!.textContent!.startsWith(words))!)
+const answerIt = () => press([...block('Output')!.querySelectorAll('button')].find(b => b.textContent!.startsWith('Answer'))!)
+
+it('answered here, "Next to answer" stands at the foot of the Output with the keyboard, by the title of what it leads to; taken back, it goes and the form is as it was', async () => {
+  got.task = gate()
+  waits = needs({ gates: [gateWaits('t1', 'Try the build')], questions: [asksToo] })
+  await open(`${GATE}&right=needs`)
+  expect(nextOne()).toBeNull()
+  await pick('OK')
+  await answerIt()
+  expect(nextOne()!.textContent).toBe('Next to answer: firefox worker asks Which colour?')
+  expect(document.activeElement).toBe(nextOne())
+  expect(block('Output')!.contains(nextOne())).toBe(true)
+  // The key that answered, held down still, leads nowhere; nor does the second click of a double one.
+  const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+  act(() => void nextOne()!.dispatchEvent(held))
+  act(() => void nextOne()!.dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true })))
+  expect([held.defaultPrevented, window.location.search]).toEqual([true, '?view=answer&task=t1&right=needs'])
+  await press(button(block('Output'), 'Undo'))
+  expect(nextOne()).toBeNull()
+  expect(host.querySelector('[aria-checked=true]')!.closest('label')!.textContent).toBe('OK')
+  expect(block('Output')!.contains(document.activeElement)).toBe(true)
+  await answerIt()
+  act(() => nextOne()!.click())
+  // What was in front on the right stays there.
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe('/p/p1/i/i1?view=answer&message=m1&right=needs#m-m1')
+})
+
+it('settled already as it is opened, or settled while it is open: "Next" is there, and the keyboard stays where it is', async () => {
+  got.task = gate({ state: 'answered', result: 'passed' } as never)
+  waits = needs({ questions: [asksToo] })
+  await open(GATE)
+  expect(nextOne()).not.toBeNull()
+  expect(document.activeElement).toBe(head())
+  got.task = gate()
+  waits = needs({ gates: [gateWaits('t1', 'Try the build')], questions: [asksToo] })
+  await open(`${GATE}#m-m9`)
+  const field = document.createElement('textarea')
+  document.body.append(field)
+  field.focus()
+  waits = needs({ questions: [asksToo] })
+  await act(async () => draw(here(), `${GATE}#m-m9`))
+  expect(nextOne()).not.toBeNull()
+  expect(document.activeElement).toBe(field)
+  field.remove()
+})
+
+it('only things to read are left: "Next to read", from a report too; nothing left, no button', async () => {
+  const two = [{ ...MESSAGE, text: 'The port is done.', created_at: since, pos: 1 }, { ...MESSAGE, id: 'm2', text: 'The docs are done.', created_at: since, pos: 2 }]
+  got.task = gate({ state: 'answered', result: 'passed' } as never)
+  waits = needs({ messages: two })
+  await open(GATE)
+  expect(nextOne()!.textContent).toBe('Next to read: The port is done.')
+  got.m = two[0]
+  await open(M1)
+  expect(nextOne()!.textContent).toBe('Next to read: The docs are done.')
+  waits = needs({ messages: two.slice(0, 1) })
+  await act(async () => draw(here(), M1))
+  expect(nextOne()).toBeNull()
+})
+
+it.each([
+  ['a question', () => (got.m = question()), { questions: [asksToo] }, async () => { await pick('red'); await answerIt() }],
+  ['a change of the rules', () => { got.m = suggested; got.rules = rule('v2') }, { rules: [{ message: 'm1', project: 'p1', audience: 'leads', since }] }, () => press(button(block('Output'), 'Accept'))],
+])('%s answered here: "Next" is there at once; while it is read, and as long as it waits, it is not', async (_, comes, its, answer) => {
+  waits = needs({ ...its, gates: [gateWaits('t9', 'Another build')] })
+  comes()
+  const seen: (string | null)[] = []
+  const watch = new MutationObserver(() => seen.push(nextOne()?.textContent ?? null))
+  watch.observe(host, { childList: true, subtree: true })
+  await open(M1)
+  watch.disconnect()
+  expect(seen.filter(Boolean)).toEqual([])
+  await answer()
+  expect(nextOne()!.textContent).toBe('Next to answer: i14#24 Manual test Another build')
+  expect(document.activeElement).toBe(nextOne())
 })
