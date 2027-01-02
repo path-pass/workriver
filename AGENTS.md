@@ -121,7 +121,8 @@ keeps it green unedited.
   Merge only when `whole-suite` is green in the last run of its newest commit, and that commit
   as it is: take the target in again only for a conflict, and never `main` into a `release/x.y`.
   One `gh run view <id>` at most every three minutes; no loop, no `gh run watch`, no rerun to
-  get green (`code.md` section 6). Report a test that passed only when run again.
+  get green, but of a macOS part that got no machine (`code.md` section 6). Report a test that
+  passed only when run again.
 - A pull request that changes the database raises the middle number of `version` in the root
   `Cargo.toml`, unless that is done since the last release (`code.md` section 7).
 - A change in what agents must do goes into its guide and the guide's test.
