@@ -1464,6 +1464,12 @@ fn t9_a_delta_with_no_piece_is_kept_whole() {
         json!({"threadId": "th1", "turnId": "t1", "itemId": 7, "delta": "of no name"}),
         json!({"threadId": "th1", "turnId": "t1", "itemId": "msg_1"}),
         json!({"threadId": "th1", "turnId": "t1", "itemId": "msg_1", "delta": {"text": "no string"}}),
+        json!({"threadId": "th1", "turnId": "t1", "itemId": "", "delta": "of an empty name"}),
+        json!({"threadId": "th1", "itemId": "msg_1", "delta": "of no turn"}),
+        json!({"threadId": "th1", "turnId": null, "itemId": "msg_1", "delta": "of no turn"}),
+        json!({"threadId": "th1", "turnId": "", "itemId": "msg_1", "delta": "of no turn"}),
+        json!({"turnId": "t1", "itemId": "msg_1", "delta": "of no thread"}),
+        json!({"threadId": "", "turnId": "t1", "itemId": "msg_1", "delta": "of no thread"}),
     ]
     .map(|params| nf("item/agentMessage/delta", params));
     for frame in &strange {
@@ -1505,6 +1511,27 @@ fn t9_pieces_join_only_within_one_thread_and_turn_of_codex() {
     l.flush();
     let of = |text: &str| json!({"item": "a", "of": "message", "text": text});
     assert_eq!(l.rows("delta").into_iter().map(|r| r.body).collect::<Vec<_>>(), ["AB", "C", "DE", "F", "G"].map(of));
+}
+
+/// T9 (Lines; the same turns with pieces that do not say of which turn they are, as the binary was
+/// not made to send). Two that name none are not of one turn for that: each is its frame, whole,
+/// where it came (4.1). Evidence of the adapter's rule, never of Codex. Red: the pieces of two
+/// turns in one row, with no frame left that parts them.
+#[test]
+fn t9_pieces_that_name_no_turn_are_not_of_one_turn() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let turn = |what: &str, id: &str, status: &str| nf(&format!("turn/{what}"), json!({"threadId": "th2", "turn": {"id": id, "items": [], "status": status}}));
+    let piece = |text: &str| nf("item/agentMessage/delta", json!({"threadId": "th2", "itemId": "a", "delta": text}));
+    let lines = [turn("started", "t2", "inProgress"), piece("two"), turn("completed", "t2", "interrupted"), turn("started", "t3", "inProgress"), piece("three"), turn("completed", "t3", "interrupted")];
+    for line in &lines {
+        l.line(line.clone());
+    }
+    l.flush();
+    assert!(l.rows("delta").is_empty());
+    let kept: Vec<(String, Value)> = l.r.rows().into_iter().filter(|r| r.kind == FRAME || r.kind == "other").map(|r| (r.kind, serde_json::from_slice(&r.raw.unwrap()).unwrap())).collect();
+    let want = lines.map(|v| (if v["method"] == "item/agentMessage/delta" { "other" } else { FRAME }.to_owned(), v));
+    assert!(kept.ends_with(&want), "{kept:#?}");
 }
 
 /// T9 (Lines; a file change's item as Codex's schema has it: each change its `path`, `kind` and

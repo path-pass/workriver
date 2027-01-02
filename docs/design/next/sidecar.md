@@ -931,7 +931,8 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   OPEN 12). A delta is a frame that carries one piece of an item's text or output while
   it streams, and gives `delta` rows only. **Only a piece that is kept loses its frame**: a
   delta of a kind the adapter does not know, or with no text or no item to name, is an
-  `other` row with its frame, whole. **One kind leaves nothing at all**: Claude's
+  `other` row with its frame, whole. So is one of Codex's that does not name its thread and its
+  turn: what its item's name holds within is then not known. An empty name is none. **One kind leaves nothing at all**: Claude's
   `signature_delta`, neither frame nor row: by the vendor's schema the thinking block's own frame
   has the signature (5B.3). What the user wants kept is the complete
   output, and that is the frame of the **completed item**, which is kept whole and holds

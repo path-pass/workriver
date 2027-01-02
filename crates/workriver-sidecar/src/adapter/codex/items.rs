@@ -66,12 +66,13 @@ impl Commands {
 }
 
 /// A delta line: it keeps no frame, and gives its piece as a `delta` row. None for any other,
-/// and for one with no piece or that names no item: it keeps its frame.
+/// and for one with no piece or that does not name its thread, its turn and its item: it keeps its
+/// frame. An empty name is none, so no two are of one item for what neither names.
 pub(super) fn delta(method: &str, params: &Value) -> Option<Vec<Fact>> {
     let (_, of) = DELTAS.iter().find(|(m, _)| *m == method)?;
-    let (item, text) = (params.get("itemId")?.as_str()?, params.get("delta")?.as_str()?);
-    let body = json!({"item": item, "of": of, "text": text});
-    let within = json!([params.get("threadId"), params.get("turnId")]);
+    let name = |key: &str| params.get(key)?.as_str().filter(|name| !name.is_empty());
+    let within = json!([name("threadId")?, name("turnId")?]);
+    let body = json!({"item": name("itemId")?, "of": of, "text": params.get("delta")?.as_str()?});
     Some(vec![Fact::Streamed, Fact::Output(Event { kind: "delta".into(), body, within, ..Event::default() })])
 }
 
