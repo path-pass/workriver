@@ -10,7 +10,7 @@ import type { Message } from '../../api/messages'
 import type { Question } from '../../api/harness'
 import type * as wire from '../../api/wire'
 import { Left } from '../../intents/detail/late'
-import { clean } from '../compose'
+import { clean, written } from '../compose'
 import { NotSent, MessageText } from '../Message'
 import { CardDraftsContext, useOpened } from '../opened'
 import { drawn, useOutboxes, usePending } from '../outbox'
@@ -122,9 +122,9 @@ function Unsent({ m, q, answer }: { m: Message; q: wire.QuestionCard; answer?: M
   )
 }
 
-/** Its questions as a form's. */
+/** Its questions as a form's: a choice that shows nothing would answer nothing. */
 const questionsOf = (m: Message, q: wire.QuestionCard): Question[] =>
-  q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.map(label => ({ label })), multi: false, other: true }))
+  q.questions.map((x, k) => ({ id: String(k), text: headed(m, k) ? '' : x.title, options: x.options?.filter(written).map(label => ({ label })), multi: false, other: true }))
 
 /** The message that answers it: each question over what is given to it. */
 const messageOf = (q: wire.QuestionCard, given: (k: number) => string[]) => q.questions.map((x, k) => quote(x) + given(k).join(', ')).join('\n\n')

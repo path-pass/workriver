@@ -2027,7 +2027,8 @@ is the message's heading (7.1) and is not said again in the card; asked in a thr
   has one answer. A change of mind is written in the box. **What is written never leaves the
   card** (7.1), not when it is sent either, so nothing has to come back into the form: refused,
   it is there to send again or, the refused one removed, to change. While its answer is on its
-  way the form is off.
+  way the form is off. Words that nobody sees (nothing is left of them once the service has taken
+  out what hides) are no answer and stand for no choice, in a question the harness waits on too.
 - **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
   is in (delivery.md section 5), so it takes effect while the agent works on. What is written

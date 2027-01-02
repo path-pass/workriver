@@ -222,6 +222,20 @@ describe('not answered', () => {
     await click('send again')
     expect(posts.map(p => p.draft)).toEqual([open.id, open.id])
   })
+
+  it('words that nobody sees are no answer, and stand for no choice', async () => {
+    await draw(open)
+    await type(0, '\u200b \u2060')
+    expect(button('send')!.disabled).toBe(true)
+    await pick('blue')
+    await click('send')
+    expect(posts[0]!.text).toBe('> Which colour?\n\nblue')
+  })
+
+  it('a choice that shows nothing is not offered: its answer would say nothing', async () => {
+    await draw(asking([{ title: 'Which colour?', options: ['red', '\u200b'] }]))
+    expect([...host.querySelectorAll('label')].map(l => l.textContent)).toEqual(['red'])
+  })
 })
 
 describe('what is being written', () => {

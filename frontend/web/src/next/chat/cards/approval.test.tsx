@@ -661,6 +661,25 @@ describe("a model's question (8.4)", () => {
     expect(svc.answers).toEqual([[a.id, { answer: { constructor: ['Blue'] } }]])
   })
 
+  it('typed words that nobody sees are no answer, and stand for no choice; what was ticked is the answer', async () => {
+    await draw(cardOf('choose'))
+    const [q1, q2] = [...card().querySelectorAll('fieldset')]
+    const type = (q: Element) => act(() => {
+      const box = q.querySelector<HTMLInputElement>('input[type="text"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, '\u200b')
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await type(q1!)
+    for (const box of q2!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click())
+    await type(q2!)
+    expect(button('send')!.disabled).toBe(true)
+    await act(async () => q1!.querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    await press('send')
+    const given = Object.values((svc.answers[0]![1] as { answer: Record<string, string[]> }).answer)
+    expect(given.map(a => a.length)).toEqual([1, 2])
+    expect(given.flat()).not.toContain('\u200b')
+  })
+
   it("Claude's: positions as ids, one choice or several, a typed answer; settled, what was given", async () => {
     const m = cardOf('choose')
     await draw(m)

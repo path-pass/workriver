@@ -7,6 +7,7 @@ import { useContext, useId } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import type { Form, Question } from '../../api/harness'
+import { written } from '../compose'
 import { CardDraftsContext, useOpenedIn } from '../opened'
 import { useChatText } from '../text'
 
@@ -24,10 +25,10 @@ export const useCardDraft = (id: string) => useOpenedIn(useContext(CardDraftsCon
 
 const of = (w: Written, q: Question): Given => w.get(q.id) ?? { picked: [], typed: '' }
 
-/** What `w` answers to `q`: the texts chosen, the typed one last; to one choice, the typed one in its place. */
+/** What `w` answers to `q`: the texts chosen, the typed one last; to one choice, the typed one in its place. Typed words that nobody sees are none. */
 export function answerOf(w: Written, q: Question): string[] {
   const g = of(w, q)
-  const typed = g.typed.trim()
+  const typed = written(g.typed) === '' ? '' : g.typed.trim()
   if (!q.multi) return typed !== '' ? [typed] : g.picked
   return typed !== '' ? [...g.picked, typed] : g.picked
 }
