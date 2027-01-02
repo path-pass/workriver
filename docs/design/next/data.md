@@ -228,8 +228,9 @@ older format starts again on that file and writes on in that format. So every la
 and writes each released format, and only an agent's new file is of the newest.
 
 **An older workriver refuses a file of a format it does not know**: an agent first started by a
-version with format 4 cannot be started by one that knows 3 alone. Its output at the data service
-stays readable; its original frames are not, until the newer version is back. The
+version with format 4 cannot be started by one that knows 3 alone. What has arrived at the data
+service stays readable. The last rows, where they were not sent yet, and the original frames are
+in its file alone: they can be read again when the newer version is back. The
 installer does not ask about this: `check-data` looks at the data service's two databases only.
 Where these change too, going back is by the copy made before, whose agents' files are all of the
 older format. Where they do not, nobody is asked, and [getting-started](../../getting-started.md)
