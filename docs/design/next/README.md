@@ -129,6 +129,7 @@ One term per concept, used in every file.
 | to do, begun | An entry nothing of which was written to the harness; one about to be written, or written with its evidence awaited. "Begun" is durable before the first byte | the entry's state |
 | receipt | What became of a gate answer or a sweep: its progress and its result, columns of its own row | `gate_answer`, `sweep` |
 | approval | A harness's request that the user allow an operation | `approval` |
+| question | What an agent asks the user and does not wait for, with `chat post --ask` or by Codex's own tool; it is open until the user answers it or its asker settles it ([chat.md](chat.md) section 7) | `question` |
 | delegate / supersede / split | Give an intent to a machine / a new intent replaces an abandoned one / a new intent takes part of another | columns of `intent` |
 | to-do | One item of a project's roadmap: something that has not started. A title, a few sentences, a size, a place in the order. Starting it makes an intent draft and the to-do is gone | `todo` |
 | sidecar | The small process that holds one agent's process | — |

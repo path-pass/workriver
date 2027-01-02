@@ -45,8 +45,9 @@ account can run it too.
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
 | **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |
 
-A manager, a teamlead and a worker, but no blind one, can ask you a question, at most 8 at a time
-that wait. Only you answer it, in the form on its card. Its asker can settle one you have not
+A manager, a teamlead and a worker, but no blind one, can ask you a question, and no new one while 8
+of its own wait for you. One whose answer you took back, or did not arrive, waits again whatever
+their number. Only you answer it, in the form on its card. Its asker can settle one you have not
 answered: that takes it off your list, claims no answer of yours and gives the agent no right. It
 cannot settle one you answered, and never a gate. So what needs your go-ahead, a merge, a
 release or money, is asked by a gate. Codex, a blind worker too, can also ask by a tool of its own,

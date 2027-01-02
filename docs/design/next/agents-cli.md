@@ -549,7 +549,7 @@ lost just afterwards still appears connected in this answer. Merge requests
 come only from intents under way. The last ten posts of the project channel
 keep their own words even if they mention an ended intent.
 
-The manager sees nine lists of up to 30 rows each, with the number left in
+The manager sees ten lists of up to 30 rows each, with the number left in
 `more`. One limit covers all repositories or intents together. Harnesses have
 their own list across machines, with the last time quota was seen exhausted
 only where recorded. The ten recent posts are separate. A short field takes
@@ -559,12 +559,12 @@ delivery head in place of separate author and place fields. Its own bound
 is 331 bytes before JSON quotes (six UUIDs, the longest role, record kind
 and channel option, and the fixed words). It is never cut. Each row takes at most 2 KiB.
 Its only embedded bodies are the project's three texts of rules, at most 16 KiB each. Allowing
-32 KiB for the caller, project and framing gives (9 × 30 + 10) × 2 + 32 + 3 × 16 = 640 KiB at most.
+32 KiB for the caller, project and framing gives (10 × 30 + 10) × 2 + 32 + 3 × 16 = 700 KiB at most.
 
 Repositories are in creation order then id, intents by rank then number and
 id, merge requests in that intent order then by request id (unlike the page,
-two intents of one rank do not interleave), open to-dos by rank then id, gates
-and approvals oldest first, machines by name then id, harnesses in machine
+two intents of one rank do not interleave), open to-dos by rank then id, gates,
+approvals and the manager's own questions oldest first, machines by name then id, harnesses in machine
 order then by harness name, `waiting` in delivery order and `recent` from
 oldest to newest.
 

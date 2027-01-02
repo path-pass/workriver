@@ -481,7 +481,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate put before a task (`task_held`), by its agent or the teamlead: the record is the gate | The held task's thread | The teamlead, or the task's agent: the one who did not put it. None on a blind task |
 | A gate waiting | The task's thread | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | None. Its own row and number tell the user ([page.md](page.md) sections 4 and 7.2) |
-| **A question its agent does not wait for** (`question`): asked with `chat post --ask`, or Codex's `request_user_input_async` ([sidecar.md](sidecar.md) section 5.5). The record is the agent, the text what it asks. Signed by the agent. Codex's is written once, when its output row arrives, whatever its age, before the row's copy counts as stored; a row whose card chat would refuse has none | `--ask`: a topic of its own, where the agent says. Codex's: as an approval's | None. Its own row and number tell the user, until it is answered or settled (below) |
+| **A question its agent does not wait for** (`question`): asked with `chat post --ask`, or Codex's `request_user_input_async` ([sidecar.md](sidecar.md) section 5.5). The record is the agent, the text what it asks. Signed by the agent. Codex's is written once, when its output row arrives, whatever its age, before the row's copy counts as stored. Where its text shows nothing, the first title that shows something is the card's text; a row in which nothing shows has no card | `--ask`: a topic of its own, where the agent says. Codex's: as an approval's | None. Its own row and number tell the user, until it is answered or settled (below) |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
 | An agent stopped, closed, recovered (but by the next row), waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below). A quota used up is also a row of "needs you" while a message waits for the agent (the user, 2026-12-13; [page.md](page.md) 7.2) |
 | A manager or a teamlead that ended by itself is started again (X10) | Its intent's channel (its task's thread while it does one); a manager's, the project channel | None: it is there to be seen later. **That it stopped is not written too** |
@@ -526,11 +526,29 @@ its own words (a delivery, handoff, finding, merge or question).
   window cut off sends late never answers it. Codex's own is answered into the turn the agent is in
   ([delivery.md](delivery.md) section 5); one of `--ask` when the agent is free.
 - **`--ask` is held to bounds**, Codex's own is not: one matter in one line of 1 to 200 characters, 2 to 8 different
-  options or none (the rule a gate's options have), not the same title while it waits, and 8 that wait at the most.
+  options or none (the rule a gate's options have), not the same title while it waits, and no new one while 8 of
+  the agent's wait. One that opens again is never held back, so more than 8 can wait.
   Of Codex's own, each run of line ends and control characters in a title and an option becomes one space.
   Nobody settles Codex's own: it is answered, or over with its agent or its intent.
 - **Who put a question of `--ask` or a gate before the user writes them no second message in its thread** while it
-  waits, unless the user wrote there since. Everyone else does as ever.
+  waits, unless the user wrote there after its card: by the place in the channel, not by the clock. Everyone else
+  does as ever. The refusal names a way its reader may go: to settle the question and ask again; to add a note to
+  the gate; for a worker, which may add none to a gate (T10), to write to the teamlead there. A thread of another
+  channel is refused as one that is not there, and nothing says what waits in it.
+- **What is refused says which**, by its code and what it names:
+
+  | `inputs.` | When | Names |
+  |---|---|---|
+  | `question_invalid` | `--ask` outside its bounds, in a thread or to somebody | – |
+  | `question_open` | The same title waits already | `question` |
+  | `questions_full` | 8 of the agent's wait | `questions`, all of them |
+  | `waits_in_thread` | A second message to the user beside what waits | `question` or `gate` |
+  | `question_answered` | An answer or a settling, and an answer stands | `question`, `message` (the answer) |
+  | `question_settled` | An answer, and it is settled | `question` |
+  | `question_opening` | An answer written for an earlier opening | `question` |
+  | `question_over` | An answer or a settling of one that is over; `--ask` where nothing waits for the user | `question`, of a card |
+
+  What is elsewhere, is no question, or is not there is `chat.root_elsewhere`, and the answer never says which.
 - A card from before the table got its row by the schema's step: open, or answered by the message under its
   draft unless that came to nothing.
 
