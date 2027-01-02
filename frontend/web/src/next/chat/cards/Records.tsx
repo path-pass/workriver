@@ -7,7 +7,7 @@ import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import type { Address } from '../../app/address'
 import { TONE } from '../../app/roles'
-import { answerable, go, goToAnswer, goToMessage, goToTask } from '../../app/route'
+import { answerable, go, goToAnswer, goToMessage, goToTask, goToView } from '../../app/route'
 import { ShowWork } from '../../app/showConversation'
 import type { Message } from '../../api/messages'
 import type { Audience, RecordKind, Said, TaskCard } from '../../api/wire'
@@ -153,7 +153,7 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return (
         <>
           <MessageText m={r.notice ? { ...m, text: notice(r.notice), long: false } : m} />
-          <Link to={agentAddress(m, r.id)}>{t('card.openAgent')}</Link>
+          <Link to={() => goToView(agentAddress(m, r.id))}>{t('card.openAgent')}</Link>
         </>
       )
     case 'delivery_failed':

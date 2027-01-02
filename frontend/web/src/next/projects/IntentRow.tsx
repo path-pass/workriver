@@ -19,7 +19,7 @@ import { useLive } from '../api/useLive'
 import { FailedRead, RefusalLine } from '../app/frames'
 import { NeedNumber } from '../app/NeedNumber'
 import { PICKED, RAIL_ACT, RAIL_TONE } from '../app/roles'
-import { go } from '../app/route'
+import { go, goToView } from '../app/route'
 import { useCutOff } from '../machines/text'
 import { IntentAct } from './acts'
 import { pickedIntent } from './sources'
@@ -166,7 +166,7 @@ function PickedLines({ intent, machines, button, line }: { line: (action?: React
           <button
             type="button"
             className="inline-flex items-center gap-1 rounded-sm border border-rail-line px-1.5 text-rail-ink hover:bg-rail-2"
-            onClick={() => go({ kind: 'intent', project: intent.project, intent: intent.id, view: 'agents', agent: lead.id })}
+            onClick={() => goToView({ kind: 'intent', project: intent.project, intent: intent.id, view: 'agents', agent: lead.id })}
           >
             {visible(lead.name)}
             <span className="text-rail-ink-2">· {t('teamlead')}</span>

@@ -26,7 +26,7 @@ const moved: unknown[] = []
 const full = vi.fn()
 /** One column at a time, the work comes into view (page.md 13). */
 const shown = vi.fn()
-vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }), answerable: (m: Message) => ({ card: m.id }), goToAnswer: (page: object) => void moved.push(page) }))
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a), goToView: (a: unknown) => void moved.push(a), goToMessage: (m: Message) => void moved.push(m), goToTask: (project: string, t: { id: string; intent: string; root?: string }) => void moved.push({ task: t, project }), goToSchedule: (project: string, schedule: string) => void moved.push({ schedule, project }), answerable: (m: Message) => ({ card: m.id }), goToAnswer: (page: object) => void moved.push(page) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }

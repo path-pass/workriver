@@ -36,7 +36,7 @@ export type Address =
       task?: string
       /** The finding of the picked review that is unfolded; with a task only. */
       finding?: string
-      /** A commit: no task's, picked in the flow in place of a task; or, in the code view, one of `line`. */
+      /** A commit: no task's, picked in the flow in place of a task; or, in the code view, one of `line`, also beside a task. */
       commit?: string
       /** The line the code view opens at. */
       line?: string
@@ -86,7 +86,7 @@ export function parse(pathname: string, search = '', hash = ''): Address {
       const task = part(q.get('task'))
       const of = v === 'answer' && task === undefined ? part(q.get('message')) : undefined
       const view = v !== null && INTENT_VIEWS.includes(v) ? (v as IntentView) : v === 'answer' && (task ?? of) !== undefined ? 'answer' : undefined
-      return clean({ kind: 'intent', project, intent: seg[3], view, of, task, finding: task === undefined ? undefined : part(q.get('finding')), commit: task === undefined ? part(q.get('commit')) : undefined, line: view === 'code' ? part(q.get('line')) : undefined, agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
+      return clean({ kind: 'intent', project, intent: seg[3], view, of, task, finding: task === undefined ? undefined : part(q.get('finding')), commit: task === undefined || view === 'code' ? part(q.get('commit')) : undefined, line: view === 'code' ? part(q.get('line')) : undefined, agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
     }
   }
   return { kind: 'unknown', path: pathname }
@@ -121,7 +121,7 @@ export function format(a: Address): string {
       if (a.task) q.set('task', a.task)
       if (a.task && a.finding) q.set('finding', a.finding)
       if (a.view === 'code' && a.line) q.set('line', a.line)
-      if (!a.task && a.commit) q.set('commit', a.commit)
+      if ((!a.task || a.view === 'code') && a.commit) q.set('commit', a.commit)
       if (a.agent) q.set('agent', a.agent)
       if (a.thread) q.set('thread', a.thread)
       if (a.task && a.talk) q.set('talk', a.talk)

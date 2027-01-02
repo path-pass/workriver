@@ -10,7 +10,7 @@ import type { Beside, Said } from '../api/wire'
 import * as calls from '../api/calls'
 import { useAct } from '../api/act'
 import { RefusalLine } from '../app/frames'
-import { go } from '../app/route'
+import { goToView } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { useMinute } from '../lib/clock'
 import { form, known, look, timed, type Look } from './said'
@@ -72,7 +72,7 @@ export function SaidLine({ m, s, quiet }: { m: About; s: Said; quiet: boolean })
       <span>{visible(parts.join(' · '))}</span>
       {s.word === 'cannot_be_confirmed' && (
         <button type="button" className="underline underline-offset-2" onClick={() => {
-          go(outputOf(m, s.agent))
+          goToView(outputOf(m, s.agent))
           show()
         }}>
           {t('output')}

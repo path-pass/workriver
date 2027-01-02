@@ -39,6 +39,8 @@ describe('addresses (page.md 3.3)', () => {
       { kind: 'intent', project: P, intent: I, commit: '0123456789abcdef', thread: 'm1' },
       { kind: 'intent', project: P, intent: I, view: 'code', line: 'l1', commit: '0123456789abcdef' },
       { kind: 'intent', project: P, intent: I, view: 'code', line: 'l1' },
+      { kind: 'intent', project: P, intent: I, view: 'code', task: 't1', finding: 'f1', line: 'l1', commit: '0123456789abcdef', thread: 'm1', talk: 'channel' },
+      { kind: 'intent', project: P, intent: I, view: 'agents', task: 't1', agent: 'a1' },
       { kind: 'machines' },
       { kind: 'intent', project: P, intent: I, view: 'answer', task: 't1', message: 'm1' },
       { kind: 'intent', project: P, intent: I, view: 'answer', of: 'm1', thread: 'm2', message: 'm3', right: 'needs' },

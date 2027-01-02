@@ -33,7 +33,7 @@ import type { TaskState } from '../api/wire'
 import { answerOf, PROJECT_VIEWS, type Address, type Answer as AnswerView, type IntentView, type ProjectView } from './address'
 import { FailedRead, NotHere, Placeholder } from './frames'
 import { CHOICE, TONE } from './roles'
-import { go } from './route'
+import { go, goToView } from './route'
 import { useAppText } from './text'
 
 const INTENT_VIEW = 'workriver.next.intent-view'
@@ -182,7 +182,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
         picked={view}
         pick={v => {
           rememberIntentView(v as IntentView)
-          go({ ...address, view: v as IntentView, task: undefined, commit: undefined, line: undefined, agent: undefined })
+          goToView({ kind: 'intent', project: address.project, intent: address.intent, view: v as IntentView })
         }}
       >
         {i && (

@@ -14,7 +14,7 @@ import * as calls from '../api/calls'
 import { going } from '../api/live'
 import type { Needs } from '../api/messages'
 import { useLive, type LiveRead } from '../api/useLive'
-import { answerable, go, goToAnswer, goToMessage, goToSchedule } from '../app/route'
+import { answerable, go, goToAnswer, goToMessage, goToSchedule, goToView } from '../app/route'
 import type { Right } from '../app/address'
 import type { InboxRow } from './select'
 
@@ -83,7 +83,7 @@ export function goToNeed(r: InboxRow, right?: Right) {
     case 'stopped':
       return go({ kind: 'intent', project: r.stopped.project, intent: r.stopped.intent, task: r.stopped.task, right })
     case 'lead':
-      return go({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
+      return goToView({ kind: 'intent', project: r.lead.project, intent: r.lead.intent, view: 'agents', right })
     case 'manager':
       return go({ kind: 'project', project: r.manager.project, view: 'manager', right })
     case 'findings':

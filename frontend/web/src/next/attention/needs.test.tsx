@@ -61,7 +61,7 @@ vi.mock('../api/calls', () => ({
 vi.mock('../api/conversation', () => ({ markRead: record('markRead') }))
 const moved: unknown[] = []
 // Where a message is, and what stays beside it: route.test.ts.
-vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }), goToAnswer: (page: object, o?: object) => void moved.push({ page, ...o }), goToSchedule: (project: string, schedule: string) => void moved.push({ project, schedule }) }))
+vi.mock('../app/route', async orig => ({ ...(await orig<object>()), go: (a: unknown) => void moved.push(a), goToView: (a: unknown) => void moved.push(a), goToMessage: (m: Message, own?: string) => void moved.push({ message: m.id, own }), goToAnswer: (page: object, o?: object) => void moved.push({ page, ...o }), goToSchedule: (project: string, schedule: string) => void moved.push({ project, schedule }) }))
 /** Holds the reads of a message until the answer is called. */
 function holdMessages() {
   let letGo!: () => void

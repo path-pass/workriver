@@ -20,7 +20,7 @@ import { ShowConversation, ShowWork } from './showConversation'
 import { SharedNeeds, useNeedsRead } from '../attention/shared'
 import { useNeedsNews } from '../attention/news'
 import { OrderContext, useOrder } from './order'
-import { go, useAddress } from './route'
+import { go, goToView, useAddress } from './route'
 import { ofInputMethod } from '@/lib/keys'
 import { remember } from '@/lib/storage'
 import { kept, record } from './kept'
@@ -145,7 +145,7 @@ export function App() {
       if (n < 0) return
       if (address.kind === 'intent') {
         const v = (['flow', 'code', 'agents'] as const)[n]
-        if (v !== undefined && v !== intentView(address)) go({ ...address, view: v, task: undefined, commit: undefined, agent: undefined })
+        if (v !== undefined && v !== intentView(address)) goToView({ kind: 'intent', project: address.project, intent: address.intent, view: v })
       } else if (address.kind === 'project') {
         go({ ...address, view: PROJECT_VIEWS[n], schedule: undefined })
       }

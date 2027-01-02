@@ -77,6 +77,16 @@ function toTask(project: string, t: { id: string; intent: string; root?: string;
 }
 
 /**
+ * A view of an intent: the flow, an agent's output, a commit of a line's code. In the intent that is
+ * shown now the middle alone changes: its task stays picked, with the finding that is unfolded, and
+ * the right column stays as it is; so it is there again, back at the flow.
+ */
+export function goToView(to: Address) {
+  const a = here()
+  go(to.kind === 'intent' && a.kind === 'intent' && a.intent === to.intent ? { ...a, line: undefined, commit: undefined, agent: undefined, ...to } : to)
+}
+
+/**
  * A message where it is, at it (page.md 7.2). In the project or the intent the middle shows now,
  * the middle stays as it is and the right alone changes; else that place is opened.
  * `own`: the task whose own thread it is in, whose panel is opened with the intent.

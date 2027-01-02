@@ -8,7 +8,7 @@ import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import type { MergeAsked, Ran } from '../../api/wire'
 import { Redraw } from '../../app/Placed'
-import { go, goToTask } from '../../app/route'
+import { goToTask, goToView } from '../../app/route'
 import { changes, useKept } from '../../lib/kept'
 import { useProjectsText } from '../../projects/text'
 import type { copyOf } from '../commits'
@@ -34,7 +34,7 @@ export function MergeFacts({ unit, sha, branch, base, repository, shows, before,
   const { shown, again, ...lists } = useKept(listed ? items.slice(at, was).reverse() : [], c => c.hash, before && `${before.commit}:${sha}`)
   const known = listed && shown.length > 0
   const commit = (hash: string, text = hash.slice(0, 8)) => items.some(c => c.hash === hash)
-    ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => go({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line, commit: hash })} data-commit-link="">{text}</button>
+    ? <button type="button" className="text-left font-mono underline underline-offset-2" onClick={() => goToView({ kind: 'intent', project: unit.project, intent: unit.id, view: 'code', line, commit: hash })} data-commit-link="">{text}</button>
     : <span className="font-mono">{text}</span>
   const fact = (k: 'merge' | 'commit' | 'before' | 'reviewed' | 'findings', body: ReactNode) => (
     <>
