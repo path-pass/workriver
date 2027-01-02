@@ -3910,8 +3910,9 @@ fn a_question_not_waited_for_waits_until_it_is_answered_or_settled() {
     let row = needs()[0].clone();
     let id = row["message"].as_str().unwrap();
     let name = ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
+    let title = ok(get(s.port, &format!("/api/intents/{i}"), &user))["intent"]["title"].clone();
     let one = card(&user, id);
-    assert_eq!(row, json!({"message": id, "agent": a, "agent_name": name, "role": "worker", "task": row["task"], "intent": i, "project": p, "title": "Which colour?", "more": 1, "since": one["created_at"]}));
+    assert_eq!(row, json!({"message": id, "agent": a, "agent_name": name, "role": "worker", "task": row["task"], "intent": {"id": i, "title": title}, "project": p, "title": "Which colour?", "more": 1, "since": one["created_at"]}));
     let asked = json!({"questions": [{"title": "Which colour?", "options": ["red", "blue"]}, {"title": "How many?"}], "at": "2026-12-28T14:02:00.000Z"});
     assert_eq!(one["record"], json!({"kind": "question", "id": a, "question": {"questions": asked["questions"], "at": asked["at"], "state": "open", "opening": 1}}));
     assert_eq!((one["author"].clone(), one["recipient"].clone()), (json!({"kind": "agent", "agent": a}), Value::Null));

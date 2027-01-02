@@ -65,6 +65,14 @@ pub(super) struct TaskName {
     name: String,
 }
 
+/// An intent named by its id and its title.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct IntentTitle {
+    id: String,
+    title: String,
+}
+
 /// A request that waits for the user: the request, its agent and the agent's name, its task,
 /// the intent and project it is of, since when.
 #[derive(Serialize, TS)]
@@ -89,7 +97,7 @@ pub(super) struct QuestionNeed {
     agent_name: String,
     role: Role,
     task: Option<TaskName>,
-    intent: Option<String>,
+    intent: Option<IntentTitle>,
     project: String,
     title: String,
     more: u32,
@@ -249,7 +257,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
                 agent_name: q.agent.name.clone(),
                 role: q.agent.role().into(),
                 task: q.task.as_ref().map(|(id, name)| TaskName { id: id.clone(), name: name.clone() }),
-                intent: q.row.intent.as_ref().map(ToString::to_string),
+                intent: q.intent.as_ref().map(|i| IntentTitle { id: i.id.to_string(), title: i.title.clone() }),
                 project: q.row.project.to_string(),
                 title: q.title.clone(),
                 more: q.more,

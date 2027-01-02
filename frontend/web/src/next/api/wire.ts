@@ -733,6 +733,11 @@ export type IntentRankIn = { rank: number, };
 export type IntentState = "draft" | "delegated" | "done" | "abandoned";
 
 /**
+ * An intent named by its id and its title.
+ */
+export type IntentTitle = { id: string, title: string, };
+
+/**
  * A list, whole (rule 4).
  */
 export type Items<T> = { items: Array<T>, };
@@ -1308,7 +1313,7 @@ at: string, };
  * A question that waits for the user: its card's message, who asks with their role and task, the
  * intent and project its card is in, the first thing it asks and how many more, since when.
  */
-export type QuestionNeed = { message: string, agent: string, agent_name: string, role: Role, task: TaskName | null, intent: string | null, project: string, title: string, more: number, since: string, };
+export type QuestionNeed = { message: string, agent: string, agent_name: string, role: Role, task: TaskName | null, intent: IntentTitle | null, project: string, title: string, more: number, since: string, };
 
 /**
  * How a question stands; `over`: open, and its agent, its intent or its project has ended.

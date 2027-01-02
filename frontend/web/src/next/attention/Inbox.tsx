@@ -5,7 +5,7 @@ import { useContext, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/primitives/collapsible'
 import { contentLang } from '@/i18n'
-import { visible } from '@/content/visible'
+import { visible, visibleStrict } from '@/content/visible'
 import { Icon, Mark } from '@/ui/Icon'
 import { Tip } from '@/ui/Tip'
 import * as calls from '../api/calls'
@@ -19,11 +19,12 @@ import { useOpening } from '../app/openMessage'
 import { goToMessage } from '../app/route'
 import { ShowWork } from '../app/showConversation'
 import { AskHead } from '../chat/cards/Approval'
-import { useChatText } from '../chat/text'
+import { useCalled, useChatText } from '../chat/text'
 import { useAgentsText, useCause, useNotice } from '../agents/text'
 import { kindIcon, kindName } from '../intents/kinds'
 import { useIntentText } from '../intents/text'
 import { useMinute } from '../lib/clock'
+import { RulesContext } from '../projects/rules'
 import { useProjectsText } from '../projects/text'
 import { words } from '../projects/words'
 import { useAttentionText } from './text'
@@ -69,8 +70,9 @@ interface Drawn {
   /** The title's language, where it is someone's text. */
   lang?: string
   meta?: ReactNode
-  /** A line under both. */
+  /** A line under both; someone's words (`asks`) in two, with how many more they ask. */
   under?: string
+  asks?: { more: number }
   open(): void
 }
 
@@ -87,7 +89,9 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
   const agents = useAgentsText()
   const cause = useCause()
   const notice = useNotice()
+  const called = useCalled()
   const work = useContext(ShowWork)
+  const rules = useContext(RulesContext)
   const project = (id: string) => titles[id] ?? id
   const middle = () => {
     goToNeed(r, 'needs')
@@ -101,7 +105,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         title: <><b className="font-mono font-[600]">{visible(a.agent_name)}</b> <AskHead kind={a.approval.kind} /></>,
         meta: <>{a.task !== null && <span className="flex-none font-mono">{a.task.name}</span>}<Place project={project(a.project)} /></>,
         // What a question asks is on its card, whole.
-        under: a.approval.kind === 'question' ? undefined : visible(a.approval.summary),
+        under: a.approval.kind === 'question' ? undefined : visibleStrict(a.approval.summary),
         // Its card is where the request is shown whole and answered.
         open: () => openMessage(a.approval.card),
       }
@@ -125,6 +129,23 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
         open: middle,
       }
     }
+    case 'question': {
+      const q = r.question
+      return {
+        kind: 'gate', icon: 'talk',
+        title: t('asks', { agent: called(q.agent_name, q.role) }),
+        meta: <Place project={project(q.project)} thing={q.intent?.title} />,
+        under: visible(q.title), asks: q,
+        open: () => openMessage(q.message),
+      }
+    }
+    case 'rules':
+      return {
+        kind: 'gate', icon: 'pen',
+        title: t(`rules.${r.rules.audience}`),
+        meta: <Place project={project(r.rules.project)} />,
+        open: () => rules.open(r.rules.project, r.rules.audience),
+      }
     case 'lead': {
       const l = r.lead
       const said = words(l.shown, lang, cause)
@@ -227,7 +248,12 @@ function Row({ l, naming, read, onMessage }: { l: Listed; naming: Naming } & Act
             {!(settled && r.kind === 'quota') && d.meta}
           </span>
           <Tip text={when(r.since)}><span className="age">{waited(r.since)}</span></Tip>
-          {d.under && <span className="meta top" title={d.under}><span className="truncate font-mono">{d.under}</span></span>}
+          {d.under && (
+            <span className="meta top" title={d.under} lang={d.asks && contentLang(d.under)}>
+              <span className={d.asks ? 'line-clamp-2 wrap-anywhere' : 'truncate font-mono'}>{d.under}</span>
+              {d.asks && d.asks.more > 0 && <span className="flex-none">{t('more', { count: d.asks.more })}</span>}
+            </span>
+          )}
         </button>
         {r.kind === 'message' && !settled && <MarkRead m={r.message} act={act} done={() => read(r)} />}
       </div>

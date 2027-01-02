@@ -11,6 +11,13 @@ const zhCN: OneForm<typeof en> = {
     decisions: '待决定',
     messages: '消息',
   },
+  asks: '{{agent}} 在问',
+  more: '+{{count}}',
+  rules: {
+    everyone: '修改全员规矩',
+    leads: '修改带队规矩',
+    manager: '修改 manager 的工作方式',
+  },
   stopped: '{{task}}：{{agent}} {{ago}}前停下了，没有交付',
   stoppedGone: '{{task}}：{{agent}} 已不在了',
   leadGone: '{{intent}}：teamlead 没有在运行',

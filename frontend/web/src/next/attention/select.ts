@@ -21,6 +21,8 @@ export type InboxRow = {
   | { kind: 'approval'; approval: Needs['approvals'][number] }
   | { kind: 'stopped'; stopped: Needs['stopped'][number] }
   | { kind: 'gate'; gate: Needs['gates'][number] }
+  | { kind: 'question'; question: Needs['questions'][number] }
+  | { kind: 'rules'; rules: Needs['rules'][number] }
   | { kind: 'lead'; lead: Needs['leads'][number] }
   | { kind: 'manager'; manager: Needs['managers'][number] }
   | { kind: 'cut_off'; machine: Needs['cut_off'][number] }
@@ -39,7 +41,11 @@ export function inbox(n: AllNeeds): InboxRow[] {
     // Blocking: an agent that asks comes first, then one that stopped, then what only the user can do.
     ...n.approvals.map((x): InboxRow => ({ key: `approval:${x.approval.id}`, group: 'blocking', since: Date.parse(x.since), kind: 'approval', approval: x })).sort(oldest),
     ...n.stopped.map((x): InboxRow => ({ key: `stopped:${x.task}`, group: 'blocking', since: x.since_ms, kind: 'stopped', stopped: x })).sort(oldest),
-    ...n.gates.map((x): InboxRow => ({ key: `gate:${x.task}`, group: 'blocking', since: Date.parse(x.since), kind: 'gate', gate: x })).sort(oldest),
+    ...[
+      ...n.gates.map((x): InboxRow => ({ key: `gate:${x.task}`, group: 'blocking', since: Date.parse(x.since), kind: 'gate', gate: x })),
+      ...n.questions.map((x): InboxRow => ({ key: `message:${x.message}`, group: 'blocking', since: Date.parse(x.since), kind: 'question', question: x })),
+      ...n.rules.map((x): InboxRow => ({ key: `message:${x.message}`, group: 'blocking', since: Date.parse(x.since), kind: 'rules', rules: x })),
+    ].sort(oldest),
     // What is decided there reaches no one until a teamlead runs, nor what is told a manager.
     ...[
       ...n.leads.map((x): InboxRow => ({ key: `lead:${x.intent}`, group: 'seats', since: x.since_ms, kind: 'lead', lead: x })),
