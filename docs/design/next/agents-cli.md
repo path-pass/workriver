@@ -44,7 +44,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `brief [--handoff]` | `GET /api/brief` | R18 |
 | `guide [NAME]` | none: printed from the binary (section 7) | — |
 | `kept [N]` | `GET /api/kept` or `GET /api/kept/{seq}` on the machine | R25 |
-| `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
+| `chat post PLACE (--to R TEXT \| --ask QUESTION [--option LABEL]… [TEXT]) [--attach PATH]…` | `POST /api/chat/post` | W23, W23a, T18, T18a, T19; files W32, T20 |
+| `chat settle QUESTION` | `POST /api/questions/{id}/settle` | W23b, T18b |
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` for the message id | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}`, then `GET /api/attachments/{id}` for each of its files | R14; files R16 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |

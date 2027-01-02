@@ -192,6 +192,11 @@ export type BriefPreview = { id: string, text: Short, cut: boolean, files: numbe
 
 export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 
+/**
+ * A question of the agent's own that waits; `settles`: it asked by `--ask`, and can settle it.
+ */
+export type BriefQuestion = { id: string, title: Short, settles: boolean, };
+
 export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSource, state: RepositoryState, };
 
 export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
@@ -737,7 +742,7 @@ export type Items<T> = { items: Array<T>, };
  */
 export type LargeSizes = { body: number, raw: number, };
 
-export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, questions: BriefList<BriefQuestion>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
@@ -910,12 +915,12 @@ export type Machines = { items: Array<Machine>, this: string, socket?: string,
 package?: Package, };
 
 /**
- * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+ * Ten lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
  * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
- * for identity, project and framing, at most 592 KiB. The three texts of rules are
- * its only bodies, 16 KiB each: 640 KiB.
+ * for identity, project and framing, at most 652 KiB. The three texts of rules are
+ * its only bodies, 16 KiB each: 700 KiB.
  */
-export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, questions: BriefList<BriefQuestion>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 /**
  * A project whose manager stopped soon after its start so many times in a row that it is not
@@ -1986,7 +1991,7 @@ export type WholeFile = { line: LineId, from: string, to: string, file: FilePatc
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
 
-export type WorkerBrief = { agent: BriefAgent, rules?: Array<BriefRules>, intent: string, project?: string, tasks: BriefList<AssignedTask>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
+export type WorkerBrief = { agent: BriefAgent, rules?: Array<BriefRules>, intent: string, project?: string, tasks: BriefList<AssignedTask>, questions?: BriefList<BriefQuestion>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
 
 export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };
 

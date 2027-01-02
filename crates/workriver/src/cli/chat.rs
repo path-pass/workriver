@@ -25,22 +25,30 @@ pub enum Command {
         message: String,
     },
     #[command(group(clap::ArgGroup::new("place").required(true).args(["project","intent"])))]
-    #[command(group(clap::ArgGroup::new("body").required(true).args(["text","file"])))]
+    #[command(group(clap::ArgGroup::new("whom").required(true).args(["to","ask"])))]
     Post {
         #[arg(long)]
         project: Option<String>,
         #[arg(long)]
         intent: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "ask")]
         thread: Option<String>,
         #[arg(long, value_parser = recipient)]
-        to: String,
-        #[arg(long, allow_hyphen_values = true)]
+        to: Option<String>,
+        #[arg(long, value_name = "QUESTION")]
+        ask: Option<String>,
+        #[arg(long, value_name = "LABEL", conflicts_with = "to")]
+        option: Vec<String>,
+        #[arg(long, allow_hyphen_values = true, conflicts_with = "file", required_unless_present_any = ["file","ask"])]
         text: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,
         #[arg(long, value_name = "PATH")]
         attach: Vec<PathBuf>,
+    },
+    Settle {
+        #[arg(value_parser = id)]
+        question: String,
     },
 }
 
@@ -116,7 +124,7 @@ pub(super) fn send(route: &str, json: &str, attach: &[PathBuf]) -> Result<serde_
 
 impl Command {
     pub(super) fn run(self, out: &mut impl Write) -> Result<(),client::Failure> {
-        let (project,intent,thread,to,text,file,attach) = match self {
+        let (project,intent,thread,to,ask,option,text,file,attach) = match self {
             Self::Read { project,intent,thread,before,limit } => {
                 let (kind,channel) = match project {
                     Some(p) => ("project",p),
@@ -145,25 +153,35 @@ impl Command {
                 out.write_all(text.as_bytes()).or_else(output_error)?;
                 return copies(one.message.attachments.iter().map(|a| (&a.file,format!("/api/attachments/{}",a.id))),out)
             }
-            Self::Post { project,intent,thread,to,text,file,attach } => (project,intent,thread,to,text,file,attach),
+            Self::Settle { question } => {
+                request(&format!("/api/questions/{question}/settle"),Some(b"{}"))?;
+                return writeln!(out,"question {question} settled").or_else(output_error)
+            }
+            Self::Post { project,intent,thread,to,ask,option,text,file,attach } => (project,intent,thread,to,ask,option,text,file,attach),
         };
         let place = match project {
             Some(p) => format!("project:{p}"),
             None => format!("intent:{}",intent.expect("clap requires a place")),
         };
-        let text = match text {
-            Some(text) => text,
-            None => read(&file.expect("clap requires text or a file"), POST_BUDGET.0, too_large)?,
+        let text = match (text,file) {
+            (Some(text),_) => text,
+            (_,Some(file)) => read(&file, POST_BUDGET.0, too_large)?,
+            _ => String::new(),
         };
         // A post by an agent with no recipient prompts nobody.
-        let recipient = (to != "nobody").then_some(to.as_str());
+        let recipient = to.as_deref().filter(|to| *to != "nobody");
         let mut body = serde_json::json!({"place":place,"root":thread,"to":recipient});
+        if let Some(title) = &ask { body["ask"] = serde_json::json!({"title":title,"options":option}); }
         body["text"] = serde_json::Value::String(text);
         let body = body.to_string();
         if body.len() > POST_BUDGET.0 { return Err(too_large()) }
         let answer = send(POST_ROUTE,&body,&attach)?;
         let id = answer["recorded"].as_str().ok_or_else(client::failed)?;
-        let who = recipient.unwrap_or("nobody: nobody is prompted");
+        let who = match recipient {
+            _ if ask.is_some() => return writeln!(out,"question {id} to human, open: it waits until answered").or_else(output_error),
+            Some("human") => "human, to read; only --ask waits for an answer",
+            other => other.unwrap_or("nobody: nobody is prompted"),
+        };
         writeln!(out,"message {id} to {who}").or_else(output_error)
     }
 }
@@ -178,7 +196,33 @@ struct Page { messages: Vec<Message>, older: Option<String> }
 struct One { message: Message }
 #[derive(serde::Deserialize)]
 struct Message {
-    id: String, head: String, text: String, long: bool, created_at: String, attachments: Vec<Attached>,
+    id: String, head: String, text: String, long: bool, created_at: String, attachments: Vec<Attached>, record: Option<Record>,
+}
+#[derive(serde::Deserialize)]
+struct Record { question: Option<Card> }
+/// A question to the user as it stands. A data service from before questions had a state says none.
+#[derive(serde::Deserialize)]
+struct Card { questions: Vec<crate::inputs::Question>, state: Option<String>, answer: Option<Id> }
+#[derive(serde::Deserialize)]
+struct Id { id: String }
+
+impl Card {
+    /// What it asks, `field` making one field of a text of its asker's, and how it stands.
+    fn write(&self, text: &mut String, field: fn(String) -> String) {
+        for q in &self.questions {
+            *text += &format!("\nasks the user: {}",field(q.title.clone()));
+            if !q.options.is_empty() { *text += " options:"; }
+            for o in &q.options { *text += &format!(" {}",field(o.clone())); }
+        }
+        if let Some(state) = &self.state {
+            let stands = match (state.as_str(),&self.answer) {
+                ("answered",Some(m)) => format!("answered by the user: message {}",m.id),
+                ("settled",_) => "settled by its asker".into(),
+                _ => state.clone(),
+            };
+            *text += &format!("\nstate: {stands}");
+        }
+    }
 }
 #[derive(serde::Deserialize)]
 struct Attached { id: String, #[serde(flatten)] file: File }
@@ -233,6 +277,7 @@ impl Message {
     fn write(&self, text: &mut String, full: bool) -> Result<(),client::Failure> {
         let time = self.created_at.get(..16).ok_or_else(client::failed)?;
         *text += &format!("{}\n{time}Z",self.head);
+        if let Some(q) = self.record.as_ref().and_then(|r| r.question.as_ref()) { q.write(text,if full { super::quoted } else { super::records::short }); }
         let end = if full { None } else {
             self.text.match_indices(super::brief::BREAKS).nth(11).map(|(at,_)| at)
         };

@@ -9,7 +9,7 @@ use crate::agents::{self, Agent};
 use crate::delivery;
 use crate::files;
 use crate::ids::{AgentId, MessageId, IntentId, ProjectId};
-use crate::inputs::Approval;
+use crate::inputs::{Approval, Asked, question};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, BriefRules, MergeYes, ProjectView, Repository, RepositoryState, Todo};
 use crate::store::Sqlite;
@@ -27,9 +27,13 @@ pub struct Manager {
     pub todos: Vec<Todo>,
     pub gates: Vec<Task>,
     pub approvals: Vec<Approval>,
+    pub questions: Vec<Asking>,
     pub machines: Vec<MachineParts>,
     pub messages: Messages,
 }
+
+/// A question of the agent's own that waits for the user.
+pub type Asking = (question::Row, Message, Asked);
 
 /// A message, its head and how many files it has.
 pub type Post = (Message, String, usize);
@@ -62,6 +66,7 @@ pub struct Lead {
     pub findings: Vec<work::Finding>,
     pub gates: Vec<Task>,
     pub approvals: Vec<Approval>,
+    pub questions: Vec<Asking>,
     pub merges: Vec<MergeView>,
     pub agents: Vec<Agent>,
     pub messages: Messages,
@@ -74,6 +79,8 @@ pub struct Worker {
     pub intent: IntentId,
     pub tasks: Vec<Task>,
     pub project: Option<ProjectId>,
+    /// None for a blind worker, as `waiting`.
+    pub questions: Option<Vec<Asking>>,
     pub waiting: Option<Vec<Post>>,
     pub more_waiting: usize,
     pub recent: Vec<Post>,
@@ -92,6 +99,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
     let id = &me.project;
     let blind = p.blind().is_some();
     let rules = projects::brief_rules(b,v,&p)?;
+    let questions = || needs::cards(v,chat,&scope,question::waiting(b,v,Some(&me.id))?);
     if let Some(i) = p.intent() {
         let channel = Channel::Intent(i.clone());
         if p.who() == Who::Teamlead {
@@ -137,7 +145,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
             let recent = chat.read(v,&scope,Place::main(channel),None,10)?.messages;
             let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
             return Ok(Brief::Lead(Lead { agent,rules,project,merge_yes,intent,source,team,repositories,harnesses,lines,tasks,previews,
-                findings,gates,approvals,merges,agents,messages,notes }));
+                findings,gates,approvals,questions:questions()?,merges,agents,messages,notes }));
         }
 
         // R8 already restricts the blind reader to its one task, even after delivery.
@@ -146,9 +154,9 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
         let roots: Vec<_> = tasks.iter().take(ROWS).map(|t| t.thread_root.clone()).collect();
         let recent = chat.threads(v,&scope,channel,&roots,10)?;
         let Messages { waiting, more_waiting, recent } = messages(b, v, chat, &me.id, blind, &scope, recent)?;
-        let (project, waiting) = if blind { (None, None) } else { (Some(id.clone()), Some(waiting)) };
+        let (project, questions, waiting) = if blind { (None, None, None) } else { (Some(id.clone()), Some(questions()?), Some(waiting)) };
         return Ok(Brief::Worker(Worker {
-            agent, rules, intent: i.clone(), tasks, project, waiting, more_waiting, recent,
+            agent, rules, intent: i.clone(), tasks, project, questions, waiting, more_waiting, recent,
         }));
     }
     let project = projects::show_project(b, v, c, id)?;
@@ -176,7 +184,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
 
     let recent = chat.read(v, &scope, Place::main(Channel::Project(id.clone())), None, 10)?.messages;
     let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
-    Ok(Brief::Manager(Manager { agent, rules, project, repositories, intents, merges, todos, gates, approvals, machines, messages }))
+    Ok(Brief::Manager(Manager { agent, rules, project, repositories, intents, merges, todos, gates, approvals, questions: questions()?, machines, messages }))
 }
 
 fn mine(t: &Task, id: &AgentId) -> bool {

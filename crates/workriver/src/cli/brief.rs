@@ -7,7 +7,7 @@ use super::{client, output_error, records::short};
 struct Brief {
     agent: Agent, project: Project, #[serde(default)] rules: Vec<Rules>,
     repositories: Rows<Repository>, intents: Rows<Intent>, merge_yes: Option<MergeYes>, merges: Rows<Merge>,
-    todos: Rows<Todo>, gates: Rows<Gate>, approvals: Rows<Approval>,
+    todos: Rows<Todo>, gates: Rows<Gate>, approvals: Rows<Approval>, questions: Option<Rows<Question>>,
     machines: Rows<Machine>, harnesses: Rows<Harness>,
     waiting: Rows<Message>, recent: Vec<Message>,
 }
@@ -41,6 +41,9 @@ struct Todo { id: String, title: String }
 struct Gate { id: String, intent: String, title: String }
 #[derive(Deserialize)]
 struct Approval { id: String, agent: String }
+/// A question of the agent's own that waits; it can settle one of `--ask`.
+#[derive(Deserialize)]
+struct Question { id: String, title: String, settles: bool }
 #[derive(Deserialize)]
 struct Machine { id: String, name: String, state: String, cut_off: bool }
 #[derive(Deserialize)]
@@ -152,6 +155,14 @@ pub(super) fn merge(m: Merge, list: bool) -> String {
     row
 }
 
+/// A data service from before questions had a state says nothing of them, nor does a blind worker's brief.
+fn questions(rows: Option<Rows<Question>>) -> impl Iterator<Item = String> {
+    rows.into_iter().flat_map(|rows| rows.lines(|q| {
+        let settle = if q.settles { format!(" to settle it: workriver chat settle {}",q.id) } else { String::new() };
+        format!("question {} {}{settle}",q.id,short(q.title))
+    }))
+}
+
 fn harness(h: Harness) -> String {
     let mut row = format!("harness {} on machine {}", short(h.harness), h.machine);
     if let Some(version) = h.version {
@@ -219,7 +230,7 @@ fn manager(b: Brief,text: &mut String) {
     section("Merge requests", merges(b.merge_yes,b.merges.lines(|m| merge(m,false))));
     section("Open to-dos", b.todos.lines(|t| format!("{} {}",t.id,short(t.title))).collect());
     section("Waiting on the user", b.gates.lines(|g| format!("gate {} intent {} {}",g.id,g.intent,short(g.title)))
-        .chain(b.approvals.lines(|a| format!("approval {} of agent {}",a.id,a.agent))).collect());
+        .chain(b.approvals.lines(|a| format!("approval {} of agent {}",a.id,a.agent))).chain(questions(b.questions)).collect());
     section("Machines", b.machines.lines(|m| format!("{} {} {}{}",m.id,short(m.name),m.state,cut(m.cut_off))).collect());
     section("Harnesses", b.harnesses.lines(harness).collect());
     section("Waiting for you", b.waiting.lines(message).collect());
@@ -239,7 +250,7 @@ struct Thread { task:String, message:Message }
 #[derive(Deserialize)]
 struct Worker {
     agent:Agent, #[serde(default)] rules:Vec<Rules>, intent:String, project:Option<String>, tasks:Rows<Assigned>,
-    waiting:Option<Rows<Message>>, recent:Vec<Thread>,
+    questions:Option<Rows<Question>>, waiting:Option<Rows<Message>>, recent:Vec<Thread>,
 }
 
 impl Body {
@@ -274,6 +285,7 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
         let full = format!("workriver task show {} --full",t.id);
         t.body.write(format!("task {} {} {} {} Thread {}",t.id,t.state,t.kind,short(t.title),t.thread),Some(&full))
     }).collect());
+    if b.questions.is_some() { section("Waiting on the user",questions(b.questions).collect()); }
     if let Some(waiting) = b.waiting { section("Waiting for you",waiting.lines(message).collect()); }
     section("Thread",b.recent.into_iter().map(|r| format!("task {} {}",r.task,message(r.message))).collect());
     Ok(())
@@ -310,7 +322,7 @@ struct Lead {
     agent:Agent,#[serde(default)] rules:Vec<Rules>,state:String,project:String,project_title:String,intent:String,title:String,goal:Body,brief:Option<Body>,
     model:Model,source:Option<Body>,supersedes:Option<String>,split_from:Option<String>,
     repositories:Rows<Paths>,local:String,harnesses:Rows<Harness>,team:String,lines:Rows<Line>,tasks:Rows<Task>,
-    #[serde(default)] decider:String,findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merge_yes:Option<MergeYes>,merges:Rows<Merge>,
+    #[serde(default)] decider:String,findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,questions:Option<Rows<Question>>,merge_yes:Option<MergeYes>,merges:Rows<Merge>,
     agents:Rows<Member>,waiting:Rows<Message>,recent:Vec<Message>,notes:Vec<Note>,
 }
 
@@ -396,7 +408,7 @@ fn lead(b: Lead,text: &mut String) {
     }
     section(if b.decider == "user" { "Findings the user decides" } else { "Findings to decide" },findings);
     section("Waiting on the user",b.gates.lines(|g|format!("gate {} {}",g.id,short(g.title)))
-        .chain(b.approvals.lines(|a|format!("approval {} of agent {}",a.id,a.agent))).collect());
+        .chain(b.approvals.lines(|a|format!("approval {} of agent {}",a.id,a.agent))).chain(questions(b.questions)).collect());
     section("Merge requests",merges(b.merge_yes,b.merges.lines_then(|m| merge(m,false),&intent_show)));
     section("Agents",b.agents.lines(|r| {
         let a = r.agent;

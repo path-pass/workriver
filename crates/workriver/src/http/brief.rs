@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::{Extension, Json, extract::{Query,State}};
-use crate::{agents, work, projects};
+use crate::{agents, inputs::question, work, projects};
 use serde::Serialize;
 use ts_rs::TS;
 use workriver_unit::Backend;
@@ -37,10 +37,10 @@ pub(super) enum Brief {
     Manager(ManagerBrief), Teamlead(LeadBrief), Worker(WorkerBrief), Handoff { handoff: String },
 }
 
-/// Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+/// Ten lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
 /// 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
-/// for identity, project and framing, at most 592 KiB. The three texts of rules are
-/// its only bodies, 16 KiB each: 640 KiB.
+/// for identity, project and framing, at most 652 KiB. The three texts of rules are
+/// its only bodies, 16 KiB each: 700 KiB.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ManagerBrief {
@@ -54,6 +54,7 @@ pub(super) struct ManagerBrief {
     todos: BriefList<BriefTodo>,
     gates: BriefList<BriefGate>,
     approvals: BriefList<BriefApproval>,
+    questions: BriefList<BriefQuestion>,
     machines: BriefList<BriefMachine>,
     harnesses: BriefList<BriefHarness>,
     waiting: BriefList<BriefMessage>,
@@ -149,6 +150,15 @@ struct BriefGate { id: TaskId, #[ts(type = "string")] intent: IntentId, title: S
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefApproval { id: ApprovalId, #[ts(type = "string")] agent: AgentId }
+
+/// A question of the agent's own that waits; `settles`: it asked by `--ask`, and can settle it.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefQuestion { id: String, title: Short, settles: bool }
+
+fn questions(rows: Vec<brief::Asking>) -> BriefList<BriefQuestion> {
+    list(rows, |(q, card, asked)| BriefQuestion { id: q.card.to_string(), title: Short::new(asked.title()), settles: question::by_command(&card) })
+}
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -289,7 +299,7 @@ impl ManagerBrief {
         let harnesses = list(m.machines.iter().flat_map(|x| &x.harnesses), harness);
         let waiting = BriefList { items: m.messages.waiting.into_iter().map(message).collect(), more: m.messages.more_waiting };
         let recent = m.messages.recent.into_iter().map(message).collect();
-        Self { agent, rules: m.rules, merge_yes: p.merge_yes, project, repositories, intents, merges, todos, gates, approvals, machines, harnesses, waiting, recent }
+        Self { agent, rules: m.rules, merge_yes: p.merge_yes, project, repositories, intents, merges, todos, gates, approvals, questions: questions(m.questions), machines, harnesses, waiting, recent }
     }
 }
 
@@ -377,6 +387,9 @@ pub(super) struct WorkerBrief {
     tasks: BriefList<AssignedTask>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    questions: Option<BriefList<BriefQuestion>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     waiting: Option<BriefList<BriefMessage>>,
     recent: Vec<ThreadMessage>,
 }
@@ -392,6 +405,7 @@ impl WorkerBrief {
             agent: identity(&w.agent), rules:w.rules, intent:w.intent.to_string(), project:w.project.map(|id| id.to_string()),
             tasks:list(w.tasks,|t| AssignedTask { id:t.id, title:Short::new(&t.title), kind:t.kind,
                 state:t.state, thread:t.thread_root.to_string(), body:body(&t.text) }),
+            questions:w.questions.map(questions),
             waiting:w.waiting.map(|rows| BriefList { items:rows.into_iter().map(message).collect(),more:w.more_waiting }),
             recent,
         }
@@ -456,7 +470,7 @@ pub(super) struct LeadBrief {
     repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>,
     team: work::TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>,
     decider: work::Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>,
-    gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merge_yes: MergeYes, merges: BriefList<BriefMerge>,
+    gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, questions: BriefList<BriefQuestion>, merge_yes: MergeYes, merges: BriefList<BriefMerge>,
     agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Vec<BriefMessage>, notes: Vec<BriefNote>,
 }
 
@@ -491,6 +505,7 @@ impl LeadBrief {
             finding_tasks:list(tail,|t|t),
             gates:list(l.gates,|t| BriefGate { id:t.id,intent:t.intent,title:Short::new(&t.title) }),
             approvals:list(l.approvals,|a| BriefApproval { id:a.id,agent:a.agent }),
+            questions:questions(l.questions),
             merge_yes:l.merge_yes, merges:list(l.merges,merge),
             agents:list(l.agents,|a| BriefMember { agent:identity(&a),state:a.state }),
             waiting:BriefList { items:l.messages.waiting.into_iter().map(message).collect(),more:l.messages.more_waiting },
