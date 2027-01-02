@@ -132,7 +132,11 @@ export function App() {
         const k = e.key.toLowerCase()
         if (k === 'm') go({ kind: 'machines' })
         else if (k === 'n' && address.kind !== 'unknown' && address.kind !== 'sign-in') go({ ...address, right: 'needs' })
-        else if (k === 'c' && answerOf(address) !== undefined) document.querySelector<HTMLElement>('[data-talk] [data-box]')?.focus()
+        else if (k === 'c' && answerOf(address) !== undefined) {
+          // It leads to the field, and is not typed in it.
+          e.preventDefault()
+          document.querySelector<HTMLElement>('[data-talk] [data-box]')?.focus()
+        }
         else if (k === 'c' && 'right' in address && address.right === 'needs') go({ ...address, right: undefined })
         return
       }
