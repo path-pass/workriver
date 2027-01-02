@@ -35,11 +35,14 @@ test('each way to a gate leads to its page, with the keyboard on its title; the 
   await row(page, 'gate', g.gate).click()
   await arrived(page, g.gate, its)
   await expect(page).toHaveURL(url)
+  // Led there with the mouse the title has no ring, or it looks like a field; by a key it has one.
+  await expect(title(page)).toHaveCSS('outline-style', 'none')
   await expect(row(page, 'gate', g.gate), 'the list stays beside it').toBeVisible()
   // The same row again: the keyboard is there again.
   await block(page, 'Output').locator('textarea').focus()
-  await row(page, 'gate', g.gate).click()
+  await row(page, 'gate', g.gate).press('Enter')
   await arrived(page, g.gate, its)
+  await expect(title(page)).toHaveCSS('outline-style', 'solid')
 
   // The intent's own address is the view that was kept.
   await page.locator('[data-level="two"] .picked .row-main').click()
@@ -54,6 +57,7 @@ test('each way to a gate leads to its page, with the keyboard on its title; the 
   await page.getByRole('tab', { name: 'Conversation' }).click()
   await page.locator('aside').last().locator('[data-card="gate"]').getByRole('button', { name: 'answer it' }).click()
   await arrived(page, g.gate, its)
+  await expect(title(page)).toHaveCSS('outline-style', 'none')
   // A pasted address.
   await page.goto(new URL(`${P}?view=answer&task=${g.gate}`, page.url()).href)
   await arrived(page, g.gate, its)

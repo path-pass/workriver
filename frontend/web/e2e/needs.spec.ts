@@ -465,7 +465,7 @@ test('a question waits in the list until it is answered or settled, in every win
 
   await row(page, first).getByRole('button').click()
   await expect(page).toHaveURL(new RegExp(`#m-${first}$`))
-  const card = (id: string) => page.locator(`[data-message="${id}"]`)
+  const card = (id: string) => page.locator(`[data-answer-page="${id}"]`)
   await expect(card(first).locator('[data-background]')).toHaveText('It takes 2 GB.')
   // Words in its thread are words: only its form answers it, and only its asker settles it.
   expect((await d.api.post('/api/chat/post', { place: `intent:${b.intent}`, root: first, to: 'teamlead', text: 'fine, and reply' })).status).toBe(200)
@@ -584,6 +584,7 @@ async function commandCard(page: Page, d: Daemon, run: string, cwd: string) {
   await expect(row).toBeVisible()
   const card = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card
   await row.getByRole('button').click()
+  await page.getByRole('tab', { name: 'Conversation' }).click()
   const drawn = page.locator(`[data-message="${card}"] [data-card="approval"]`)
   await expect(drawn.locator('pre').first()).toHaveText(run)
   return drawn
