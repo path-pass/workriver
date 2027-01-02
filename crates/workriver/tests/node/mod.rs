@@ -80,11 +80,14 @@ pub fn released(data: &std::path::Path, locks: &[&str]) {
 }
 
 /// [`reserve_again`] after [`released`]: the exec that closes a child's copy of the last lock
-/// closes its copy of the listener too, a moment before it or after.
+/// closes its copy of the listener too, a moment before it or after. That takes milliseconds; but
+/// unlike a lock, a port can be taken by anybody, so this fails where it is not free in the end.
 pub fn reserve_released(port: u16) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while let Err(e) = reserve_again(port) {
         assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}");
-        std::thread::yield_now();
+        assert!(std::time::Instant::now() < end, "port {port} is still taken 30 s after its service was killed");
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
