@@ -3,7 +3,9 @@
 // numbers are only shown, never in an address.
 
 export type IntentView = 'flow' | 'code' | 'agents'
-export type ProjectView = 'merges' | 'todos' | 'manager'
+/** A project's views, in their order on the switch and the keys 1 to 4. */
+export const PROJECT_VIEWS = ['merges', 'todos', 'manager', 'schedules'] as const
+export type ProjectView = (typeof PROJECT_VIEWS)[number]
 export type Right = 'conversation' | 'needs'
 
 /** What an address names. */
@@ -34,7 +36,6 @@ export type Address =
   | { kind: 'unknown'; path: string }
 
 const INTENT_VIEWS: readonly string[] = ['flow', 'code', 'agents']
-const PROJECT_VIEWS: readonly string[] = ['merges', 'todos', 'manager']
 /** An id as an address segment: what ids are made of, nothing that needs escaping. */
 const ID = /^[A-Za-z0-9_-]{1,80}$/
 
@@ -61,7 +62,7 @@ export function parse(pathname: string, search = '', hash = ''): Address {
     const thread = part(q.get('thread'))
     if (seg.length === 2) {
       const v = q.get('view')
-      const view = v !== null && PROJECT_VIEWS.includes(v) ? (v as ProjectView) : undefined
+      const view = PROJECT_VIEWS.find(x => x === v)
       return clean({ kind: 'project', project, view, thread, message, right })
     }
     if (seg.length === 4 && seg[2] === 'i' && part(seg[3])) {

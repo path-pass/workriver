@@ -16,7 +16,7 @@ const en = {
   left: { open: 'Open the projects', label: 'Projects and intents', resize: 'Resize the left column' },
   middle: { label: 'Work' },
   right: { label: 'Conversation and what needs you', resize: 'Resize the right column', conversation: 'Conversation', needs: 'Needs you' },
-  views: { flow: 'Flow', code: 'Code', agents: 'Agents', merges: 'Merges', todos: 'To-dos', manager: 'Manager' },
+  views: { flow: 'Flow', code: 'Code', agents: 'Agents', merges: 'Merges', todos: 'To-dos', manager: 'Manager', schedules: 'Schedules' },
   first: {
     title: 'Add your first project',
     lead: 'A project holds its repositories, its manager and its intents. If you haven’t added a harness yet, open Machines, choose Add harness on the card marked “this machine”, and confirm.',

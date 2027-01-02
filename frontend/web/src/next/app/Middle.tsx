@@ -1,6 +1,6 @@
 // The middle (page.md 1, 3.1, 11): what the left has picked. An intent's title line says where
 // it runs; under it its flow (intents/), its code (code/) or its agents (agents/); a project's
-// merges, to-dos and manager (projects/); the machines (machines/). The switch is remembered per
+// merges, to-dos, manager and schedules (projects/); the machines (machines/). The switch is remembered per
 // browser, not per intent.
 import { useState } from 'react'
 import { Monitor } from 'lucide-react'
@@ -23,11 +23,12 @@ import { useCutOff } from '../machines/text'
 import { Manager } from '../projects/Manager'
 import { Merges } from '../projects/Merges'
 import { NoIntents } from '../projects/NoIntents'
+import { Schedules } from '../projects/Schedules'
 import { Todos } from '../projects/Todos'
 import { useProjects } from '../projects/shared'
 import { presentAttempt } from '../projects/sources'
 import type { TaskState } from '../api/wire'
-import type { Address, IntentView, ProjectView } from './address'
+import { PROJECT_VIEWS, type Address, type IntentView, type ProjectView } from './address'
 import { FailedRead, NotHere, Placeholder } from './frames'
 import { CHOICE, TONE } from './roles'
 import { go } from './route'
@@ -128,7 +129,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
   if (live.error !== undefined && live.data === undefined) return isNotHere(live.error) ? <NotHere /> : <FailedRead error={live.error} retry={live.retry} />
   return (
     <>
-      <TitleLine choices={['merges', 'todos', 'manager']} picked={view} pick={v => go({ ...address, view: v as ProjectView })}>
+      <TitleLine choices={PROJECT_VIEWS} picked={view} pick={v => go({ ...address, view: v as ProjectView })}>
         {live.data ? (
           <>
             <b className="min-w-0 truncate font-[650]" lang={contentLang(live.data.project.title)}>
@@ -139,7 +140,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
         ) : null}
       </TitleLine>
       <NoIntents project={address.project} />
-      {view === 'todos' ? <Todos key={address.project} project={address.project} /> : view === 'merges' ? <Merges key={address.project} project={address.project} /> : <Manager key={address.project} project={address.project} />}
+      {view === 'todos' ? <Todos key={address.project} project={address.project} /> : view === 'merges' ? <Merges key={address.project} project={address.project} /> : view === 'schedules' ? <Schedules key={address.project} project={address.project} /> : <Manager key={address.project} project={address.project} />}
     </>
   )
 }

@@ -36,8 +36,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   bottom), its **code** (one line's change against its base, decision 128) or its **agents**
   (their lines and one agent's output, decision 128); the right shows its channel.
 - **A project** picked: the middle shows what belongs to the project and is listed nowhere
-  else: its merge requests, its to-dos, its manager (the user, 2026-12-02: «提议 4： 行»),
-  opening on the to-dos; the right shows the project channel.
+  else: its merge requests, its to-dos, its manager (the user, 2026-12-02: «提议 4： 行») and
+  its schedules, opening on the to-dos; the right shows the project channel.
 - **"Machines"** picked on the left: the middle shows the machines (section 6.2); the right
   keeps the conversation that was open.
 - **A click on a task** in the flow opens its panel under the graph, in the middle (5.1a),
@@ -103,7 +103,7 @@ this page keeps of its rules is in [DESIGN.md](../../../DESIGN.md) and `docs/des
 | Column | Holds | Width |
 |---|---|---|
 | Left | The product name; level one, the projects (with "＋" at the list's head), or level two, one project's intents (section 4); a footer of "machines" and "settings" | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
-| Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos and manager (section 6.1); the machines (section 6.2) | The rest |
+| Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos, manager and schedules (section 6.1); the machines (section 6.2) | The rest |
 | Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top, with no number on its label (decision 128; the user, 2026-12-02) | 340 to 640 px, 420 by default, dragged and remembered |
 
 The middle's switch is remembered per browser, not per intent: switching intents keeps
@@ -136,6 +136,7 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 | Approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, the request an agent waits on, which opens its card |
 | A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
+| A project's schedule: its instruction, its rule, when it is due, its actions | The project's schedules (middle, 6.1) | A run's card in the channel |
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
 | A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line, "mark read"); a row of the agent's waiting list (first line, "take back" on the user's own waiting message) |
 | The order of what waits for an agent | The agent's waiting list, at the top of its output (section 5.3) | "3 waiting" on the agent's line, which opens it |
@@ -151,7 +152,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/` | The last place the user was on, else level one of the left column and "pick a project" |
 | `/p/<project id>` | A project: middle its to-dos (6.1), right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
-| `…?view=flow\|code\|agents` | The middle's choice |
+| `…?view=flow\|code\|agents`; of a project, `…?view=merges\|todos\|manager\|schedules` | The middle's choice |
 | `…?view=code&line=<line id>&commit=<full id>` | The code view at that line and that commit of it (where a merge gate's commit leads); without the commit, the whole line |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
 | `…?task=<task id>&finding=<finding id>` | The same, with that finding of the review unfolded, marked and brought into view; without a task it is left out. Another finding of the same review, or none, is no new entry in the browser's history, wherever it is picked; nor is an address gone to again |
@@ -329,7 +330,7 @@ the intents are the list under it.
     line below.
   - Its manager's line (the crown, its line state as on level one; "start again" where
     section 5.3's table offers W6).
-  - **"项目页"**, then quietly "频道 · 合并 · 待办 · manager" and "›": the action that picks
+  - **"项目页"**, then quietly "频道 · 合并 · 待办 · manager · 定时指令" and "›": the action that picks
     the project itself (middle 6.1, right its channel). Picked, it is drawn as a picked row
     is (below).
 - **The list's head**: "intent" and, at its right end, "＋" (new intent, W8: title, goal,
@@ -446,7 +447,7 @@ it, none is an exception:
 - **A picked node**: a 2 px ink ring on its border; the nodes of a line picked in the key:
   a 2 px ink frame 2 px outside the node, the rest dimmed (5.1).
 - **A switch's picked choice** (the middle's flow / code / agents and merges / to-dos /
-  manager, the right column's conversation / needs you, the narrow bar's places): its text
+  manager / schedules, the right column's conversation / needs you, the narrow bar's places): its text
   in ink and semibold, its line (an underline, the narrow bar's top line) in ink. It is what
   is picked, not where the user acts (the manager's decision on the shell's review, 2026-12-04).
 - **The focus ring** (13): ink. The primary button and a link stay violet: they are where
@@ -1278,7 +1279,7 @@ the message's own place are how it shows.
 
 ### 6.1 A project (the user, 2026-12-02: «提议 4： 行»; the to-dos of decision 129)
 
-A switch at the top: **merges | to-dos | manager**. **It opens on the to-dos** (the
+A switch at the top: **merges | to-dos | manager | schedules**. **It opens on the to-dos** (the
 manager's addition, answered with the same «行»): a project picked shows its roadmap first,
 and the switch keeps no other choice between visits. Nothing here lists the intents.
 
@@ -1352,6 +1353,32 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   running or closed; a closed one has "start again" (W6) on its line. The project's read
   carries it (14.1), so the left column and the middle draw the same row (the manager's
   answer for P7).
+- **Schedules** (R28, W42; `projects/Schedules.tsx`, `ScheduleForm.tsx`; what a schedule does:
+  [runtime.md](runtime.md) 6.1), in the order made.
+  - **Each row**: the instruction's first line with something in it; its rule ("Daily at 08:00
+    (Asia/Tokyo)", "Every 3.5 hours"); **Next**, in the browser's time, "Due, waits for the last run"
+    once that time has passed and a run has not ended, or "Paused"; **Last**, when it was sent with
+    section 9's words for it, a link that opens the run in the channel. One that did not take effect,
+    was not delivered any more or cannot be confirmed has the colour of what has stopped.
+  - **Run now** sends the last run the row shows, so that two presses on it start one (W42). It stays
+    off for five seconds after a press, also when another Last is read meanwhile, and while the last
+    run has not ended or the schedule is paused. **Pause** and **Resume** have one place, as wide as
+    the longer word. **Change** and **Delete** are behind the row's "⋯"; Delete asks once.
+  - **The form** stands in the row's place, or above the list for a new one: the instruction; daily at
+    a time in a zone, the browser's for a new one, or every N hours, half hours from 0.5 to 24. Under
+    the rule stands what it comes to: for a daily one its first run if it is saved now, which the
+    service tells (R28), in the browser's time, asked again once it has passed; for an interval that it
+    counts from the save, and how many regular runs 24 hours can have. The rule it has already keeps
+    and shows Next; a paused schedule shows "Paused". What the user leaves alone in the form is sent
+    as it is now, not as it was when the form opened. A refusal stands beside the field it is of.
+  - **What a write leaves running** is said by Pause (the button's tip), by Save and by Delete, once the
+    schedule has run: that the work of earlier runs goes on, and, while the last run has not ended, that it is
+    asked back and may still start.
+  - **The notice** of the form says what the manager may do by an instruction alone. In the form and
+    above the list stands a link to each of the two texts of the rules that a run is worked by, for
+    running the work and for the manager, while that text is empty.
+  - **Nothing moves by itself**: a schedule made in another window waits behind "N new", one deleted
+    there keeps its place and says so.
 - A project with no intent: "no intents started yet: start one from the to-dos, or tell
   the manager what you want in the conversation". It shows while the project has no intent
   under way and none ended, whatever the to-dos hold (the manager's answer for P7): both
@@ -2220,6 +2247,7 @@ all the same and refused in place.
 | W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded: what the answer to the save says until a read that began after it comes, also when its question was closed meanwhile. So a refused press moves nothing. While one save is under way, on or off, the switch cannot be pressed, also after its question or the settings were closed and opened again | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W2b | Save one of the project's three texts of rules | Left, level two's head, "⋯" → the project's rules (section 4) | — | In place; from an older version refused, with the way to the present text |
+| W42 | Make, change, pause, resume, run now or delete a schedule | The project's schedules (6.1) | delete: once | In place, its row read again; a refusal in the row, in the form beside what it is of |
 | W2d | Accept or decline a suggested change of one | The same window, under the whole change; never on a card | — | In place; refused once it was answered or another text took its place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
@@ -2358,7 +2386,7 @@ on the page. The user asks the teamlead in its channel.
 | ⌘K / Ctrl+K | Go to: projects, intents and tasks by name (`i14`, `i14#5`) and title; tasks **after the cutover** (the user, 2026-12-13, «a») |
 | ⌘B / Ctrl+B | Fold the left column |
 | ⌘\ / Ctrl+\ | Fold the right column |
-| 1 / 2 / 3 (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager) |
+| 1 / 2 / 3, and 4 for a project (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager / schedules) |
 | G then M | The machines in the middle |
 | G then C / G then N | The right column: conversation / needs you (decision 128) |
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
@@ -2423,6 +2451,8 @@ not designs of this file.
 | `GET /api/projects/{id}/intents?state=under_way` | R4 | Intents under way (draft, delegated) in rank order, without needs-you numbers: the agents' `intent list` ([agents-cli.md](agents-cli.md) 2.3); the page reads the sidebar | Whole | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
 | `GET /api/projects/{id}/rules` | R2b | The three texts of rules, for everyone, for running the work, for the manager: each with its version in force, its text and since when, and the suggestion that waits, with its text, its agent and its message; and the most bytes a text takes | Whole | `projects` |
+| `GET /api/projects/{id}/schedules` | R28 | The active and the paused schedules in the order made, each with its last run and what section 9 says of that; the suggestions that wait; the most bytes an instruction takes | Whole | `projects`, `chat`, `agents` |
+| `GET /api/projects/{id}/schedules/first?at=&zone=` | R28 | When a daily rule would first run, were it put in force now | — | `projects` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
 | `GET /api/projects/{id}/put-off` | R21 | The findings put off in every intent of the project, `deferred` or `scheduled`: the findings (`items`), each with its review's name and its intent's id, by level, then the longest put off; each of those intents once (`intents`): number, title, whether it can be given work (`takes`) | Whole | `intent(project_id)`, `task(intent_id)`, `finding(task_id)` |

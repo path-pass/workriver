@@ -1,0 +1,199 @@
+// A project's schedules (page.md 6.1): what its manager is told at a time of the day or every few
+// hours, in the user's words. Each with its rule, when it is due and how its last run ended; run
+// now, pause and resume on the row, change and delete behind its "⋯". The rows stay where they are
+// until the user acts: one made elsewhere waits behind "N new", one deleted there says so.
+import { useEffect, useState } from 'react'
+import { Ellipsis, Plus } from 'lucide-react'
+import { visible } from '@/content/visible'
+import { contentLang } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { ActionItem, ActionMenu } from '@/ui/ActionMenu'
+import { Tip } from '@/ui/Tip'
+import { Button } from '@/ui/primitives/button'
+import { useAct } from '../api/act'
+import * as calls from '../api/calls'
+import { notRead, type Receipt } from '../api/client'
+import { useLive } from '../api/useLive'
+import type { LastRun, ProjectSchedules, Schedule } from '../api/wire'
+import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
+import { useOpening, useOpenMessage } from '../app/openMessage'
+import { TONE } from '../app/roles'
+import { useSaidWords } from '../chat/StateLine'
+import { useChatText } from '../chat/text'
+import { useMinute } from '../lib/clock'
+import { useKept } from '../lib/kept'
+import { ActDialog } from './forms'
+import { Earlier, EmptyRules, ScheduleForm } from './ScheduleForm'
+import { called, failed, runs } from './schedule'
+import { useProjectsText } from './text'
+
+/** How long "Run now" stays off after a press, whatever is read meanwhile. */
+const HELD = 5000
+
+export function Schedules({ project }: { project: string }) {
+  const { t } = useProjectsText()
+  const live = useLive(`schedules:${project}`, ['projects', 'deliveries'], () => calls.schedules(project))
+  // What a write of this view answered holds until the next read.
+  const [wrote, setWrote] = useState<{ over: ProjectSchedules; now: ProjectSchedules } | null>(null)
+  const now = live.data && wrote?.over === live.data ? wrote.now : live.data
+  const kept = useKept(now?.items, s => s.id)
+  const [adding, setAdding] = useState(false)
+  if (now === undefined) return live.error !== undefined ? <FailedRead error={live.error} retry={live.retry} /> : <Placeholder />
+  const answered = (r: Receipt<ProjectSchedules>) => {
+    if (!notRead(r)) setWrote({ over: live.data!, now: r })
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto" data-schedules="">
+      <div className="@container/schedules mx-auto flex max-w-[860px] flex-col gap-2 px-5 py-4">
+        <div className="flex items-center gap-3">
+          <EmptyRules project={project} />
+          <button type="button" className={cn('ml-auto flex-none text-xs text-ink underline underline-offset-2', kept.came.length === 0 && 'invisible')} data-fresh="" onClick={kept.again}>
+            {t('putOff.fresh', { count: kept.came.length })}
+          </button>
+          <Button size="xs" variant="outline" onClick={() => setAdding(true)} data-add-schedule="">
+            <Plus aria-hidden size={12} />
+            {t('schedules.add')}
+          </Button>
+        </div>
+        {adding && (
+          <ScheduleForm
+            project={project}
+            onCancel={() => setAdding(false)}
+            onSaved={r => {
+              setAdding(false)
+              answered(r)
+              // In the order made, the newest is the last.
+              const made = notRead(r) ? r.written.schedule : r.items.at(-1)?.id
+              if (typeof made === 'string') kept.own(made, 'comes')
+            }}
+          />
+        )}
+        {kept.shown.length === 0 ? (
+          <p className="py-3 text-sm text-ink-2">{t('rules.never')}</p>
+        ) : (
+          <ol className="flex flex-col">
+            {kept.shown.map(({ row, settled }) => (
+              <li key={row.id} className="border-b border-line" data-schedule={row.id}>
+                <Row project={project} schedule={row} gone={settled} onAnswer={answered} onDeleted={() => kept.own(row.id, 'goes')} />
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** One schedule. `gone`: it was deleted elsewhere. */
+function Row({ project, schedule: s, gone, onAnswer, onDeleted }: { project: string; schedule: Schedule; gone: boolean; onAnswer: (r: Receipt<ProjectSchedules>) => void; onDeleted: () => void }) {
+  const { t } = useProjectsText()
+  const act = useAct()
+  const [open, setOpen] = useState<'change' | 'delete' | null>(null)
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (!held) return
+    const off = setTimeout(() => setHeld(false), HELD)
+    return () => clearTimeout(off)
+  }, [held])
+  const paused = s.state === 'paused'
+  const next = <Next schedule={s} gone={gone} />
+  const answered = (done: { value: Receipt<ProjectSchedules> } | null) => done && onAnswer(done.value)
+  if (open === 'change') {
+    return (
+      <div className="py-2">
+        <ScheduleForm project={project} schedule={s} next={next} onCancel={() => setOpen(null)} onSaved={r => (setOpen(null), onAnswer(r))} />
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-1 py-2.5">
+      <div className="flex items-center gap-1">
+        <b className="mr-auto min-w-0 truncate text-sm font-[600]" lang={contentLang(s.text)}>{visible(called(s.text))}</b>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={gone || held || act.busy || paused || runs(s.last)}
+          onClick={() => {
+            setHeld(true)
+            void act.run(() => calls.runSchedule(s.id, s.last?.message ?? null)).then(answered)
+          }}
+        >
+          {t('schedules.run')}
+        </Button>
+        <Tip text={paused || s.last === null ? null : <div><Earlier schedule={s} /></div>}>
+          {/* The same place for both, as wide as the longer: a second click is the same button's. */}
+          <Button size="xs" variant="ghost" className="grid" disabled={gone || act.busy} onClick={e => e.detail <= 1 && void act.run(() => calls.setSchedule(s.id, paused ? 'resume' : 'pause')).then(answered)}>
+            {(['pause', 'resume'] as const).map(a => <span key={a} className={cn('col-start-1 row-start-1', (a === 'resume') !== paused && 'invisible')}>{t(`schedules.${a}`)}</span>)}
+          </Button>
+        </Tip>
+        <ActionMenu
+          busy={act.busy}
+          align="end"
+          className="w-40"
+          trigger={
+            <button type="button" disabled={gone} aria-label={t('todos.menu', { title: visible(called(s.text)) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink disabled:opacity-50">
+              <Ellipsis aria-hidden size={14} />
+            </button>
+          }
+          items={
+            <>
+              <ActionItem onAct={() => setOpen('change')}>{t('schedules.change')}</ActionItem>
+              <ActionItem onAct={() => setOpen('delete')}>{t('schedules.delete')}</ActionItem>
+            </>
+          }
+        />
+      </div>
+      <div className="grid gap-x-4 gap-y-0.5 text-xs text-ink-2 @md/schedules:grid-cols-2">
+        <span className="truncate" data-rule="">
+          {s.rule.kind === 'daily' ? t('schedules.daily', { time: visible(s.rule.at), zone: visible(s.rule.zone) }) : t('schedules.every', { count: s.rule.minutes / 60 })}
+        </span>
+        <span className="truncate">{next}</span>
+        <Last last={s.last} />
+      </div>
+      {act.error !== null && <RefusalLine error={act.error} />}
+      {open === 'delete' && (
+        <ActDialog
+          open
+          onOpenChange={o => !o && setOpen(null)}
+          title={t('schedules.deleteTitle')}
+          ask={called(s.text)}
+          submit={t('schedules.delete')}
+          danger
+          onSubmit={async () => {
+            onAnswer(await calls.setSchedule(s.id, 'delete'))
+            onDeleted()
+          }}
+        >
+          <div className="flex flex-col gap-1 text-sm text-ink-2"><Earlier schedule={s} /></div>
+        </ActDialog>
+      )}
+    </div>
+  )
+}
+
+/** When it is due; a paused one is not. */
+function Next({ schedule: s, gone }: { schedule: Schedule; gone: boolean }) {
+  const { t, when } = useProjectsText()
+  const now = useMinute(s.next_at_ms !== null)
+  if (gone) return t('schedules.deleted')
+  if (s.next_at_ms === null) return t('schedules.paused')
+  return s.next_at_ms <= now && runs(s.last) ? t('schedules.due') : t('schedules.next', { when: when(s.next_at_ms) })
+}
+
+/** Its last run: when it was sent, and where it is or how it ended; it opens the run. */
+function Last({ last }: { last: LastRun | null }) {
+  const { t, when } = useProjectsText()
+  const { t: chat } = useChatText()
+  const words = useSaidWords()
+  const run = useOpening(useOpenMessage())
+  if (last === null) return <span>{t('schedules.notRun')}</span>
+  const { take_back } = last.said
+  const how = [words(last.said), take_back === 'asked' && chat('takeBack.asked'), take_back === 'too_late' && chat('takeBack.tooLate')]
+  const said = visible(t('schedules.last', { when: when(Date.parse(last.sent_at)), how: how.filter(Boolean).join(' · ') }))
+  return (
+    <div className="@md/schedules:col-span-2 min-w-0">
+      <button type="button" title={said} className={cn('block max-w-full truncate underline underline-offset-2 hover:text-ink', failed(last) && TONE.hold)} onClick={() => run.open(last.message)}>{said}</button>
+      {run.refused !== null && <RefusalLine error={run.refused} />}
+    </div>
+  )
+}
