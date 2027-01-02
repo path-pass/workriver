@@ -647,10 +647,12 @@ async function smallPages(page: Page) {
     await route.fulfill({ response, json: body })
   })
   const list = page.locator('[data-conversation-list]')
-  const above = async (id: string) => {
-    const b = await boxes(list, id)
-    return b !== undefined && b.t.y + b.t.height <= b.l.y
-  }
+  // Its row, as the page measures it: a block's margin is in it, below what the block draws.
+  const above = (id: string) =>
+    list.evaluate((l, id) => {
+      const row = l.querySelector(`[data-message="${CSS.escape(id)}"]`)?.closest('[data-row]')
+      return row != null && row.getBoundingClientRect().bottom <= l.getBoundingClientRect().top
+    }, id)
   const inView = async (id: string) => {
     const b = await boxes(list, id)
     return b !== undefined && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height
