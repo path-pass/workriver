@@ -14,7 +14,7 @@ mod rules;
 pub(crate) mod store;
 
 pub use rules::{BRIEF_TEXT_MOST, BriefRules, Proposed, RulesPosts, TextRules, answer_rules, project_rules, propose_rules, save_rules};
-pub(crate) use rules::{suggestions, brief_rules, rules_audience};
+pub(crate) use rules::{brief_rules, rules_audience, suggestions};
 pub use store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
 
 use store::{Own, Port};

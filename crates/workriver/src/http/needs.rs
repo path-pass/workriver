@@ -1,11 +1,12 @@
-//! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates
-//! waiting, approvals pending (R10, without their answers: the row draws none), questions that
-//! wait, changes of the rules suggested and sign-ins expired come whole, oldest first, as do the tasks an agent stopped on, the intents whose teamlead does not
-//! run and the projects whose manager is not started again; the unread messages to the user come
-//! as the first page of the `unread` list over every place, by conversation and then `pos`
-//! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. The machines cut off with
-//! work waiting come whole, the longest first. What the service itself keeps failing at is one
-//! line, of this process's memory ([`crate::agents::failing`]).
+//! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates waiting,
+//! approvals pending (R10, without their answers: the row draws none), questions that wait, changes
+//! of the rules suggested and sign-ins expired come whole, oldest first, as do the tasks an agent
+//! stopped on, the intents whose teamlead does not run and the projects whose manager is not
+//! started again; the unread messages to the user come as the first page of the `unread` list over
+//! every place, by conversation and then `pos` (21.2 rule 4), with `next` to go on by
+//! `GET /api/unread?after=`. The machines cut off with work waiting come whole, the longest first.
+//! What the service itself keeps failing at is one line, of this process's memory
+//! ([`crate::agents::failing`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

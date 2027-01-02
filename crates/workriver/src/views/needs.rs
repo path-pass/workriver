@@ -352,10 +352,10 @@ fn doing<'a>(b: &Sqlite, view: &View<'_>, agents: impl Iterator<Item = &'a Agent
 }
 
 /// How many things wait for the user in each scope (page.md 4, the needs-you number): gates
-/// waiting, approvals pending, questions that wait, changes of the rules suggested, tasks and
-/// teams that stand still ([`halted`]), reviews to decide ([`ToDecide`]) and unread messages to the user, by project (over its channel
-/// and all its intents) and by intent (its channel and threads). A manager's approval, which
-/// has no intent, counts for its project alone.
+/// waiting, approvals pending, questions that wait, changes of the rules suggested, tasks and teams
+/// that stand still ([`halted`]), reviews to decide ([`ToDecide`]) and unread messages to the user,
+/// by project (over its channel and all its intents) and by intent (its channel and threads). A
+/// manager's approval, which has no intent, counts for its project alone.
 #[derive(Default)]
 pub struct Counts {
     pub projects: BTreeMap<ProjectId, u32>,

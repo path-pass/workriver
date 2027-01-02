@@ -1442,12 +1442,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         Ok(())
     }
 
-    /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by
-    /// workriver once it is idle, none of its requests is pending, no question of its own waits
-    /// for the user and no delivery to it is waiting or in progress (permissions.md 7.3; README 5.2), all read in its own unit. What
-    /// waits for it keeps it open: X3 runs again when that is settled. The manager is told
-    /// when the close is accounted, not here ([`Agents::team_closed`]). Run again, it closes
-    /// none twice.
+    /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by workriver
+    /// once it is idle, none of its requests is pending, no question of its own waits for the user
+    /// and no delivery to it is waiting or in progress (permissions.md 7.3; README 5.2), all read
+    /// in its own unit. What waits for it keeps it open: X3 runs again when that is settled. The
+    /// manager is told when the close is accounted, not here ([`Agents::team_closed`]). Run again,
+    /// it closes none twice.
     #[deny(dead_code)]
     pub(crate) fn close_finished_teamleads(&self, ids: &[AgentId]) -> Result<Each<AgentId>, Error> {
         let one = |id: &AgentId| {

@@ -142,6 +142,40 @@ fn a_kept_suggestion_from_another_is_refused_the_same_with_and_without_rules() {
     r.one("SELECT count(*)=2 FROM project_rules", &[]);
 }
 
+/// `--ask` and `chat settle` of an agent cut off: applied in their order, also after it was started
+/// again; a settling the user's answer came before is refused, and both are once the agent is closed.
+#[test]
+fn a_kept_question_and_its_settling_are_applied_after_a_restart_and_refused_after_a_close() {
+    let r = Rig::new();
+    let w = &r.w;
+    let m = &w.manager.id;
+    let kept = |path: &str, body: Value| {
+        let mut h = r.command(m, path);
+        h["kept"] = json!(true);
+        r.send(&h, &body.to_string(), 200)
+    };
+    let ask = |title: &str| kept("/api/chat/post", json!({"place":format!("project:{}", w.project),"text":"","ask":{"title":title}}));
+    let settle = |card: &str| kept(&format!("/api/questions/{card}/settle"), json!({}));
+    let mut row = w.n.row_of(m);
+    row.generation += 1;
+    w.n.put_row(&row);
+    let [one, two] = ["One?", "Two?"].map(|title| id(ask(title)["recorded"].clone()));
+    assert_eq!(settle(&one).get("refused"), None);
+    let card = crate::ids::MessageId::parse(&two).unwrap();
+    let answer = crate::inputs::Post {
+        place: workriver_chat::Place::thread(workriver_chat::Channel::Project(w.project.clone()), card),
+        to: Some(workriver_chat::Recipient::Agent(m.clone())), text: "yes".into(), draft: Some(crate::ids::DraftId::parse(&two).unwrap()), files: vec![], ask: None,
+    };
+    crate::inputs::post(w.n.b, w.n.chat, &w.user, &answer).unwrap();
+    assert!(settle(&two)["refused"].as_str().unwrap().contains("was answered by the user"));
+    r.one("SELECT count(*)=2 FROM question WHERE id=?1 AND state='settled' OR id=?2 AND state='answered'", &[&one, &two]);
+    w.n.set_life(m, "closed", true);
+    for refused in [ask("Three?"), settle(&two)] {
+        assert_eq!(refused["refused"], format!("agent {m} is closed"));
+    }
+    r.one("SELECT count(*)=2 FROM question", &[]);
+}
+
 #[test]
 fn delivery_returns_one_set_of_findings() {
     let r = Rig::new();
