@@ -43,9 +43,8 @@ const f = fx as unknown as {
 
 const ALL: RecordKind[] = [
   'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'task_noted', 'task_dropped', 'task_held', 'finding', 'finding_noted', 'finding_decided', 'line', 'team', 'intent', 'todo',
-  'merge_request', 'merge_result', 'agent', 'approval', 'question', 'delivery_failed',
+  'merge_request', 'merge_result', 'agent', 'approval', 'question', 'delivery_failed', 'found_merged', 'rules', 'schedule', 'schedule_suggestion',
 ]
-const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo, f.asked.answered]
 const of = (t: Thread, kind: RecordKind) => t.find(m => m.record?.kind === kind)!
 
 // The conversation's agents, by the ids the records name: the page reads them (agents.ts).
@@ -55,6 +54,21 @@ const agent = (id: string, name: string): Agent => ({
 })
 const worker = of(f.threads.done, 'delivered').author as { kind: 'agent'; agent: string }
 const lead = of(f.threads.done, 'assigned').author as { kind: 'agent'; agent: string }
+// What the fixtures do not hold: a merge without the user's yes, a schedule's messages, a changed text of the rules.
+const found = { line: 2, branch: 'feat/x', commit: '3f9c2a7184d05be6c1f7a90be2d4416f0c83d5a9', base: 'main', machine: 'shop-server' }
+const foundMerged = (merged?: typeof found): Message => ({ ...f.todo, text: "the service's line", record: { kind: 'found_merged', id: 'l2', merged } })
+const PARAGRAPH = 'Scheduled instruction put in force by the user (every hour). Answer once.\n\nThe instruction:\n'
+const scheduled = (over: object): Message => ({
+  id: 'm1', project: 'p', pos: 1, kind: 'system', draft: null, place: { channel: { kind: 'project', id: 'p' }, root: null }, author: { kind: 'system' }, recipient: 'manager',
+  text: `${PARAGRAPH}Read the issues.\n\nThe instruction:\nagain`, long: false, created_at: '2027-01-02T07:00:00Z', record: { kind: 'schedule', id: 's1' }, attachments: [], ...over,
+}) as unknown as Message
+const suggestion = (state: string) => scheduled({ author: lead, recipient: 'human', text: 'It helps.', record: { kind: 'schedule_suggestion', id: 's1', schedule: { state } } })
+const answered = scheduled({ text: 'The user accepted your suggested schedule.', record: { kind: 'schedule_suggestion', id: 's1', schedule: { state: 'active' } } })
+const every: Message[] = [
+  ...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo, f.asked.answered,
+  foundMerged(found), scheduled({}), suggestion('proposed'), suggestion('declined'), answered,
+  scheduled({ text: 'The user changed this project’s rules.', record: { kind: 'rules', id: 'r1', rules: { audience: 'leads' } } }),
+]
 const failedTo = of(f.threads.failed, 'delivery_failed').record!.failed!.said.agent
 const agents = new Map([
   [worker.agent, agent(worker.agent, 'worker-3')],
@@ -118,13 +132,14 @@ it('every card is the record, with "copy id" of its record', async () => {
   }
 })
 
-it('in a channel a card the user answers is a block: a request, a question, a gate; every other lies on the ground', async () => {
+it('in a channel a card the user answers is a block: a request, a question, a gate, a suggested schedule; every other lies on the ground', async () => {
   const gate = (m: Message) => m.record?.kind === 'task' && m.record.task?.kind === 'gate'
+  const suggests = (m: Message) => m.record?.kind === 'schedule_suggestion' && m.author.kind === 'agent'
   const top = every.filter(m => m.record !== null && m.place.root === null)
   expect(top.some(gate)).toBe(true)
   for (const m of top) {
     await draw(m, () => {})
-    expect(host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), `${m.record!.kind}: ${m.text}`).toBe(['approval', 'question'].includes(m.record!.kind) || gate(m))
+    expect(host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), `${m.record!.kind}: ${m.text}`).toBe(['approval', 'question'].includes(m.record!.kind) || gate(m) || suggests(m))
     await draw(m)
     expect(host.querySelector('[data-talk-block]')).toBeNull()
   }
@@ -306,9 +321,6 @@ it("a merge asked and ended: the service's line and a link to the project's merg
 })
 
 describe("a merge without the user's yes", () => {
-  const found = { line: 2, branch: 'feat/x', commit: '3f9c2a7184d05be6c1f7a90be2d4416f0c83d5a9', base: 'main', machine: 'shop-server' }
-  const said = (merged?: typeof found): Message => ({ ...f.todo, text: "the service's line", record: { kind: 'found_merged', id: 'l2', merged } })
-
   it.each([
     ['en', 'In main without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine shop-server.'],
     ['zh-CN', '没经你同意就进了 main：提交 3f9c2a71，线 feat/x 的改动，在机器 shop-server 上看到的。'],
@@ -317,7 +329,7 @@ describe("a merge without the user's yes", () => {
     const previous = i18n.language
     await i18n.changeLanguage(lang)
     try {
-      await draw(said(found))
+      await draw(foundMerged(found))
       expect(text()).toContain(words)
       expect(text()).not.toContain("the service's line")
     } finally {
@@ -326,12 +338,12 @@ describe("a merge without the user's yes", () => {
   })
 
   it('is drawn as text: a name is no Markdown, and hides nothing', async () => {
-    await draw(said({ ...found, base: 'a`b`', machine: '**shop**\u202e' }))
+    await draw(foundMerged({ ...found, base: 'a`b`', machine: '**shop**\u202e' }))
     expect(text()).toContain('In a`b` without your yes: commit 3f9c2a71, the change of line feat/x, seen on machine **shop**⟨U+202E⟩.')
   })
 
   it("is the service's line when its facts are not there, as text too", async () => {
-    await draw({ ...said(), text: 'line 2, seen on machine **shop**\u202e' })
+    await draw({ ...foundMerged(), text: 'line 2, seen on machine **shop**\u202e' })
     expect(text()).toContain('line 2, seen on machine **shop**⟨U+202E⟩')
   })
 })
@@ -396,26 +408,21 @@ it('a record kind the page does not know is a fault, never an empty card (P3-1)'
 })
 
 describe('a schedule’s cards', () => {
-  const PARAGRAPH = 'Scheduled instruction put in force by the user (every hour). Answer once.\n\nThe instruction:\n'
-  const card_ = (over: object): Message => ({
-    id: 'm1', project: 'p', pos: 1, kind: 'system', draft: null, place: { channel: { kind: 'project', id: 'p' }, root: null }, author: { kind: 'system' }, recipient: 'manager',
-    text: `${PARAGRAPH}Read the issues.\n\nThe instruction:\nagain`, long: false, created_at: '2027-01-02T07:00:00Z', record: { kind: 'schedule', id: 's1' }, attachments: [], ...over,
-  }) as unknown as Message
   const delivery = (over: object) => ({ kind: 'message', agent: worker.agent, word: 'not_delivered', reason: null, beside: null, since: null, take_back: null, ...over })
 
   it('a run: the instruction without what workriver says to the manager, also once it is read whole', async () => {
     full.mockResolvedValueOnce({ message: { text: `${PARAGRAPH}Read the issues, all of them.` } })
-    await draw(card_({ text: `${PARAGRAPH}Read the`, long: true }))
+    await draw(scheduled({ text: `${PARAGRAPH}Read the`, long: true }))
     expect(text()).toContain('Scheduled instruction you put in force')
     expect(text()).toContain('Read the')
     expect(text()).not.toContain('Answer once')
     await click('show all')
     await vi.waitFor(() => expect(text()).toContain('all of them'))
     expect(text()).not.toContain('Answer once')
-    await draw(card_({ id: 'm2' }))
+    await draw(scheduled({ id: 'm2' }))
     expect(text()).toContain('Read the issues. The instruction: again')
     // Without the line that ends workriver's words, all of it as it came.
-    await draw(card_({ id: 'm3', text: 'Scheduled instruction put in force by the user', long: true }))
+    await draw(scheduled({ id: 'm3', text: 'Scheduled instruction put in force by the user', long: true }))
     expect(text()).toMatch(/Scheduled instruction you put in force.*Scheduled instruction put in force by the user/)
   })
 
@@ -424,14 +431,14 @@ describe('a schedule’s cards', () => {
     [{ word: 'in_progress', take_back: 'too_late' }, 'came too late'],
     [{ word: 'taken_back', take_back: null }, 'taken back'],
   ])('a run that was asked back says so, with nothing to press', async (over, word) => {
-    await draw(card_({ delivery: delivery(over) }))
+    await draw(scheduled({ delivery: delivery(over) }))
     expect(card().querySelector('[data-take-back]')!.textContent).toBe(`· ${word}`)
     expect([...card().querySelectorAll('button')].map(b => b.textContent)).not.toContain('take back')
   })
 
   it.each([['proposed', 'Waits for your answer', 'answer it'], ['active', 'Accepted', 'see it'], ['deleted', 'Accepted', 'see it'], ['declined', 'Declined', 'see it'], ['outdated', 'Replaced', 'see it']])('a suggestion that is %s', async (state, word, link) => {
     moved.length = 0
-    await draw(card_({ author: { kind: 'agent', agent: lead.agent }, recipient: 'human', text: 'It helps.', record: { kind: 'schedule_suggestion', id: 's1', schedule: { state } } }))
+    await draw(suggestion(state))
     expect(text()).toContain(`Suggests a scheduled instruction· ${word}`)
     expect(text()).toContain('It helps.')
     await click(link)
@@ -439,7 +446,7 @@ describe('a schedule’s cards', () => {
   })
 
   it('workriver’s word on the answer is its sentence', async () => {
-    await draw(card_({ text: 'The user accepted your suggested schedule.', record: { kind: 'schedule_suggestion', id: 's1', schedule: { state: 'active' } } }))
+    await draw(answered)
     expect(text()).toContain('The user accepted your suggested schedule.')
     expect(text()).not.toContain('Suggests')
   })

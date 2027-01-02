@@ -1564,9 +1564,9 @@ conversation stays the one that was open.
   task's own thread is not drawn in it, its head saying the same, unless an address names it.
   This changes neither "needs you" nor what counts as read nor what is delivered.
 - **In a channel a topic is a block** (`--talk-block` on `--talk-ground`), its replies line in
-  it; so is a card the user answers: a request, a question, a gate. What workriver says and a
-  run of folded messages lie on the ground between them, without one. A thread is one topic and
-  has no blocks.
+  it; so is a card the user answers: a request, a question, a gate, a schedule the manager
+  suggests. What workriver says and a run of folded messages lie on the ground between them,
+  without one. A thread is one topic and has no blocks.
 - **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
   and in its thread; a question's card has its first question there. It ends at `。？！`, or at `.?!` before a space or
   the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
