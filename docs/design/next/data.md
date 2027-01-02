@@ -163,20 +163,22 @@ triggers and views) in a fixed order, byte for byte, with
 This catches changes to types, constraints and indexes that the data service's checks
 at open (section 4 item 4) would miss. It cannot detect a change to a reader alone.
 `second_schema_is_kept` does the same for the main file at version 2, with
-`main-schema-2.sql`.
+`main-schema-2.sql`, and `third_schema_is_kept` at version 3, with `main-schema-3.sql`.
 
 **Until a version is in `main`**, a change may still edit its step. Recreate any affected
 development databases, and write its SQL file again:
 
 ```sh
-WORKRIVER_SAVE_SCHEMA_2=1 cargo test -p workriver --lib second_schema_is_kept
+WORKRIVER_SAVE_SCHEMA_3=1 cargo test -p workriver --lib third_schema_is_kept
 ```
 
 The test deliberately fails after saving the file. Review the SQL changes, unset
-`WORKRIVER_SAVE_SCHEMA_2` and run the test again. The switch is for before the merge alone: nobody
-uses it once version 2 is in `main`. Version 1's files have no such switch.
+`WORKRIVER_SAVE_SCHEMA_3` and run the test again. The switch is for before the merge alone: nobody
+uses it once version 3 is in `main`. Version 2 is, so its own switch is used no more; version 1's
+files have none.
 
-**The main file is at version 2**, which added `project_rules` (section 6.1).
+**The main file is at version 3.** Version 2 added `project_rules`, version 3 the column
+`project.merge_yes`, `user` in every project there was (section 6.1).
 
 ### Main, output and machine databases
 
@@ -266,6 +268,7 @@ deliveries, moved in the unit that writes a delivery's row ([delivery.md](delive
 | `manager_harness`, `manager_model?` | What the project's manager runs |
 | `lead_harness`, `lead_model?` | Default for an intent's teamlead |
 | `start_try` INTEGER | Raised by the user's `project start-again`. The manager's `agent.launch_try` is the request last taken up |
+| `merge_yes` | Whose yes a new merge request needs when its line and commit have no merge gate: `user` (the default) or `none` (README section 5.6). Written by the user alone (W2). Since version 3, so the last column |
 
 **`project_rules`** `+u` — one version of one of a project's three texts of rules: what the
 user wants its agents to keep to. What a row holds never changes after it is written, but for
@@ -472,21 +475,21 @@ it is worked out from its tasks and findings in the read ([task-panel.md](task-p
 |---|---|
 | `intent_id`, `no`, `line_id` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind: `task add` without one is refused, saying how to make one. A gate put before a task is on that task's |
 | `kind` | `implement` / `review` / `tests` / `gate` / `design` / `research` |
-| `subkind?` | A review's or a gate's own kind, as its name: `code-review` (when none is given), `security-review`, `architecture-review`; `deploy`, `test`, `decide`. A text that `work` checks against its list when the task is made (`work/kinds.rs`), with no closed column here, so that a longer list changes no data (the user, 2026-12-26: «种类在代码里，再分能用外部定义», after the cutover). Set at `task add` and not edited |
+| `subkind?` | A review's or a gate's own kind, as its name: `code-review` (when none is given), `security-review`, `architecture-review`; `deploy`, `test`, `decide`, `merge`. A text that `work` checks against its list when the task is made (`work/kinds.rs`), with no closed column here, so that a longer list changes no data (the user, 2026-12-26: «种类在代码里，再分能用外部定义», after the cutover). Set at `task add` and not edited |
 | `made_by`, `started_at?`, `delivered_at?` | Who made it (`human` or an agent's id, as `start_by`), when it was started and when it was first delivered, each written by the update that changes the state. When it was made is `created_at` |
 | `title`, `text` | |
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
 | `agent_id?` | An agent of the intent's team; empty for a gate. A blind task's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
 | `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
-| `reviews?`, `reviewed_sha?` | A review of code: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `reviews` is empty for a review of an output (`task_input`, use `review`), which needs no commit, and for one that names neither, which does. `tests` may name the commit they ran on in the same column |
+| `reviews?`, `reviewed_sha?` | A review of code: which task, and the full id of the reviewed commit (40 or 64 lowercase hex digits). `reviews` is empty for a review of an output (`task_input`, use `review`), which needs no commit, and for one that names neither, which does. `tests` may name the commit they ran on in the same column. **A merge gate's is the commit it asks about**: always there, never changed, and no other gate has one. |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `counted?` | What the delivery counted, written in its unit: the checks recorded by then (`passed`, `failed`, `not_said`) and its findings (`p1`, `p2`, `p3`), a JSON object. The teamlead's notice, given again or not, and the page's line of the delivery read it; what is recorded later changes none of it, and no id or clock says what came before. A task is delivered once |
 | `dropped_by?`, `dropped_at?`, `dropped_why?` | Who said it is no longer needed (`human` or an agent), when, and why, written once with `state = dropped`. Empty in a row dropped before these were kept |
 | `options?`, `picked?` | A `decide` gate that asks which (task-panel.md 2.5): a JSON list of `{id, label, needs_note}` in the order shown, edited only before it waits; and the id its answer picked, or `other` |
 | `blocks?` | A gate put before a task ([task-panel.md](task-panel.md) 2.15): that task. Written when the gate is made and never changed; no foreign key, as nowhere here. The dependency is a row of `task_dep` too |
-| `result?`, `answer_id?` | A gate: `done` / `problem` / `answered`, and the answer that completed it |
+| `result?`, `answer_id?` | A gate: `done` / `problem` / `answered`, and the answer that completed it. A merge gate's yes is `done`, its no `problem` |
 | `card_message_id?` | A gate: the message that shows it waiting to the user (its card, [page.md](page.md) 8.2), written in the unit that makes it wait. Chat's `message` is never read for it |
 
 Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks: (`updated_at`,

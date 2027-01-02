@@ -121,7 +121,7 @@ function useDrawn(r: InboxRow, { titles, names, machines }: Naming, openMessage:
       return {
         kind: 'gate', icon: kindIcon({ kind: 'gate', subkind: g.subkind }, 'you'),
         title: <><span className="font-mono">{g.name}</span> <span className="font-normal opacity-70">{kindName(intents.t, { kind: 'gate', subkind: g.subkind, choice: g.choice })}</span> {visible(g.title)}</>, lang: contentLang(g.title),
-        meta: <Place project={project(g.project)} thing={g.line.title} />,
+        meta: <>{g.commit && <span className="flex-none font-mono" data-commit="">{g.commit.slice(0, 8)}</span>}<Place project={project(g.project)} thing={g.line.title} /></>,
         open: middle,
       }
     }

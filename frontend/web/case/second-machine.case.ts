@@ -180,9 +180,9 @@ test('fix search, delegated from the page, is done in the second machine’s dir
 
   // The worker asks; nothing is run until the user allows it here.
   const come = right.getByRole('button', { name: /^\d+ new$/ })
-  const needs = async (kind: string) => {
+  const needs = async (kind: string, of = '') => {
     await right.getByRole('tab', { name: 'Needs you' }).click()
-    const row = right.locator(`[data-row="${kind}"]`)
+    const row = right.locator(`[data-row="${kind}"]${of}`)
     await expect(come.or(row).first()).toBeVisible()
     if (await come.isVisible()) await come.click()
     await row.getByRole('button').first().click()
@@ -198,8 +198,13 @@ test('fix search, delegated from the page, is done in the second machine’s dir
   expect(c.ran()).toContain('$ sh check.sh\nfound: the river case')
   expect(check()).toEqual(before)
 
+  const answer = page.locator('[data-task-panel] [data-gate-form]').getByRole('button', { name: 'Submit' })
   await needs('gate')
-  await page.locator('[data-task-panel] [data-gate-form]').getByRole('button', { name: 'Submit' }).click()
+  await answer.click()
+  await needs('gate', ':has([data-commit])')
+  await expect(page.locator('[data-task-panel] [data-fact="merge"]')).toHaveText('feat/fix-search into main (search)')
+  await page.locator('[data-task-panel]').getByRole('radio', { name: /^Yes/ }).click()
+  await answer.click()
   await left.getByRole('button', { name: /ended \(1\)/ }).click()
   await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
 
@@ -293,10 +298,11 @@ test.describe('one repository, a team on each of two machines', () => {
 
     await step('1. the commits of both, in the code and on their tasks', async () => {
       for (const [intent, branch] of [['i1', 'feat/here'], ['i2', 'feat/there']] as const) {
+        // The commit first: code opened on the branch while it is empty would wait for "read again".
+        await made(intent, ['Add first.txt'])
         await open(intent, 'Code')
         await shows(['first.txt'])
         await expect(code.locator('[data-line]').filter({ hasText: branch })).toHaveCount(1)
-        await made(intent, ['Add first.txt'])
       }
     })
 
@@ -338,8 +344,13 @@ test.describe('one repository, a team on each of two machines', () => {
       await open('i1', 'Flow')
       await tell('Deliver it.')
       await expect(left.locator('[data-intent="i1"]')).toContainText('Needs you')
+      // The change, and then its merge.
+      const panel = middle.locator('[data-task-panel]')
       await middle.getByRole('button', { name: /^i1#2 / }).click()
-      await middle.locator('[data-task-panel]').getByRole('button', { name: 'Submit' }).click()
+      await panel.getByRole('button', { name: 'Submit' }).click()
+      await middle.getByRole('button', { name: /^i1#3 / }).click()
+      await panel.getByRole('radio', { name: /^Yes/ }).click()
+      await panel.getByRole('button', { name: 'Submit' }).click()
       await left.getByRole('button', { name: /ended \(1\)/ }).click()
       await expect(left.locator('[data-intent="i1"]')).toContainText('Done')
       expect(await c.gitOn('a', '--git-dir', c.remote, 'log', '-1', '--format=%s', 'main')).toBe('Add first.txt')

@@ -174,7 +174,7 @@ export const rules = (project: string) => http().get<ProjectRules>(`/api/project
 export const saveRules = (project: string, r: RulesIn): Promise<Receipt<ProjectRules>> => http().post(`/api/projects/${enc(project)}/rules`, r)
 export const answerRules = (suggestion: string, accept: boolean): Promise<Receipt<ProjectRules>> => http().post(`/api/rules/${enc(suggestion)}/${accept ? 'accept' : 'decline'}`)
 
-type ProjectReceipt = Receipt<ProjectNow>
+export type ProjectReceipt = Receipt<ProjectNow>
 type RepositoryReceipt = Receipt<RepositoryNow>
 export const addProject = (p: ProjectIn): Promise<ProjectReceipt> => http().post('/api/projects', p)
 export const editProject = (id: string, p: ProjectEditIn): Promise<ProjectReceipt> => http().post(`/api/projects/${enc(id)}/edit`, p)

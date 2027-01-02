@@ -30,9 +30,12 @@ pub const NOT_AN_ADDITION: &str = "coalesce(record_kind, '') NOT IN ('finding_no
 /// The message of findings put off that the user picked (`pick` there), beside the messages too.
 pub const NOT_PICKED: &str = "(record_kind IS NOT 'intent' OR text NOT LIKE 'The user picked %')";
 
-/// How many messages the store holds, but those of what the user picked.
+/// The posts of the merge gates (`agree` there), beside the messages as [`NOT_AN_INPUT`]'s are.
+const NOT_AGREED: &str = "coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE subkind = 'merge')";
+
+/// How many messages the store holds, but those of what the user picked or agreed to merge.
 pub fn messages(b: &Sqlite) -> Result<i64, workriver_unit::Fault> {
-    b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row(&format!("SELECT COUNT(*) FROM message WHERE {NOT_PICKED}"), [], |r| r.get(0)).map_err(crate::store::fault) })
+    b.read(|v| -> Result<i64, workriver_unit::Fault> { v.conn().query_row(&format!("SELECT COUNT(*) FROM message WHERE {NOT_PICKED} AND {NOT_AGREED}"), [], |r| r.get(0)).map_err(crate::store::fault) })
 }
 
 /// Rows per table of a store, by name.

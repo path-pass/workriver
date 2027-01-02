@@ -458,12 +458,14 @@ pub struct TaskParts {
     /// The files of its delivery, its evidence, its findings, the finding that caused it and
     /// the notes of all of them, by the record they belong to. In the task's own read: of the records given here alone.
     pub files: BTreeMap<Owner, Vec<Attachment>>,
+    /// Of a merge gate: what its commit and its line show (R9). In the task's own read.
+    pub merge: Option<merges::Asked>,
 }
 
 pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<TaskParts, Error> {
     let detail = work::show_task(b, view, others, c, id)?;
     let answers = if detail.task.kind == work::Kind::Gate { part(inputs::gate_answers(b, view, c, id))? } else { None };
-    Ok(TaskParts { detail, answers, causes: Vec::new(), cause_notes: Vec::new(), led_to: None, told: BTreeMap::new(), files: BTreeMap::new() })
+    Ok(TaskParts { detail, answers, causes: Vec::new(), cause_notes: Vec::new(), led_to: None, told: BTreeMap::new(), files: BTreeMap::new(), merge: None })
 }
 
 /// The task's own read (`tasks/{id}`): [`task`] with the finding that caused it, and the names
@@ -471,6 +473,7 @@ pub fn task(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &
 /// gets neither: each of the two reads refuses it (R8).
 pub fn task_alone(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, id: &TaskId) -> Result<(TaskParts, Option<BTreeMap<String, names::Named>>), Error> {
     let mut parts = task(b, view, others, c, id)?;
+    parts.merge = part(merges::asked(b, view, c, &parts.detail.task))?.flatten();
     for f in &parts.detail.task.causes {
         if let Some(f) = part(work::show_finding(b, view, c, f))? {
             parts.cause_notes.extend(work::additions(b, view, c, &f)?);

@@ -204,6 +204,17 @@ describe('the groups and their rows (7.2)', () => {
     expect(shown).toHaveBeenCalledOnce()
   })
 
+  it('a merge gate: what it is, and the commit it asks about; the other gates have none', async () => {
+    const all = waits()
+    const g = f.waits.first.gates[0]!
+    await draw({ ...all, gates: [{ ...g, subkind: 'merge', commit: '3f9c2a7184d05be6c1f7a90be2d4416f0c83d5a9' }, { ...g, task: 'g2', subkind: 'deploy' }] })
+    const [merge, deploy] = rows('gate')
+    expect(head(merge!).textContent).toContain(`${g.name} Merge ${g.title}`)
+    expect(head(merge!).querySelector('.lucide-git-merge')).not.toBeNull()
+    expect(head(merge!).querySelector('[data-commit]')!.textContent).toBe('3f9c2a71')
+    expect(deploy!.querySelector('[data-commit]')).toBeNull()
+  })
+
   it('a message to you: its author and place by name, its first line; "mark read" names its conversation and its position', async () => {
     const n = waits()
     await draw(n)

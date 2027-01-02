@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 use super::ms;
 use crate::ids::{RepositoryId, RulesId, TodoId};
-use crate::projects::{self, Audience, MachineState, ProjectState, RepositoryState, Size, TodoState};
+use crate::projects::{self, Audience, MachineState, MergeYes, ProjectState, RepositoryState, Size, TodoState};
 use crate::views::{self, needs};
 
 /// What an agent runs: its harness, and the model if one was named.
@@ -31,11 +31,12 @@ pub struct Project {
     pub state: ProjectState,
     pub manager: Model,
     pub lead: Model,
+    pub merge_yes: MergeYes,
 }
 
 impl From<&projects::ProjectView> for Project {
     fn from(p: &projects::ProjectView) -> Project {
-        Project { id: p.id.to_string(), title: p.title.clone(), state: p.state, manager: (&p.manager).into(), lead: (&p.lead).into() }
+        Project { id: p.id.to_string(), title: p.title.clone(), state: p.state, manager: (&p.manager).into(), lead: (&p.lead).into(), merge_yes: p.merge_yes }
     }
 }
 

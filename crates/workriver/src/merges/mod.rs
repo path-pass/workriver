@@ -19,8 +19,8 @@ use workriver_unit::{Backend, Fault};
 use crate::access::chat::{self, Place, Poster};
 use crate::access::{Action, Caller, Error, Row, Target, Why, authorize};
 use crate::ids::{IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId};
-use crate::projects::{Here, Model, ProjectsStore};
-use crate::work::{self, FindingState, Intent, LineState, WorkStore};
+use crate::projects::{self, Here, MergeYes, Model, ProjectsStore};
+use crate::work::{self, FindingState, GateResult, Intent, Line, LineState, WorkStore};
 
 /// `merges`' storage port, as a bound: every backend that implements the port has it. Its
 /// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
@@ -104,7 +104,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     }
 
     /// T12 `merge request`: the teamlead; the team working; the line closed (so it has a
-    /// handoff); never a spike (its line's branch or the one named).
+    /// handoff); never a spike (its line's branch or the one named); the user's yes where
+    /// [`Merges::agreed`] asks for it; the branch the line's own.
     /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
     /// manager in the intent's channel. Returns the request.
     pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<MergeRequestId, Error> {
@@ -126,6 +127,10 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if let Some(spike) = [l.branch.as_str(), branch].into_iter().find(|b| work::is_spike(b)) {
                 return Err(Error::Invalid(format!("{row}: {spike} is a spike's branch; a spike is never merged").into()));
             }
+            self.agreed(view, row, &l, &intent, head_sha)?;
+            if branch != l.branch {
+                return Err(Error::Invalid(format!("{row}: {branch} is not the branch of line {}, which is {}", l.no, l.branch).into()));
+            }
             let request = MergeRequest {
                 id: MergeRequestId::new(),
                 line: line.clone(),
@@ -140,6 +145,24 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
             Ok(request.id)
         })
+    }
+
+    /// T12: whether the user stands in the way of merging `commit` of `line`. The line's gate for
+    /// that commit says it; only without one does the project say whether a yes is needed.
+    fn agreed(&self, view: &B::View<'_>, row: &Row, line: &Line, intent: &Intent, commit: &str) -> Result<(), Error> {
+        let gates = work::merge_gates(self.b, view, &line.id)?;
+        let no = line.no;
+        let why = match work::asked_to_merge(&gates, commit).map(|g| (&g.id, g.result)) {
+            Some((_, Some(GateResult::Done))) => return Ok(()),
+            Some((gate, None)) => format!("gate {gate} asks about {commit} and has no answer yet: workriver task show {gate}. Request the merge only after a yes"),
+            Some((gate, Some(_))) => format!("the user said no to merging {commit} on line {no}, in gate {gate}: workriver task show {gate}. Do what the note asks; only if the merge is still wanted, ask with a new merge gate: workriver guide merge"),
+            None if found("project", &intent.project, projects::project(self.b, view, &intent.project)?)?.merge_yes == MergeYes::None => return Ok(()),
+            None => match gates.iter().rfind(|g| g.result == Some(GateResult::Done)) {
+                Some(gate) => format!("the user's yes in gate {} is for another commit of line {no}, not for {commit}. Ask about {commit}: workriver guide merge", gate.id),
+                None => format!("this project needs the user's yes, and the user has not been asked about merging {commit} on line {no}. Ask with a merge gate: workriver guide merge. If that guide names none, update workriver on this machine"),
+            },
+        };
+        Err(Error::Invalid(format!("{row}: {why}").into()))
     }
 
     /// T13 `merge withdraw`: the teamlead; `requested`, with no result.
@@ -203,6 +226,8 @@ pub struct Ran {
     pub task: TaskId,
     pub no: i64,
     pub kind: work::Kind,
+    /// A review's own kind.
+    pub subkind: Option<String>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
@@ -230,6 +255,29 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
+/// What a merge gate shows beside what it asks: what would go into what, what a request for its commit
+/// shows, and the last yes the user gave on the line before they answered it, which is for another commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// Of the line, which keeps both while it has a merge gate (T2).
+    pub branch: String,
+    pub base: String,
+    /// The repository's name.
+    pub repository: String,
+    /// The line was dropped: no merge of it can be requested any more, whatever the answer.
+    pub dropped: bool,
+    pub shows: Shows,
+    pub before: Option<Agreed>,
+}
+
+/// A yes of the user's to merging a line's commit: the gate, its number, and the commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agreed {
+    pub gate: TaskId,
+    pub no: i64,
+    pub commit: String,
+}
+
 /// A merge request as R9 returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
@@ -240,7 +288,7 @@ pub struct MergeView {
 }
 
 fn ran(t: &work::Task) -> Ran {
-    Ran { task: t.id.clone(), no: t.no, kind: t.kind, asked: t.asked.clone(), ran_model: t.ran_model.clone() }
+    Ran { task: t.id.clone(), no: t.no, kind: t.kind, subkind: t.subkind.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
 /// The views of a list of requests: every other record read once for the list.
@@ -249,11 +297,17 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
         return Ok(Vec::new());
     }
     let ids: Vec<MergeRequestId> = list.iter().map(|r| r.id.clone()).collect();
-    let results: HashMap<MergeRequestId, MergeResult> = b.results_of(O, view, &ids)?.into_iter().map(|r| (r.request.clone(), r)).collect();
-    let mut lines: Vec<LineId> = list.iter().map(|r| r.line.clone()).collect();
+    let mut results: HashMap<MergeRequestId, MergeResult> = b.results_of(O, view, &ids)?.into_iter().map(|r| (r.request.clone(), r)).collect();
+    let shows = shows(b, view, &list.iter().map(|r| (r.line.clone(), r.head_sha.clone())).collect::<Vec<_>>())?;
+    Ok(list.into_iter().zip(shows).map(|(request, shows)| MergeView { result: results.remove(&request.id), shows, request }).collect())
+}
+
+/// What each (line, commit) of `of` shows, in their order.
+fn shows<B: WorkStore>(b: &B, view: &B::View<'_>, of: &[(LineId, String)]) -> Result<Vec<Shows>, Fault> {
+    let mut lines: Vec<LineId> = of.iter().map(|(line, _)| line.clone()).collect();
     lines.sort();
     lines.dedup();
-    let mut commits: Vec<(LineId, String)> = list.iter().map(|r| (r.line.clone(), r.head_sha.clone())).collect();
+    let mut commits = of.to_vec();
     commits.sort();
     commits.dedup();
     let reviews = work::reviews_of(b, view, &commits)?;
@@ -290,18 +344,32 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
             by_commit.entry((&t.line, sha)).or_default().push(ran(t));
         }
     }
-    Ok(list
-        .into_iter()
-        .map(|request| {
-            let result = results.get(&request.id).cloned();
-            let shows = Shows {
-                implementations: by_line.get(&request.line).cloned().unwrap_or_default(),
-                reviews: by_commit.get(&(&request.line, request.head_sha.as_str())).cloned().unwrap_or_default(),
-                findings: counts.get(&request.line).copied().unwrap_or_default(),
-            };
-            MergeView { shows, request, result }
+    Ok(of
+        .iter()
+        .map(|(line, commit)| Shows {
+            implementations: by_line.get(line).cloned().unwrap_or_default(),
+            reviews: by_commit.get(&(line, commit.as_str())).cloned().unwrap_or_default(),
+            findings: counts.get(line).copied().unwrap_or_default(),
         })
         .collect())
+}
+
+/// R9 what a merge gate shows, for who reads the merge requests of its intent; none for any other task.
+pub fn asked<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, gate: &work::Task) -> Result<Option<Asked>, Error> {
+    let (work::Kind::Gate, Some(commit)) = (gate.kind, &gate.reviewed_sha) else { return Ok(None) };
+    let intent = intent_of(b, view, &gate.intent)?;
+    authorize(&c.principal(view)?, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
+    let line = found("line", &gate.line, work::line(b, view, &gate.line)?)?;
+    let repository = found("repository", &line.repository, projects::repository(b, view, &line.repository)?)?.name;
+    let before = work::answered_gates(b, view, work::merge_gates(b, view, &gate.line)?)?.into_iter().take_while(|g| g.id != gate.id).filter(|g| g.result == Some(GateResult::Done)).last();
+    Ok(Some(Asked {
+        dropped: line.state == LineState::Dropped,
+        branch: line.branch,
+        base: line.base,
+        repository,
+        shows: shows(b, view, &[(gate.line.clone(), commit.clone())])?.remove(0),
+        before: before.and_then(|g| Some(Agreed { no: g.no, commit: g.reviewed_sha?, gate: g.id })),
+    }))
 }
 
 /// R9 one merge request, with its result and what it shows: the
@@ -333,6 +401,12 @@ pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Cal
 /// Whether an intent has a merge request with no result and not withdrawn (`team finish`, README 5.2 condition 5).
 pub fn unsettled<B: MergesStore>(b: &B, view: &B::View<'_>, intent: &IntentId) -> Result<bool, Fault> {
     b.unsettled(O, view, intent)
+}
+
+/// A request of `line` for `commit`, neither withdrawn nor with a result: no merge gate is made beside
+/// it (T5).
+pub(crate) fn outstanding<B: MergesStore>(b: &B, view: &B::View<'_>, line: &Line, commit: &str) -> Result<Option<MergeRequestId>, Fault> {
+    b.outstanding(O, view, &line.intent, &line.id, commit)
 }
 
 /// Calls `f` after every committed change to `merges`' records, outside the unit: `node`

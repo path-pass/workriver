@@ -30,16 +30,37 @@ fn version_1() -> Version {
 fn version_2() -> Version {
     Version {
         tables: [
-            super::access::V1, super::projects::TABLES, super::work::V1, super::merges::V1, super::agents::V1,
+            super::access::V1, super::projects::V2, super::work::V1, super::merges::V1, super::agents::V1,
             super::inputs::V1, super::files::V1, super::chat::V1, super::delivery::V1,
         ].concat(),
         step: super::projects::v2,
     }
 }
 
+/// Version 3 adds whose yes a merge in a project needs.
+fn version_3() -> Version {
+    Version {
+        tables: [
+            super::access::V1, super::projects::TABLES, super::work::V1, super::merges::V1, super::agents::V1,
+            super::inputs::V1, super::files::V1, super::chat::V1, super::delivery::V1,
+        ].concat(),
+        step: super::projects::v3,
+    }
+}
+
+fn versions() -> Vec<Version> {
+    vec![version_1(), version_2(), version_3()]
+}
+
 /// The owners' schema.
 pub fn schema() -> Schema {
-    Schema::new(vec![version_1(), version_2()]).expect("the owners' schema is well formed")
+    Schema::new(versions()).expect("the owners' schema is well formed")
+}
+
+/// The owners' schema as a program knew it whose newest version is `version`.
+#[cfg(test)]
+pub fn schema_at(version: usize) -> Schema {
+    Schema::new(versions().into_iter().take(version).collect()).unwrap()
 }
 
 #[test]
@@ -114,14 +135,14 @@ fn first_schema_is_kept() {
     }
 }
 
-/// The main file's second version, as a new directory gets it. Until it is in the
-/// branch `main` a change may still edit it; then it is kept as the first, since a trial version
-/// made from there may have taken a user's file through it (data.md section 5).
+/// The main file's second version. It is in the branch `main` and so kept as the first: a trial
+/// version made from there may have taken a user's file through it (data.md section 5).
 #[test]
 fn second_schema_is_kept() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 2);
-    let actual = sql_of(&dir.path().join("workriver.sqlite"));
+    let file = dir.path().join("workriver.sqlite");
+    drop(super::Sqlite::open(&file, &schema_at(2)).unwrap());
+    let actual = sql_of(&file);
     let save = std::env::var("WORKRIVER_SAVE_SCHEMA_2").as_deref() == Ok("1");
     if save {
         std::fs::write(fixture("main-schema-2.sql"), &actual).unwrap();
@@ -131,15 +152,31 @@ fn second_schema_is_kept() {
         WORKRIVER_SAVE_SCHEMA_2=1 cargo test -p workriver --lib second_schema_is_kept");
 }
 
-/// A released main file at version 1, made from the kept SQL alone, with a row in every table.
+/// The main file's third version, as a new directory gets it. Until it is in the branch
+/// `main` a change may still edit it; then it is kept as the first.
+#[test]
+fn third_schema_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+    let actual = sql_of(&dir.path().join("workriver.sqlite"));
+    let save = std::env::var("WORKRIVER_SAVE_SCHEMA_3").as_deref() == Ok("1");
+    if save {
+        std::fs::write(fixture("main-schema-3.sql"), &actual).unwrap();
+    }
+    assert!(!save, "Saved. Unset WORKRIVER_SAVE_SCHEMA_3 and rerun the test.");
+    assert_kept("main-schema-3.sql", &actual, "Only before it is in the branch `main`, save it again with \
+        WORKRIVER_SAVE_SCHEMA_3=1 cargo test -p workriver --lib third_schema_is_kept");
+}
+
+/// A main file at `version`, made from the kept SQL alone, with a row in every table.
 #[cfg(test)]
-fn released_file(file: &std::path::Path) {
+fn released_file(file: &std::path::Path, version: usize) {
     let conn = rusqlite::Connection::open(file).unwrap();
-    conn.execute_batch(&std::fs::read_to_string(fixture("main-schema-1.sql")).unwrap()).unwrap();
-    conn.execute("INSERT INTO meta VALUES ('schema_version', '1')", []).unwrap();
+    conn.execute_batch(&std::fs::read_to_string(fixture(&format!("main-schema-{version}.sql"))).unwrap()).unwrap();
+    conn.execute("INSERT INTO meta VALUES ('schema_version', ?1)", [version.to_string()]).unwrap();
     // The rows are to come through as they are, so they need not be ones an owner writes.
     conn.pragma_update(None, "ignore_check_constraints", true).unwrap();
-    for t in version_1().tables {
+    for t in &versions()[version - 1].tables {
         let values: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| {
             let integer: bool = conn.query_row("SELECT type = 'INTEGER' FROM pragma_table_info(?1) WHERE name = ?2", [t.name, c], |r| r.get(0)).unwrap();
             if integer { i.to_string() } else { format!("'{} {c}'", t.name) }
@@ -148,11 +185,11 @@ fn released_file(file: &std::path::Path) {
     }
 }
 
-/// Every row of version 1's tables, with its table's name.
+/// Every row of the tables of `version`, in the columns they have at it, with its table's name.
 #[cfg(test)]
-fn rows_of(file: &std::path::Path) -> Vec<String> {
+fn rows_of(file: &std::path::Path, version: usize) -> Vec<String> {
     let conn = rusqlite::Connection::open(file).unwrap();
-    version_1().tables.iter().flat_map(|t| {
+    versions()[version - 1].tables.iter().flat_map(|t| {
         let columns = t.columns.iter().map(|c| format!("quote(\"{c}\")")).collect::<Vec<_>>().join(" || ', ' || ");
         conn.prepare(&format!("SELECT '{0}: ' || {columns} FROM \"{0}\"", t.name)).unwrap()
             .query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>()
@@ -161,22 +198,24 @@ fn rows_of(file: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn a_released_file_is_upgraded_with_its_rows_as_they_were() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("workriver.sqlite");
-    released_file(&file);
-    let before = rows_of(&file);
-    assert_eq!(before.len(), version_1().tables.len());
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 2);
-    assert_eq!(rows_of(&file), before);
-    assert_kept("main-schema-2.sql", &sql_of(&file), "An upgraded file is as a new one.");
+    for version in [1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workriver.sqlite");
+        released_file(&file, version);
+        let before = rows_of(&file, version);
+        assert_eq!(before.len(), versions()[version - 1].tables.len());
+        assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+        assert_eq!(rows_of(&file, version), before);
+        assert_kept("main-schema-3.sql", &sql_of(&file), "An upgraded file is as a new one.");
+    }
 }
 
 #[test]
 fn a_step_that_fails_leaves_the_released_file() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("workriver.sqlite");
-    released_file(&file);
-    let before = rows_of(&file);
+    released_file(&file, 1);
+    let before = rows_of(&file, 1);
     // The whole step is done, then fails.
     let failing = Schema::new(vec![version_1(), Version {
         step: |conn| { (version_2().step)(conn)?; conn.execute_batch("the disk is full") },
@@ -185,9 +224,9 @@ fn a_step_that_fails_leaves_the_released_file() {
     let Err(error) = super::Sqlite::open(&file, &failing) else { panic!("a failed step was taken") };
     assert!(error.to_string().contains("disk"), "{error}");
     assert_kept("main-schema-1.sql", &sql_of(&file), "The step is rolled back.");
-    assert_eq!(rows_of(&file), before);
+    assert_eq!(rows_of(&file, 1), before);
     // The program before opens it, and the next start of this one runs the step.
     assert_eq!(super::Sqlite::open(&file, &Schema::new(vec![version_1()]).unwrap()).unwrap().schema_version(), 1);
-    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 2);
-    assert_eq!(rows_of(&file), before);
+    assert_eq!(super::Sqlite::open_main(dir.path()).unwrap().schema_version(), 3);
+    assert_eq!(rows_of(&file, 1), before);
 }

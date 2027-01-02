@@ -24,7 +24,7 @@ use super::{BEGIN, Calling, Gen, m, words};
 use crate::agents;
 use crate::files::{self, Owner, Posted};
 use crate::inputs::{self, Post};
-use crate::ids::{FindingId, IntentId, TaskId};
+use crate::ids::{FindingId, IntentId, LineId, TaskId};
 use crate::work::{self, FindingState, Kind, NewTask, TaskState, Verdict};
 
 /// The largest file, in bytes.
@@ -134,7 +134,7 @@ impl Gen {
                 let tasks = mx.b.read(|v| m("tasks", work::tasks(mx.b, v, &tl, &l.intent.id)))?;
                 let findings = mx.b.read(|v| m("findings", work::findings_in(mx.b, v, std::slice::from_ref(&l.intent.id), &[FindingState::Accepted, FindingState::Rejected])))?;
                 let (Some(t), Some(f)) = (tasks.iter().find(|t| t.task.state == TaskState::Doing), findings.first()) else { continue };
-                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: Some(l.line.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None };
+                let new = |title: &str, text: &str| NewTask { kind: Kind::Implement, subkind: None, title: title.into(), text: text.into(), line: Some(l.line.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None, commit: None };
                 let one = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Cache the parsed settings", "Read the settings once and keep them.")))?;
                 let two = m("task add", mx.work().add_task(&tl, &l.intent.id, &new("Export the list as CSV", "A button that saves the list as CSV.")))?;
                 tick();
@@ -164,7 +164,7 @@ impl Gen {
                 }
                 let ask = |title: &str, text: &str, options: [(&str, &str); 3]| -> anyhow::Result<TaskId> {
                     let options = options.map(|(id, label)| work::GateOption { id: id.into(), label: label.into(), needs_note: id == "hold" }).into();
-                    let new = NewTask { kind: Kind::Gate, subkind: Some("decide".into()), title: title.into(), text: text.into(), line: Some(l.line.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options, blocks: None };
+                    let new = NewTask { kind: Kind::Gate, subkind: Some("decide".into()), title: title.into(), text: text.into(), line: Some(l.line.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options, blocks: None, commit: None };
                     let gate = m("gate add", mx.work().add_task(&tl, &l.intent.id, &new))?;
                     super::ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
                     Ok(gate)
@@ -180,6 +180,19 @@ impl Gen {
                 ask("Which export comes first?", "Both are asked for; one fits into this release.", [("csv", "CSV, for spreadsheets"), ("json", "JSON, for scripts"), ("hold", "Neither in this release")])?;
                 return Ok(());
             }
+            Ok(())
+        })
+    }
+
+    /// The teamlead `tl` asks whether `commit` of `line` is to be merged, and the user says yes, now.
+    pub(super) fn agree(&self, x: usize, tl: &Calling, intent: &IntentId, line: &LineId, commit: &str) -> anyhow::Result<()> {
+        seeded::kind("merge gates", || {
+            seeded::set(self.now);
+            let mx = &self.machines[x];
+            let new = NewTask { kind: Kind::Gate, subkind: Some("merge".into()), title: "Merge this change".into(), text: "What changes for you: the settings page saves as you type. Checked: the tests, and by hand in both themes. Could go wrong: a slow connection shows the old value for a moment. I recommend yes.".into(), line: Some(line.clone()), blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None, commit: Some(commit.into()) };
+            let gate = m("merge gate add", mx.work().add_task(tl, intent, &new))?;
+            super::ran("merge gate waits", mx.work().make_gates_wait(&mx.me))?;
+            m("merge gate answer", inputs::answer_gate(mx.b, &mx.work(), &self.user, &gate, Verdict::Done(None), Ok(&[])))?;
             Ok(())
         })
     }

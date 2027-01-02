@@ -568,11 +568,11 @@ describe('the line key (page.md 5.1)', () => {
 
   it('says where each line stands: an open one as read, one that is never merged ready to close', async () => {
     const at = (id: string, o: Partial<Line>): Line => ({ ...lines[1]!, id, state: 'open', branch: `feat/${id}`, ...o })
-    await draw([at('a', { standing: 'working' }), at('b', { standing: 'waiting' }), at('c', { standing: 'ready' }), at('d', { standing: 'ready', branch: 'spike/d' }), at('f', { state: 'closed' }), at('g', { state: 'dropped' })], null)
+    await draw([at('a', { standing: 'working' }), at('b', { standing: 'waiting' }), at('e', { standing: 'unreviewed' }), at('c', { standing: 'ready' }), at('d', { standing: 'ready', branch: 'spike/d' }), at('f', { state: 'closed' }), at('g', { state: 'dropped' })], null)
     const stands = [...host.querySelectorAll<HTMLElement>('[data-stands]')]
-    expect(stands.map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent))).toEqual([['working'], ['waiting'], ['ready to merge'], ['ready to close'], ['closed'], ['dropped']])
+    expect(stands.map(e => [...e.children].filter(w => !w.classList.contains('invisible')).map(w => w.textContent))).toEqual([['working'], ['waiting'], ['done, not reviewed'], ['ready to merge'], ['ready to close'], ['closed'], ['dropped']])
     // Each holds the room of the longest it can say: what is beside it stays where it is.
-    expect(new Set(stands.map(e => e.children.length))).toEqual(new Set([5]))
+    expect(new Set(stands.map(e => e.children.length))).toEqual(new Set([6]))
   })
 
   it('a picked line has its strip under the key, folded or not: what it is for, its branch and base; a closed one its handoff', async () => {

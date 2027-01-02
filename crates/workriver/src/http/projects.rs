@@ -24,7 +24,7 @@ use super::wire::work::Intent;
 use super::wire::{self, Items, id};
 use crate::agents;
 use crate::ids::{MachineId, ProjectId, RepositoryId};
-use crate::projects::{self, Model, NewProject, ProjectEdit, Source};
+use crate::projects::{self, MergeYes, Model, NewProject, ProjectEdit, Source};
 use crate::views;
 use crate::work::{self, Phase};
 
@@ -416,13 +416,16 @@ pub(super) struct ProjectEditIn {
     title: Option<String>,
     manager: Option<ModelIn>,
     lead: Option<ModelIn>,
+    /// Whose yes a new merge request needs, `user` or `none`.
+    merge_yes: Option<String>,
 }
 
 /// W2 `project edit`.
 async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<ProjectNow>> {
     let id = project_id(&id)?;
     let p: ProjectEditIn = body(&b)?;
-    let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into) };
+    let merge_yes = p.merge_yes.map(|y| super::team::one_of(&y, &[MergeYes::User, MergeYes::None], "value of merge_yes")).transpose()?;
+    let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into), merge_yes };
     blocking(move || {
         projects::edit_project(e.parts.b, &called.caller, &id, &edit)?;
         project_receipt(&e, &called, &id)

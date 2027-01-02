@@ -6,14 +6,24 @@ import * as calls from '../api/calls'
 import { Refused } from '../api/client'
 import { going } from '../api/live'
 import { useLive } from '../api/useLive'
-import type { Commit, Line, LineCode, TaskRow } from '../api/wire'
+import type { Commit, Line, LineCode, LineDiff, TaskRow } from '../api/wire'
 import { taskName } from './graph'
 
 /** A line's commits could not be read. `there`: none of its code has arrived, and what is known of that. */
 export interface Unread { error: Refused; there?: LineCode }
 
-/** What was read, by line; `items` the newest first, `more`: older ones are not in it. A line not in it is not read. */
-export type Commits = ReadonlyMap<string, { items: Commit[]; more: boolean } | Unread>
+/** What was read of a line: `items` the newest first, `more`: older ones are not in it; `to`, `pair`: the newest, and which copy it was. */
+type Listed = { items: Commit[]; more: boolean } & Partial<Pick<LineDiff, 'to' | 'pair'>>
+
+/** What was read, by line. A line not in it is not read. */
+export type Commits = ReadonlyMap<string, Listed | Unread>
+
+/**
+ * A line's commits where they can be claimed to be its own as it is now: not when they could not be read, when
+ * the copy there is (`code`) is another than the one read, or is of a branch or a base the line had before.
+ */
+export const copyOf = (read: Listed | Unread | undefined, code: LineCode | undefined): Listed | undefined =>
+  read && !('error' in read) && code?.copy.state === 'held' && code.copy.current && code.copy.pair === read.pair ? read : undefined
 
 export type TaskCommit = Commit & { byHand: boolean }
 export interface TaskCommits { items: TaskCommit[]; more: boolean }
@@ -75,13 +85,13 @@ const NONE: Commits = new Map()
  */
 export function useCommits(name: string, lines: Line[], rows: TaskRow[] | undefined): Commits | undefined {
   const { data, retry } = useLive<Commits>(rows && lines.length > 0 ? `commits:${name}` : null, ['code', 'projects'], async life => {
-    const out = new Map<string, { items: Commit[]; more: boolean } | Unread>()
+    const out = new Map<string, Listed | Unread>()
     // One after another: each runs git.
     for (const { id } of lines) {
       if (out.size > 0) going(life)
       try {
         const r = await calls.lineCommits(id)
-        out.set(id, { items: r.commits ?? [], more: r.more_commits ?? false })
+        out.set(id, { items: r.commits ?? [], more: r.more_commits ?? false, to: r.to, pair: r.pair })
       } catch (error) {
         if (!(error instanceof Refused)) throw error
         out.set(id, { error, there: error.refusal.code === 'diff.not_arrived' ? await calls.lineCode(id) : undefined })

@@ -288,6 +288,79 @@ fn a_review_that_no_gate_comes_after_says_so() {
     quiet(&read);
 }
 
+/// A merge gate from the command line: what its text is to say, which commit it asks about, and, where the
+/// project needs no yes and the user said no to none, that it is not needed.
+#[test]
+fn a_merge_gate_names_its_commit_and_says_where_no_yes_is_needed() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let lead = |args: &[&str], code| run(&mut agent(port,&fx.teamlead,args),code);
+    let add = |more: &[&str], code| lead(&[&["task","add",fx.team.intent.as_str(),"--line",fx.line.as_str(),"--title","Merge it","--text","what changes","--kind","gate","--gate"],more].concat(),code);
+    let needs = |yes: &str| { ok(post(s.port,&format!("/api/projects/{}/edit",fx.w.project),&user,&json!({"merge_yes":yes}))); };
+    let help = lead(&["task","add","--help"],0).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("In a merge gate's text say what changes for the user, what was checked, what could go wrong, the pull request's link if there is one, and what you recommend"),"{help}");
+
+    let (one,two) = (sha("c1"),sha("c2"));
+    let told = "This project needs no yes of the user's. If the user did not ask to be asked, drop this gate and request the merge.\n";
+    let out = add(&["merge","--commit",&one],0);
+    let gate = made(&out,"task ");
+    assert_eq!(out,format!("task {gate} todo\n{told}"));
+    let show = lead(&["task","show",&gate],0);
+    assert!(show.contains(&format!("\nAsks about commit: \"{one}\"\n")) && !show.contains("Reviewed commit") && !show.contains("needs no yes"),"{show}");
+    let row = ok(get(s.port,&format!("/api/tasks/{gate}"),&user));
+    assert_eq!((&row["task"]["subkind"],&row["task"]["reviewed_sha"],row.get("yes_not_needed")),(&json!("merge"),&json!(one),None));
+    // No other gate is for a commit, nor a merge gate for none.
+    assert!(add(&["test","--commit",&one],1).contains("T5: only a merge gate takes --commit"));
+    assert!(add(&["merge"],1).contains("T5: a merge gate names the commit it asks about: --commit SHA, the full id"));
+
+    // After a no the next is needed, switched off as well, and for that commit alone.
+    task_until(&s,&user,&gate,"gate open",|t|t["state"]=="waiting");
+    let needs_you = ok(get(s.port,"/api/needs",&user))["gates"].take();
+    assert_eq!(needs_you.as_array().unwrap().iter().map(|g| (g["task"].as_str().unwrap(),g.get("commit"))).collect::<std::collections::BTreeMap<_,_>>(),
+        [(fx.gate.as_str(),None),(gate.as_str(),Some(&json!(one)))].into());
+    assert_eq!(row["task"]["merge"],json!({"branch":"feat/x","base":"main","repository":"app","dropped":false,"shows":{"implementations":[{"task":fx.implement,"no":1,"kind":"implement","asked":null,"ran_model":null}],"reviews":[],
+        "findings":{"open":0,"accepted":0,"rejected":0,"deferred":0,"unhandled":0}}}));
+    ok(post(s.port,&format!("/api/tasks/{gate}/answer"),&user,&json!({"result":"problem","text":"not yet"})));
+    let out = add(&["merge","--commit",&one],0);
+    assert_eq!(out,format!("task {} todo\n",made(&out,"task ")));
+    assert!(add(&["merge","--commit",&two],0).ends_with(told));
+    needs("user");
+    let out = add(&["merge","--commit",&sha("c3")],0);
+    assert_eq!(out,format!("task {} todo\n",made(&out,"task ")));
+}
+
+/// Two writes that reach the service together, over and over: what each is judged by is read in the
+/// transaction that writes it, so one of them comes first and the other is judged by what it left.
+#[test]
+fn a_merge_gate_and_what_it_bars_sent_at_once() {
+    let (fx,s,_) = served();
+    let (port,tl) = (s.port,fx.teamlead.as_str());
+    let tasks = format!("/api/intents/{}/tasks",fx.team.intent);
+    let commit = sha("c1");
+    // The one of the two that is given a start, by turns: neither always comes first.
+    let both = |round: usize,a: (&str,&Value),b: (&str,&Value)| {
+        let go = std::sync::Barrier::new(2);
+        let send = |late: bool,(path,body): (&str,&Value)| { go.wait(); if late { std::thread::sleep(Duration::from_micros(500)) } post(port,path,tl,body).status };
+        std::thread::scope(|t| { let other = t.spawn(|| send(round%3 == 1,b)); (send(round%3 == 2,a),other.join().unwrap()) })
+    };
+    for round in 0..30 {
+        let branch = format!("feat/r{round}");
+        let line = |title: &str| {
+            let l = ok(post(port,&format!("/api/intents/{}/lines",fx.team.intent),tl,&json!({"title":title,"repository":fx.w.remote,"branch":branch,"base":"main"})))["line"]["id"].as_str().unwrap().to_owned();
+            ok(post(port,&format!("/api/lines/{l}/close"),tl,&json!({"handoff":"done"})));
+            let gate = json!({"kind":"gate","subkind":"merge","title":"Merge it","text":"x","line":l,"commit":commit});
+            (l,gate)
+        };
+        let (_,gate) = line("one question");
+        let got = both(round,(&tasks,&gate),(&tasks,&gate));
+        assert!(matches!(got,(200,422) | (422,200)),"two gates for one commit: {got:?}");
+        // The switch is off: a request needs no yes, but never stands beside a question.
+        let (l,gate) = line("a question or a request");
+        let got = both(round,(&tasks,&gate),(&format!("/api/lines/{l}/merge-requests"),&json!({"branch":branch,"head_sha":commit})));
+        assert!(matches!(got,(200,422) | (422,200)),"a gate and a request for one commit: {got:?}");
+    }
+}
+
 #[test]
 fn blind_review() {
     let (fx,s,user) = served_up();
@@ -453,7 +526,7 @@ fn a_task_of_each_kind_from_the_command_line() {
         assert!(text.contains(shown),"{text}");
         assert!(text.contains(&format!(" by {}",fx.team.lead.id)) && text.contains("\nMade: ") && !text.contains("\nStarted: "),"{text}");
     }
-    assert!(add(&["--kind","gate"],1).contains("a gate needs its kind: deploy, test or decide"));
+    assert!(add(&["--kind","gate"],1).contains("a gate needs its kind: deploy, test, decide or merge"));
     assert!(add(&["--kind","design","--reviewer","code-review"],2).contains("--reviewer is for --kind review"));
     assert!(add(&["--kind","review","--gate","test"],2).contains("--gate is for --kind gate"));
     let t = made(&add(&["--kind","tests"],0),"task ");

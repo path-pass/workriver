@@ -160,13 +160,23 @@ const teamlead: Rules = async ({ head, text, brief }) => {
     }
     return 'L2'
   }
-  const gate = /task (\S+) \S+ gate /.exec(brief)?.[1]
-  if (gate !== undefined && head.includes('from workriver ') && head.includes(`about task ${gate} `) && run(`workriver task show ${gate}`).startsWith(`task ${gate} answered done`)) {
-    const line = read(brief, /line (\S+) open /)
-    const sha = run(`${GIT} -C ${tree} rev-parse HEAD`)
-    run(`workriver line close ${line} --text '${story.done}'`)
+  /** Asks the user whether the branch is to be merged as it is now: by its whole commit. */
+  const askToMerge = (line: string) =>
+    run(`workriver task add ${intent} --kind gate --gate merge --title '${story.task}' --line ${line} --commit ${run(`${GIT} -C ${tree} rev-parse HEAD`)} --text '${story.done}'`)
+  const about = head.includes('from workriver ') && /about task (\S+) /.exec(head)?.[1]
+  const answered = about ? run(`workriver task show ${about}`) : ''
+  if (answered.startsWith(`task ${about} answered done gate `)) {
+    const line = read(answered, / line (\S+) /)
+    const sha = /^Asks about commit: "(\w+)"$/m.exec(answered)?.[1]
+    if (sha === undefined) {
+      hold('L3')
+      askToMerge(line)
+      return 'L3'
+    }
+    // Asked again about a merge that failed: its line is closed already.
+    if (brief.includes(`line ${line} open `)) run(`workriver line close ${line} --text '${story.done}'`)
     run(`workriver merge request ${line} --branch ${branch} --sha ${sha}`)
-    return 'L3'
+    return 'L4'
   }
   if (/from agent \S+ \(manager\)/.test(head) && text === 'merge now') {
     const [, request, line, sha] = /(\S+) intent \S+ repository \S+ line (\S+) "[^"]+" sha "(\w+)" requested(?! result)/.exec(brief) ?? []
@@ -181,7 +191,8 @@ const teamlead: Rules = async ({ head, text, brief }) => {
         run(`workriver merge failed ${request} --text 'Non-fast-forward'`)
         run(`cd ${tree} && git fetch origin main && { ${GIT} merge origin/main || test -n "$(git ls-files -u notes.txt)"; }`)
         run(`cd ${tree} && printf 'one\\ntwo\\nthree\\n' > notes.txt && git add notes.txt && ${GIT} commit -qm resolve && test "$(cat notes.txt)" = "$(printf 'one\\ntwo\\nthree')"`)
-        run(`touch ${T}/retry && workriver merge request ${line} --branch ${branch} --sha $(git -C ${tree} rev-parse HEAD)`)
+        run(`touch ${T}/retry`)
+        askToMerge(line!)
         return 'asked again'
       }
     }
@@ -189,7 +200,7 @@ const teamlead: Rules = async ({ head, text, brief }) => {
     run(`workriver merge done ${request} --sha ${sha} --how fast_forward`)
     run(`${GIT} -C ${base} worktree remove ${tree}`)
     if (!story.drill) run(`workriver team finish ${intent} --text '${story.done} Merged by fast-forward.'`)
-    return 'L4'
+    return 'L5'
   }
 }
 

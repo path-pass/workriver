@@ -24,6 +24,8 @@ These are done on the page. The service refuses any agent that asks for them.
 - Create, change or archive a project and its repositories; move or restart its manager
 - Put a project's rules in force, which its agents are given to work by. Its manager can only
   suggest a change, and nothing changes until you accept it
+- Choose whether a project's merges need your yes, and give it, for one exact commit at a time.
+  Without it workriver takes no new merge request while the switch is on, as it is at first
 - Add or remove a machine or a harness
 - Answer a gate, or an agent's request for approval, and see the whole request
 - Choose who decides an intent's findings, and change a decision already made
@@ -98,6 +100,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
   under [What agents can do](#what-agents-can-do).
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
+- **A merge nobody requested.** workriver refuses the request, not the merge: an agent whose login
+  can push to a branch can merge into it without asking. Only the permissions of your git host
+  stop that.
 - **What Codex keeps.** Codex itself marks the folder it starts in as trusted in your
   `~/.codex/config.toml`, and that stays.
 - **A flood of sign-ins.** Whoever can reach the page's port can keep sign-in busy.

@@ -35,7 +35,7 @@ fn review_to_finish() {
     assert_eq!(lead(&withdraw),format!("merge request {q} withdrawn\n"));
     let candidate = sha("candidate");
     let actual = sha("actual");
-    let request = ["merge","request",fx.line.as_str(),"--branch","feat/a","--sha",&candidate];
+    let request = ["merge","request",fx.line.as_str(),"--branch","feat/x","--sha",&candidate];
     refused(&request);
     let ask = || {
         let receipt = lead(&request);

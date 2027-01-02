@@ -69,7 +69,7 @@ async fn commits(e: Arc<Entry>, called: Called, link: Link, line: LineId) -> Ans
         let d = on_copies(&e, &link, |copies| diff::commits(e.parts.b, &called.caller, copies, &line))?;
         let reading = wire::position("diff", &place(&line, None), at(&d.at));
         let commits = d.commits.iter().map(|(n, did)| Commit { changed: Some(CommitChanged { merge: n.merge, files: did.files, add: did.add, del: did.del, paths: did.paths.clone() }), ..Commit::from(n) }).collect();
-        Ok(axum::Json(LineDiff { line, from: d.at.from, to: d.at.to, reading, files: Page { items: Vec::new(), next: None }, pair: None, commits: Some(commits), more_commits: Some(d.more_commits), paths: None, more_paths: None, commit: None }))
+        Ok(axum::Json(LineDiff { line, from: d.at.from, to: d.at.to, reading, files: Page { items: Vec::new(), next: None }, pair: Some(d.pair), commits: Some(commits), more_commits: Some(d.more_commits), paths: None, more_paths: None, commit: None }))
     })
     .await
 }

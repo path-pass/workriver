@@ -138,7 +138,7 @@ its channel only; a blind reviewer's is its review's.
 |---|---|---|
 | Implement, tests, design, research | `text`, cut at the present height with "Show more". Each `note` as now: mark, "lead-14 added to what it asks · time", text; under the text, never merged into it, oldest first | **Its commits** (2.14). Then each numbered output with a link to the whole text and a short note inline (2.7), then **its files** (2.6). Not started: so |
 | Review | "Changes of `i14#9` …", **the paths of that task's commits** (2.14), and the commit (`reviewed_sha`, once delivered); a review may have no reviewed task, then no such line. Its own `text`, its notes | The findings (below), then the delivery note. Columns 1 : 2, as now |
-| Gate | `text` (commands in code blocks with the copy icon), its notes, "the task before it was dropped" | While it waits: the answer's form (2.4). Every answer written: result, note, pictures, when, whether its message reached the teamlead, and a refused one's receipt in today's words |
+| Gate | `text` (commands in code blocks with the copy icon), its notes, both whole in a merge gate (page.md 5.1a), "the task before it was dropped" | While it waits: the answer's form (2.4). Every answer written: result, note, pictures, when, whether its message reached the teamlead, and a refused one's receipt in today's words |
 | **All of them** | Under the rest, "Findings" as now: **each finding that caused it** (T5 takes causes for any kind): the eye, the review's kind, `P2-3`, its text; and what was added to it; a click opens that review with the finding unfolded | Under the rest, without a heading, as now: **the evidence** (T10 takes it for any task not dropped, a gate too): ✓ or ✗ (2.8), command, copy icon, result, **its files** |
 
 **A finding's row**, the present `FindingRow`: under its level and count, a chevron, `P2-1`, the
@@ -244,7 +244,7 @@ decides what follows. A worker already waiting for that answer continues its tas
 | The answer | `Verdict::Answered { option, note? }`; result `answered`, the present word; `gate_answer` has a column `option?` |
 | `POST /api/tasks/{id}/answer` | One flat object, tagged by `result`: `{"result": "answered", "option": "hold", "text": "after the release"}`; with files as 2.4, the same object as the part `answer` of the `multipart/form-data` body (`Content-Type: application/json`). Refused, with nothing written, as a failure without a text is: an option not offered; `other` or an option that asks for a note without one; `answered` at a gate with no options; `done` at a gate with options. `problem` is open to every gate. **Asked whatever the gate's state is**, before any file is kept: only an answer the gate could take gets a receipt that it came too late |
 | What the recipient (2.15) is told | The same message: "The user answered the gate: option `shared`.", then the note, then the files. The id and not the label: a system message holds no text an agent wrote (permissions.md 1.1), and an id cannot say anything. `task show` prints the options with their labels, and marks the one picked |
-| Reading | `options` with the task (R7); `GateAnswer.option`; with an answer that was accepted, `told`: the message as its recipient was given it, its head and the next command too, which "Copy message" copies (R24) |
+| Reading | `options` with the task (R7); `GateAnswer.option`; with an answer that was accepted, `told`: the message as its recipient was given it, its head and the next command too, which "Copy message" copies (R24). Of a merge gate's answer, what is next goes by the line's state when `told` is read, not when the answer was given: who copies it gives it to the agent now |
 
 **On the page**, the present form: "Answer" and "Problem"; under "Answer" the options as radio
 buttons, none picked, with "say why" or "say what to do instead" beside those that need a note;
@@ -615,7 +615,7 @@ page.md 5.1, data.md (`line`), permissions.md (T3, W41) and agents-cli.md:
 | | |
 |---|---|
 | `purpose?` | One or two sentences on what it is for. `line add --purpose`, `line edit` |
-| Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **ready** (everything delivered and decided): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
+| Where it stands | Worked out in the read by the present rule, for a line that is open: **in progress** (a task to do or under way, or none yet); **waiting** (a gate waits, a finding is open, or accepted with no task for it); **unreviewed** (everything delivered and decided, but no delivered review of a commit; tests, a merge gate and a review of a document are none; never of a spike): "done, not reviewed", which only informs; **ready** (the same with such a review): "can be merged", a spike "can be ended". Then merged (its merge's result), closed, dropped |
 | Who ended it, when, why | `ended_by`, `ended_at`, `ended_why` (2.12): `line drop LINE --text WHY`; a closed line's words are its handoff |
 | **The user ends a line** | **PRESENT**: the present page has "Close the unit…" with a reason. An action of its own, `line.drop`, since a close needs a handoff: the teamlead's in T3, the user's in W41; the reason; the teamlead is told. It does not merge the branch, and the dialog says so |
 
@@ -1088,7 +1088,7 @@ not designed here.
 |---|---|---|
 | `kind` | `implement`, `review`, `tests`, `gate`, `design`, `research` | `--kind` |
 | `reviewer`, of a review | `code-review` (when none is given), `security-review`, `architecture-review` | `--reviewer` |
-| `gate`, of a gate | `deploy`, `test`, `decide`; needed | `--gate` |
+| `gate`, of a gate | `deploy`, `test`, `decide`, `merge` (with the commit it asks about: README 5.6); needed | `--gate` |
 
 **Stored** as `task.kind` and one column, `subkind?`: the reviewer or the gate's kind **as its name**, a text that
 `work` checks against the list in code for that kind. No closed column: no `CHECK` with the values in the
@@ -1097,11 +1097,11 @@ schema, so that a longer list later needs no change of data. That is the one thi
 as they are. **On the wire** the same strings, `subkind` absent where it does not apply, in the
 task and in `GateNeed`. `kind` stays a string: a command line of an earlier build prints `design` as
 it prints `research`, and cannot make one. It sends `--kind gate` without a kind of gate and is
-refused with the three.
+refused with the four.
 
 What makes the later step small, read in `main`: no rule reads a review's sub-kind (there is only the default,
 `work/tasks.rs`), and none reads a gate's `deploy` or `test`. Only `decide` carries rules (options, its tie to a design, its
-messages): it stays in code. A name defined outside only adds a name under a kind, so it never makes a gate of
+messages), and `merge` (README 5.6): they stay in code. A name defined outside only adds a name under a kind, so it never makes a gate of
 something else.
 
 **Shown** in the present words and icons, from the page's dictionaries in three languages: a review

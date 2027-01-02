@@ -16,7 +16,7 @@ import { contentLang } from '@/i18n'
 import { remember } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
-import type { Line, MergeRequest, Repository } from '../api/wire'
+import type { Line, LineState, MergeRequest, Repository, Standing } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { keptText } from '../app/kept'
 import { go } from '../app/route'
@@ -42,17 +42,21 @@ export function LineKey({ ends, ...props }: KeyProps & { ends: boolean }) {
 }
 
 /** What is said `now`, in the room of the longest of `says`: what is beside it stays where it is. Its place is an inline grid. */
-const inRoom = (says: Record<string, ReactNode>, now: string | undefined, className?: string) =>
+export const inRoom = (says: Record<string, ReactNode>, now: string | undefined, className?: string) =>
   Object.entries(says).map(([k, w]) => <span key={k} className={cn('[grid-area:1/1]', className, k !== now && 'invisible')}>{w}</span>)
 
 /** Where a line stands (task-panel.md 2.16): open, as its read worked it out; one that is never merged is ready to close. */
 function Stands({ line }: { line: Line }) {
   const { t } = useIntentText()
-  const ready = isSpike(line) ? 'readyClose' : 'ready'
-  const now = line.state !== 'open' ? line.state : line.standing === 'ready' ? ready : line.standing
+  const now = line.state === 'open' ? line.standing : line.state
+  // Whole by its type: one the service adds has its word here, or this does not compile.
+  const says: Record<Standing | Exclude<LineState, 'open'>, string> = {
+    working: t('key.state.working'), waiting: t('key.state.waiting'), unreviewed: t('key.state.unreviewed'),
+    ready: t(isSpike(line) ? 'key.state.readyClose' : 'key.state.ready'), closed: t('key.state.closed'), dropped: t('key.state.dropped'),
+  }
   return (
-    <span className={cn('inline-grid text-left', now === ready ? 'text-water-ink' : 'text-ink-2')} data-stands={now}>
-      {inRoom(Object.fromEntries((['working', 'waiting', ready, 'closed', 'dropped'] as const).map(w => [w, t(`key.state.${w}`)])), now)}
+    <span className={cn('inline-grid text-left', now === 'ready' ? 'text-water-ink' : 'text-ink-2')} data-stands={now}>
+      {inRoom(says, now)}
     </span>
   )
 }

@@ -9,7 +9,7 @@ use node::world::*;
 use node::*;
 use workriver::access::{Caller, Error, Role};
 use workriver::ids::{AgentId, FindingId, Fresh, InputId, IntentId, MessageId, TaskId};
-use workriver::projects::{self, Here, Model, NewProject};
+use workriver::projects::{self, Here, MergeYes, Model, NewProject};
 use workriver::views::brief;
 use workriver::work::{self, *};
 use workriver_unit::Backend;
@@ -580,6 +580,34 @@ fn t2_a_lines_branch_is_its_own_and_named_by_its_kind() {
     assert_eq!((now.branch.as_str(), now.base.as_str()), ("fix/a", "develop"));
 }
 
+/// A branch and a base stand in the record a merge is decided by: a name, and no agent's sentence in one.
+#[test]
+fn t2_a_branch_and_a_base_hold_no_white_space_or_control_character_and_at_most_255_bytes() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = |branch: &str, base: &str| NewLine { base: base.into(), ..new_line(&w.remote, branch) };
+    let long = |n: usize| format!("feat/{}", "é".repeat(n).split_at(n - 5).0);
+    assert_eq!(long(255).len(), 255);
+    let bad = [("main (app). Reviewed twice", "white space"), ("a\nb", "white space"), ("a\u{a0}b", "white space"), ("a\u{3000}b", "white space"),
+        ("a\u{7}b", "a control character"), ("a\u{202e}b", "a control character"), ("a\u{200b}b", "a control character"), (&format!("{}x", long(255)), "longer")];
+    let l = w.work().add_line(&t.tl, &t.intent, &line("feat/a", "main")).unwrap();
+    for (name, why) in bad {
+        let (says, branch) = (format!("of at most 255 bytes; this one {}", if why == "longer" { "is longer".into() } else { format!("has {why}") }), format!("feat/{name}"));
+        invalid(w.work().add_line(&t.tl, &t.intent, &line(&branch, "main")), &format!("the branch is a name with no white space and no control character, {says}"));
+        invalid(w.work().add_line(&t.tl, &t.intent, &line("feat/b", name)), &format!("the base is a name with no white space and no control character, {says}"));
+        invalid(w.work().edit_line(&t.tl, &l, &LineEdit { branch: Some(branch), ..LineEdit::default() }), &format!("the branch is a name with no white space and no control character, {says}"));
+        invalid(w.work().edit_line(&t.tl, &l, &LineEdit { base: Some(name.into()), ..LineEdit::default() }), &format!("the base is a name with no white space and no control character, {says}"));
+        // A line that has such a name already goes on: what is not named now is not looked at.
+        assert_eq!(w.n.raw().execute("UPDATE line SET branch = ?2, base = ?3 WHERE id = ?1", (l.as_str(), format!("feat/{name}"), name)).unwrap(), 1);
+        w.work().edit_line(&t.tl, &l, &LineEdit { title: Some("another".into()), ..LineEdit::default() }).unwrap();
+        w.work().edit_line(&t.tl, &l, &LineEdit { branch: Some("feat/a".into()), ..LineEdit::default() }).unwrap();
+        w.work().edit_line(&t.tl, &l, &LineEdit { base: Some("main".into()), ..LineEdit::default() }).unwrap();
+    }
+    for good in [long(255), "feat/名前-é".into(), "fix/a@{b}".into()] {
+        w.work().add_line(&t.tl, &t.intent, &line(&good, &good.replacen('/', "-", 1))).unwrap();
+    }
+}
+
 #[test]
 fn w3_a_repository_with_an_open_line_is_neither_edited_nor_removed() {
     let w = World::new();
@@ -687,9 +715,9 @@ fn a_line_says_who_ended_it_when_and_why_until_it_is_opened_again() {
 }
 
 /// Where an open line stands (the present version's rule): what waits for someone comes before work
-/// going on; what is put off, rejected or dropped holds nothing up.
+/// going on; what is put off, rejected or dropped holds nothing up. Nothing is ready that no review looked at the commit of.
 #[test]
-fn an_open_line_is_in_progress_waiting_or_ready() {
+fn an_open_line_is_in_progress_waiting_not_reviewed_or_ready() {
     use Standing::*;
     let w = World::new();
     let t = w.team("one");
@@ -709,10 +737,10 @@ fn an_open_line_is_in_progress_waiting_or_ready() {
     w.work().start_task(&t.tl, &task).unwrap();
     is(Working, "a task under way");
     w.work().deliver(&t.tl, &task, &note("done")).unwrap();
-    is(Ready, "everything delivered");
+    is(Unreviewed, "everything delivered");
 
     let tests = made(new_task(Kind::Tests, "try"));
-    let f = done(&tests, Delivery { findings: ["a", "b", "c"].map(|x| finding(Level::P2, x)).to_vec(), ..note("ran them") });
+    let f = done(&tests, Delivery { findings: ["a", "b", "c"].map(|x| finding(Level::P2, x)).to_vec(), reviewed_sha: Some(sha("a")), ..note("ran them") });
     let going = made(new_task(Kind::Implement, "something else"));
     is(Waiting, "an open finding comes before work going on");
     w.work().decide(&t.tl, &f[0], FindingState::Rejected, Some("not so")).unwrap();
@@ -728,13 +756,36 @@ fn an_open_line_is_in_progress_waiting_or_ready() {
     let _ = done(&fix, note("fixed"));
     is(Working, "the other task is still to do");
     w.work().drop_task(&t.tl, &going, "not needed").unwrap();
-    is(Ready, "delivered, decided or dropped");
+    is(Unreviewed, "delivered, decided or dropped; tests of a commit are no review of it");
 
     let gate = made(new_task(Kind::Gate, "try it"));
     w.pass();
     is(Waiting, "a gate waits");
     w.n.b.write(|u| w.work().answer_gate(u, &gate, &Verdict::Done(None), &InputId::new())).unwrap().unwrap();
-    is(Ready, "the gate is answered");
+    is(Unreviewed, "the gate is answered");
+    let merge = w.ask_to_merge(&t, &line, &sha("a")).unwrap();
+    w.answer(&merge, Verdict::Done(None));
+    is(Unreviewed, "the user's yes to a merge is no review");
+
+    let design = made(new_task(Kind::Design, "design"));
+    let _ = done(&design, note("the design"));
+    let document = task_of(&w, &t.tl, &design).unwrap().task.delivery.unwrap();
+    let read = made(NewTask { reviews: Some(TaskId::parse(document.as_str()).unwrap()), ..new_task(Kind::Review, "read it") });
+    let _ = done(&read, note("read"));
+    is(Unreviewed, "a review of a document");
+    let review = |title: &str| made(NewTask { reviews: Some(task.clone()), ..new_task(Kind::Review, title) });
+    let dropped = review("look at the code");
+    is(Working, "a review to do");
+    w.work().drop_task(&t.tl, &dropped, "not now").unwrap();
+    is(Unreviewed, "a dropped review looked at nothing");
+    let _ = done(&review("look again"), Delivery { reviewed_sha: Some(sha("a")), ..note("good") });
+    is(Ready, "a review of a commit is delivered");
+
+    // A spike is never merged, so nobody is told that it was not reviewed.
+    let spike = w.work().add_line(&t.tl, &t.intent, &new_line(&w.remote, "spike/try")).unwrap();
+    let tried = made(new_task_on(Some(spike.clone()), Kind::Implement, "try"));
+    let _ = done(&tried, note("tried"));
+    assert_eq!(stands().get(&spike), Some(&Ready));
     assert_eq!((stands().get(&other), stands().get(&closed)), (Some(&Working), None), "each line its own; one that ended stands nowhere");
 }
 
@@ -795,8 +846,8 @@ fn t5_a_task_is_of_a_kind_and_a_review_and_a_gate_of_a_kind_of_their_own() {
     ] {
         assert_eq!(stored(&add(kind, given, false).unwrap()), (kind, kept.map(str::to_string)));
     }
-    invalid(add(Kind::Gate, None, false), "a gate needs its kind: deploy, test or decide");
-    invalid(add(Kind::Gate, Some("code-review"), false), "a gate's kind is deploy, test or decide, not \"code-review\"");
+    invalid(add(Kind::Gate, None, false), "a gate needs its kind: deploy, test, decide or merge");
+    invalid(add(Kind::Gate, Some("code-review"), false), "a gate's kind is deploy, test, decide or merge, not \"code-review\"");
     invalid(add(Kind::Review, Some("decide"), false), "a review's kind is code-review, security-review or architecture-review, not \"decide\"");
     for kind in [Kind::Implement, Kind::Design, Kind::Research, Kind::Tests] {
         invalid(add(kind, Some("test"), false), "only a review or a gate has a kind of its own");
@@ -1033,6 +1084,27 @@ fn t10_evidence_and_notes_on_a_task_not_dropped() {
     w.work().drop_task(&t.tl, &task, "not needed").unwrap();
     invalid(w.work().add_note(&wc, &task, "late"), "dropped");
     invalid(w.work().drop_task(&t.tl, &task, "not needed"), "Dropped");
+}
+
+/// What the user said yes or no to is the record of their answer: nothing is added to it afterwards. Another
+/// gate takes both as before.
+#[test]
+fn t10_nothing_is_added_to_a_merge_gate_once_it_is_answered() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = w.line(&t, &w.remote);
+    let both = |gate: &TaskId| [w.work().add_evidence(&t.tl, gate, "cargo test", "12 passed", None).map(drop), w.work().add_note(&t.tl, gate, "and this").map(drop)];
+    for (commit, verdict) in [("c1", Verdict::Done(None)), ("c2", Verdict::Problem("no".into()))] {
+        let gate = w.ask_to_merge(&t, &line, &sha(commit)).unwrap();
+        for r in both(&gate) { r.unwrap() }
+        w.answer(&gate, verdict);
+        for r in both(&gate) { invalid(r, "is answered, and what the user was shown is not added to: put this on the task it belongs to") }
+        // The user's own addition keeps its own refusal.
+        assert!(matches!(w.work().add_note(&w.user, &gate, "and this"), Err(Error::Invalid(why)) if why.code() == "work.task_over"));
+    }
+    let test = w.task(&t, Kind::Gate, Some(&line));
+    w.answer(&test, Verdict::Done(None));
+    for r in both(&test) { r.unwrap() }
 }
 
 /// T21, W40: a commit whose message names no task is linked to one by hand, by the task's agent,
@@ -2081,6 +2153,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // A merge request with no result and not withdrawn.
     let code = w.line(&t, &w.remote);
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
+    w.merges_need(MergeYes::None);
     let request = w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")).unwrap();
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "merge request");
     w.merges().withdraw(&t.tl, &request).unwrap();
@@ -3402,10 +3475,11 @@ fn only_a_decide_gate_offers_options() {
     let w = World::new();
     let t = w.team("one");
     let kinds = [Kind::Implement, Kind::Review, Kind::Design, Kind::Research, Kind::Tests];
-    let all = kinds.map(|k| (k, None)).into_iter().chain(["test", "deploy"].map(|s| (Kind::Gate, Some(s.to_string()))));
+    let all = kinds.map(|k| (k, None)).into_iter().chain(["test", "deploy", "merge"].map(|s| (Kind::Gate, Some(s.to_string()))));
     let reviewed = w.work().add_task(&t.tl, &t.intent, &w.new_task(&t, Kind::Implement, "reviewed")).unwrap();
     for (kind, subkind) in all {
-        let new = NewTask { subkind, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..w.new_task(&t, kind, "x") };
+        let commit = (subkind.as_deref() == Some("merge")).then(|| sha("a"));
+        let new = NewTask { subkind, commit, reviews: (kind == Kind::Review).then(|| reviewed.clone()), ..w.new_task(&t, kind, "x") };
         let says = "options are for a decide gate: --kind gate --gate decide --option ID=LABEL";
         invalid(w.work().add_task(&t.tl, &t.intent, &NewTask { options: two_options(), ..new.clone() }), says);
         let made = w.work().add_task(&t.tl, &t.intent, &new).unwrap();

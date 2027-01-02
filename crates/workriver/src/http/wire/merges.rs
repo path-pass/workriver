@@ -43,13 +43,17 @@ pub struct Ran {
     pub no: i64,
     /// Under `reviews` also the tests run on the commit, which are no review of it.
     pub kind: Kind,
+    /// A review's own kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subkind: Option<String>,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
 
 impl From<&merges::Ran> for Ran {
     fn from(r: &merges::Ran) -> Ran {
-        Ran { task: r.task.clone(), no: r.no, kind: r.kind, asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
+        Ran { task: r.task.clone(), no: r.no, kind: r.kind, subkind: r.subkind.clone(), asked: r.asked.as_ref().map(Model::from), ran_model: r.ran_model.clone() }
     }
 }
 
@@ -74,6 +78,56 @@ pub struct Shows {
     pub findings: FindingCounts,
 }
 
+impl From<&merges::Shows> for Shows {
+    fn from(s: &merges::Shows) -> Shows {
+        let f = &s.findings;
+        Shows {
+            implementations: s.implementations.iter().map(Ran::from).collect(),
+            reviews: s.reviews.iter().map(Ran::from).collect(),
+            findings: FindingCounts { open: f.open, accepted: f.accepted, rejected: f.rejected, deferred: f.deferred, unhandled: f.unhandled },
+        }
+    }
+}
+
+/// What a merge gate shows beside what it asks: what would go into what, by its line's branch and base and
+/// its repository's name; what a request for its commit shows; and the last yes the user gave on the line
+/// before they answered it, which is for another commit.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MergeAsked {
+    pub branch: String,
+    pub base: String,
+    pub repository: String,
+    /// The line was dropped: no merge of it can be requested any more, whatever the answer.
+    pub dropped: bool,
+    pub shows: Shows,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before: Option<MergeAgreed>,
+}
+
+/// A yes of the user's to merging a commit: the gate, its number, and the commit.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MergeAgreed {
+    pub gate: TaskId,
+    pub no: i64,
+    pub commit: String,
+}
+
+impl From<&merges::Asked> for MergeAsked {
+    fn from(a: &merges::Asked) -> MergeAsked {
+        MergeAsked {
+            branch: a.branch.clone(),
+            base: a.base.clone(),
+            repository: a.repository.clone(),
+            dropped: a.dropped,
+            shows: Shows::from(&a.shows),
+            before: a.before.as_ref().map(|b| MergeAgreed { gate: b.gate.clone(), no: b.no, commit: b.commit.clone() }),
+        }
+    }
+}
+
 /// A merge request as the page reads it.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -91,7 +145,7 @@ pub struct MergeRequest {
 
 impl From<&MergeView> for MergeRequest {
     fn from(v: &MergeView) -> MergeRequest {
-        let (r, f) = (&v.request, &v.shows.findings);
+        let r = &v.request;
         MergeRequest {
             id: r.id.clone(),
             line: r.line.clone(),
@@ -101,11 +155,7 @@ impl From<&MergeView> for MergeRequest {
             head_sha: r.head_sha.clone(),
             state: r.state,
             result: v.result.as_ref().map(MergeResult::from),
-            shows: Shows {
-                implementations: v.shows.implementations.iter().map(Ran::from).collect(),
-                reviews: v.shows.reviews.iter().map(Ran::from).collect(),
-                findings: FindingCounts { open: f.open, accepted: f.accepted, rejected: f.rejected, deferred: f.deferred, unhandled: f.unhandled },
-            },
+            shows: Shows::from(&v.shows),
         }
     }
 }

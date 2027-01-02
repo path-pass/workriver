@@ -1,9 +1,9 @@
 //! A machine that is also its own team's machine, with one project of three
 //! repositories and its manager: the setting of `work`'s and `merges`' tests.
 
-use workriver::access::{AgentRef, Role};
+use workriver::access::{AgentRef, Error, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
-use workriver::projects::{self, Here, Model, NewProject, Source};
+use workriver::projects::{self, Here, MergeYes, Model, NewProject, ProjectEdit, Source};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -11,7 +11,7 @@ use workriver::agents::looks::Looks;
 use workriver::agents::{AgentThings, Agents, Conn, Consumer, Detected, Event, MachineOrder, Runtime};
 use workriver::delivery::{self, Deliveries};
 use workriver_sidecar::protocol::FromDaemon;
-use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
+use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker, Verdict};
 use workriver::store::Sqlite;
 use workriver_unit::Backend;
 
@@ -38,7 +38,7 @@ pub fn new_line(repository: &RepositoryId, branch: &str) -> NewLine {
 /// A task on `line`: a gate put before a task alone has none.
 pub fn new_task_on(line: Option<LineId>, kind: Kind, title: &str) -> NewTask {
     let subkind = (kind == Kind::Gate).then(|| "test".to_string());
-    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None }
+    NewTask { kind, subkind, title: title.into(), text: format!("do {title}"), line, blind: false, after: Vec::new(), reviews: None, inputs: Vec::new(), revises: Vec::new(), causes: Vec::new(), options: Vec::new(), blocks: None, commit: None }
 }
 
 /// `--findings` as a review writes it: each a level and a problem, with what else it needs.
@@ -218,6 +218,23 @@ impl World {
     /// A task on the team's own line, to add.
     pub fn new_task(&self, t: &Team, kind: Kind, title: &str) -> NewTask {
         new_task_on(Some(self.own_line(t)), kind, title)
+    }
+
+    /// The user says whether a merge in the project needs their yes.
+    pub fn merges_need(&self, yes: MergeYes) {
+        projects::edit_project(self.n.b, &self.user, &self.project, &ProjectEdit { merge_yes: Some(yes), ..ProjectEdit::default() }).unwrap();
+    }
+
+    /// A merge gate of `line` for `commit`, made by the team's teamlead.
+    pub fn ask_to_merge(&self, t: &Team, line: &LineId, commit: &str) -> Result<TaskId, Error> {
+        let new = NewTask { subkind: Some("merge".into()), commit: Some(commit.into()), ..new_task_on(Some(line.clone()), Kind::Gate, "merge it?") };
+        self.work().add_task(&t.tl, &t.intent, &new)
+    }
+
+    /// The user's answer to a gate, once a pass made it wait.
+    pub fn answer(&self, gate: &TaskId, verdict: Verdict) {
+        self.pass();
+        workriver::inputs::answer_gate(self.n.b, &self.work(), &self.user, gate, verdict, Ok(&[])).unwrap().receipt.unwrap();
     }
 
     /// A task of the team, made by its teamlead: on `line`, or on the team's own.

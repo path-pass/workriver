@@ -235,7 +235,7 @@ function LevelTwo({ project, address, back }: { project: string; address: Addres
               <span className="min-w-0 truncate text-rail-ink-2">{t('projectPageParts')}</span>
               <ChevronRight aria-hidden size={13} className="ml-auto flex-none text-rail-ink-2" />
             </button>
-            <ProjectSettings project={d.project} machines={d.machines} manager={d.manager} open={settings} onOpenChange={setSettings} />
+            <ProjectSettings project={d.project} began={d.began} machines={d.machines} manager={d.manager} open={settings} onOpenChange={setSettings} />
           </>
         )}
       </div>

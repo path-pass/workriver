@@ -15,7 +15,7 @@ pub(crate) mod store;
 
 pub use rules::{BRIEF_TEXT_MOST, BriefRules, Proposed, RulesPosts, TextRules, answer_rules, project_rules, propose_rules, save_rules};
 pub(crate) use rules::{brief_rules, rules_audience};
-pub use store::{AddedBy, Audience, Machine, MachineState, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
+pub use store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
 
 use store::{Own, Port};
 
@@ -98,6 +98,7 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>,
             manager: new.manager.clone(),
             lead: new.lead.clone(),
             start_try: 0,
+            merge_yes: MergeYes::default(),
         };
         b.insert_project(O, unit, &project)?;
         roles.project_made(unit, &project.id, &here.me)?;
@@ -111,9 +112,12 @@ pub struct ProjectEdit {
     pub title: Option<String>,
     pub manager: Option<Model>,
     pub lead: Option<Model>,
+    /// Whether a merge needs the user's yes.
+    pub merge_yes: Option<MergeYes>,
 }
 
-/// W2 `project edit` (title, models): the user; the project not archived.
+/// W2 `project edit` (title, models, whether a merge needs the user's yes): the user; the
+/// project not archived.
 pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ProjectId, edit: &ProjectEdit) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
@@ -134,6 +138,7 @@ pub fn edit_project<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Projec
             model("the teamlead", m)?;
             project.lead = m.clone();
         }
+        project.merge_yes = edit.merge_yes.unwrap_or(project.merge_yes);
         b.update_project(O, unit, &project)?;
         Ok(())
     })
@@ -743,11 +748,12 @@ pub struct ProjectView {
     pub state: ProjectState,
     pub manager: Model,
     pub lead: Model,
+    pub merge_yes: MergeYes,
 }
 
 impl From<Project> for ProjectView {
     fn from(p: Project) -> ProjectView {
-        ProjectView { id: p.id, title: p.title, state: p.state, manager: p.manager, lead: p.lead }
+        ProjectView { id: p.id, title: p.title, state: p.state, manager: p.manager, lead: p.lead, merge_yes: p.merge_yes }
     }
 }
 
