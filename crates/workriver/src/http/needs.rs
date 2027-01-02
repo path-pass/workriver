@@ -257,7 +257,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
                 agent_name: q.agent.name.clone(),
                 role: q.agent.role().into(),
                 task: q.task.as_ref().map(|(id, name)| TaskName { id: id.clone(), name: name.clone() }),
-                intent: q.intent.as_ref().map(|i| IntentTitle { id: i.id.to_string(), title: i.title.clone() }),
+                intent: q.row.intent.as_ref().zip(q.intent_title.as_ref()).map(|(id, title)| IntentTitle { id: id.to_string(), title: title.clone() }),
                 project: q.row.project.to_string(),
                 title: q.title.clone(),
                 more: q.more,

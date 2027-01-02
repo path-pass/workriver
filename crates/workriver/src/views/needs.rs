@@ -52,13 +52,13 @@ pub struct Pending {
     pub since: String,
 }
 
-/// A question that waits (page.md 7.2): how it stands, its agent, the intent its card is in, the
-/// task that agent is doing with its page name, the first thing its card asks and how many more,
-/// since when.
+/// A question that waits (page.md 7.2): how it stands, its agent, the title of the intent its card
+/// is in, the task that agent is doing with its page name, the first thing its card asks and how
+/// many more, since when.
 pub struct Asking {
     pub row: question::Row,
     pub agent: Agent,
-    pub intent: Option<Intent>,
+    pub intent_title: Option<String>,
     pub task: Option<(TaskId, String)>,
     pub title: String,
     pub more: u32,
@@ -338,7 +338,7 @@ fn questions(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, scope: &Scope) ->
     let intents = intents_of(b, view, waiting.iter().filter_map(|q| q.intent.clone()).collect())?;
     Ok(cards(view, chat, scope, waiting)?
         .into_iter()
-        .map(|(row, card, asked)| Asking { agent: agents[&row.agent].clone(), intent: row.intent.as_ref().map(|i| intents[i].clone()), task: doing.get(&row.agent).cloned(), title: asked.title().into(), more: asked.questions.len().saturating_sub(1) as u32, since: card.created_at, row })
+        .map(|(row, card, asked)| Asking { agent: agents[&row.agent].clone(), intent_title: row.intent.as_ref().map(|i| intents[i].title.clone()), task: doing.get(&row.agent).cloned(), title: asked.title().into(), more: asked.questions.len().saturating_sub(1) as u32, since: card.created_at, row })
         .collect())
 }
 
