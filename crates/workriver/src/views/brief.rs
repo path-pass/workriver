@@ -11,7 +11,7 @@ use crate::files;
 use crate::ids::{AgentId, MessageId, IntentId, ProjectId};
 use crate::inputs::{Approval, Asked, question};
 use crate::merges::{self, MergeView};
-use crate::projects::{self, BriefRules, MergeYes, ProjectView, Repository, RepositoryState, Todo};
+use crate::projects::{self, BriefRules, MergeYes, ProjectView, Repository, RepositoryState, Schedule, Todo};
 use crate::store::Sqlite;
 use crate::work::{self, Intent, Task};
 
@@ -25,6 +25,8 @@ pub struct Manager {
     pub intents: Vec<Intent>,
     pub merges: Vec<MergeView>,
     pub todos: Vec<Todo>,
+    /// The active, the paused, then the suggestions that wait.
+    pub schedules: Vec<Schedule>,
     pub gates: Vec<Task>,
     pub approvals: Vec<Approval>,
     pub questions: Vec<Asking>,
@@ -167,6 +169,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
         merges.extend(merges::of_intent(b, v, c, &i.id)?);
     }
     let todos = projects::open_todos(b, v, c, id)?.items;
+    let schedules = projects::brief_schedules(b, v, &p)?;
     let machines = machines(b, v, c)?;
 
     // Share the page's selection of pending records, never its user-only view.
@@ -184,7 +187,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
 
     let recent = chat.read(v, &scope, Place::main(Channel::Project(id.clone())), None, 10)?.messages;
     let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
-    Ok(Brief::Manager(Manager { agent, rules, project, repositories, intents, merges, todos, gates, approvals, questions: questions()?, machines, messages }))
+    Ok(Brief::Manager(Manager { agent, rules, project, repositories, intents, merges, todos, schedules, gates, approvals, questions: questions()?, machines, messages }))
 }
 
 fn mine(t: &Task, id: &AgentId) -> bool {

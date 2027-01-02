@@ -3,14 +3,25 @@
 // numbers are only shown, never in an address.
 
 export type IntentView = 'flow' | 'code' | 'agents'
-export type ProjectView = 'merges' | 'todos' | 'manager'
+/** A project's views, in their order on the switch and the keys 1 to 4. */
+export const PROJECT_VIEWS = ['merges', 'todos', 'manager', 'schedules'] as const
+export type ProjectView = (typeof PROJECT_VIEWS)[number]
 export type Right = 'conversation' | 'needs'
 
 /** What an address names. */
 export type Address =
   | { kind: 'home'; right?: Right }
   | { kind: 'sign-in' }
-  | { kind: 'project'; project: string; view?: ProjectView; thread?: string; message?: string; right?: Right }
+  | {
+      kind: 'project'
+      project: string
+      view?: ProjectView
+      /** The schedule, or the suggestion of one, that the schedules were opened for. */
+      schedule?: string
+      thread?: string
+      message?: string
+      right?: Right
+    }
   | {
       kind: 'intent'
       project: string
@@ -34,7 +45,6 @@ export type Address =
   | { kind: 'unknown'; path: string }
 
 const INTENT_VIEWS: readonly string[] = ['flow', 'code', 'agents']
-const PROJECT_VIEWS: readonly string[] = ['merges', 'todos', 'manager']
 /** An id as an address segment: what ids are made of, nothing that needs escaping. */
 const ID = /^[A-Za-z0-9_-]{1,80}$/
 
@@ -61,8 +71,8 @@ export function parse(pathname: string, search = '', hash = ''): Address {
     const thread = part(q.get('thread'))
     if (seg.length === 2) {
       const v = q.get('view')
-      const view = v !== null && PROJECT_VIEWS.includes(v) ? (v as ProjectView) : undefined
-      return clean({ kind: 'project', project, view, thread, message, right })
+      const view = PROJECT_VIEWS.find(x => x === v)
+      return clean({ kind: 'project', project, view, schedule: view === 'schedules' ? part(q.get('schedule')) : undefined, thread, message, right })
     }
     if (seg.length === 4 && seg[2] === 'i' && part(seg[3])) {
       const v = q.get('view')
@@ -92,6 +102,7 @@ export function format(a: Address): string {
     case 'project':
       path = `/p/${a.project}`
       if (a.view) q.set('view', a.view)
+      if (a.view === 'schedules' && a.schedule) q.set('schedule', a.schedule)
       if (a.thread) q.set('thread', a.thread)
       break
     case 'intent':

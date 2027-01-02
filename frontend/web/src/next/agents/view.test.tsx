@@ -222,6 +222,7 @@ describe("the picked agent's line", () => {
     const pointer = (type: string, id = 1) => new PointerEvent(type, { bubbles: true, button: 0, pointerId: id })
     const click = () => fire(line().querySelector('[data-place="stop"]')!, new MouseEvent('click', { bubbles: true, detail: 1 }))
     const key = (type: string, key = ' ') => new KeyboardEvent(type, { key, bubbles: true })
+    const toHolder = () => new FocusEvent('focusout', { bubbles: true, relatedTarget: host.querySelector('section[tabindex="-1"]') })
     const read = async (agent: object) => {
       svc.live = [agent]
       await act(async () => { await vi.runOnlyPendingTimersAsync() })
@@ -282,6 +283,7 @@ describe("the picked agent's line", () => {
     it.each([
       ['another key let go', () => fire(window, key('keyup', 'Shift'))],
       ["another pointer's release", () => fire(document.body, pointer('pointerup', 37))],
+      ['the focus moving from it to what holds it, as WebKit does at a mouse press', () => fire(stop()!, toHolder())],
       ['the focus leaving another button of the page', () => fire(line().querySelector('[data-pick]')!, new FocusEvent('blur'))],
     ])('%s ends nothing', async (_, other) => {
       await fire(stop()!, pointer('pointerdown'))
@@ -289,6 +291,14 @@ describe("the picked agent's line", () => {
       await other()
       await act(async () => { await vi.runOnlyPendingTimersAsync() })
       expect(stop()).not.toBeNull()
+    })
+
+    it('a press by key ends when the focus moves from it to what holds it', async () => {
+      await fire(stop()!, key('keydown'))
+      await read(a1)
+      expect(stop()).not.toBeNull()
+      await fire(stop()!, toHolder())
+      expect(stop()).toBeNull()
     })
 
     it.each([

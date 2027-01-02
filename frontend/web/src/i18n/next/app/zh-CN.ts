@@ -17,7 +17,8 @@ const zhCN: OneForm<typeof en> = {
   left: { open: '打开项目', label: '项目和 intent', resize: '调整左栏宽度' },
   middle: { label: '工作' },
   right: { label: '对话和需要你的事', resize: '调整右栏宽度', conversation: '对话', needs: '需要你' },
-  views: { flow: '流程', code: '代码', agents: 'Agents', merges: '合并', todos: '待办', manager: 'Manager' },
+  views: { flow: '流程', code: '代码', agents: 'Agents', merges: '合并', todos: '待办', manager: 'Manager', schedules: '定时指令' },
+  waiting_other: '{{count}} 条等你答复',
   first: {
     title: '添加第一个项目',
     lead: '项目包含它的仓库、manager 和 intent。还没有 harness 时，先到「机器」，在标有「本机」的卡片上点「添加 Harness」并确认。',

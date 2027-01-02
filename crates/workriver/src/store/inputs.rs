@@ -34,7 +34,7 @@ const QUESTION: Table = Table { name: "question", columns: &["id", "created_at",
 
 /// The tables `inputs` registers at schema version 1.
 pub const V1: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP];
-/// Those of today, since schema version 4: what its notice is of.
+/// Those of today, since schema version 5: what its notice is of.
 pub const TABLES: &[Table] = &[APPROVAL, APPROVAL_ANSWER, GATE_ANSWER, SWEEP, QUESTION];
 
 /// Schema version 1 of `inputs`' tables. `offer` is a request's options or its form, as JSON,
@@ -67,10 +67,10 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     )
 }
 
-/// Schema version 4 adds `question`: the state of each question's card, whose id it has. `answer`
+/// Schema version 5 adds `question`: the state of each question's card, whose id it has. `answer`
 /// is the message of the user that answers it at this `opening`, and only an answered one has it.
 /// `cards` are those asked before, each with whether its answer came to nothing: that opens it again.
-pub fn v4(conn: &Connection, cards: &[(Card, bool)]) -> SqlResult<()> {
+pub fn v5(conn: &Connection, cards: &[(Card, bool)]) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE question(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,

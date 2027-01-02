@@ -518,8 +518,20 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/projects/{p}/rules")),
         ("POST", format!("/api/projects/{p}/rules")),
         ("POST", format!("/api/projects/{p}/rules/propose")),
+        ("POST", format!("/api/projects/{p}/schedules/propose")),
         ("POST", format!("/api/rules/{}/accept", workriver::ids::RulesId::new())),
         ("POST", format!("/api/rules/{}/decline", workriver::ids::RulesId::new())),
+        ("GET", format!("/api/projects/{p}/schedules")),
+        ("POST", format!("/api/projects/{p}/schedules")),
+        ("GET", format!("/api/projects/{p}/schedules/first?at=08:00&zone=UTC")),
+        ("GET", format!("/api/projects/{p}/schedules/{}", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/accept", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/decline", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/edit", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/run", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/pause", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/resume", workriver::ids::ScheduleId::new())),
+        ("POST", format!("/api/schedules/{}/delete", workriver::ids::ScheduleId::new())),
         ("POST", "/api/findings/together".into()),
         ("POST", "/api/findings/drop".into()),
         ("GET", format!("/api/todos/{todo}")),
@@ -5044,7 +5056,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
             let got = got.unwrap()?;
             let r = &got.records;
             assert!(r.approvals.is_empty());
-            let held = format!("{:?}{:?}{:?}{:?}", r.tasks, r.findings, r.todos, r.rules).len();
+            let held = format!("{:?}{:?}{:?}{:?}{:?}", r.tasks, r.findings, r.todos, r.rules, r.schedules).len();
             let wire = serde_json::to_value(workriver::http::wire::chat::MessageItems::from(&got)).unwrap();
             Ok::<_, workriver::access::Error>(Page { kinds: page.into_iter().filter_map(|m| m.record.map(|r| r.kind)).collect(), beside: wire.to_string().len() - texts, wire, held, reads })
         }).unwrap()
@@ -5065,7 +5077,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     assert!(got.held < title.len() + 8 * 1024, "{} bytes held", got.held);
     assert_eq!(got.reads, 1);
     assert_eq!(keys(&got.wire["items"][0]["record"]), set(&["kind", "id"]));
-    assert_eq!(keys(&got.wire["records"]), set(&["tasks", "findings", "todos", "rules", "approvals"]));
+    assert_eq!(keys(&got.wire["records"]), set(&["tasks", "findings", "todos", "rules", "schedules", "approvals"]));
     let card = &got.wire["records"]["tasks"][task.as_str()];
     let always = ["id", "intent", "no", "kind", "title", "state", "agent", "thread_root", "reviewed_sha", "result", "subkind"];
     assert_eq!(keys(card), set(&always));
@@ -5133,6 +5145,18 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     assert!(got.held < 1024, "{} bytes held", got.held);
     assert!(got.beside < 20 * got.kinds.len() * EACH, "{} bytes", got.beside);
     assert_eq!(got.wire["records"]["rules"], json!({p.id.as_str(): {"audience": "leads"}}));
+
+    // A suggested schedule and the notice of its answer: what became of it, and nothing of what it says.
+    let rule = projects::ScheduleRule::Every { minutes: 30 };
+    let s = projects::propose_schedule(w.n.b, &w.mc, &w.project, &"look ".repeat(400), rule, "why", None, &w.work()).unwrap();
+    projects::answer_schedule(w.n.b, &w.user, &s.id, false, &w.work()).unwrap();
+    let thread = workriver_chat::Place::thread(workriver_chat::Channel::Project(w.project.clone()), s.message);
+    let got = page(&thread, 20, "FROM schedule s WHERE s.id = ?1");
+    assert_eq!(got.kinds, ["schedule_suggestion", "schedule_suggestion"]);
+    assert_eq!(got.reads, 1);
+    assert!(got.held < 1024, "{} bytes held", got.held);
+    assert!(got.beside < 20 * got.kinds.len() * EACH, "{} bytes", got.beside);
+    assert_eq!(got.wire["records"]["schedules"], json!({s.id.as_str(): {"state": "declined"}}));
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the

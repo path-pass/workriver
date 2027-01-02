@@ -36,8 +36,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   bottom), its **code** (one line's change against its base, decision 128) or its **agents**
   (their lines and one agent's output, decision 128); the right shows its channel.
 - **A project** picked: the middle shows what belongs to the project and is listed nowhere
-  else: its merge requests, its to-dos, its manager (the user, 2026-12-02: «提议 4： 行»),
-  opening on the to-dos; the right shows the project channel.
+  else: its merge requests, its to-dos, its manager (the user, 2026-12-02: «提议 4： 行») and
+  its schedules, opening on the to-dos; the right shows the project channel.
 - **"Machines"** picked on the left: the middle shows the machines (section 6.2); the right
   keeps the conversation that was open.
 - **A click on a task** in the flow opens its panel under the graph, in the middle (5.1a),
@@ -103,7 +103,7 @@ this page keeps of its rules is in [DESIGN.md](../../../DESIGN.md) and `docs/des
 | Column | Holds | Width |
 |---|---|---|
 | Left | The product name; level one, the projects (with "＋" at the list's head), or level two, one project's intents (section 4); a footer of "machines" and "settings" | 200 to 480 px, 248 by default, dragged as today; folds (⌘B / Ctrl+B) |
-| Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos and manager (section 6.1); the machines (section 6.2) | The rest |
+| Middle | What the left has picked: an intent's flow, code or agents (section 5); a project's merges, to-dos, manager and schedules (section 6.1); the machines (section 6.2) | The rest |
 | Right | The conversation of the project or intent picked (section 7.1); and "needs you" as a second choice on top, with no number on its label (decision 128; the user, 2026-12-02) | 340 to 640 px, 420 by default, dragged and remembered |
 
 The middle's switch is remembered per browser, not per intent: switching intents keeps
@@ -136,6 +136,7 @@ what waits for that agent**, and its rows show that order's facts (place, wait) 
 | Approvals | Their cards in the task's thread (right) | A node's marks; a row of "needs you"; in the panel, the request an agent waits on, which opens its card |
 | A line: repository, branch, state, merge requests and their results | Its entry in the flow's line key (middle, section 5.1) | Its branch on each of its nodes; the code view's line picker names it |
 | A project's merge requests across its intents | The project's merges (middle) | A line's result in the line key; the request's notice in the channel (one line, a link) |
+| A project's schedule: its instruction, its rule, when it is due, its actions | The project's schedules (middle, 6.1) | A run's card in the channel |
 | An agent: its line (state, actions), its processes, its output | The agents view of its intent, or the project's manager view (middle) | Its name as a chip wherever it appears; a manager's line on its project's row and level two's head (section 4) and a teamlead's on its intent's row, each with "start again" as its one action |
 | A message, and the state of its delivery | Its place in a channel or a thread (right) | A row of "needs you" (first line, "mark read"); a row of the agent's waiting list (first line, "take back" on the user's own waiting message) |
 | The order of what waits for an agent | The agent's waiting list, at the top of its output (section 5.3) | "3 waiting" on the agent's line, which opens it |
@@ -151,7 +152,8 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `/` | The last place the user was on, else level one of the left column and "pick a project" |
 | `/p/<project id>` | A project: middle its to-dos (6.1), right its channel |
 | `/p/<project id>/i/<intent id>` | An intent |
-| `…?view=flow\|code\|agents` | The middle's choice |
+| `…?view=flow\|code\|agents`; of a project, `…?view=merges\|todos\|manager\|schedules` | The middle's choice |
+| `…?view=schedules&schedule=<schedule id>` | A project's schedules with that one, or that suggestion of one, brought into view (where a suggestion's card leads), whatever became of it; beside another view it is left out |
 | `…?view=code&line=<line id>&commit=<full id>` | The code view at that line and that commit of it (where a merge gate's commit leads); without the commit, the whole line |
 | `…?task=<task id>` | The flow with that task's node picked, its panel under the graph and its thread open (where a task's chip leads), whatever view this browser kept; the kept view does not change |
 | `…?task=<task id>&finding=<finding id>` | The same, with that finding of the review unfolded, marked and brought into view; without a task it is left out. Another finding of the same review, or none, is no new entry in the browser's history, wherever it is picked; nor is an address gone to again |
@@ -329,7 +331,7 @@ the intents are the list under it.
     line below.
   - Its manager's line (the crown, its line state as on level one; "start again" where
     section 5.3's table offers W6).
-  - **"项目页"**, then quietly "频道 · 合并 · 待办 · manager" and "›": the action that picks
+  - **"项目页"**, then quietly "频道 · 合并 · 待办 · manager · 定时指令" and "›": the action that picks
     the project itself (middle 6.1, right its channel). Picked, it is drawn as a picked row
     is (below).
 - **The list's head**: "intent" and, at its right end, "＋" (new intent, W8: title, goal,
@@ -446,7 +448,7 @@ it, none is an exception:
 - **A picked node**: a 2 px ink ring on its border; the nodes of a line picked in the key:
   a 2 px ink frame 2 px outside the node, the rest dimmed (5.1).
 - **A switch's picked choice** (the middle's flow / code / agents and merges / to-dos /
-  manager, the right column's conversation / needs you, the narrow bar's places): its text
+  manager / schedules, the right column's conversation / needs you, the narrow bar's places): its text
   in ink and semibold, its line (an underline, the narrow bar's top line) in ink. It is what
   is picked, not where the user acts (the manager's decision on the shell's review, 2026-12-04).
 - **The focus ring** (13): ink. The primary button and a link stay violet: they are where
@@ -1221,7 +1223,7 @@ the message's own place are how it shows.
   title, a request's summary, a stop's reason, the launch's fields, a process's command line,
   which is drawn through the strict form, `visibleStrict`, with no emoji exception, and with
   the code point too of each space (Unicode's Zs) but the plain one and U+3000, which is seen as
-  wide, and of U+FFF9 to U+FFFC),
+  wide, of U+2800, the blank braille pattern, and of U+FFF9 to U+FFFC),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
   visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
   which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
@@ -1280,9 +1282,11 @@ the message's own place are how it shows.
 
 ### 6.1 A project (the user, 2026-12-02: «提议 4： 行»; the to-dos of decision 129)
 
-A switch at the top: **merges | to-dos | manager**. **It opens on the to-dos** (the
+A switch at the top: **merges | to-dos | manager | schedules**. **It opens on the to-dos** (the
 manager's addition, answered with the same «行»): a project picked shows its roadmap first,
 and the switch keeps no other choice between visits. Nothing here lists the intents.
+"Schedules" says how many suggestions wait for the user ("2 waiting"), and the room for it is kept while
+none does. Where the switch and that room do not fit beside the project's name, both stand under it.
 
 - **Merges** (R9): the project's merge requests across its repositories, read whole,
   **grouped by intent in the intents' rank, and within an intent as its team made them**.
@@ -1354,6 +1358,50 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   running or closed; a closed one has "start again" (W6) on its line. The project's read
   carries it (14.1), so the left column and the middle draw the same row (the manager's
   answer for P7).
+- **Schedules** (R28, W42; `projects/Schedules.tsx`, `ScheduleForm.tsx`; what a schedule does:
+  [runtime.md](runtime.md) 6.1), in the order made.
+  - **Each row**: the instruction's first line with something in it; its rule ("Daily at 08:00
+    (Asia/Tokyo)", "Every 3.5 hours"); **Next**, in the browser's time, "Due, waits for the last run"
+    once that time has passed and a run has not ended, or "Paused"; **Last**, when it was sent with
+    section 9's words for it, a link that opens the run in the channel. One that did not take effect,
+    was not delivered any more or cannot be confirmed has the colour of what has stopped.
+  - **Run now** sends the last run the row shows, so that two presses on it start one (W42). It stays
+    off for five seconds after a press, also when another Last is read meanwhile, and while the last
+    run has not ended or the schedule is paused. **Pause** and **Resume** have one place, as wide as
+    the longer word. A press of these is section 10's: it does what the button said, with the last
+    run the row named, when the press began. **Change** and **Delete** are behind the row's "⋯";
+    Delete asks once.
+  - **The form** stands in the row's place, or above the list for a new one: the instruction; daily at
+    a time in a zone, the browser's for a new one, or every N hours, half hours from 0.5 to 24. Under
+    the rule stands what it comes to: for a daily one its first run if it is saved now, which the
+    service tells (R28), in the browser's time, asked again once it has passed; for an interval that it
+    counts from the save, and how many regular runs 24 hours can have. The rule it has already keeps
+    and shows Next; a paused schedule shows "Paused". Save sends what the user changed and no more: what
+    another window changed meanwhile stays (W42). A field put back to what the schedule has is not
+    changed. A refusal stands beside the field it is of.
+    There is no Save before the first run that is owed is shown; one that could not be read says so in
+    its place, with "try again". While the form is being saved it takes no change and no Cancel.
+  - **What a write leaves running** is said by Pause (the button's tip), by Save and by Delete, once the
+    schedule has run: that the work of earlier runs goes on, and, while the last run has not ended, that it is
+    asked back and may still start.
+  - **The notice** of the form says what the manager may do by an instruction alone. In the form and
+    above the list stands a link to each of the two texts of the rules that a run is worked by, for
+    running the work and for the manager, while that text is empty.
+  - **What the manager suggests** (W44; `Suggestion.tsx`) stands above the list, in the order it is to be
+    read: who wrote it, with a link to its message; the instruction whole, never folded, drawn by
+    `visibleStrict` as a change of the rules is (section 4); its rule; for a daily one its first run if it
+    is accepted now, for an interval that it counts from then, and how many regular runs 24 hours can
+    have; Accept and Decline, and that each run gives these words as the user's own. There is no Accept
+    before the first run is shown, as for Save; Decline does not wait for it. It has no Edit: a
+    schedule is changed once it is accepted. One answered, here or elsewhere, keeps its place, its words
+    and its lines as they were, without its actions, until the view is opened again. It says what became
+    of it, or that this could not be read, with "try again"; an accepted one no longer says who wrote
+    it, and what it is changed to later is its row's to show. One accepted here comes into the
+    list. One that a card leads to is read by its id: it is shown though it no longer waits, and
+    one that was accepted is its row in the list. One that the list does not have yet comes to its
+    place, with its answer, when the list does.
+  - **Nothing moves by itself**: a schedule made in another window, and a suggestion that comes, wait
+    behind one "N new"; a schedule deleted there keeps its place and says so.
 - A project with no intent: "no intents started yet: start one from the to-dos, or tell
   the manager what you want in the conversation". It shows while the project has no intent
   under way and none ended, whatever the to-dos hold (the manager's answer for P7): both
@@ -1520,9 +1568,8 @@ conversation stays the one that was open.
   This changes neither "needs you" nor what counts as read nor what is delivered.
 - **In a channel a topic is a block** (`--talk-block` on `--talk-ground`), its replies line in
   it; so is a card the user answers: a request, a question, a gate, a suggested change of the
-  rules. What workriver says and a
-  run of folded messages lie on the ground between them, without one. A thread is one topic and
-  has no blocks.
+  rules, a schedule the manager suggests. What workriver says and a run of folded messages lie on
+  the ground between them, without one. A thread is one topic and has no blocks.
 - **A topic's first sentence is its heading**, bold, over who wrote it and when, in the channel
   and in its thread; a question's card has the first of its titles that shows something there, as its row in a list. It ends at `。？！`, or at `.?!` before a space or
   the end, with the quotes and brackets that close after it, in the first paragraph's own text: none in a link,
@@ -1914,7 +1961,8 @@ record kind has no part in it.
 A card is drawn by its record's kind, which names the event the service posted (a task made,
 assigned, delivered, a gate waiting, a gate answered, a finding, an addition to one, a line closed, a team
 finished, an intent ended, a to-do started, a merge asked, a merge ended, a merge without the user's yes, an
-agent's event, a request, a notice, a suggested change of the project's rules), one kind to one drawing,
+agent's event, a request, a notice, a suggested change of the project's rules, a schedule's run, a suggested
+schedule), one kind to one drawing,
 whoever is its author. Where what happened is only in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
 sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
 words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
@@ -1936,6 +1984,9 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | An agent stopped, closed, restarted, waiting for quota | One line, in the page's language by its kind and values ([chat.md](chat.md) section 2, `said`); one from before the kinds as it was written; a link to the agent. The same words on its row of "needs you" and of an agent's waiting list, there with the agent's name |
 | A suggested change of the project's rules (`rules`, by the manager, addressed to nobody) | For which of the three texts, "waits for you" while that text's open suggestion is this one, and the manager's reason, its message. A button opens the project's rules on that tab (section 4): the whole change is shown there, and it is answered there alone, not on the card, in "needs you" or in a notification. While it waits it is a row of "needs you" (7.2). The user's answer is said in its thread, not on the card; one that ended without an answer has no word there ([chat.md](chat.md) 7) |
 | A change of the rules, to the manager or a teamlead (`rules`, by workriver) | Its sentence (chat.md) |
+| A schedule's run (`schedule`, by workriver, to the manager) | "Scheduled instruction you put in force", then the instruction as it was sent. The paragraph before it, which workriver writes to the manager ([runtime.md](runtime.md) 6.1), is left out, up to its first line "The instruction:"; a text without that line is drawn as it came. Of a long one (7.1) the beginning that came is cut with the paragraph in it, so it shows only some 300 characters of the instruction before "show all", which gives the whole. "Take-back asked", "came too late" and "taken back" stand in its head, with no button: a run is asked back by what is done to its schedule alone |
+| A schedule the manager suggests (`schedule_suggestion`, to you) | That it suggests one, "waits for your answer" or what became of it, and the manager's reason, its message. A link opens the suggestion in the project's schedules (6.1), whatever became of it: it is shown whole and answered there alone. "Needs you" has it as any unread message to the user |
+| The user's answer to it (`schedule_suggestion`, by workriver, to the manager) | Its sentence (chat.md) |
 | A reminder | One line, to whom |
 | An intent abandoned or superseded | One line, a link to the successor |
 | A to-do started (decision 134), in the project channel | One line: who started it, the to-do's title, and the new intent's chip ("mgr 开始了待办《…》→ i16 …"), which opens the draft; no recipient, so no state line and not under "needs you" |
@@ -2222,7 +2273,8 @@ later; the conversation, an agent's output and the flow each need a design of th
   that ends that press does the act, once, on that target. A click that names its pointer ends
   that pointer's press and no other. A release elsewhere, a cancel, a context menu, the window or
   the button losing the focus, a release that no click follows within a second: nothing is done;
-  nor by a pointer's click that ends no press on record.
+  nor by a pointer's click that ends no press on record. A pointer's press goes on when the focus
+  goes from the button to nothing or to what holds it, as WebKit moves it at a mouse press.
 - A press that begins while the act is not offered (its button is there for the focus alone), or
   while its write is on its way, does nothing, whatever has changed by its release.
 - There for the focus alone it looks unavailable, not on its way: struck through, its border
@@ -2254,6 +2306,8 @@ all the same and refused in place.
 | W2 | Edit a project | Left, level two's head, "⋯" → settings. Both roles offer harnesses registered on any active machine so the user can prepare for a move. Settings keep showing the saved harness and model; only what was changed since they opened, or were last saved there, is sent, so what another window saved meanwhile stays. If the machine lacks the saved harness, the start fails and the agent's line shows why (the manager, 2026-12-23). **Whether a merge needs the user's yes** (README 5.6) is a switch under "General", saved by the press. It and the sentence under it show what is recorded: what the answer to the save says until a read that began after it comes, also when its question was closed meanwhile. So a refused press moves nothing. While one save is under way, on or off, the switch cannot be pressed, also after its question or the settings were closed and opened again | Turning that switch off: once, for a merge cannot be taken back. Else — | In place; of the switch turned off, in its question |
 | W2a | Where the manager runs; only while the manager is closed or stopped | The same settings | once, before moving | In place |
 | W2b | Save one of the project's three texts of rules | Left, level two's head, "⋯" → the project's rules (section 4) | — | In place; from an older version refused, with the way to the present text |
+| W42 | Make, change, pause, resume, run now or delete a schedule | The project's schedules (6.1) | delete: once | In place, its row read again; a refusal in the row, in the form beside what it is of |
+| W44 | Accept or decline a schedule the manager suggests | The project's schedules, under the whole instruction (6.1); never on a card | — | In place; refused once it was answered or another took its place |
 | W2d | Accept or decline a suggested change of one | The same window, under the whole change; never on a card | — | In place; refused once it was answered or another text took its place |
 | W3 | Repositories: add, edit the source, remove | Project settings | remove: once | In place |
 | W5 | Archive | Project settings | once | In place |
@@ -2394,7 +2448,7 @@ on the page. The user asks the teamlead in its channel.
 | ⌘K / Ctrl+K | Go to: projects, intents and tasks by name (`i14`, `i14#5`) and title; tasks **after the cutover** (the user, 2026-12-13, «a») |
 | ⌘B / Ctrl+B | Fold the left column |
 | ⌘\ / Ctrl+\ | Fold the right column |
-| 1 / 2 / 3 (outside a text field) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager) |
+| 1 / 2 / 3, and 4 for a project (outside a text field and a list: a digit on a list finds one of its choices) | The middle's choice: flow / code / agents (a project: merges / to-dos / manager / schedules) |
 | G then M | The machines in the middle |
 | G then C / G then N | The right column: conversation / needs you (decision 128) |
 | Alt+↑ / Alt+↓ | On the left: the previous / next row; on a picked intent's row: move it |
@@ -2459,6 +2513,9 @@ not designs of this file.
 | `GET /api/projects/{id}/intents?state=under_way` | R4 | Intents under way (draft, delegated) in rank order, without needs-you numbers: the agents' `intent list` ([agents-cli.md](agents-cli.md) 2.3); the page reads the sidebar | Whole | `intent` |
 | `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
 | `GET /api/projects/{id}/rules` | R2b | The three texts of rules, for everyone, for running the work, for the manager: each with its version in force, its text and since when, and the suggestion that waits, with its text, its agent and its message; and the most bytes a text takes | Whole | `projects` |
+| `GET /api/projects/{id}/schedules` | R28 | The active and the paused schedules in the order made, each with its last run and what section 9 says of that; the suggestions that wait; the most bytes an instruction takes | Whole | `projects`, `chat`, `agents` |
+| `GET /api/projects/{id}/schedules/{schedule}` | R28 | One suggestion by its id, whatever became of it: a schedule once it was accepted | Whole | `projects` |
+| `GET /api/projects/{id}/schedules/first?at=&zone=` | R28 | When a daily rule would first run, were it put in force now | — | `projects` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
 | `GET /api/projects/{id}/put-off` | R21 | The findings put off in every intent of the project, `deferred` or `scheduled`: the findings (`items`), each with its review's name and its intent's id, by level, then the longest put off; each of those intents once (`intents`): number, title, whether it can be given work (`takes`) | Whole | `intent(project_id)`, `task(intent_id)`, `finding(task_id)` |
@@ -2545,8 +2602,9 @@ four, with files or without, is at most 1 MiB (`http.texts_too_large`). A task's
   rule 4). **The one exception** (the manager, 2026-12-10): the one read of "needs you"
   (7.2) reads in a hidden tab too, while the sound or the notification is on, so either
   can tell of a new row while the user looks elsewhere; with both off it is hidden as any
-  view. With nothing changing it reads nothing (the idle bound, 15). The one read made with no
-  notice is one that got no answer (11): a view that has its answers runs no timer. The page
+  view. With nothing changing it reads nothing (the idle bound, 15). Two reads are made with no
+  notice: one that got no answer (11), and a daily schedule's first run, asked again once it has
+  passed while it is shown (6.1). Else a view that has its answers runs no timer. The page
   has one, for the stream's silence (11): each byte sets it anew.
 - **Read when asked, never polled**: processes, the whole request, a diff (a line's commits without
   their patches are read on `code`, 5.1b), a long message, `raw`.
@@ -2826,7 +2884,7 @@ the read's one view. The parts of every response that has an addition:
 | `projects/{id}/repositories` | R2a | — (a teamlead and a worker have R2a and not R2: with the project as the only base they could not read what is theirs) |
 | `intents/{id}` | R4 | The team: R5. The lines: R6. Their merge requests and results: R9. The counts of tasks by state: R7 |
 | `intents/{id}/tasks`, `tasks/{id}` | R7; **for a blind worker R8**: its one task, and every other object named there as its id only: no names, no cause | A gate's answers with their words (section 9): R24 (the user) |
-| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** It carries what the card draws and no more (`TaskCard`, `FindingCard`, `TodoCard`, `RulesCard`: none of its texts, notes or answers, which are its own read's). **A list carries each record once, in tables by id beside the messages (`records`: tasks, findings, to-dos, rules, approvals), and a message's card names it by kind and id**: a long title is sent once, not with each of its notices, and while the answer is made a record is read once and held once, also a review that only its findings' cards need (it is then no part of the answer). The same in `needs`, `unread` and one message. The page gives each message its record as the answer comes in (`api/messages.ts`): nothing after that knows of the tables. An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7 (its answers, R24, are in the task's own read). A version of the project's rules or a suggestion: which of the three texts it is of, R2b (the user); whether it still waits is that read's. A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
+| `chat`, `messages/{id}`, `messages?ids=` | R14: the messages the scope reads, **what the message itself holds** (author, recipient, text, and for a card which kind of record it shows and that record's id), their attachments' rows (R16 is the message's own right), the reply counts | **The record a card shows is never the message's: it is a part by the record's own row, object by object.** It carries what the card draws and no more (`TaskCard`, `FindingCard`, `TodoCard`, `RulesCard`, `ScheduleCard`: none of its texts, notes or answers, which are its own read's). **A list carries each record once, in tables by id beside the messages (`records`: tasks, findings, to-dos, rules, schedules, approvals), and a message's card names it by kind and id**: a long title is sent once, not with each of its notices, and while the answer is made a record is read once and held once, also a review that only its findings' cards need (it is then no part of the answer). The same in `needs`, `unread` and one message. The page gives each message its record as the answer comes in (`api/messages.ts`): nothing after that knows of the tables. An approval's row, options and answers: R10 (its whole request: R11, its own route). A gate's task: R7 (its answers, R24, are in the task's own read). A version of the project's rules or a suggestion: which of the three texts it is of, R2b (the user); whether it still waits is that read's. A suggested schedule: what became of it, R28 (the user). A caller without the row gets the card's kind and id and no more: a worker reads its intent's threads (chat.md 5), and another worker's approval is posted there. Each message's delivery (the word, the reason, its place and wait, the time in progress, the agent's facts beside it, the take-back request): R24 (the user). The names map: each entry by the row of what it names (R4, R7, R12), and "not here" for what the caller may not read; a blind worker gets the ids as written and no entry (R8) |
 | `approvals/{id}` | R10 (the row and its answers' deliveries) | — (the whole request is its own route, R11) |
 | `agents`, `agents/{id}` | R12: the row, and section 5.3's situation as far as the row and its machine's observations give it; **never what its last close found** | The user's stops and closes, what waits, that it is held at an unconfirmed message and how many wait behind it: R24 as widened (the user). What its last close found (the processes it ended, left alive or could not tell) and the leftovers' count: R19 (the user; a teamlead for an agent of its intent) |
 | `agents/{id}/processes`, `machines/{id}/processes` | R19 | The sweeps that are not final, with their words (section 9): R24 (the user). Output files' sizes: R13, per agent. What the read could not read, line by line: the user; anyone else, only that the list is not complete |

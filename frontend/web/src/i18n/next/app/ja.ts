@@ -17,7 +17,8 @@ const ja: OneForm<typeof en> = {
   left: { open: 'プロジェクトを開く', label: 'プロジェクトと intent', resize: '左列の幅を変更' },
   middle: { label: '作業' },
   right: { label: '会話とあなたを待つもの', resize: '右列の幅を変更', conversation: '会話', needs: 'あなた待ち' },
-  views: { flow: 'フロー', code: 'コード', agents: 'Agents', merges: 'マージ', todos: 'ToDo', manager: 'Manager' },
+  views: { flow: 'フロー', code: 'コード', agents: 'Agents', merges: 'マージ', todos: 'ToDo', manager: 'Manager', schedules: '定期指示' },
+  waiting_other: '{{count}} 件が回答待ち',
   first: {
     title: '最初のプロジェクトを追加',
     lead: 'プロジェクトはリポジトリ、manager、intent をまとめます。harness がまだなければ、先に「マシン」を開き、「このマシン」と表示されたカードで「ハーネスを追加」を選び、確認します。',

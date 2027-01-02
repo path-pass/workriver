@@ -63,6 +63,9 @@ fn a_take_back_shows_on_the_message_read_by_its_id() {
     assert_eq!(called, [(id.clone(), true)], "the take-back calls deliver with void, in its unit");
     let none = n.post(&worker(), intent_main(), "to nobody", Routing::default()).unwrap();
     assert_eq!(n.read(|v| n.chat.addressed_one(v, &none)).unwrap(), None, "a message to nobody has no delivery");
+    // What a schedule asks back is workriver's own message on it, and no other.
+    let refused = n.write(|u| n.chat.ask_back(u, &id, "schedule"));
+    assert!(matches!(refused, Err(workriver_chat::Error::Refused(workriver_chat::Refusal::NotVoidable))), "{refused:?}");
 }
 
 #[test]

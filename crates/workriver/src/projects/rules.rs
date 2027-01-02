@@ -83,7 +83,7 @@ impl Audience {
 /// agents read the same: every line end and separator is `\n`; no other control character but
 /// the tab; none of the characters chat takes out of a message; no white space at the end. A
 /// text that shows nothing is the empty one.
-fn normal(text: &str) -> String {
+pub(super) fn normal(text: &str) -> String {
     let text: String = workriver_chat::clean(text).chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t' | '\u{85}')).collect();
     let text = text.replace("\r\n", "\n").replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n");
     if workriver_chat::shows_nothing(&text) { String::new() } else { text.trim_end().to_string() }

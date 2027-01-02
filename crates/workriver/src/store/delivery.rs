@@ -48,7 +48,7 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Delivery's part of schema version 4: whether this thing ended without having reached its agent.
+/// Delivery's part of schema version 5: whether this thing ended without having reached its agent.
 pub fn came_to_nothing(c: &Connection, thing: &str) -> rusqlite::Result<bool> {
     c.query_row("SELECT EXISTS (SELECT 1 FROM delivery WHERE thing_id = ?1 AND state IN ('taken_back', 'not_done'))", [thing], |r| r.get(0))
 }

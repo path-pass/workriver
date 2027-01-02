@@ -77,6 +77,10 @@ rpassword = "7.5.5"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 humantime = "2"
+# The due times of a schedule (projects/schedules.rs): jiff 1.2.0 (Unlicense OR MIT), a local time
+# in a named zone, with the zones compiled in, so that a computer's own list counts for nothing.
+# Turned down: chrono 0.4.46 with chrono-tz 0.10.4 (more crates, and zones of 2025b).
+jiff = { version = "1.2.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 tempfile = "3"
 # The sidecars' files and processes (agents/sidecars/: O_NOFOLLOW, fcntl, signals); already
 # in the lock file, built for tokio.

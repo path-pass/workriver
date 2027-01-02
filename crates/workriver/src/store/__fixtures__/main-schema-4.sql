@@ -105,12 +105,6 @@ CREATE TABLE project_rules(
             agent_id TEXT, message_id TEXT,
             UNIQUE (project_id, audience, no),
             CHECK ((agent_id IS NULL) = (message_id IS NULL)));
-CREATE TABLE question(
-            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            agent_id TEXT NOT NULL, project_id TEXT NOT NULL, intent_id TEXT,
-            state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'settled')),
-            opening INTEGER NOT NULL DEFAULT 1, answer TEXT,
-            CHECK ((state = 'answered') = (answer IS NOT NULL)));
 CREATE TABLE reminder(
             subject_id TEXT NOT NULL, kind TEXT NOT NULL, stage INTEGER NOT NULL, idle_since TEXT NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY (subject_id, kind, stage, idle_since));
@@ -118,6 +112,18 @@ CREATE TABLE repository(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, name TEXT NOT NULL,
             source_kind TEXT NOT NULL, source TEXT NOT NULL, source_machine TEXT, state TEXT NOT NULL);
+CREATE TABLE schedule(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            project_id TEXT NOT NULL, text TEXT NOT NULL,
+            daily_at TEXT, zone TEXT, every_minutes INTEGER, counts_from TEXT,
+            state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'deleted', 'proposed', 'declined', 'outdated')),
+            agent_id TEXT, message_id TEXT, next_at TEXT, last_message_id TEXT,
+            CHECK ((daily_at IS NOT NULL AND zone IS NOT NULL AND every_minutes IS NULL)
+                OR (daily_at IS NULL AND zone IS NULL AND typeof(every_minutes) = 'integer'
+                    AND every_minutes BETWEEN 30 AND 1440 AND every_minutes % 30 = 0)),
+            CHECK ((agent_id IS NULL) = (message_id IS NULL)),
+            CHECK ((counts_from IS NULL) = (state IN ('proposed', 'declined', 'outdated'))),
+            CHECK ((next_at IS NOT NULL) = (state = 'active')));
 CREATE TABLE session(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, used_at TEXT NOT NULL,
             ended_at TEXT, end_reason TEXT);
@@ -199,9 +205,9 @@ CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) 
 CREATE INDEX note_task ON note(task_id, id);
 CREATE UNIQUE INDEX project_rules_in_force ON project_rules(project_id, audience) WHERE state = 'in_force';
 CREATE UNIQUE INDEX project_rules_proposed ON project_rules(project_id, audience) WHERE state = 'proposed';
-CREATE INDEX question_answer ON question(answer) WHERE answer IS NOT NULL;
-CREATE INDEX question_open ON question(agent_id, id) WHERE state = 'open';
 CREATE UNIQUE INDEX repository_name ON repository(project_id, name);
+CREATE INDEX schedule_active ON schedule(next_at) WHERE state = 'active';
+CREATE INDEX schedule_project ON schedule(project_id, state);
 CREATE UNIQUE INDEX sweep_machine ON sweep(machine_id, no);
 CREATE INDEX sweep_owed ON sweep(machine_id, no) WHERE progress = 'accepted';
 CREATE INDEX task_agent ON task(agent_id, blind, state);

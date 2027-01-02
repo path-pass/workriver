@@ -16,9 +16,9 @@ use super::row::{Kind, Sender, State, reason};
 use super::{Delivery, Notices, Things};
 use crate::access::chat::{self, PlaceFacts};
 use crate::access::{self, Facts, Principal};
-use crate::ids::MessageId;
+use crate::ids::{MessageId, ScheduleId};
 use crate::inputs::{InputsStore, question};
-use crate::projects::ProjectsStore;
+use crate::projects::{self, ProjectsStore};
 use crate::work::{RecordKind, WorkStore, not_given, team_of};
 
 /// `delivery`'s notices written through chat, with the agents' rows for routing to an agent
@@ -56,9 +56,25 @@ fn text(d: &Delivery) -> String {
     }
 }
 
+/// The message a delivery of kind `message` is of.
+fn message_of(d: &Delivery) -> Result<MessageId, Fault> {
+    MessageId::parse(d.thing.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("the message delivery {} names no message", d.thing)))
+}
+
 impl<B: ChatStore + WorkStore + ProjectsStore + InputsStore> Notices<B> for ChatNotices<'_, B> {
     fn came_to_nothing(&self, unit: &mut B::Unit<'_>, message: &MessageId) -> Result<(), Fault> {
         question::reopen(self.b, unit, message)
+    }
+
+    fn begun(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault> {
+        if d.kind != Kind::Message {
+            return Ok(());
+        }
+        let m = message_of(d)?;
+        let m = self.chat.given(B::view(unit), &m).map_err(|e| fault(e.into()))?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m}, which began, is not there")))?;
+        let Some(run) = m.record.filter(|r| RecordKind::of(&r.kind) == Some(RecordKind::Schedule) && !m.void_requested) else { return Ok(()) };
+        let schedule = ScheduleId::parse(&run.id).map_err(|_| Fault::new(FaultKind::Broken, format!("the run {} names no schedule", m.id)))?;
+        projects::schedule_begun(self.b, unit, &schedule, crate::ids::now())
     }
 
     fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault> {
@@ -72,7 +88,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore + InputsStore> Notices<B> for Chat
         let mut left = String::new();
         let (sender, place) = match d.kind {
             Kind::Message => {
-                let m = MessageId::parse(d.thing.as_str()).map_err(|_| Fault::new(FaultKind::Broken, format!("the message delivery {} names no message", d.thing)))?;
+                let m = message_of(d)?;
                 let a = self.chat.addressed_one(view, &m).map_err(|e| fault(e.into()))?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {m}, which the delivery {} names, is not there", d.thing)))?;
                 let sender = match a.author {
                     Author::Human => Sender::User,

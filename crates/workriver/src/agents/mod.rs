@@ -6,7 +6,7 @@
 //! start by its teamlead, a stop of a turn, a close, a resume); its reactions X10 (recover a
 //! manager or teamlead), X11 (complete or fail a launch), X12 (managers), X13 (harnesses), X14
 //! (idle reminders), X18 (a sidecar's frames) and X25
-//! (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's agents) and X3
+//! (spawn a claimed launch), X27 with W42 on a schedule there is ([`schedules`]), with `agents`' part of X2 (close a stopped team's agents) and X3
 //! (close a finished team's teamlead); its read R12, and R3's harness rows. Its consumer's pass
 //! runs `work`'s reactions too (X1, X2's first target, X17).
 //!
@@ -49,6 +49,7 @@ pub mod output;
 pub mod question;
 pub mod reads;
 pub mod runtime;
+mod schedules;
 pub mod sidecars;
 pub(crate) mod store;
 mod consumer;
@@ -64,6 +65,7 @@ pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::MOST_PAUSE;
 pub use notice::{AgentEvent, AgentNotice};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
+pub use schedules::{MOST_SLEEP, order_schedule};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, Local, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, HarnessError, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 

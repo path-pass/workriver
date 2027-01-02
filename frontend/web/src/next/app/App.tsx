@@ -3,7 +3,7 @@
 // the projects (level one) keeps the middle as it is.
 import { useEffect, useRef, useState } from 'react'
 import { Column } from '../projects/Column'
-import { projectOf, type Address } from './address'
+import { PROJECT_VIEWS, projectOf, type Address } from './address'
 import { Columns, useWidth, type Folds } from './Columns'
 import { ConnectionStrip } from './Connection'
 import { GoTo } from './GoTo'
@@ -133,14 +133,14 @@ export function App() {
         pending.current = 'g'
         return
       }
-      // 1 / 2 / 3: the middle's choices.
-      const n = ['1', '2', '3'].indexOf(e.key)
+      // 1 / 2 / 3 / 4: the middle's choices.
+      const n = ['1', '2', '3', '4'].indexOf(e.key)
       if (n < 0) return
       if (address.kind === 'intent') {
-        const v = (['flow', 'code', 'agents'] as const)[n]!
-        if (v !== intentView(address)) go({ ...address, view: v, task: undefined, commit: undefined, agent: undefined })
+        const v = (['flow', 'code', 'agents'] as const)[n]
+        if (v !== undefined && v !== intentView(address)) go({ ...address, view: v, task: undefined, commit: undefined, agent: undefined })
       } else if (address.kind === 'project') {
-        go({ ...address, view: (['merges', 'todos', 'manager'] as const)[n] })
+        go({ ...address, view: PROJECT_VIEWS[n], schedule: undefined })
       }
     }
     window.addEventListener('keydown', onKey)

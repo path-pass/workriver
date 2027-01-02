@@ -27,6 +27,12 @@ pub enum Action {
     RulesPropose,
     /// A suggestion accepted or declined.
     RulesAnswer,
+    /// A schedule made, changed, paused, resumed, run now or deleted.
+    ScheduleWrite,
+    /// A schedule suggested.
+    SchedulePropose,
+    /// That suggestion accepted or declined.
+    ScheduleAnswer,
     ProjectRepository,
     ProjectArchive,
     ProjectStartManager,
@@ -90,6 +96,7 @@ pub enum Action {
     ReadProject,
     ReadRepositories,
     ReadRules,
+    ReadSchedules,
     ReadMachines,
     ReadIntent,
     ReadTeam,
@@ -134,6 +141,9 @@ impl Action {
             RulesSave => "rules.save",
             RulesPropose => "rules.propose",
             RulesAnswer => "rules.answer",
+            ScheduleWrite => "schedule.write",
+            SchedulePropose => "schedule.propose",
+            ScheduleAnswer => "schedule.answer",
             ProjectRepository => "project.repository",
             ProjectArchive => "project.archive",
             ProjectStartManager => "project.start_manager",
@@ -192,6 +202,7 @@ impl Action {
             ReadProject => "read a project",
             ReadRepositories => "read a project's repositories",
             ReadRules => "read a project's rules",
+            ReadSchedules => "read a project's schedules",
             ReadMachines => "read machines, harnesses and quota",
             ReadIntent => "read an intent",
             ReadTeam => "read a team",
@@ -259,6 +270,7 @@ pub enum Reaction {
     CarryOutTeamleadOrder,
     SpawnLaunch,
     TellOfMerge,
+    SendRun,
 }
 
 /// One run of a reaction over its targets: each target's outcome, its fault or refusal leaving
@@ -298,6 +310,7 @@ impl Reaction {
             CarryOutTeamleadOrder => "carry out a teamlead's stop or close",
             SpawnLaunch => "spawn a claimed launch",
             TellOfMerge => "tell of a merge without the user's yes",
+            SendRun => "send a scheduled run",
         }
     }
 }
@@ -595,6 +608,9 @@ static INVENTORY: &[Row] = &[
     row("W39", UserAndManagers, &[A::TaskNote], USER),
     row("W40", UserAndManagers, &[A::TaskCommit], USER),
     row("W41", UserAndManagers, &[A::LineDrop], USER),
+    row("W42", UserAndManagers, &[A::ScheduleWrite], USER),
+    row("W43", UserAndManagers, &[A::SchedulePropose], &[(Manager, PROJECT)]),
+    row("W44", UserAndManagers, &[A::ScheduleAnswer], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),
@@ -658,6 +674,7 @@ static INVENTORY: &[Row] = &[
     row("R24", Read, &[A::ReadReceipt], USER),
     row("R26", Read, &[A::ListOutputs], OUTPUTS_READ),
     row("R27", Read, &[A::ShowOutput], OUTPUT_READ),
+    row("R28", Read, &[A::ReadSchedules], USER),
     // Section 7.1: sidecar notices.
     row("S1", Section::Sidecar, &[A::SidecarHello], SIDECAR),
     row("S2", Section::Sidecar, &[A::SidecarState], SIDECAR),
@@ -692,4 +709,5 @@ static INVENTORY: &[Row] = &[
     reaction("X23", R::CarryOutTeamleadOrder),
     reaction("X25", R::SpawnLaunch),
     reaction("X26", R::TellOfMerge),
+    reaction("X27", R::SendRun),
 ];

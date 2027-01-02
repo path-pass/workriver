@@ -13,8 +13,8 @@ use super::{Entry, answer::{Answer, Called, blocking}};
 use super::wire::ms;
 use short::Short;
 use crate::link::server::Server;
-use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId, TaskId, TodoId};
-use crate::{merges::{Outcome, RequestState, Way}, projects::{BriefRules, MachineState, MergeYes, Model, RepositoryState, Source}, views::brief, work::IntentState};
+use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId, ScheduleId, TaskId, TodoId};
+use crate::{merges::{Outcome, RequestState, Way}, projects::{BriefRules, MachineState, MergeYes, Model, RepositoryState, ScheduleState, Source}, views::brief, work::IntentState};
 
 pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>, Query(q): super::projects::Params) -> Answer<Brief> {
     blocking(move || {
@@ -37,10 +37,10 @@ pub(super) enum Brief {
     Manager(ManagerBrief), Teamlead(LeadBrief), Worker(WorkerBrief), Handoff { handoff: String },
 }
 
-/// Ten lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+/// Eleven lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
 /// 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
-/// for identity, project and framing, at most 652 KiB. The three texts of rules are
-/// its only bodies, 16 KiB each: 700 KiB.
+/// for identity, project, suggestions and framing, at most 712 KiB. The three texts of rules
+/// are its only bodies, 16 KiB each: 760 KiB.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ManagerBrief {
@@ -52,6 +52,10 @@ pub(super) struct ManagerBrief {
     merge_yes: MergeYes,
     merges: BriefList<BriefMerge>,
     todos: BriefList<BriefTodo>,
+    /// The active, then the paused.
+    schedules: BriefList<BriefSchedule>,
+    /// The schedules it suggested that wait for the user: a few at the most.
+    suggestions: Vec<BriefSuggestion>,
     gates: BriefList<BriefGate>,
     approvals: BriefList<BriefApproval>,
     questions: BriefList<BriefQuestion>,
@@ -143,6 +147,15 @@ enum BriefOutcome {
 #[ts(export_to = "wire.ts")]
 struct BriefTodo { id: TodoId, title: Short }
 
+/// Never its instruction: a run brings that, and `chat show` prints the last one whole.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefSchedule { state: ScheduleState, rule: String, last: Option<String> }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefSuggestion { id: ScheduleId, message: String }
+
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefGate { id: TaskId, #[ts(type = "string")] intent: IntentId, title: Short }
@@ -232,8 +245,8 @@ mod short {
     }
 }
 
-// Never cut a reply address. The maximum is 331 bytes before JSON quotes:
-// six UUIDs, teamlead, delivery_failed, --project and the fixed words and separators.
+// Never cut a reply address. The maximum is 335 bytes before JSON quotes:
+// six UUIDs, teamlead, schedule_suggestion, --project and the fixed words and separators.
 // See a_full_reply_head_is_never_cut.
 #[derive(Serialize, TS)]
 #[ts(type = "string", export_to = "wire.ts")]
@@ -291,6 +304,11 @@ impl ManagerBrief {
         });
         let merges = list(m.merges, merge);
         let todos = list(m.todos, |t| BriefTodo { id: t.id, title: Short::new(&t.title) });
+        let suggestions = m.schedules.iter().filter(|s| s.state == ScheduleState::Proposed)
+            .filter_map(|s| Some(BriefSuggestion { id: s.id.clone(), message: s.suggested.as_ref()?.message.to_string() })).collect();
+        let schedules = list(m.schedules.iter().filter(|s| s.state != ScheduleState::Proposed), |s| BriefSchedule {
+            state: s.state, rule: s.rule.to_string(), last: s.last.as_ref().map(ToString::to_string),
+        });
         let gates = list(m.gates, |t| BriefGate { id: t.id, intent: t.intent, title: Short::new(&t.title) });
         let approvals = list(m.approvals, |a| BriefApproval { id: a.id, agent: a.agent });
         let machines = list(m.machines.iter().map(|x| &x.machine), |x| BriefMachine {
@@ -299,7 +317,7 @@ impl ManagerBrief {
         let harnesses = list(m.machines.iter().flat_map(|x| &x.harnesses), harness);
         let waiting = BriefList { items: m.messages.waiting.into_iter().map(message).collect(), more: m.messages.more_waiting };
         let recent = m.messages.recent.into_iter().map(message).collect();
-        Self { agent, rules: m.rules, merge_yes: p.merge_yes, project, repositories, intents, merges, todos, gates, approvals, questions: questions(m.questions), machines, harnesses, waiting, recent }
+        Self { agent, rules: m.rules, merge_yes: p.merge_yes, project, repositories, intents, merges, todos, schedules, suggestions, gates, approvals, questions: questions(m.questions), machines, harnesses, waiting, recent }
     }
 }
 
@@ -332,12 +350,12 @@ fn a_full_reply_head_is_never_cut() {
         id: MessageId::parse(&id).unwrap(), project: project.clone(),
         place: chat::Place::thread(chat::Channel::Project(project.clone()), MessageId::parse(&root).unwrap()),
         author: chat::Author::Agent(agent.clone()), kind: chat::Kind::Text, text: "body".into(),
-        long: false, record: Some(crate::work::RecordKind::DeliveryFailed.record(&record)),
+        long: false, record: Some(crate::work::RecordKind::ScheduleSuggestion.record(&record)),
         recipient: None, order_no: None, void_requested: false, created_at: String::new(),
         pos: 1, draft: None, replies: None,
     };
-    let want = format!("[workriver] from agent {agent} (teamlead) · message {id} · about delivery_failed {record} · reply: --project {project} --thread {root} --to agent:{agent}");
-    assert_eq!(want.len(), 331);
+    let want = format!("[workriver] from agent {agent} (teamlead) · message {id} · about schedule_suggestion {record} · reply: --project {project} --thread {root} --to agent:{agent}");
+    assert_eq!(want.len(), 335);
     let role = Some(chat::Role::Teamlead);
     assert_eq!(m.form(role, false, None), format!("{want}\n\nbody"));
     let head = m.head(role, false);

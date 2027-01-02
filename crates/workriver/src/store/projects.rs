@@ -1,13 +1,13 @@
 //! The SQLite adapter of `projects`' port, in the store (code.md 4.1 rule 2): what of
 //! `projects` names SQL, a table or a column. It creates and registers the project stream's tables `machine`,
-//! `project`, `repository`, `todo` and `project_rules` (data.md 6.1).
+//! `project`, `repository`, `todo`, `project_rules` and `schedule` (data.md 6.1).
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::Fault;
 
-use crate::projects::store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Size, Source, Suggested, Todo, TodoState};
-use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, TodoId};
+use crate::projects::store::{AddedBy, Audience, Machine, MachineState, MergeYes, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Rules, RulesState, Schedule, ScheduleRule, ScheduleState, Size, Source, Suggested, Todo, TodoState};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, RulesId, ScheduleId, TodoId};
 
 const MACHINE: Table = Table {
     name: "machine",
@@ -41,6 +41,12 @@ const PROJECT_RULES: Table = Table {
     key: &["id"],
 };
 
+const SCHEDULE: Table = Table {
+    name: "schedule",
+    columns: &["id", "created_at", "updated_at", "project_id", "text", "daily_at", "zone", "every_minutes", "counts_from", "state", "agent_id", "message_id", "next_at", "last_message_id"],
+    key: &["id"],
+};
+
 /// The version of the machine service that was last connected on the data service's own computer,
 /// in a database of any version this program knows.
 pub(super) fn last_version(conn: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
@@ -53,8 +59,32 @@ pub const V1: &[Table] = &[MACHINE, PROJECT_V1, REPOSITORY, TODO];
 /// The tables at schema version 2.
 pub const V2: &[Table] = &[MACHINE, PROJECT_V1, REPOSITORY, TODO, PROJECT_RULES];
 
-/// The tables as they are now, at schema version 3: whose commits [`Port::watch`] tells of.
-pub const TABLES: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES];
+/// The tables at schema version 3.
+pub const V3: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES];
+
+/// The tables as they are now, since schema version 4: whose commits [`Port::watch`] tells of.
+pub const TABLES: &[Table] = &[MACHINE, PROJECT, REPOSITORY, TODO, PROJECT_RULES, SCHEDULE];
+
+/// Schema version 4 of `projects`' tables: a project's schedules. The table holds a rule to one
+/// of its two shapes, and its next time to an active schedule.
+pub fn v4(conn: &Connection) -> SqlResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE schedule(
+            id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            project_id TEXT NOT NULL, text TEXT NOT NULL,
+            daily_at TEXT, zone TEXT, every_minutes INTEGER, counts_from TEXT,
+            state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'deleted', 'proposed', 'declined', 'outdated')),
+            agent_id TEXT, message_id TEXT, next_at TEXT, last_message_id TEXT,
+            CHECK ((daily_at IS NOT NULL AND zone IS NOT NULL AND every_minutes IS NULL)
+                OR (daily_at IS NULL AND zone IS NULL AND typeof(every_minutes) = 'integer'
+                    AND every_minutes BETWEEN 30 AND 1440 AND every_minutes % 30 = 0)),
+            CHECK ((agent_id IS NULL) = (message_id IS NULL)),
+            CHECK ((counts_from IS NULL) = (state IN ('proposed', 'declined', 'outdated'))),
+            CHECK ((next_at IS NOT NULL) = (state = 'active')));
+         CREATE INDEX schedule_project ON schedule(project_id, state);
+         CREATE INDEX schedule_active ON schedule(next_at) WHERE state = 'active';",
+    )
+}
 
 /// Schema version 2 of `projects`' tables: a project's rules.
 pub fn v2(conn: &Connection) -> SqlResult<()> {
@@ -215,6 +245,73 @@ fn rules_state(s: RulesState) -> &'static str {
         RulesState::Declined => "declined",
         RulesState::Outdated => "outdated",
     }
+}
+
+// --- schedule ---
+
+const SCHEDULE_COLUMNS: &str = "s.id, s.project_id, s.text, s.daily_at, s.zone, s.every_minutes, s.counts_from, s.state, s.agent_id, s.message_id, s.next_at, s.last_message_id";
+
+type ScheduleRow = (String, String, String, Option<String>, Option<String>, Option<i64>, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<String>);
+
+fn schedule_row(r: &Row<'_>) -> SqlResult<ScheduleRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?))
+}
+
+fn schedule(row: ScheduleRow) -> Result<Schedule, Fault> {
+    const T: &str = "schedule";
+    let (id_, project, text, at, zone, every, counts_from, state, agent, message, next_at, last) = row;
+    let rule = match (at, zone, every) {
+        (Some(at), Some(zone), None) => ScheduleRule::Daily { at, zone },
+        (None, None, Some(minutes)) => ScheduleRule::Every { minutes },
+        _ => return Err(broken(T, "a rule")),
+    };
+    let state = match state.as_str() {
+        "active" => ScheduleState::Active,
+        "paused" => ScheduleState::Paused,
+        "deleted" => ScheduleState::Deleted,
+        "proposed" => ScheduleState::Proposed,
+        "declined" => ScheduleState::Declined,
+        "outdated" => ScheduleState::Outdated,
+        _ => return Err(broken(T, "a state")),
+    };
+    let time = |t: Option<String>| t.map(|t| humantime::parse_rfc3339(&t).map_err(|_| broken(T, "a time"))).transpose();
+    let message_id = |m: &str| id(T, m, MessageId::parse);
+    let suggested = agent.zip(message).map(|(a, m)| Ok::<_, Fault>(Suggested { agent: id(T, &a, AgentId::parse)?, message: message_id(&m)? })).transpose()?;
+    Ok(Schedule {
+        id: id(T, &id_, ScheduleId::parse)?,
+        project: id(T, &project, ProjectId::parse)?,
+        text,
+        rule,
+        counts_from: time(counts_from)?,
+        state,
+        suggested,
+        next_at: time(next_at)?,
+        last: last.as_deref().map(message_id).transpose()?,
+    })
+}
+
+fn schedule_state(s: ScheduleState) -> &'static str {
+    match s {
+        ScheduleState::Active => "active",
+        ScheduleState::Paused => "paused",
+        ScheduleState::Deleted => "deleted",
+        ScheduleState::Proposed => "proposed",
+        ScheduleState::Declined => "declined",
+        ScheduleState::Outdated => "outdated",
+    }
+}
+
+/// A rule's columns: `daily_at`, `zone`, `every_minutes`.
+fn schedule_rule(r: &ScheduleRule) -> (Option<&str>, Option<&str>, Option<i64>) {
+    match r {
+        ScheduleRule::Daily { at, zone } => (Some(at), Some(zone), None),
+        ScheduleRule::Every { minutes } => (None, None, Some(*minutes)),
+    }
+}
+
+/// A time as the table keeps it: of one width, so that the earlier is the lesser as text.
+fn micros(t: Option<std::time::SystemTime>) -> Option<String> {
+    t.map(|t| humantime::format_rfc3339_micros(t).to_string())
 }
 
 // --- repository ---
@@ -563,6 +660,55 @@ impl Port for Sqlite {
         view.conn().query_row("SELECT coalesce(max(no), 0) FROM project_rules WHERE project_id = ?1 AND audience = ?2", [project.as_str(), audience(of)], |r| r.get(0)).map_err(fault)
     }
 
+    fn insert_schedule(&self, _: Own, unit: &mut Unit<'_>, s: &Schedule) -> Result<(), Fault> {
+        let (at, zone, every) = schedule_rule(&s.rule);
+        let (agent, message) = s.suggested.as_ref().map(|s| (s.agent.as_str(), s.message.as_str())).unzip();
+        unit.conn()
+            .execute(
+                &format!(
+                    "INSERT INTO schedule(id, created_at, updated_at, project_id, text, daily_at, zone, every_minutes, counts_from, state,
+                                          agent_id, message_id, next_at, last_message_id)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                ),
+                params![s.id.as_str(), s.project.as_str(), s.text, at, zone, every, micros(s.counts_from), schedule_state(s.state), agent, message, micros(s.next_at), s.last.as_ref().map(|m| m.as_str())],
+            )
+            .map_err(fault)?;
+        Ok(())
+    }
+
+    fn update_schedule(&self, _: Own, unit: &mut Unit<'_>, s: &Schedule) -> Result<(), Fault> {
+        let (at, zone, every) = schedule_rule(&s.rule);
+        let n = unit
+            .conn()
+            .execute(
+                &format!(
+                    "UPDATE schedule SET updated_at = {NOW}, text = ?2, daily_at = ?3, zone = ?4, every_minutes = ?5, counts_from = ?6,
+                            state = ?7, next_at = ?8, last_message_id = ?9
+                     WHERE id = ?1"
+                ),
+                params![s.id.as_str(), s.text, at, zone, every, micros(s.counts_from), schedule_state(s.state), micros(s.next_at), s.last.as_ref().map(|m| m.as_str())],
+            )
+            .map_err(fault)?;
+        one(n, "schedule")
+    }
+
+    fn schedule(&self, _: Own, view: &View<'_>, id: &ScheduleId) -> Result<Option<Schedule>, Fault> {
+        let row = view.conn().query_row(&format!("SELECT {SCHEDULE_COLUMNS} FROM schedule s WHERE s.id = ?1"), [id.as_str()], schedule_row).optional().map_err(fault)?;
+        row.map(schedule).transpose()
+    }
+
+    fn schedules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Schedule>, Fault> {
+        let mut st = view.conn().prepare_cached(&format!("SELECT {SCHEDULE_COLUMNS} FROM schedule s WHERE s.project_id = ?1 AND s.state IN ('active', 'paused', 'proposed') ORDER BY s.created_at, s.id")).map_err(fault)?;
+        let rows = st.query_map([project.as_str()], schedule_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(schedule).collect()
+    }
+
+    fn active_schedules(&self, _: Own, view: &View<'_>) -> Result<Vec<Schedule>, Fault> {
+        let mut st = view.conn().prepare_cached(&format!("SELECT {SCHEDULE_COLUMNS} FROM schedule s JOIN project p ON p.id = s.project_id WHERE s.state = 'active' AND p.state = 'open' ORDER BY s.next_at, s.id")).map_err(fault)?;
+        let rows = st.query_map([], schedule_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        rows.into_iter().map(schedule).collect()
+    }
+
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
         self.on_commit(move |tables, raised| {
             if Table::any_changed(TABLES, tables) || raised.of::<crate::access::store::Change>().next().is_some() {
@@ -605,7 +751,7 @@ mod tests {
             drop(db);
             // The table holds the two words, and the program before does not open the file.
             assert!(Connection::open(&path).unwrap().execute("UPDATE project SET merge_yes = 'x'", []).is_err());
-            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 4, .. })));
+            assert!(matches!(Sqlite::open(&path, &schema_at(version)), Err(Error::SchemaTooNew { stored: 5, .. })));
         }
     }
 

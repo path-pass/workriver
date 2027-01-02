@@ -112,9 +112,9 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   )
 }
 
-/** A card the user answers: a request, a question, a gate, a suggested change of the rules (workriver's own word on a version is none). */
+/** A card the user answers: a request, a question, a gate, a suggested change of the rules, a suggested schedule (workriver's own word on a version or on an answer shows the same record). */
 const answered = ({ record: r, author }: Message) =>
-  r?.kind === 'approval' || r?.kind === 'question' || (r?.kind === 'task' && r.task?.kind === 'gate') || (r?.kind === 'rules' && author.kind === 'agent')
+  r?.kind === 'approval' || r?.kind === 'question' || (r?.kind === 'task' && r.task?.kind === 'gate') || ((r?.kind === 'rules' || r?.kind === 'schedule_suggestion') && author.kind === 'agent')
 
 /** A post held while the service cannot be reached ("not sent yet"), or refused: send again, or remove it. */
 export function NotSent({ p, outbox }: { p: Exclude<Pending, { state: 'sent' }>; outbox: Outbox }) {

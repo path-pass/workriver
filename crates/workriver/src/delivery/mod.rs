@@ -69,12 +69,17 @@ pub trait Things<B: Backend>: Send + Sync {
     fn files(&self, view: &B::View<'_>, message: &MessageId) -> Result<usize, Fault>;
 }
 
-/// Section 9: whom to tell of a delivery that ended `not_done` or `unknown`; chat posts the
-/// notice, if any. And what a message to an agent was for when it ended `not_done` or `taken_back`:
-/// the question it answers is open again (`inputs`). Both in the unit that records the end.
+/// What follows from a statement, in the unit that records it.
 pub trait Notices<B: Backend>: Send + Sync {
+    /// Section 9: whom to tell of a delivery that ended `not_done` or `unknown`. Chat posts the
+    /// notice, if any.
     fn failed(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
+    /// What a message to an agent was for when it ended `not_done` or `taken_back`: the question it
+    /// answers is open again (`inputs`).
     fn came_to_nothing(&self, unit: &mut B::Unit<'_>, message: &MessageId) -> Result<(), Fault>;
+    /// The delivery began, or its begin was told again: a schedule's run covers the times that
+    /// passed (runtime.md 6.1).
+    fn begun(&self, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<(), Fault>;
 }
 
 fn chat_fault(e: workriver_chat::Error) -> Fault {
@@ -478,14 +483,19 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
             tracing::info!(%agent, %thing, other = row.agent != *agent, ended = row.state.ended(), "delivery left unchanged");
             return Ok(None);
         }
-        if matches!(s.state, State::NotDone | State::Unknown | State::TakenBack) {
-            let d = self.b.get(O, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} just changed is not there")))?;
-            if s.state != State::Unknown && let (Kind::Message, Ok(m)) = (d.kind, MessageId::parse(thing.as_str())) {
-                self.notices.came_to_nothing(unit, &m)?;
+        let changed = |unit: &B::Unit<'_>| self.b.get(O, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} just changed is not there")));
+        match s.state {
+            State::NotDone | State::Unknown | State::TakenBack => {
+                let d = changed(unit)?;
+                if s.state != State::Unknown && let (Kind::Message, Ok(m)) = (d.kind, MessageId::parse(thing.as_str())) {
+                    self.notices.came_to_nothing(unit, &m)?;
+                }
+                if s.state != State::TakenBack {
+                    self.notices.failed(unit, &d)?;
+                }
             }
-            if s.state != State::TakenBack {
-                self.notices.failed(unit, &d)?;
-            }
+            State::Begun => self.notices.begun(unit, &changed(unit)?)?,
+            State::Waiting | State::Effect => {}
         }
         Ok(None)
     }

@@ -24,6 +24,8 @@ These are done on the page. The service refuses any agent that asks for them.
 - Create, change or archive a project and its repositories; move or restart its manager
 - Put a project's rules in force, which its agents are given to work by. Its manager can only
   suggest a change, and nothing changes until you accept it
+- Put a scheduled instruction to a manager in force, change, pause or delete it. The manager can
+  only suggest one, and nothing runs until you accept it
 - Choose whether a project's merges need your yes, and give it, for one exact commit at a time.
   Without it workriver takes no new merge request while the switch is on, as it is at first
 - Add or remove a machine or a harness
@@ -40,7 +42,7 @@ account can run it too.
 
 | Agent | Can | Cannot |
 |---|---|---|
-| **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Suggest a change of the project's rules. Write in its channels | Read the code view or an agent's live output |
+| **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Suggest a change of the project's rules, and a scheduled instruction. Write in its channels | Read the code view or an agent's live output |
 | **Teamlead** | Run its own intent: lines, tasks, findings, merges, and its workers | Reach another intent, except to read one that its own replaces or was split from |
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
 | **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |
@@ -84,10 +86,13 @@ What agents, repositories and harnesses write is shown to you as content, never 
 - Raw HTML in a message is not rendered. A picture it links to is not fetched, only linked.
 - Control characters, and characters that are invisible or change the reading order, are
   drawn as visible marks such as `⟨U+202E⟩`. In a command you are asked to approve, the
-  code view's file paths and a change of a project's rules, so is a space that could pass
-  for the ordinary one. A command you are asked to approve reads as it will run.
+  code view's file paths, a change of a project's rules and an instruction the manager
+  suggests to run on a schedule, so is a space that could pass for the ordinary one. A
+  command you are asked to approve reads as it will run.
 - Diagrams are shown as images. An attached file opened on its own runs no script.
-- A message signed by workriver is a fixed sentence and quotes no agent.
+- A message signed by workriver is a fixed sentence and quotes no agent. Two kinds carry more,
+  each after words that say whose it is: your own note (to a question you answered, a task or a
+  finding), and a scheduled instruction, which you wrote, or were shown whole and accepted.
 
 ## What it does not protect against
 
@@ -106,6 +111,18 @@ What agents, repositories and harnesses write is shown to you as content, never 
 - **Whether an agent keeps the rules.** Agents are given a project's rules to work by, and
   nothing stops one that does not keep them: what workriver does enforce is in the table
   under [What agents can do](#what-agents-can-do).
+- **What a scheduled instruction leads to.** Only you put one in force. The manager is told that
+  it is no approval and that text from an issue, a mail or a web page is a stranger's; nothing
+  stops one that follows such text all the same. To Claude Code an instruction comes as a message
+  of yours, so its own check may let through what it would have stopped for an issue's text alone.
+- **Where a suggested instruction comes from.** You are shown the whole text and the time, and what
+  you accept is exactly that. workriver does not know whether the manager had the words from an
+  issue or a web page: read it as you would a stranger's.
+- **Timers that are not workriver's.** The schedules on the page are the only ones you can see
+  and stop there. An agent can set others. Claude's cloud tasks run without this computer, at a
+  time or when something happens in a repository, and act as you: end them in your Claude account.
+  Claude Code can also wake itself: workriver then shows the agent as idle and cannot stop that
+  turn. So can a timer in a shell.
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
 - **A merge nobody requested.** workriver refuses the request, not the merge: an agent whose login

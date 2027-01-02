@@ -140,9 +140,15 @@ ended shows its state without a message.
 - **The unit that sets it decides nothing** (decision 173). The agent's sidecar states
   which it was: `taken_back` when the entry was still to do; the message's own state when
   it had begun ([delivery.md](delivery.md) section 7).
-- The page shows "take-back asked" until the row ends, and that the take-back came too
-  late when the row ends otherwise. While the agent's machine is cut off or the agent is
-  not running, that is until it is back.
+- **A schedule's run is asked back too, by the schedule alone**: a change, a pause or a deletion
+  (W42) sets its `void_at`, by chat's `ask_back`, in the same unit, on every run that has not
+  ended: also on one that has `begun`, for the quota can put it back to `waiting`, and then the
+  sidecar states `taken_back` before it is tried again. W25 refuses a run. Its card has no
+  take-back button, and says the same words as any other.
+- Once asked, the page shows "take-back asked" while the row is `waiting`, and that the take-back
+  came too late once it is `begun` or has ended otherwise: for a run asked back after its begin,
+  at once. While the agent's machine is cut off or the agent is not running, a row that waits
+  stays so until it is back.
 
 ### 1.6 The order **[one-way]**
 

@@ -63,6 +63,19 @@ export function FailedRead({ error, retry, dark = false }: { error: unknown; ret
   )
 }
 
+/** A failed read where one line has its room: its words cut, whole in the hint, and "try again". */
+export function FailedLine({ error, retry }: { error: unknown; retry: () => void }) {
+  const words = useRefusalWords()
+  const { t } = useAppText()
+  const said = t('couldNotRead', { words: words(error) })
+  return (
+    <p role="alert" className="flex min-w-0 items-start gap-2 text-ink" data-failed="">
+      <span className="min-w-0 truncate" title={said}>{said}</span>
+      <button type="button" className="flex-none underline underline-offset-2" onClick={retry}>{t('tryAgain')}</button>
+    </p>
+  )
+}
+
 /** "Not here": an address of something missing or not the reader's; nothing of it. */
 export function NotHere() {
   const { t } = useAppText()

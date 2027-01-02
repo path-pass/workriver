@@ -93,6 +93,7 @@ store uses read-only connections for them.
 | | A manager or teamlead whose row is `stopped` (known dead; never `lost`), and a worker whose sidecar its machine service's restart ended, for which no close was written | Starts it again, after a wait where it ended by itself ([runtime.md](runtime.md) section 7), unless its last launch failed; X10 leaves that to start-again |
 | | An agent not closed whose start has no binding, at a connection's opening | Asks its machine service to look; the observation that comes up writes `stopped` when known dead, `lost` when not known, nothing when alive ([runtime.md](runtime.md) section 12.2; services.md 5.2) |
 | | What a machine service sends up the WebSocket (the data service's one consumer, from its one queue, in the order the machine service sent it: services.md 4.1) | Writes `agent`, `machine_harness`, each notice as far as [runtime.md](runtime.md) section 12.3 lets it; gives approvals to `inputs`; gives every `entry` to `delivery`, which records what it states |
+| | A schedule of an open project that is due, its last run ended or none (the consumer, once a pass and for no machine; [runtime.md](runtime.md) 6.1) | Writes the run, a system message to the project's manager, with the schedule's next time (X27) |
 | page service | Any change | Tells subscribed pages the kind |
 
 Every reaction, its target, the state it needs and what it may write is a row of
@@ -100,7 +101,9 @@ Every reaction, its target, the state it needs and what it may write is a row of
 compiler**: it goes over the reactions in inventory order with a `match` that
 has no wildcard, an arm that runs each of the pass's own (X1, X2, X3, X10, X12, X17, X14)
 and one arm that names the others and where each runs. A reaction added to the table does
-not compile until it is placed. Each reaction's function is crate-private under
+not compile until it is placed. The `match` runs for each connected machine. X27 is no
+machine's: its arm names it only, and the pass calls `send_runs` once, after the machines, also
+with none connected. Each reaction's function is crate-private under
 `#[deny(dead_code)]`, so the pass is its one caller: no test or seed keeps a reaction alive
 that the product does not run, and the seed, which writes with no daemon, calls the same
 functions over all their targets. The pass names the machine it runs for (`ag.me()`); the
@@ -231,7 +234,7 @@ the page service, and the machine service on every machine. Every module below b
 |---|---|---|---|
 | `store` | The data service's main and output files ([data.md](data.md) section 1), `meta` in each, and the machine service's unversioned `machine.sqlite` (data.md section 6.3). One place holds the write rule and all SQL ([services.md](services.md) U6) | The data files open with the registered shape checks of [data.md](data.md) section 4 item 4. The machine record creates missing tables at open. The store holds every port's SQLite implementation, chat's included, and the SQLite backend `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | The owners through their ports and `node` (section 4.5) |
 | `access` | `token`, `account`, `session` | A session or a token → principal: the user is whoever holds a session of the page ([services.md](services.md) 4.2); an agent by its token (a blind worker from `agent.blind_task_id`, never from a task's state); a machine by its id. `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and the routing (`Routed`); the one function that says what a blind worker may reach | The entry; every module's write and read |
-| `projects` | `machine`, `project`, `repository`, `todo`, `project_rules` | The project-level commands; the machines: joined, removed, last heard, the start of a machine service last handled, how far its kept commands are applied and their one outcome ([services.md](services.md) 5.1); reads for the sidebar and the machine page | The entry |
+| `projects` | `machine`, `project`, `repository`, `todo`, `project_rules`, `schedule` | The project-level commands; a schedule's rule and its times ([runtime.md](runtime.md) 6.1), for which it has jiff; the machines: joined, removed, last heard, the start of a machine service last handled, how far its kept commands are applied and their one outcome ([services.md](services.md) 5.1); reads for the sidebar and the machine page | The entry |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note`, `commit_link` | One function per command; the reads of the workflow and a task's detail; its reactions X1, X2's first target and X17, for the machine the caller names | The entry; `agents`' consumer (its pass runs the reactions) |
 | `merges` | `merge_request`, `merge_result` | Request, withdraw, result (the team's); what a merge request shows | The entry; `work` (a team's finish; whether a request is outstanding, before a merge gate is made) |
 | `inputs` | `gate_answer` and `sweep` (each with its receipt), `approval`, `approval_answer`, `question` | Write an input: the user's post, a gate answer, an approval answer and its delivery, a sweep; ask the user a question, settle it, and say whether it waits; request a take-back; the gate predicate; settle an approval from the runtime's events | The entry; its own reactions; `agents`; `delivery` |

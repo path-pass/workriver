@@ -69,7 +69,7 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The card of a question asked before schema version 4, with the message the user answered it by.
+/// The card of a question asked before schema version 5, with the message the user answered it by.
 pub struct Card {
     pub id: String,
     pub at: String,
@@ -79,9 +79,9 @@ pub struct Card {
     pub answer: Option<String>,
 }
 
-/// Chat's part of schema version 4: every question's card, for the owner of questions. From then on
+/// Chat's part of schema version 5: every question's card, for the owner of questions. From then on
 /// no card of one, nor of suggested rules, is a message to the user: what waits has its own rows.
-pub fn v4(c: &Connection) -> rusqlite::Result<Vec<Card>> {
+pub fn v5(c: &Connection) -> rusqlite::Result<Vec<Card>> {
     let cards = c.prepare(
         "SELECT q.id, q.created_at, q.author, q.project_id, q.intent_id, a.id FROM message q
          LEFT JOIN message a ON a.author = 'human' AND a.draft = q.id WHERE q.record_kind = 'question' ORDER BY q.rowid",

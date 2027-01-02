@@ -5,6 +5,7 @@ mod plan;
 mod finish;
 mod guides;
 mod whole_path;
+mod schedules;
 use super::*;
 use std::process::Output;
 

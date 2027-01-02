@@ -50,6 +50,8 @@ pub enum Command {
     #[command(subcommand)]
     Rules(manager::Rules),
     #[command(subcommand)]
+    Schedule(manager::Schedule),
+    #[command(subcommand)]
     Task(task::Command),
     #[command(subcommand)]
     Output(output::Command),
@@ -83,6 +85,7 @@ impl Command {
             Self::Intent(Intent::Manager(command)) => command.run(&mut out),
             Self::Intent(Intent::Team(command)) => records::print(command.run()?, &mut out),
             Self::Rules(command) => command.run(&mut out),
+            Self::Schedule(command) => command.run(&mut out),
             Self::Task(command) => records::print(command.run()?, &mut out),
             Self::Output(command) => command.run(&mut out),
             Self::Line(command) => records::print(command.run()?, &mut out),

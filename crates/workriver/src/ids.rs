@@ -71,6 +71,10 @@ id!(
     RulesId: "rules id"
 );
 id!(
+    /// A project's schedule, a suggested one too (data.md 6.1).
+    ScheduleId: "schedule id"
+);
+id!(
     /// A request of an agent's start, asked of the user (inputs.md 2.3).
     ApprovalId: "approval id"
 );

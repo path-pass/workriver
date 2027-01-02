@@ -42,7 +42,7 @@ fn inventory_complete() {
         ("intent add", "W8"), ("intent edit", "W9"), ("intent lead", "W10"),
         ("intent rank", "W11"), ("intent delegate", "W12"), ("intent start-again", "W13"),
         ("intent abandon", "W14"), ("intent supersede", "W15"), ("intent split", "W16"),
-        ("intent done", "W17"), ("rules propose", "W2c"), ("team finish", "T1"),
+        ("intent done", "W17"), ("rules propose", "W2c"), ("schedule propose", "W43"), ("team finish", "T1"),
         ("line add", "T2"), ("line edit", "T2"), ("line close", "T3"), ("line drop", "T3"),
         ("line reopen", "T4"), ("task add", "T5 T5a"), ("task edit", "T5"), ("task assign", "T6"),
         ("task assign --new", "T6a"), ("task drop", "T7 T7a"), ("finding decide", "T11"), ("finding note", "T10 T20"),

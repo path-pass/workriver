@@ -22,6 +22,7 @@ import { useChatText, useFoundMerged } from '../text'
 import { CardPlace, type Carded } from './Card'
 import { ApprovalCard } from './Approval'
 import { QuestionCard } from './Asked'
+import { RunCard, SuggestedCard } from './Schedule'
 
 /** A task's page name (`i14#12`), with the conversation's intent number when it has one. */
 export function useTaskName(task: { no: number }): string {
@@ -36,12 +37,12 @@ export function AgentName({ id }: { id: string }) {
   return a ? <b className="font-mono font-[600] text-ink">{visible(a.name)}</b> : <Unnamed id={id} />
 }
 
-function Head({ children }: { children: ReactNode }) {
+export function Head({ children }: { children: ReactNode }) {
   return <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-head-line="">{children}</div>
 }
 
 /** `to`: an address, or the act that goes there; `work`: it leads to the middle, not to a message. */
-function Link({ to, work = true, children }: { to: Address | (() => void); work?: boolean; children: ReactNode }) {
+export function Link({ to, work = true, children }: { to: Address | (() => void); work?: boolean; children: ReactNode }) {
   const show = useContext(ShowWork)
   return (
     <button type="button" className="self-start text-xs text-you-ink underline underline-offset-2" onClick={e => {
@@ -122,6 +123,11 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
     // The manager's suggestion to the user; workriver's own word on a version is its sentence.
     case 'rules':
       return r.rules && m.author.kind === 'agent' ? <Suggested m={m} audience={r.rules.audience} /> : <MessageText m={m} />
+    case 'schedule':
+      return <RunCard m={m} />
+    // The manager's suggestion to the user; workriver's own word on the answer is its sentence.
+    case 'schedule_suggestion':
+      return r.schedule && m.author.kind === 'agent' ? <SuggestedCard m={m} state={r.schedule.state} /> : <MessageText m={m} />
     case 'todo':
       return (
         <>

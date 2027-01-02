@@ -16,7 +16,7 @@ for (const [schema, file] of [['main', 'workriver.sqlite'], ['output', 'output.s
       const columns = db.prepare('SELECT name FROM pragma_table_info(?)').all(name).map((c) => `"${c.name}"`).join()
       db.exec(`INSERT INTO main."${name}"(${columns}) SELECT ${columns} FROM now."${name}"`)
     }
-    // Version 4 took the user off these cards.
+    // Version 5 took the user off these cards.
     if (schema === 'main') db.exec("UPDATE main.message SET recipient = 'human' WHERE recipient IS NULL AND record_kind IN ('question', 'rules')")
   }
   db.exec("INSERT OR REPLACE INTO meta VALUES ('schema_version', '1')")
