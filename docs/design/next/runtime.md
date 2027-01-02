@@ -498,7 +498,7 @@ size; and its directory flushed. What a stopped run left under `.part` the next 
 it, only that program knows. Not in a backup: the repositories and worktrees, `.local`, a harness's
 own sessions and sign-ins, the run output, and `workriver.json`.
 
-The writes go on meanwhile, and wait for the disk only. On made-up databases, three runs each: of
+The writes go on meanwhile: `VACUUM INTO` only reads. On made-up databases, three runs each: of
 20 MB, the copy took up to 0.9 s and the longest write meanwhile 6 to 10 ms (6 to 7 without a copy);
 of 200 MB, 2 to 5 s and 8 to 102 ms (6 to 13 without). With the computer at a load of 17 the larger
 took 15 s, and the longest write 244 ms (141 without). `how_long_a_write_waits` measures it.

@@ -4,6 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -31,7 +32,9 @@ impl Pulse {
 /// The run at work.
 struct Work {
     run: JobRunId,
-    thread: JoinHandle<RunState>,
+    /// What it came to. It is there before the bell rings for it: a look that came between the
+    /// bell and the end of the thread would else find it at work still, and sleep.
+    done: Receiver<RunState>,
     pulse: Arc<Pulse>,
     /// Its beats at the last look, and since when they are so many.
     seen: u64,
@@ -146,9 +149,8 @@ impl<B: JobsStore + Send + Sync> Runner<B> {
             settle_stopped(self.b, now)?;
             looks.settled = true;
         }
-        if let Some(work) = looks.work.take_if(|w| w.thread.is_finished()) {
-            // Its panic was caught, so it always has something to say.
-            looks.ended = work.thread.join().ok().map(|state| (work.run, state));
+        if let Some(state) = looks.work.as_ref().and_then(|w| w.done.try_recv().ok()) {
+            looks.ended = looks.work.take().map(|work| (work.run, state));
             self.set_hung(false);
         }
         if let Some(work) = &mut looks.work {
@@ -177,20 +179,21 @@ impl<B: JobsStore + Send + Sync> Runner<B> {
     fn work(&'static self, run: Run) -> Result<Work, Fault> {
         let pulse = Arc::new(Pulse::default());
         let (id, beats) = (run.id.clone(), Arc::clone(&pulse));
+        let (say, done) = mpsc::channel();
         let thread = std::thread::Builder::new().name("workriver-backup".into()).spawn(move || {
             let go = |step: Step<'_>| self.go(&run.id, &beats, step);
             let begun = run.begun_at.unwrap_or_else(ids::now);
-            let done = catch_unwind(AssertUnwindSafe(|| backup::run(self.b, self.place, &run.what, begun, &beats, &go)));
-            let state = match done {
+            let came = catch_unwind(AssertUnwindSafe(|| backup::run(self.b, self.place, &run.what, begun, &beats, &go)));
+            // Its panic was caught, so it always has something to say.
+            let _ = say.send(match came {
                 Ok(Ok(counts)) => RunState::Done(counts),
                 Ok(Err(why)) => RunState::Failed(why),
                 Err(_) => RunState::Failed(Failed::Copy { error: "Panic".into() }),
-            };
+            });
             self.ring(false);
-            state
         });
         match thread {
-            Ok(thread) => Ok(Work { run: id, thread, pulse, seen: u64::MAX, since: Instant::now() }),
+            Ok(_) => Ok(Work { run: id, done, pulse, seen: u64::MAX, since: Instant::now() }),
             Err(e) => {
                 end(self.b, &id, &RunState::Failed(Failed::Copy { error: format!("{:?}", e.kind()) }), ids::now())?;
                 Err(Fault::new(workriver_unit::FaultKind::Unavailable, format!("the backup's thread cannot start: {e}")))

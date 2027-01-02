@@ -59,6 +59,20 @@ fn is_done(s: &RunState) -> bool {
     matches!(s, RunState::Done(_))
 }
 
+/// The bell wakes the thread of the times once, and the next look may be a minute away: what the
+/// work came to has to be there before it rings.
+#[test]
+fn an_end_is_there_when_the_bell_rings_for_it() {
+    let b = Bench::new();
+    b.set_up(14);
+    b.run_now().unwrap();
+    let r = runner(&b);
+    // While this is held the bell cannot ring, and the work's thread stands at it.
+    let bell = r.wake.lock().unwrap();
+    until(r, &mut Looks::default(), "the end is written before the bell", |_| is_done(&b.states()[0]));
+    drop(bell);
+}
+
 #[test]
 fn a_run_begins_when_it_is_due_or_ordered_and_says_what_it_did() {
     let b = Bench::new();
@@ -126,11 +140,9 @@ fn one_that_hangs_is_given_up_and_holds_the_next_until_it_is_back() {
 
     // It is back, finds that the run is not its own any more, and changes nothing.
     held.go.send(()).unwrap();
-    let end = Instant::now() + Duration::from_secs(30);
-    while !looks.work.as_ref().unwrap().thread.is_finished() {
-        assert!(Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    let (bell, late) = r.bell.wait_timeout_while(r.wake.lock().unwrap(), Duration::from_secs(30), |w| !w.woken).unwrap();
+    assert!(!late.timed_out());
+    drop(bell);
     assert_eq!(tree(&b.folder), folder);
     assert!(held.steps.lock().unwrap()[steps..].iter().all(|s| s.starts_with("Leftover(")), "it asked for its own leftover alone");
     until(r, &mut looks, "the next is done", |_| is_done(&b.states()[0]));
