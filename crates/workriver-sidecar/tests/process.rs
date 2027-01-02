@@ -2147,6 +2147,7 @@ fn every_piece_and_every_frame(format: &str) {
     let bytes = BASE64_STANDARD.decode(frame["message"]["content"][0]["content"][0]["source"]["data"].as_str().unwrap()).unwrap();
     let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(*source, json!({"type": "base64", "media_type": "image/png", "bytes": 300_000, "sha256": sha256}));
+    assert_eq!(tool.body["pictures"], json!([0]));
     assert_eq!(bytes.len(), 300_000);
 
     let c = rusqlite::Connection::open(i.file()).unwrap();

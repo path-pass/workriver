@@ -830,8 +830,9 @@ fn image(source: Value) -> Value {
 }
 
 /// A picture a tool returned is in the frame its row keeps, and not in its `body` a second time
-/// (4.1): `bytes` and `sha256` are there in place of `data`, and are of what the frame holds.
-/// Red: the picture's base64 in the body.
+/// (4.1): `bytes` and `sha256` are there in place of `data`, and are of what the frame holds;
+/// `pictures` names the blocks. Red: the picture's base64 in the body; a block changed that the
+/// row does not name.
 #[test]
 fn a_picture_a_tool_returned_is_in_its_rows_frame_alone() {
     let (data, sha256) = picture(5000);
@@ -842,7 +843,7 @@ fn a_picture_a_tool_returned_is_in_its_rows_frame_alone() {
     x.line(frame.clone());
     let row = x.rows("tool").pop().unwrap();
     let short = image(json!({"type": "base64", "media_type": "image/png", "bytes": 5000, "sha256": sha256}));
-    assert_eq!(row.body, json!({"item": "msg_1:0", "call": "toolu_0", "tool": "other", "phase": "completed", "output": [short, text, short], "error": false}));
+    assert_eq!(row.body, json!({"item": "msg_1:0", "call": "toolu_0", "tool": "other", "phase": "completed", "output": [short, text, short], "pictures": [0, 2], "error": false}));
     assert_eq!(row.raw.as_deref(), Some(frame.to_string().as_bytes()));
     let kept: Value = serde_json::from_slice(&row.raw.unwrap()).unwrap();
     assert_eq!(kept["message"]["content"][0]["content"][0]["source"]["data"], data);
@@ -878,13 +879,16 @@ fn a_block_that_is_not_exactly_a_picture_stays() {
         let mut x = using_tools(&[json!({})]);
         x.line(results(std::slice::from_ref(&content), "s"));
         let row = x.rows("tool").pop().unwrap();
-        assert!(row.body["output"] == content && row.raw.is_some(), "{}", row.body.to_string().chars().take(300).collect::<String>());
+        assert!(row.body["output"] == content && row.body.get("pictures").is_none() && row.raw.is_some(), "{}", row.body.to_string().chars().take(300).collect::<String>());
     }
-    // One above the bound goes.
+    // One above the bound goes, and is the one named: not its neighbour, nor what a tool said
+    // that looks like a picture taken out.
     let (above, sha256) = picture(3073);
+    let said = image(json!({"type": "base64", "media_type": "image/png", "bytes": 3073, "sha256": sha256}));
     let mut x = using_tools(&[json!({})]);
-    x.line(results(&[json!([image(of(&above))])], "s"));
-    assert_eq!(x.rows("tool").pop().unwrap().body["output"][0]["source"]["sha256"], sha256);
+    x.line(results(&[json!([image(of(&short)), said, image(of(&above))])], "s"));
+    let body = x.rows("tool").pop().unwrap().body;
+    assert!(body["output"] == json!([image(of(&short)), said, said]) && body["pictures"] == json!([2]), "{}", body["pictures"]);
 }
 
 /// Of several results in one frame the first row alone keeps it (4.1), so it alone may lose its
@@ -896,14 +900,15 @@ fn only_the_row_that_keeps_the_frame_loses_its_picture() {
     let mut x = using_tools(&[json!({}), json!({})]);
     x.line(results(&[content.clone(), content.clone()], "s"));
     let rows = x.rows("tool").split_off(2);
-    assert_eq!(rows[0].body["output"][0]["source"]["sha256"], sha256);
+    assert_eq!((&rows[0].body["output"][0]["source"]["sha256"], &rows[0].body["pictures"]), (&json!(sha256), &json!([0])));
     assert!(rows[0].raw.is_some() && rows[1].raw.is_none());
-    assert_eq!(rows[1].body["output"], content);
+    assert!(rows[1].body["output"] == content && rows[1].body.get("pictures").is_none());
 }
 
 /// A row that with its frame is above a page's 4 MiB gives a page its sizes alone, so there a
 /// picture stays in the body (4.1). At the bound the reader gives the row whole, its frame with
-/// it. Red: a picture gone whose frame no page shows; a bound that is not the reader's.
+/// it. Red: a picture gone whose frame no page shows; a bound that is not the reader's, as one
+/// that leaves out the field that names the blocks.
 #[test]
 fn a_picture_whose_row_fits_no_page_stays() {
     let (data, sha256) = picture(3_140_000);

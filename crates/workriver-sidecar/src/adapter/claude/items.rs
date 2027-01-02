@@ -53,9 +53,9 @@ pub(super) fn tool_kind(name: &str) -> &'static str {
 
 /// The pictures among the blocks of a tool's result: `{type: "image", source: {type: "base64",
 /// media_type, data}}`, each `source` by its place in the row's `output`.
-fn pictures(content: &Value) -> Vec<String> {
+fn pictures(content: &Value) -> Vec<(usize, String)> {
     let is = |b: &Value| b["type"] == "image" && b.as_object().is_some_and(|o| o.len() == 2) && b["source"]["type"] == "base64" && picture(&b["source"], &["type", "media_type", "data"], "media_type");
-    content.as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| format!("/output/{n}/source")).collect()
+    content.as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| (n, format!("/output/{n}/source"))).collect()
 }
 
 impl Claude {

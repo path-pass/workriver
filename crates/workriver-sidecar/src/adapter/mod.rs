@@ -139,10 +139,10 @@ pub struct Asked {
 pub struct Event {
     pub kind: String,
     pub body: Value,
-    /// The pictures a tool returned (4.1): the JSON pointer of each object in `body` whose `data`
-    /// is the picture's base64, in a block of exactly the harness's shape. The core takes `data`
-    /// out of the row that keeps the frame.
-    pub pictures: Vec<String>,
+    /// The pictures a tool returned (4.1), each a block of exactly the harness's shape: its place
+    /// in its list, and the JSON pointer of the object in `body` whose `data` is the base64. The
+    /// core takes `data` out of the row that keeps the frame, and names the place there.
+    pub pictures: Vec<(usize, String)>,
 }
 
 /// What a line of the harness says, in workriver's terms (section 10).

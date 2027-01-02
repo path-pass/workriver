@@ -1411,11 +1411,13 @@ fn t9_a_picture_an_mcp_call_returned_is_in_its_rows_frame_alone() {
     let rows = l.rows("tool");
     let short = json!({"type": "image", "mimeType": "image/jpeg", "bytes": 5000, "sha256": sha256});
     assert!(rows[0].body["output"] == json!({"content": [text, short, noted], "structuredContent": whole, "_meta": whole}), "the result: {}", rows[0].body["output"]["content"].to_string().len());
+    assert_eq!(rows[0].body["pictures"], json!([1]));
     assert!(rows[0].raw.as_deref() == Some(frame.to_string().as_bytes()));
     assert!(rows[1].body["output"] == whole, "an error");
     assert!(rows[2].body["output"] == whole, "a call that has not ended");
     assert!(rows[3].body["output"] == json!([image]), "a dynamic tool's output");
     assert!(rows.iter().all(|r| r.body["input"] == whole), "an input");
+    assert!(rows[1..].iter().all(|r| r.body.get("pictures").is_none()), "a row that lost none");
 }
 
 /// T9 (Lines; M3's delta methods): a `delta` row says of which row kind its item is (4.3: `of`),

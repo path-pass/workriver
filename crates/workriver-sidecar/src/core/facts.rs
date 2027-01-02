@@ -20,21 +20,28 @@ use crate::protocol::{Live, Settled};
 const PICTURE: usize = 4 * 1024;
 
 /// Takes the `pictures` a tool returned out of the `body` of a row that keeps `raw` bytes of
-/// frame (4.1): of each, `data` goes and the length and the SHA-256 of what it decodes to come.
+/// frame (4.1): of each, `data` goes and the length and the SHA-256 of what it decodes to come,
+/// and the body's `pictures` names its place, so none has to be told by its shape.
 /// A `data` that is short or no base64 stays, and all of them where the row would still not fit
 /// a page with its frame, as the reader counts it: no page would show the frame.
-fn without_pictures(body: &mut Value, pictures: &[String], raw: usize) {
+fn without_pictures(body: &mut Value, pictures: &[(usize, String)], raw: usize) {
     if pictures.is_empty() || raw > PAGE_BYTES {
         return;
     }
     let mut short = body.clone();
-    for at in pictures {
+    let mut out = Vec::new();
+    for (n, at) in pictures {
         let Some(picture) = short.pointer_mut(at).and_then(Value::as_object_mut) else { continue };
         let Some(bytes) = picture.get("data").and_then(Value::as_str).filter(|d| d.len() > PICTURE).and_then(|d| BASE64_STANDARD.decode(d).ok()) else { continue };
         picture.remove("data");
         picture.insert("bytes".into(), json!(bytes.len()));
         picture.insert("sha256".into(), json!(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        out.push(n);
     }
+    if out.is_empty() {
+        return;
+    }
+    short["pictures"] = json!(out);
     if short.to_string().len() + raw <= PAGE_BYTES {
         *body = short;
     }

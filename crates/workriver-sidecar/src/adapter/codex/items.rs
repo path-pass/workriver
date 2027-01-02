@@ -109,9 +109,9 @@ fn joined(v: Option<&Value>) -> String {
 
 /// The pictures in the `content` of an MCP call's result: `{type: "image", data, mimeType}`, each
 /// by its place in the row's `output`.
-fn pictures(result: &Value) -> Vec<String> {
+fn pictures(result: &Value) -> Vec<(usize, String)> {
     let is = |b: &Value| b["type"] == "image" && picture(b, &["type", "data", "mimeType"], "mimeType");
-    result["content"].as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| format!("/output/content/{n}")).collect()
+    result["content"].as_array().into_iter().flatten().enumerate().filter(|(_, b)| is(b)).map(|(n, _)| (n, format!("/output/content/{n}"))).collect()
 }
 
 impl Codex {
