@@ -582,6 +582,13 @@ describe('answered', () => {
     await vi.waitFor(() => expect(host.querySelector('[data-text] strong')!.textContent).toBe('none'))
   })
 
+  it('an answer that came as its beginning is no choice, also when that is one letter for letter: "Show all" stays', async () => {
+    const option = 'x'.repeat(1_185)
+    const cut = { ...answered.record!.question!.answer!, text: `> Which line?\n\n${option}`, long: true }
+    await draw(standing(asking([{ title: 'Which line?', options: [option, 'none'] }]), { state: 'answered', answer: cut }))
+    expect([host.querySelector('[data-choice]'), host.querySelectorAll('[data-show-all]').length]).toEqual([null, 1])
+  })
+
   it('the answer and what became of it; the choices on asking', async () => {
     await draw(answered)
     await vi.waitFor(() => expect(host.querySelector('[data-card] [data-text]')!.textContent!.trim()).toBe('red'))

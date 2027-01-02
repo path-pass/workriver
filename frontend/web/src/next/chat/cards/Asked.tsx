@@ -99,8 +99,8 @@ function Answered({ m, q, mine, answer }: { m: Carded; q: wire.QuestionCard; min
   // What was sent is stored without the signs that hide.
   const title = clean(quote(q.questions[0]!))
   const said = headed(m, q, 0) ? title : undefined
-  // A choice is drawn as the form drew it, not as Markdown.
-  const choice = q.questions.length === 1 ? q.questions[0]!.options?.find(o => title + clean(o) === answer.text) : undefined
+  // A choice is drawn as the form drew it, not as Markdown. Of a long answer only the beginning is here, which says nothing of the rest.
+  const choice = q.questions.length === 1 && !answer.long ? q.questions[0]!.options?.find(o => title + clean(o) === answer.text) : undefined
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-ink-2">
