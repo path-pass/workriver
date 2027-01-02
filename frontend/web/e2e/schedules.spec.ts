@@ -85,6 +85,7 @@ test('by key 4: made in the form, run once for two presses, paused, changed and 
   await nightly.getByRole('button', { name: 'Run now' }).dblclick()
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeDisabled()
   await expect(nightly).toContainText('took effect')
+  // once: the press and its run's end are both drawn; a retry would wait for what moved to come back.
   expect(await moved(view(page), before)).toEqual([])
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeEnabled()
   const [one] = (await read(d, id)).items
@@ -100,7 +101,8 @@ test('by key 4: made in the form, run once for two presses, paused, changed and 
   await expect(nightly).toContainText('Paused')
   const sent = page.waitForRequest(r => r.method() === 'POST' && /\/(pause|resume)$/.test(r.url()))
   await page.keyboard.up(' ')
-  expect((await sent).url()).toMatch(/\/pause$/)
+  const request = await sent
+  expect(request.url()).toMatch(/\/pause$/)
   await expect(nightly.getByRole('button', { name: 'Run now' })).toBeDisabled()
   await nightly.getByRole('button', { name: 'Resume' }).click()
   await expect(nightly).toContainText('Next: ')
@@ -157,6 +159,7 @@ test('an old page’s run is refused in its row, and what another page made or d
   expect((await d.api.post(`/api/schedules/${first!.id}/delete`, {})).status).toBe(200)
   await expect(row(page, 'the first')).toContainText('Deleted')
   await expect(page.getByRole('button', { name: '1 new' })).toBeVisible()
+  // once: the deletion and the third schedule are both read by now, and nothing else is on its way.
   expect(await moved(view(page), before)).toEqual([])
   await page.getByRole('button', { name: '1 new' }).click()
   await expect(page.locator('[data-schedule]')).toHaveCount(2)
@@ -183,6 +186,7 @@ test('a suggestion is opened by its card, read whole and accepted; one that come
   const two = await suggest(d, id, 'Count the open requests')
   await expect(view(page).getByRole('button', { name: '1 new' })).toBeVisible()
   await expect(box(page, two.id)).toHaveCount(0)
+  // once: all that the second suggestion draws in the view before it is asked for is "1 new".
   expect(await moved(view(page), placed)).toEqual([])
 
   await box(page, one.id).getByRole('button', { name: 'Accept' }).click()
@@ -227,6 +231,7 @@ test('a suggestion answered in another window says so in its place', async ({ pa
   await expect(box(page, one.id).getByRole('status')).toHaveText('Declined')
   await expect(box(page, one.id).getByRole('button', { name: 'Accept' })).toBeDisabled()
   await expect(box(page, two.id).getByRole('status')).toHaveText('Waits for your answer')
+  // once: the other window's answer is drawn whole, its word and its buttons turned off.
   expect(await moved(view(page), before)).toEqual([])
 })
 
@@ -247,6 +252,7 @@ test('suggestions accepted and rewritten elsewhere move nothing on a narrow page
   await expect(view(page).getByRole('button', { name: '2 new' })).toBeVisible()
   await expect(box(page, hours.id).locator('[data-words]')).toHaveText('the hours')
   await expect(box(page, last.id).getByRole('button', { name: 'Accept' })).toBeEnabled()
+  // once: "2 new" says that the list has both as they were rewritten: what could push the last one down has come.
   expect(await moved(view(page), before)).toEqual([])
 })
 
@@ -264,6 +270,7 @@ test('a suggestion that comes moves no choice of the middle, at any width', asyn
     return all
   }
   await expect(page.getByRole('tab', { name: 'Schedules', exact: true })).toBeVisible()
+  // once: each at the width just set, all of them narrow, where the browser alone lays the tabs out.
   const before = await boxes()
   // Under the project's name where it is narrow, beside it where there is room.
   expect(new Set(before.map(b => b[1])).size).toBe(2)
@@ -281,12 +288,13 @@ for (const [what, text] of [['one unbroken word', `${'w'.repeat(2044)}END.`], ['
     await narrow(page, d, id)
     const accept = box(page, one.id).getByRole('button', { name: 'Accept' })
     await accept.scrollIntoViewIfNeeded()
-    const seen = await box(page, one.id).locator('[data-words]').evaluate(words => {
+    await expect.poll(() => box(page, one.id).locator('[data-words]').evaluate(words => {
       const range = document.createRange()
       const node = words.lastChild!
       range.setStart(node, node.textContent!.length - 4)
       range.setEnd(node, node.textContent!.length)
       const end = range.getBoundingClientRect()
+      const accept = [...words.closest('[data-suggestion]')!.querySelectorAll('button')].find(b => b.textContent === 'Accept')!
       const inside: string[] = []
       for (let e: Element | null = words; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== 'visible') inside.push(getComputedStyle(e).overflowY)
       return {
@@ -294,13 +302,11 @@ for (const [what, text] of [['one unbroken word', `${'w'.repeat(2044)}END.`], ['
         end: range.toString(),
         /** Where the end is drawn, the words are, and nothing over them. */
         at: document.elementFromPoint(end.x + end.width / 2, end.y + end.height / 2) === words,
-        bottom: end.bottom,
+        above: end.bottom < accept.getBoundingClientRect().top,
         wide: [...document.querySelectorAll('[data-schedules], [data-schedules] *')].filter(e => getComputedStyle(e).display !== 'inline' && e.scrollWidth > e.clientWidth + 1 && e.checkVisibility({ visibilityProperty: true })).map(e => e.tagName),
         inside,
       }
-    })
-    expect({ ...seen, bottom: 0 }).toEqual({ text, end: 'END.', at: true, bottom: 0, wide: [], inside: ['auto'] })
-    expect(seen.bottom).toBeLessThan((await accept.boundingBox())!.y)
+    })).toEqual({ text, end: 'END.', at: true, above: true, wide: [], inside: ['auto'] })
   })
 }
 
