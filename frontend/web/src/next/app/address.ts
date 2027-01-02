@@ -7,6 +7,8 @@ export type IntentView = 'flow' | 'code' | 'agents'
 export const PROJECT_VIEWS = ['merges', 'todos', 'manager', 'schedules'] as const
 export type ProjectView = (typeof PROJECT_VIEWS)[number]
 export type Right = 'conversation' | 'needs'
+/** The page of one thing to answer or to read: no view of its project or intent, kept nowhere and on no key. */
+export type Answer = 'answer'
 
 /** What an address names. */
 export type Address =
@@ -15,7 +17,9 @@ export type Address =
   | {
       kind: 'project'
       project: string
-      view?: ProjectView
+      view?: ProjectView | Answer
+      /** With `answer`: the message the page is of. `message` is where the conversation beside it is. */
+      of?: string
       /** The schedule, or the suggestion of one, that the schedules were opened for. */
       schedule?: string
       thread?: string
@@ -26,7 +30,9 @@ export type Address =
       kind: 'intent'
       project: string
       intent: string
-      view?: IntentView
+      /** `answer`: of its `task`, a gate, or of the message `of`. */
+      view?: IntentView | Answer
+      of?: string
       task?: string
       /** The finding of the picked review that is unfolded; with a task only. */
       finding?: string
@@ -71,14 +77,16 @@ export function parse(pathname: string, search = '', hash = ''): Address {
     const thread = part(q.get('thread'))
     if (seg.length === 2) {
       const v = q.get('view')
-      const view = PROJECT_VIEWS.find(x => x === v)
-      return clean({ kind: 'project', project, view, schedule: view === 'schedules' ? part(q.get('schedule')) : undefined, thread, message, right })
+      const of = v === 'answer' ? part(q.get('message')) : undefined
+      const view = of !== undefined ? 'answer' : PROJECT_VIEWS.find(x => x === v)
+      return clean({ kind: 'project', project, view, of, schedule: view === 'schedules' ? part(q.get('schedule')) : undefined, thread, message, right })
     }
     if (seg.length === 4 && seg[2] === 'i' && part(seg[3])) {
       const v = q.get('view')
-      const view = v !== null && INTENT_VIEWS.includes(v) ? (v as IntentView) : undefined
       const task = part(q.get('task'))
-      return clean({ kind: 'intent', project, intent: seg[3], view, task, finding: task === undefined ? undefined : part(q.get('finding')), commit: task === undefined ? part(q.get('commit')) : undefined, line: view === 'code' ? part(q.get('line')) : undefined, agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
+      const of = v === 'answer' && task === undefined ? part(q.get('message')) : undefined
+      const view = v !== null && INTENT_VIEWS.includes(v) ? (v as IntentView) : v === 'answer' && (task ?? of) !== undefined ? 'answer' : undefined
+      return clean({ kind: 'intent', project, intent: seg[3], view, of, task, finding: task === undefined ? undefined : part(q.get('finding')), commit: task === undefined ? part(q.get('commit')) : undefined, line: view === 'code' ? part(q.get('line')) : undefined, agent: part(q.get('agent')), thread, message, talk: task !== undefined && q.get('talk') === 'channel' ? 'channel' : undefined, right })
     }
   }
   return { kind: 'unknown', path: pathname }
@@ -102,12 +110,14 @@ export function format(a: Address): string {
     case 'project':
       path = `/p/${a.project}`
       if (a.view) q.set('view', a.view)
+      if (a.view === 'answer' && a.of) q.set('message', a.of)
       if (a.view === 'schedules' && a.schedule) q.set('schedule', a.schedule)
       if (a.thread) q.set('thread', a.thread)
       break
     case 'intent':
       path = `/p/${a.project}/i/${a.intent}`
       if (a.view) q.set('view', a.view)
+      if (a.view === 'answer' && !a.task && a.of) q.set('message', a.of)
       if (a.task) q.set('task', a.task)
       if (a.task && a.finding) q.set('finding', a.finding)
       if (a.view === 'code' && a.line) q.set('line', a.line)
@@ -122,6 +132,9 @@ export function format(a: Address): string {
   const anchor = 'message' in a && a.message ? `#m-${a.message}` : ''
   return `${path}${s ? `?${s}` : ''}${anchor}`
 }
+
+/** What the page of one thing is of, where the address names one: a gate's task, or a message. */
+export const answerOf = (a: Address): string | undefined => (a.kind === 'project' || a.kind === 'intent') && a.view === 'answer' ? (a.kind === 'intent' ? a.task : undefined) ?? a.of : undefined
 
 /** The project an address is in, if it is in one. */
 export function projectOf(a: Address): string | undefined {

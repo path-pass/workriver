@@ -3,7 +3,7 @@
 // message's own project or intent (7.2).
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Message } from '../api/messages'
-import { go, goToMessage, goToTask } from './route'
+import { go, goToAnswer, goToMessage, goToTask } from './route'
 
 const at = (url: string) => window.history.replaceState(null, '', url)
 const now = () => window.location.pathname + window.location.search + window.location.hash
@@ -94,5 +94,36 @@ it('to a message, back is what was there', () => {
   const push = vi.spyOn(window.history, 'pushState')
   goToMessage(said(I1, 'm5'))
   expect(push).toHaveBeenCalledTimes(1)
+  vi.restoreAllMocks()
+})
+
+const G = { project: 'p1', intent: 'i1', task: 't1', card: 'm9' }, M = { project: 'p1', intent: 'i1', card: 'm9', thread: 'm5' }
+it.each([
+  ['a gate, with its card in its own thread', '/p/p2?view=manager&thread=m1', G, undefined, '/p/p1/i/i1?view=answer&task=t1#m-m9'],
+  ['from the list, which stays', '/p/p1/i/i1?view=code&right=needs', G, 'needs', '/p/p1/i/i1?view=answer&task=t1&right=needs#m-m9'],
+  ['a message, with its thread', '/p/p1/i/i1?task=t2&talk=channel', M, undefined, '/p/p1/i/i1?view=answer&message=m9&thread=m5#m-m9'],
+  ["one of a project's channel", '/machines', { project: 'p1', card: 'm9' }, undefined, '/p/p1?view=answer&message=m9#m-m9'],
+] as const)('to the page of %s', (_, from, of, right, to) => {
+  at(from)
+  goToAnswer(of, { right })
+  expect(now()).toBe(to)
+})
+
+it('the page of one thing stays while its conversation goes elsewhere, and a chip of its gate leads to the flow', () => {
+  at('/p/p1/i/i1?view=answer&message=m9&thread=m5#m-m9')
+  goToMessage(said(I1, null))
+  expect(now()).toBe('/p/p1/i/i1?view=answer&message=m9#m-m9')
+  goToMessage({ ...said(I1, 'm7'), id: 'm8' })
+  expect(now()).toBe('/p/p1/i/i1?view=answer&message=m9&thread=m7#m-m8')
+  at('/p/p1/i/i1?view=answer&task=t1#m-m9')
+  goToTask('p1', T)
+  expect(now()).toBe('/p/p1/i/i1?task=t1#m-m9')
+})
+
+it('an address put right is no new entry', () => {
+  at('/p/p2/i/i2?view=answer&message=m9')
+  const push = vi.spyOn(window.history, 'pushState')
+  goToAnswer(M, { replace: true })
+  expect([now(), push.mock.calls.length]).toEqual(['/p/p1/i/i1?view=answer&message=m9&thread=m5#m-m9', 0])
   vi.restoreAllMocks()
 })

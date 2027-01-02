@@ -22,6 +22,7 @@ import type { Message } from './api/messages'
 import { LiveContext } from './api/useLive'
 import type { Agent, Line, QuestionCard, TaskRow } from './api/wire'
 import { details, FailedRead, RefusalLine } from './app/frames'
+import { Answer } from './answer/Answer'
 import { Files } from './attachments/Files'
 import { Needs } from './attention/Needs'
 import { SharedNeeds, type AllNeeds } from './attention/shared'
@@ -32,16 +33,36 @@ import { Opened, OpenedContext } from './chat/opened'
 import { Outboxes, OutboxesContext } from './chat/outbox'
 import { Chip, RefsContext } from './chat/refs'
 import type { Commits } from './intents/commits'
+import { AnswersContext, useAnswers } from './intents/detail/answers'
+import { DecisionsContext, useDecisions } from './intents/detail/decisions'
+import { GateDraftsContext } from './intents/detail/drafts'
 import { LoosePanel } from './intents/detail/Loose'
 import { TaskNode } from './intents/Flow'
 import type { NodeFacts } from './intents/graph'
 import { LineKey } from './intents/LineKey'
 import { ActDialog, Choice } from './projects/forms'
+import { SharedProjects, type Projects } from './projects/shared'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-// The one read a place here makes by itself: the repositories of the project, for the key of its lines.
-vi.mock('./api/calls', async actual => ({ ...(await actual<object>()), project: async () => ({ repositories: [] }) }))
+// The reads a place here makes by itself: the repositories of the project, for the key of its lines; what the page of one thing is of.
+const got = vi.hoisted(() => ({ message: undefined as unknown, task: undefined as unknown, title: '', agent: {} as unknown }))
+vi.mock('./api/calls', async actual => ({
+  ...(await actual<object>()),
+  project: async () => ({ project: { id: 'p', title: got.title }, repositories: [] }),
+  intent: async () => ({ intent: { id: 'i', project: 'p', no: 14, title: got.title, state: 'delegated', findings: 'teamlead' }, team: { state: 'working' }, lines: [], tasks: [] }),
+  message: async () => ({ message: got.message, names: {} }),
+  task: async () => got.task,
+  tasks: async () => [got.task],
+  taskWhole: async () => ({ task: got.task, names: {} }),
+  rules: async () => ({ items: [{ audience: 'leads', version: 1, text: got.title, since: null, suggestion: { id: 'v2', no: 2, text: `${got.title}.` } }] }),
+  liveAgents: async () => [got.agent],
+  closedAgents: async () => [],
+  unread: async () => ({ items: [] }),
+  approvalRequest: async () => new Promise(() => {}),
+}))
+// The thread under it is drawn by its own places.
+vi.mock('./chat/Thread', () => ({ useTalk: () => ({}), Conversation: () => null }))
 
 const RLO = '‮'
 const SHOWN = '⟨U+202E⟩'
@@ -226,6 +247,39 @@ describe('each place by itself', () => {
     await vi.waitFor(() => expect(host.querySelector('[data-background]')!.textContent).toContain(M))
     expect(host.querySelector('[data-ended]')!.textContent).toBe(`Settled by ${M} worker`)
     marked(4)
+  })
+
+  it('the page of one thing: its project, its intent, its title, who asks, and what, of each kind', async () => {
+    Object.assign(got, { title: X, agent: { id: by, name: X, role: 'worker', state: 'working' } })
+    const Held = ({ children }: { children: React.ReactNode }) => {
+      const answers = useAnswers()
+      return <SharedProjects.Provider value={{ data: { items: [{}, {}] } } as unknown as Projects}><AnswersContext.Provider value={answers}><GateDraftsContext.Provider value={answers.drafts}><DecisionsContext.Provider value={useDecisions()}>{children}</DecisionsContext.Provider></GateDraftsContext.Provider></AnswersContext.Provider></SharedProjects.Provider>
+    }
+    const at = { kind: 'intent', project: 'p', intent: 'i', view: 'answer' } as const
+    const m: Message = { ...open, id: 'm', project: 'p', text: X, record: null, place: { channel: { kind: 'intent', id: 'i' }, root: null } }
+    const record = (r: object) => ({ ...m, record: { id: by, ...r } }) as Message
+    const asked = (kind: 'command' | 'question') => {
+      const { approval } = (asks.asks[kind].card as unknown as Message).record!
+      return record({ kind: 'approval', approval: { ...approval!, agent: by, summary: X, why: X } })
+    }
+    for (const [kind, of, times] of [
+      ['Question', { ...record({ kind: 'question', question: { ...open.record!.question!, questions: [{ title: X, options: [X, 'b'] }] } }), text: `${X}\n\n${X}` }, 7],
+      // The command itself is drawn in the stricter form (`visibleStrict`).
+      ['Approval', asked('command'), 6],
+      ['Approval', asked('question'), 6],
+      ['Rules', record({ id: 'v2', kind: 'rules', rules: { audience: 'leads' } }), 7],
+      ['Message', m, 6],
+    ] as [string, Message, number][]) {
+      got.message = of
+      await within(<Held><Answer key={kind + times} address={{ ...at, of: 'm' }} /></Held>)
+      await vi.waitFor(() => marked(times))
+      expect(host.querySelector('h1')!.textContent).toMatch(new RegExp(`^${kind}: `))
+    }
+    got.task = { id: 't', intent: 'i', no: 1, line: 'l', kind: 'gate', subkind: 'decide', choice: true, title: X, state: 'waiting', agent: null, after: [], text: X, options: [{ id: 'a', label: X }], thread_root: 'r', made_by: by, made_at: open.created_at, causes: [], evidence: [], findings: [], notes: [], answers: [] }
+    await within(<Held><Answer key="gate" address={{ ...at, task: 't' }} /></Held>)
+    await vi.waitFor(() => marked(7))
+    expect(host.querySelector('h1')!.textContent).toMatch(/^Decision: /)
+    got.title = ''
   })
 
   it('"needs you": who asks and what, the intent, the project, a command’s beginning', async () => {

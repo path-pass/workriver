@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { remember } from '@/lib/storage'
 import type { Message } from '../api/messages'
 import { keptText } from './kept'
-import { format, parse, type Address } from './address'
+import { format, parse, type Address, type Right } from './address'
 
 const LAST = 'workriver.next.last'
 /** Told at each `go`, also to where the page is already. */
@@ -30,11 +30,11 @@ const LED = 'workriver:led'
 /** `a`, whichever finding of its task is named; a task is in the flow, whether or not the address says so. */
 const anyFinding = (a: Address) => format(a.kind === 'intent' ? { ...a, finding: undefined, view: a.task !== undefined && a.view === 'flow' ? undefined : a.view } : a)
 
-/** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task. */
-export function go(a: Address) {
+/** Goes to `a`: a new entry in the history; none for where it is already, nor for another finding of the same task, nor to `replace` what is there. */
+export function go(a: Address, replace = false) {
   const url = format(a)
   if (url !== window.location.pathname + window.location.search + window.location.hash) {
-    if (anyFinding(a) === anyFinding(here())) window.history.replaceState(null, '', url)
+    if (replace || anyFinding(a) === anyFinding(here())) window.history.replaceState(null, '', url)
     else window.history.pushState(null, '', url)
   }
   window.dispatchEvent(new Event(MOVED))
@@ -74,6 +74,21 @@ export function goToMessage({ id, project, place: { channel, root } }: Pick<Mess
   go({ ...to, thread: itsOwn ? undefined : thread, message: id, talk: to.task === undefined || itsOwn ? undefined : 'channel', right: undefined })
 }
 
+/** What the page of one thing is of: a gate's `task`, or its message, and that message (a gate's card) where it is. */
+export interface Answerable { project: string; intent?: string; task?: string; card: string; thread?: string }
+
+/** A message as what the page is of. */
+export const answerable = ({ id, project, place: { channel, root } }: Pick<Message, 'id' | 'project' | 'place'>): Answerable =>
+  ({ project, intent: channel.kind === 'intent' ? channel.id : undefined, card: id, thread: root ?? undefined })
+
+/** The page of one thing, in the middle, the conversation beside it at its card. `right`: what was there stays in front. `replace`: the address of that page, put right. */
+export function goToAnswer({ project, intent, task, card, thread }: Answerable, { right, replace }: { right?: Right; replace?: boolean } = {}) {
+  const at = { project, view: 'answer', of: card, message: card, right } as const
+  // A gate's conversation is its own thread, by its task.
+  go(intent === undefined ? { kind: 'project', ...at, thread } : { kind: 'intent', intent, ...at, task, thread: task === undefined ? thread : undefined }, replace)
+  if (!replace) window.dispatchEvent(new CustomEvent(LED, { detail: task ?? card }))
+}
+
 /** The project's schedules, at `schedule`, also when that is the one named already; the conversation stays as it is. */
 export function goToSchedule(project: string, schedule: string) {
   const a = here()
@@ -81,7 +96,7 @@ export function goToSchedule(project: string, schedule: string) {
   window.dispatchEvent(new CustomEvent(LED, { detail: schedule }))
 }
 
-/** `then`, each time something led to `id`, a finding or a schedule, whether or not the address changed by it. */
+/** `then`, each time something led to `id`, a finding, a schedule or what a page is of, whether or not the address changed by it. */
 export function useLedTo(id: string, then: () => void) {
   useEffect(() => {
     const on = (e: Event) => (e as CustomEvent<string>).detail === id && then()

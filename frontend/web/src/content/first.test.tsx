@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { CHAT_MARKDOWN, TOPIC_MARKDOWN } from '@/next/chat/refs'
+import { headingText } from './first'
 import MarkdownView from './Markdown'
 
 function blocksOf(text: string, extend: typeof CHAT_MARKDOWN) {
@@ -61,4 +62,16 @@ it.each(['\u00a0', '\u3000', '\u2028', '\u2029', '\ufeff', '\v', '\f', '\r', '\r
     const text = `This is long enough. ${rest}`
     expect(said(text, TOPIC_MARKDOWN)).toBe(said(text, CHAT_MARKDOWN))
   }
+})
+
+it.each([
+  ['the first sentence', 'The **parser** keeps `each row` once. It reads them back.', 'The parser keeps each row once.'],
+  ['a heading', '## Delivery note\n\nIt is done. All of it.', 'Delivery note'],
+  ['its links by their words, its references as written', 'See [the plan](https://example.invalid/) of <#task:t1> first. Then begin.', 'See the plan of <#task:t1> first.'],
+  ['neither: the first line that says something', '\n```\nmake it. Now.\n```', 'make it. Now.'],
+  ['a list: its first line', '- The parser is done\n- Two', 'The parser is done'],
+  ['a line too long for one is cut', long, `${long.slice(0, 160)}…`],
+  ['nothing', '', ''],
+])('as text: %s', (_, text, said) => {
+  expect(headingText(text)).toBe(said)
 })
