@@ -120,6 +120,7 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("R26", &[A::ListOutputs], "user; manager:channels; teamlead:channels; worker:channels"),
     ("R27", &[A::ShowOutput], "user; manager:channels; teamlead:channels; worker:channels; blind:blind-task"),
     ("R28", &[A::ReadSchedules], "user"),
+    ("R29", &[A::FindChat], "manager:project; teamlead:intent"),
     ("S1", &[A::SidecarHello], "sidecar:its-agent"),
     ("S2", &[A::SidecarState], "sidecar:its-agent"),
     ("S3", &[A::SidecarPendingAdded], "sidecar:its-agent"),

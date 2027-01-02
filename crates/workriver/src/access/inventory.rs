@@ -119,6 +119,7 @@ pub enum Action {
     ReadReceipt,
     ListOutputs,
     ShowOutput,
+    FindChat,
     // Section 7.1: sidecar notices.
     SidecarHello,
     SidecarState,
@@ -225,6 +226,7 @@ impl Action {
             ReadReceipt => "read a receipt",
             ListOutputs => "list outputs",
             ShowOutput => "show an output",
+            FindChat => "search the chats by words",
             SidecarHello => "sidecar hello",
             SidecarState => "sidecar state",
             SidecarPendingAdded => "sidecar pending added",
@@ -675,6 +677,7 @@ static INVENTORY: &[Row] = &[
     row("R26", Read, &[A::ListOutputs], OUTPUTS_READ),
     row("R27", Read, &[A::ShowOutput], OUTPUT_READ),
     row("R28", Read, &[A::ReadSchedules], USER),
+    row("R29", Read, &[A::FindChat], &[(Manager, PROJECT), (Teamlead, INTENT)]),
     // Section 7.1: sidecar notices.
     row("S1", Section::Sidecar, &[A::SidecarHello], SIDECAR),
     row("S2", Section::Sidecar, &[A::SidecarState], SIDECAR),

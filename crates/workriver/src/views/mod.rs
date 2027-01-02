@@ -9,6 +9,7 @@ pub mod intent;
 pub mod brief;
 pub mod machine;
 pub mod diff;
+pub mod find;
 pub mod halted;
 pub mod names;
 pub mod needs;
