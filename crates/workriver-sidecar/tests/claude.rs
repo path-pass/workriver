@@ -779,6 +779,30 @@ fn a_delta_with_no_piece_is_kept_whole() {
     assert!(!x.frames().iter().any(|f| f["event"]["type"] == "content_block_delta"));
 }
 
+/// `thinking_tokens`, a count while the model thinks that says nothing to a reader, is a `frame`
+/// row that holds it whole and gives nothing up (4.1, 5B.3), by its exact name alone: another
+/// subtype, a kind nobody knows and a stream event outside a turn are `other` rows, whole. Red:
+/// the count as an `other` row; a name that only begins like it taken for it.
+#[test]
+fn a_count_of_thinking_tokens_is_a_frame_row_and_what_is_unknown_is_not() {
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    let count = json!({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50, "estimated_tokens_delta": 50, "session_id": "s"});
+    let unknown = [
+        json!({"type": "system", "subtype": "thinking_tokens_v2", "estimated_tokens": 50}),
+        json!({"type": "thinking_tokens", "estimated_tokens": 50}),
+        json!({"type": "system", "subtype": "unheard_of"}),
+        ev(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "of no turn"}})),
+    ];
+    let before = x.frames().len();
+    x.line(count.clone());
+    for frame in &unknown {
+        x.line(frame.clone());
+    }
+    assert_eq!(x.frames()[before..], [count]);
+    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), unknown);
+}
+
 /// A turn with one tool use `toolu_<n>` for each of `inputs`, each reported started.
 fn using_tools(inputs: &[Value]) -> Lines {
     let mut x = rig(launch(None, None, None));

@@ -119,7 +119,7 @@ impl Codex {
             "item/autoApprovalReview/completed" => self.reviewed(params, native),
             // Read for nothing, or for what another frame says: the frame row keeps them
             // (4.1). `account/rateLimits/updated` decides nothing (8.2).
-            "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "item/reasoning/summaryPartAdded" | "item/autoApprovalReview/started" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
+            "thread/started" | "thread/status/changed" | "thread/reverted" | "account/rateLimits/updated" | "thread/settings/updated" | "remoteControl/status/changed" | "mcpServer/startupStatus/updated" | "skills/changed" | "turn/plan/updated" | "turn/moderationMetadata" | "item/reasoning/summaryPartAdded" | "item/autoApprovalReview/started" | "warning" | "configWarning" | "deprecationNotice" => Vec::new(),
             _ => vec![other(native.clone())],
         };
         if facts.iter().any(|f| matches!(f, Fact::Compacted)) {

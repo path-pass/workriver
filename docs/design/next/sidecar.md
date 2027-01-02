@@ -1118,7 +1118,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `stopped` | `reason?`, `group`: what the end of the group's members left (2.8), `no_session?` (5B.2) | `stopped` |
 | `closed` | `outcome` | `closed` |
 | `other` | `native`: a frame the adapter has no kind for, whole: for Codex a reply to no call of its own with its result, an item of a kind it does not map with its method, a line that is not JSON as its text | — |
-| `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1) | — |
+| `frame` | Empty (`{}`): a frame the adapter read and made no event of. The row is there for its `raw` (4.1). Two kinds are here for their number alone, by their exact names, since they tell a reader nothing: Claude's `system` `thinking_tokens` and Codex's `turn/moderationMetadata` (counted after 35 hours of one installation: 82,314 of 214,577 `other` rows). Any kind the adapter does not know stays `other` | — |
 
 The table says what is in the file, after the check of slice N2.1; a reader ignores a
 field it does not know. Not yet written by N2.1's core, and N2.4's to add with the way
@@ -2318,8 +2318,8 @@ with it at its `result`.
   when the model gave no description, the CLI puts the whole command there (s9, 2.1.354). The frame stays an `other` row. **A frame with no list that
   can be read is no empty list**: the log says so, with nothing of the frame, and nothing is
   shown until the next list.
-- **Read for nothing**, each kept as its frame's row: `system` `status`,
-  `api_retry`; `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
+- **Read for nothing**, each kept as its frame's row: `system` `status`, `api_retry`,
+  `thinking_tokens` (4.3); `stream_event` `message_delta`, `message_stop`; the receipts of `interrupt`.
 - **What the adapter does not know**: any other frame, type or subtype is an `other` row
   `{native: the frame}`; a line that is not JSON is one with its text. So is a frame that
   cannot be named from what was shown before it: a stream event, an `assistant` frame or a

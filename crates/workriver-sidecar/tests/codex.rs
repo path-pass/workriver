@@ -1513,6 +1513,28 @@ fn t9_an_other_row_keeps_the_whole_frame() {
     assert_eq!(natives, vec![reply, unknown]);
 }
 
+/// T9 (Lines). `turn/moderationMetadata`, which says nothing to a reader, is a `frame` row that
+/// holds it whole and gives nothing up (4.1, 5.8), by its exact name alone: a method nobody
+/// knows is an `other` row, whole. Red: it as an `other` row; a name that only begins like it
+/// taken for it.
+#[test]
+fn t9_moderation_metadata_is_a_frame_row_and_what_is_unknown_is_not() {
+    let mut l = rig(launch(None, None));
+    l.up(VERSION);
+    let of = |method: &str| nf(method, json!({"threadId": "th1", "turnId": "t1", "metadata": {"presentation": {}}}));
+    let (known, unknown) = (of("turn/moderationMetadata"), [of("turn/moderationMetadata/v2"), of("turn/unheardOf")]);
+    l.flush();
+    let before = l.rows(FRAME).len();
+    l.line(known.clone());
+    for frame in &unknown {
+        l.line(frame.clone());
+    }
+    l.flush();
+    let held: Vec<Value> = l.rows(FRAME)[before..].iter().map(|r| serde_json::from_slice(r.raw.as_ref().unwrap()).unwrap()).collect();
+    assert_eq!(held, [known]);
+    assert_eq!(l.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), unknown);
+}
+
 /// An error reply to `turn/start` (8.2: "or the reply to the write itself"): one of the list is
 /// `unusable` and leaves the message to do; any other is the write's refusal, `refused`. The
 /// shape of such a reply is not measured: the list is read from the error as the `error`
