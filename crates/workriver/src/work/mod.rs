@@ -52,9 +52,9 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use crate::access::chat::{self, Channel, Place, Poster, Recipient, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Each, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
 use crate::files::{self, FilesStore, Owner, Posted};
-use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, RulesId, TaskId, TeamId, TodoId};
+use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, RulesId, ScheduleId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
-use crate::projects::{self, Here, MachineState, MergeYes, Model, ProjectState, ProjectsStore, RepositoryState, RulesPosts, Size, Source, TodoStarts};
+use crate::projects::{self, Here, MachineState, MergeYes, Model, ProjectState, ProjectsStore, RepositoryState, RulesPosts, SchedulePosts, Size, Source, TodoStarts};
 
 /// `work`'s storage port, as a bound: every backend that implements the port has it. Its
 /// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
@@ -237,6 +237,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// A suggested text of the project's rules, by the manager to the user; or what became of
     /// one, to the manager or a teamlead (W2b to W2d).
     fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error>;
+    /// A suggested schedule, by the manager to the user; or the user's answer, to the manager
+    /// (W43, W44).
+    fn schedule_suggestion(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, schedule: &ScheduleId, text: &str) -> Result<MessageId, Error>;
 }
 
 /// What a note is added to.
@@ -2519,6 +2522,18 @@ impl<B: WorkStore + ProjectsStore + MergesStore> RulesPosts<B> for Work<'_, B> {
             self.posts.rules(unit, &system()?, &place, Recipient::Teamlead, rules, text)?;
         }
         Ok(())
+    }
+}
+
+/// W43's and W44's messages, posted in `projects`' unit.
+impl<B: WorkStore + ProjectsStore + MergesStore> SchedulePosts<B> for Work<'_, B> {
+    fn suggested(&self, unit: &mut B::Unit<'_>, by: &Poster, project: &ProjectId, schedule: &ScheduleId, why: &str) -> Result<MessageId, Error> {
+        self.posts.schedule_suggestion(unit, by, &Place::main(Channel::Project(project.clone())), Recipient::Human, schedule, why)
+    }
+
+    fn answered(&self, unit: &mut B::Unit<'_>, project: &ProjectId, under: &MessageId, schedule: &ScheduleId, text: &str) -> Result<(), Error> {
+        let place = Place { channel: Channel::Project(project.clone()), root: Some(under.clone()) };
+        self.posts.schedule_suggestion(unit, &system()?, &place, Recipient::Manager, schedule, text).map(drop)
     }
 }
 

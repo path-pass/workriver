@@ -83,6 +83,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     schedules::ProjectSchedules::export_all(cfg)?;
     schedules::FirstRun::export_all(cfg)?;
     projects::Proposed::export_all(cfg)?;
+    projects::ScheduleProposed::export_all(cfg)?;
     // What the routes take.
     chat::MarkIn::export_all(cfg)?;
     chat::PostIn::export_all(cfg)?;
@@ -131,6 +132,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     rules::RulesProposeIn::export_all(cfg)?;
     schedules::ScheduleIn::export_all(cfg)?;
     schedules::RunNowIn::export_all(cfg)?;
+    schedules::ScheduleProposeIn::export_all(cfg)?;
     todos::RankIn::export_all(cfg)?;
     // The states, each read by name.
     projects::ProjectState::export_all(cfg)?;

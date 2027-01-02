@@ -107,7 +107,7 @@ impl From<&projects::TextRules> for Rules {
     }
 }
 
-/// A schedule of a project (R28).
+/// A schedule of a project, or one its manager suggests (R28).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct Schedule {
@@ -120,6 +120,18 @@ pub struct Schedule {
     /// end, or is about to be sent.
     pub next_at_ms: Option<u64>,
     pub last: Option<LastRun>,
+    /// Whose words it is: of a suggestion the user has not accepted. Once accepted, it is the
+    /// user's.
+    pub suggested: Option<ScheduleBy>,
+}
+
+/// Who suggested a schedule.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct ScheduleBy {
+    pub agent: String,
+    /// Its message, with the reason, in the project's channel.
+    pub message: String,
 }
 
 /// A schedule's last run: its message, when it was sent, and what became of it. `said.word` says
@@ -136,7 +148,10 @@ impl From<&views::ScheduleParts> for Schedule {
     fn from(p: &views::ScheduleParts) -> Schedule {
         let s = &p.schedule;
         let last = p.last.as_ref().map(|(m, said)| LastRun { message: m.id.to_string(), sent_at: m.created_at.clone(), said: said.into() });
-        Schedule { id: s.id.clone(), text: s.text.clone(), rule: s.rule.clone(), state: s.state, next_at_ms: s.next_at.as_ref().map(ms), last }
+        // One that was in force counts from a time.
+        let by = s.suggested.as_ref().filter(|_| s.counts_from.is_none());
+        let suggested = by.map(|by| ScheduleBy { agent: by.agent.to_string(), message: by.message.to_string() });
+        Schedule { id: s.id.clone(), text: s.text.clone(), rule: s.rule.clone(), state: s.state, next_at_ms: s.next_at.as_ref().map(ms), last, suggested }
     }
 }
 

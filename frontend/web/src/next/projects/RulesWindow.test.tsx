@@ -54,7 +54,7 @@ const message = (over: Partial<wire.Message> = {}, id = 's1', audience: wire.Aud
       id: 'm1', project: 'p', kind: 'system', place: { channel: { kind: 'project', id: 'p' }, root: null }, author: { kind: 'agent', agent: 'a1' }, recipient: 'human', text: 'because of this',
       created_at: SINCE, record: { kind: 'rules', id }, attachments: [], draft: null, ...over,
     } as unknown as wire.Message],
-    { tasks: {}, findings: {}, todos: {}, approvals: {}, rules: { [id]: { audience } } },
+    { tasks: {}, findings: {}, todos: {}, schedules: {}, approvals: {}, rules: { [id]: { audience } } },
   )[0]!
 
 // The Markdown renderer is loaded when first shown: loaded before, so a card's text is there when it is drawn.

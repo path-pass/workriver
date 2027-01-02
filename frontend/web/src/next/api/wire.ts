@@ -218,7 +218,14 @@ after?: number,
  */
 suggestion?: string, };
 
+/**
+ * Never its instruction: a run brings that, and `chat show` prints the last one whole.
+ */
+export type BriefSchedule = { state: ScheduleState, rule: string, last: string | null, };
+
 export type BriefSource = { "kind": "remote", url: Short, } | { "kind": "local", path: Short, machine: string, };
+
+export type BriefSuggestion = { id: ScheduleId, message: string, };
 
 export type BriefTask = { id: TaskId, title: Short, kind: TaskKind, state: TaskState, agent: string | null, blind: boolean, line: LineId, delivery: BriefPreview | null, };
 
@@ -921,12 +928,20 @@ export type Machines = { items: Array<Machine>, this: string, socket?: string,
 package?: Package, };
 
 /**
- * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+ * Ten lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
  * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
- * for identity, project and framing, at most 592 KiB. The three texts of rules are
- * its only bodies, 16 KiB each: 640 KiB.
+ * for identity, project, suggestions and framing, at most 652 KiB. The three texts of rules
+ * are its only bodies, 16 KiB each: 700 KiB.
  */
-export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merge_yes: MergeYes, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, 
+/**
+ * The active, then the paused.
+ */
+schedules: BriefList<BriefSchedule>, 
+/**
+ * The schedules it suggested that wait for the user: a few at the most.
+ */
+suggestions: Array<BriefSuggestion>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 /**
  * A project whose manager stopped soon after its start so many times in a row that it is not
@@ -1269,9 +1284,17 @@ export type ProjectRules = { items: Array<Rules>,
 most: number, };
 
 /**
- * R28: a project's schedules, active and paused, in the order made.
+ * R28: a project's schedules in the order made.
  */
-export type ProjectSchedules = { items: Array<Schedule>, 
+export type ProjectSchedules = { 
+/**
+ * The active and the paused.
+ */
+items: Array<Schedule>, 
+/**
+ * The manager's suggestions that wait for the user: a few at the most.
+ */
+waiting: Array<Schedule>, 
 /**
  * The most bytes an instruction takes, as UTF-8.
  */
@@ -1349,7 +1372,7 @@ notice?: AgentNotice, question?: QuestionCard, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "schedule" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "schedule" | "schedule_suggestion" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
@@ -1358,7 +1381,11 @@ export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key i
 /**
  * The user's alone.
  */
-rules: { [key in string]: RulesCard }, approvals: { [key in string]: Approval }, };
+rules: { [key in string]: RulesCard }, 
+/**
+ * The suggested schedules, by id; empty for an agent (R28 is the user's).
+ */
+schedules: { [key in string]: ScheduleCard }, approvals: { [key in string]: Approval }, };
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1535,7 +1562,7 @@ export type Sample = {
 at: number, cpu: number | null, mem_used: number, mem_total: number, swap_used: number, swap_total: number, disks: Array<Disk>, };
 
 /**
- * A schedule of a project (R28).
+ * A schedule of a project, or one its manager suggests (R28).
  */
 export type Schedule = { id: ScheduleId, 
 /**
@@ -1546,7 +1573,26 @@ text: string, rule: ScheduleRule, state: ScheduleState,
  * When the next run is due; none while it is paused. Past: it waits for the last run to
  * end, or is about to be sent.
  */
-next_at_ms: number | null, last: LastRun | null, };
+next_at_ms: number | null, last: LastRun | null, 
+/**
+ * Whose words it is: of a suggestion the user has not accepted. Once accepted, it is the
+ * user's.
+ */
+suggested: ScheduleBy | null, };
+
+/**
+ * Who suggested a schedule.
+ */
+export type ScheduleBy = { agent: string, 
+/**
+ * Its message, with the reason, in the project's channel.
+ */
+message: string, };
+
+/**
+ * What a suggested schedule's card draws of it: what became of it.
+ */
+export type ScheduleCard = { state: ScheduleState, };
 
 /**
  * A project's schedule, a suggested one too (data.md 6.1).
@@ -1562,6 +1608,25 @@ export type ScheduleIn = { text: string,
  * The rule it has already keeps the next time; another counts from now.
  */
 rule: ScheduleRule, };
+
+export type ScheduleProposeIn = { text: string, rule: ScheduleRule, 
+/**
+ * The text of the message to the user.
+ */
+why: string, 
+/**
+ * The waiting suggestion it takes the place of; null for none.
+ */
+replaces: string | null, };
+
+/**
+ * What W43 made.
+ */
+export type ScheduleProposed = { id: ScheduleId, 
+/**
+ * The manager's message to the user that carries it.
+ */
+message: string, };
 
 /**
  * When a schedule is due: in one of two shapes, which the table holds too.

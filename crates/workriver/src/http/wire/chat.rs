@@ -13,7 +13,7 @@ use crate::agents::question::Asked;
 use crate::agents::{AgentNotice, AgentState};
 use crate::delivery::Kind as DeliveryKind;
 use crate::ids::{AttachmentId, FindingId, TaskId, TodoId};
-use crate::projects::Audience;
+use crate::projects::{Audience, ScheduleState};
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::names::{Named, Resolved};
 use crate::views::{self, MessageParts, Messages, Read};
@@ -103,6 +103,8 @@ pub struct Records {
     pub todos: BTreeMap<String, TodoCard>,
     /// The user's alone.
     pub rules: BTreeMap<String, RulesCard>,
+    /// The suggested schedules, by id; empty for an agent (R28 is the user's).
+    pub schedules: BTreeMap<String, ScheduleCard>,
     pub approvals: BTreeMap<String, Approval>,
 }
 
@@ -111,7 +113,7 @@ impl From<&views::Records> for Records {
         fn cards<'t, T, C: From<&'t T>>(read: &'t Read<T>) -> BTreeMap<String, C> {
             read.iter().filter_map(|(id, t)| Some((id.clone(), t.as_ref()?.into()))).collect()
         }
-        Records { tasks: cards(&r.tasks), findings: cards(&r.findings), todos: cards(&r.todos), rules: cards(&r.rules), approvals: cards(&r.approvals) }
+        Records { tasks: cards(&r.tasks), findings: cards(&r.findings), todos: cards(&r.todos), rules: cards(&r.rules), schedules: cards(&r.schedules), approvals: cards(&r.approvals) }
     }
 }
 
@@ -209,6 +211,19 @@ pub struct RulesCard {
 impl From<&Audience> for RulesCard {
     fn from(a: &Audience) -> RulesCard {
         RulesCard { audience: *a }
+    }
+}
+
+/// What a suggested schedule's card draws of it: what became of it.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct ScheduleCard {
+    pub state: ScheduleState,
+}
+
+impl From<&ScheduleState> for ScheduleCard {
+    fn from(state: &ScheduleState) -> ScheduleCard {
+        ScheduleCard { state: *state }
     }
 }
 

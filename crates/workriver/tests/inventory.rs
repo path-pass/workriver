@@ -61,6 +61,8 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("W40", &[A::TaskCommit], "user"),
     ("W41", &[A::LineDrop], "user"),
     ("W42", &[A::ScheduleWrite], "user"),
+    ("W43", &[A::SchedulePropose], "manager:project"),
+    ("W44", &[A::ScheduleAnswer], "user"),
     ("T1", &[A::TeamFinish], "teamlead:intent"),
     ("T2", &[A::LineWrite], "teamlead:intent; second:project"),
     ("T3", &[A::LineEnd, A::LineDrop], "teamlead:intent"),

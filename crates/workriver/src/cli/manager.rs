@@ -1,4 +1,4 @@
-//! Project to-dos, intents and suggested rules. The service checks the caller on each request.
+//! Project to-dos, intents, suggested rules and suggested schedules. The service checks the caller on each request.
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{brief, client::{self, Failure}, output_error, quoted, request};
-use crate::ids::{IntentId, MachineId, ProjectId, TodoId};
+use crate::ids::{IntentId, MachineId, ProjectId, ScheduleId, TodoId};
 
 #[derive(clap::Subcommand)]
 pub enum Todo {
@@ -180,6 +180,56 @@ impl Rules {
         let text = |key: &str| r[key].as_str().ok_or_else(client::failed);
         let no = r["no"].as_i64().ok_or_else(client::failed)?;
         writeln!(out, "rules {} number {no} proposed; message {}", text("id")?, text("message")?).or_else(output_error)
+    }
+}
+
+#[derive(clap::Subcommand)]
+pub enum Schedule {
+    /// Suggest an instruction that workriver sends you by time: the user accepts or declines it
+    ///
+    /// Nothing runs before the user has accepted it, and its time counts from then. From then on
+    /// it is the user's alone.
+    Propose {
+        #[arg(value_parser = ProjectId::parse)]
+        project: ProjectId,
+        /// Each day at this time in --zone
+        #[arg(long, value_name = "HH:MM", requires = "zone", required_unless_present = "every", conflicts_with = "every")]
+        daily: Option<String>,
+        /// The user's time zone, as `Asia/Tokyo`
+        #[arg(long, value_name = "ZONE", requires = "daily", conflicts_with = "every")]
+        zone: Option<String>,
+        /// Every so many hours, in half hours from 0.5 to 24
+        #[arg(long, value_name = "HOURS", value_parser = minutes)]
+        every: Option<i64>,
+        /// The whole instruction, at most 2048 bytes
+        #[arg(long)]
+        file: PathBuf,
+        /// What the user reads with it
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        why: String,
+        /// The suggestion it takes the place of, which still waits for the user
+        #[arg(long, value_name = "SUGGESTION", value_parser = ScheduleId::parse)]
+        replaces: Option<ScheduleId>,
+    },
+}
+
+/// Hours as whole minutes. Which of them make a rule is the service's to say.
+fn minutes(hours: &str) -> Result<i64, String> {
+    let minutes = hours.parse::<f64>().map_err(|e| e.to_string())? * 60.0;
+    if minutes.fract() == 0.0 { Ok(minutes as i64) } else { Err("give half hours, from 0.5 to 24".into()) }
+}
+
+impl Schedule {
+    pub(super) fn run(self, out: &mut impl Write) -> Result<(), Failure> {
+        let Self::Propose { project, daily, zone, every, file, why, replaces } = self;
+        let rule = match every {
+            Some(minutes) => json!({"kind":"every","minutes":minutes}),
+            None => json!({"kind":"daily","at":daily,"zone":zone}),
+        };
+        let body = json!({"text":read(&file)?,"rule":rule,"why":why,"replaces":replaces});
+        let r = post(&format!("/api/projects/{project}/schedules/propose"), body)?;
+        let text = |key: &str| r[key].as_str().ok_or_else(client::failed);
+        writeln!(out, "schedule {} proposed; message {}", text("id")?, text("message")?).or_else(output_error)
     }
 }
 

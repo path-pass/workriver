@@ -123,6 +123,8 @@ export function Shown({ m, kind }: { m: Carded; kind: RecordKind }) {
       return r.rules && m.author.kind === 'agent' ? <Suggested m={m} audience={r.rules.audience} /> : <MessageText m={m} />
     // A schedule's run: workriver's paragraph and the instruction, as the manager reads them.
     case 'schedule':
+    // The manager's reason for one it suggests, or workriver's word on the answer.
+    case 'schedule_suggestion':
       return <MessageText m={m} />
     case 'todo':
       return (

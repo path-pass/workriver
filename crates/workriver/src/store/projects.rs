@@ -693,7 +693,7 @@ impl Port for Sqlite {
     }
 
     fn schedules(&self, _: Own, view: &View<'_>, project: &ProjectId) -> Result<Vec<Schedule>, Fault> {
-        let mut st = view.conn().prepare_cached(&format!("SELECT {SCHEDULE_COLUMNS} FROM schedule s WHERE s.project_id = ?1 AND s.state IN ('active', 'paused') ORDER BY s.created_at, s.id")).map_err(fault)?;
+        let mut st = view.conn().prepare_cached(&format!("SELECT {SCHEDULE_COLUMNS} FROM schedule s WHERE s.project_id = ?1 AND s.state IN ('active', 'paused', 'proposed') ORDER BY s.created_at, s.id")).map_err(fault)?;
         let rows = st.query_map([project.as_str()], schedule_row).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(schedule).collect()
     }

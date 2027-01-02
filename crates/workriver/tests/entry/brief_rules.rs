@@ -99,7 +99,7 @@ fn each_role_reads_its_own_texts_and_no_suggestion() {
 }
 
 /// The section of a brief under `label`, whole: it ends where a line begins at the margin.
-fn section<'a>(text: &'a str, label: &str) -> &'a str {
+pub(super) fn section<'a>(text: &'a str, label: &str) -> &'a str {
     let at = text.find(&format!("\n{label}")).unwrap_or_else(|| panic!("no {label}: {text}"))+1;
     let end = text[at..].match_indices('\n').map(|(n,_)|at+n+1).find(|n| !text[*n..].starts_with(' ')).unwrap_or(text.len());
     &text[at..end]
@@ -259,6 +259,8 @@ fn an_answer_without_the_field_prints_no_section() {
         let (mut answer,now) = both(&fx,&s,token);
         assert!(now.contains("\nProject rules"));
         answer.as_object_mut().unwrap().remove("rules").unwrap();
+        // The schedules are the manager's alone, and later still.
+        for field in ["schedules","suggestions"] { assert_eq!(answer.as_object_mut().unwrap().remove(field).is_some(),token == &fx.manager); }
         let body = answer.to_string();
         let text = std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -269,6 +271,7 @@ fn an_answer_without_the_field_prints_no_section() {
             run(&mut agent(listener.local_addr().unwrap().port(),token,&["brief"]),0)
         });
         assert!(text.starts_with("You are agent ") && !text.contains("Project rules") && !text.contains("rules propose"),"{text}");
+        assert!(!text.contains("Schedules") && !text.contains("schedule propose"),"{text}");
     }
 }
 

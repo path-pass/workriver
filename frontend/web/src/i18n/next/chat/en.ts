@@ -169,6 +169,7 @@ const en = {
       todo: 'a to-do started',
       rules: 'a change of the rules',
       schedule: 'a scheduled instruction',
+      schedule_suggestion: 'a suggested scheduled instruction',
       merge_request: 'a merge asked',
       merge_result: 'a merge ended',
       agent: 'an agent',

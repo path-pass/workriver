@@ -29,6 +29,10 @@ pub enum Action {
     RulesAnswer,
     /// A schedule made, changed, paused, resumed, run now or deleted.
     ScheduleWrite,
+    /// A schedule suggested.
+    SchedulePropose,
+    /// That suggestion accepted or declined.
+    ScheduleAnswer,
     ProjectRepository,
     ProjectArchive,
     ProjectStartManager,
@@ -136,6 +140,8 @@ impl Action {
             RulesPropose => "rules.propose",
             RulesAnswer => "rules.answer",
             ScheduleWrite => "schedule.write",
+            SchedulePropose => "schedule.propose",
+            ScheduleAnswer => "schedule.answer",
             ProjectRepository => "project.repository",
             ProjectArchive => "project.archive",
             ProjectStartManager => "project.start_manager",
@@ -590,6 +596,8 @@ static INVENTORY: &[Row] = &[
     row("W40", UserAndManagers, &[A::TaskCommit], USER),
     row("W41", UserAndManagers, &[A::LineDrop], USER),
     row("W42", UserAndManagers, &[A::ScheduleWrite], USER),
+    row("W43", UserAndManagers, &[A::SchedulePropose], &[(Manager, PROJECT)]),
+    row("W44", UserAndManagers, &[A::ScheduleAnswer], USER),
     // Section 5: writes on a team's machine (that machine's stream).
     row("T1", TeamMachine, &[A::TeamFinish], TEAMLEAD),
     pair("T2", TeamMachine, &[A::LineWrite], TEAMLEAD, S::OwnProject),

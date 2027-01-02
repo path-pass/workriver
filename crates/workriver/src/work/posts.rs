@@ -10,7 +10,7 @@ use workriver_chat::{Channel, Chat, ChatStore, Quiet, RecordRef};
 use super::{Finding, Posts, WorkStore, team_of};
 use crate::access::chat::{self, Place, PlaceFacts, Poster, Recipient};
 use crate::access::{AgentRef, Error};
-use crate::ids::{FindingId, IntentId, LineId, MessageId, RulesId, TaskId, TeamId, TodoId};
+use crate::ids::{FindingId, IntentId, LineId, MessageId, RulesId, ScheduleId, TaskId, TeamId, TodoId};
 use crate::projects::ProjectsStore;
 
 /// The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -52,6 +52,8 @@ pub enum RecordKind {
     Rules,
     /// A run of a schedule: workriver's message to the manager, with the instruction.
     Schedule,
+    /// A schedule the manager suggests, or what the user answered. Never a run.
+    ScheduleSuggestion,
     MergeRequest,
     MergeResult,
     /// A system message about an agent.
@@ -208,5 +210,9 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
 
     fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error> {
         self.post(unit, by, to, Post { place, agent: None, text, kind: RecordKind::Rules, id: rules.to_string() })
+    }
+
+    fn schedule_suggestion(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, schedule: &ScheduleId, text: &str) -> Result<MessageId, Error> {
+        self.post(unit, by, to, Post { place, agent: None, text, kind: RecordKind::ScheduleSuggestion, id: schedule.to_string() })
     }
 }

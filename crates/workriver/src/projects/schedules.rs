@@ -1,5 +1,6 @@
-//! A project's schedules (data.md 6.1; permissions.md W42 and R28): an instruction to the
-//! project's manager and when it is due. Only the user puts one in force and changes it.
+//! A project's schedules (data.md 6.1; permissions.md W42 to W44 and R28): an instruction to the
+//! project's manager and when it is due. Only the user puts one in force and changes it. The
+//! manager suggests one, and the user answers it.
 //!
 //! Here are the record, its rule and its times. What sends a run and asks one back is in
 //! `agents::schedules`, which knows the messages and their deliveries.
@@ -10,16 +11,23 @@ use std::time::{Duration, SystemTime};
 use jiff::Timestamp;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
-use workriver_unit::Fault;
+use workriver_unit::{Backend, Fault};
 
 use super::rules::normal;
-use super::store::{Schedule, ScheduleRule, ScheduleState};
+use super::store::{Schedule, ScheduleRule, ScheduleState, Suggested};
 use super::{O, ProjectsStore, found, nonempty, project_open};
-use crate::access::{Action, Caller, Error, Principal, Row, Target, Why, authorize};
+use crate::access::chat::{self, Poster};
+use crate::access::{Action, Caller, Error, Principal, Row, Target, Who, Why, authorize};
 use crate::ids::{MessageId, ProjectId, ScheduleId};
 
 /// The most bytes of an instruction, as UTF-8.
 pub const INSTRUCTION_MOST: usize = 8 * 1024;
+
+/// The most bytes of one the manager suggests: the user reads it whole before accepting.
+pub const SUGGESTION_MOST: usize = 2 * 1024;
+
+/// How many suggestions of a project wait for the user at the most.
+pub const SUGGESTIONS_MOST: usize = 5;
 
 /// What the user does to a schedule (W42).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,12 +97,12 @@ fn daily(at: &str, zone: &str, t: SystemTime) -> Result<SystemTime, jiff::Error>
     }
 }
 
-/// An instruction in the one form it is stored in, or why it is none.
-fn instruction(text: &str) -> Result<String, Error> {
+/// An instruction of at most `most` bytes in the one form it is stored in, or why it is none.
+fn instruction(text: &str, most: usize) -> Result<String, Error> {
     let text = normal(text);
     nonempty("the instruction", &text)?;
-    if text.len() > INSTRUCTION_MOST {
-        return Err(Error::Invalid(Why::new("projects.schedule_too_long", format!("the instruction is longer than {INSTRUCTION_MOST} bytes")).with("most", &INSTRUCTION_MOST)));
+    if text.len() > most {
+        return Err(Error::Invalid(Why::new("projects.schedule_too_long", format!("the instruction is longer than {most} bytes")).with("most", &most)));
     }
     Ok(text)
 }
@@ -114,7 +122,7 @@ pub fn make_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &
         found("project", project, b.project(O, view, project)?)?;
         let row = authorize(p, Action::ScheduleWrite, &Target::project(project))?;
         project_open(b, view, row, project)?;
-        let (text, rule) = (instruction(text)?, rule.clone().checked()?);
+        let (text, rule) = (instruction(text, INSTRUCTION_MOST)?, rule.clone().checked()?);
         let next_at = Some(first(&rule, now)?);
         let id = ScheduleId::new();
         b.insert_schedule(O, unit, &Schedule { id: id.clone(), project: project.clone(), text, rule, counts_from: Some(now), state: ScheduleState::Active, suggested: None, next_at, last: None })?;
@@ -142,7 +150,7 @@ pub(crate) fn change_schedule<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, r
     let active = s.state == ScheduleState::Active;
     match order {
         ScheduleOrder::Change { text, rule } => {
-            s.text = instruction(text)?;
+            s.text = instruction(text, INSTRUCTION_MOST)?;
             s.rule = rule.clone().checked()?;
             // A new text alone keeps the time.
             if s.rule != was.rule {
@@ -166,12 +174,121 @@ pub(crate) fn change_schedule<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, r
     Ok(true)
 }
 
+// --- W43, W44 ---
+
+/// What W43 made.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
+pub struct ScheduleProposed {
+    pub id: ScheduleId,
+    /// The manager's message to the user that carries it.
+    #[ts(type = "string")]
+    pub message: MessageId,
+}
+
+/// What the writes of a suggestion post, in `projects`' own unit: `node` gives it. Each message
+/// shows the record `schedule_suggestion`.
+pub trait SchedulePosts<B: Backend>: Send + Sync {
+    /// The suggestion: `by`'s own message to the user, in the project's channel.
+    fn suggested(&self, unit: &mut B::Unit<'_>, by: &Poster, project: &ProjectId, schedule: &ScheduleId, why: &str) -> Result<MessageId, Error>;
+    /// What became of it, to the project's manager: in the thread of `under`.
+    fn answered(&self, unit: &mut B::Unit<'_>, project: &ProjectId, under: &MessageId, schedule: &ScheduleId, text: &str) -> Result<(), Error>;
+}
+
+/// W43 `schedule propose`: the project's manager suggests a schedule, in the place of the waiting
+/// suggestion `replaces` if it names one.
+#[allow(clippy::too_many_arguments)]
+pub fn propose_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, text: &str, rule: ScheduleRule, why: &str, replaces: Option<&ScheduleId>, now: SystemTime, posts: &dyn SchedulePosts<B>) -> Result<ScheduleProposed, Error> {
+    caller.write(b, |unit| {
+        let view = B::view(unit);
+        let p = &caller.principal(view)?;
+        found("project", project, b.project(O, view, project)?)?;
+        let row = authorize(p, Action::SchedulePropose, &Target::project(project))?;
+        project_open(b, view, row, project)?;
+        let (text, rule) = (instruction(text, SUGGESTION_MOST)?, rule.clone().checked()?);
+        first(&rule, now)?;
+        let agent = p.agent_id().cloned().ok_or_else(|| Error::Invalid("only an agent suggests".into()))?;
+        let by = Poster { scope: chat::scope(p)? };
+        let mut waiting = b.schedules(O, view, project)?;
+        waiting.retain(|s| s.state == ScheduleState::Proposed);
+        if let Some(id) = replaces {
+            let at = waiting.iter().position(|s| s.id == *id);
+            let old = waiting.remove(at.ok_or_else(|| Error::Invalid(Why::new("projects.schedule_not_waiting", format!("{row}: {id} is no suggested schedule of this project that waits for the user. Run `workriver brief`: it names those that wait")).with("row", row.id)))?);
+            b.update_schedule(O, unit, &Schedule { state: ScheduleState::Outdated, ..old })?;
+        }
+        if waiting.len() >= SUGGESTIONS_MOST {
+            return Err(Error::Invalid(Why::new("projects.schedules_waiting", format!("{row}: {SUGGESTIONS_MOST} suggested schedules of this project wait for the user already, and no more may. Wait for an answer, or correct one of them with --replaces")).with("most", &SUGGESTIONS_MOST)));
+        }
+        let id = ScheduleId::new();
+        let message = posts.suggested(unit, &by, project, &id, why)?;
+        let suggested = Some(Suggested { agent, message: message.clone() });
+        b.insert_schedule(O, unit, &Schedule { id: id.clone(), project: project.clone(), text, rule, counts_from: None, state: ScheduleState::Proposed, suggested, next_at: None, last: None })?;
+        Ok(ScheduleProposed { id, message })
+    })
+}
+
+/// W44: the user accepts suggestion `id`, which is in force from `now`; or declines it. Returns
+/// the project.
+pub fn answer_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ScheduleId, accept: bool, now: SystemTime, posts: &dyn SchedulePosts<B>) -> Result<ProjectId, Error> {
+    b.write(|unit| {
+        let view = B::view(unit);
+        // Before the row is looked for: nobody else learns whether there is one.
+        let row = authorize(&caller.principal(view)?, Action::ScheduleAnswer, &Target::none())?;
+        let (mut s, message) = found("suggestion", id, suggestion(b.schedule(O, view, id)?))?;
+        project_open(b, view, row, &s.project)?;
+        match s.state {
+            ScheduleState::Proposed => {}
+            ScheduleState::Outdated => return Err(Error::Invalid(Why::new("projects.schedule_outdated", format!("{row}: suggestion {id} no longer stands: another took its place")).with("row", row.id))),
+            _ => return Err(Error::Invalid(Why::new("projects.schedule_answered", format!("{row}: suggestion {id} was answered")).with("row", row.id))),
+        }
+        let text = if accept {
+            (s.state, s.counts_from, s.next_at) = (ScheduleState::Active, Some(now), Some(first(&s.rule, now)?));
+            "The user accepted your suggested schedule."
+        } else {
+            s.state = ScheduleState::Declined;
+            "The user declined your suggested schedule."
+        };
+        b.update_schedule(O, unit, &s)?;
+        posts.answered(unit, &s.project, &message, id, text)?;
+        Ok(s.project)
+    })
+}
+
+/// A schedule the manager suggested, in any state, with the message that carried it.
+fn suggestion(s: Option<Schedule>) -> Option<(Schedule, MessageId)> {
+    s.and_then(|s| s.suggested.clone().map(|by| (s, by.message)))
+}
+
+// --- R18, the manager's own brief ---
+
+/// The schedules in the brief of `p`, for its project's manager alone: the active, the paused,
+/// then the suggestions that wait, each by age.
+pub(crate) fn brief_schedules<B: ProjectsStore>(b: &B, view: &B::View<'_>, p: &Principal<'_>) -> Result<Vec<Schedule>, Fault> {
+    let Some(project) = p.project().filter(|_| p.who() == Who::Manager) else { return Ok(Vec::new()) };
+    let mut all = b.schedules(O, view, project)?;
+    all.sort_by_key(|s| match s.state { ScheduleState::Active => 0, ScheduleState::Paused => 1, _ => 2 });
+    Ok(all)
+}
+
 // --- R28 ---
 
-/// R28: a project's schedules, active and paused.
+/// R28: a project's schedules, active and paused, and the suggestions that wait.
 pub(crate) fn project_schedules<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<Schedule>, Error> {
     readable(b, view, caller, project)?;
     Ok(b.schedules(O, view, project)?)
+}
+
+/// R28: what became of a suggestion of this project, in any state.
+pub(crate) fn project_suggestion<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, project: &ProjectId, id: &ScheduleId) -> Result<Schedule, Error> {
+    readable(b, view, caller, project)?;
+    let s = suggestion(b.schedule(O, view, id)?).filter(|(s, _)| s.project == *project);
+    Ok(found("suggestion", id, s)?.0)
+}
+
+/// R28, of a message that shows suggestion `id`: its state now.
+pub(crate) fn suggestion_state<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &ScheduleId) -> Result<ScheduleState, Error> {
+    authorize(&caller.principal(view)?, Action::ReadSchedules, &Target::none())?;
+    Ok(found("suggestion", id, b.schedule(O, view, id)?)?.state)
 }
 
 /// R28: when the first run would be due, were `rule` put in force `now`.

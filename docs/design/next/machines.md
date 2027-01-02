@@ -260,7 +260,7 @@ M1 carries no command numbers and there
 is no act to start the always-on machine's record again under its id.
 See 7.3 for the scope of recovery.
 
-The machine takes only the same 44 POST routes, without a query. It
+The machine takes only the same 45 POST routes, without a query. It
 keeps the original bytes, including files, the content type and the
 sender it found from the running child. No caller headers give the
 sender or travel with the command. The machine serves these routes and

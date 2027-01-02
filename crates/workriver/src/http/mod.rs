@@ -208,7 +208,7 @@ type Operation = (&'static str, axum::routing::MethodRouter<Arc<Entry>>);
 type Operations = Vec<Operation>;
 
 fn operations() -> impl Iterator<Item = Operation> {
-    chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes()).chain(rules::writes())
+    chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes()).chain(rules::writes()).chain(schedules::writes())
 }
 
 fn base_queries() -> impl Iterator<Item = Operation> {

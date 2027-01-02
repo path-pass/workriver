@@ -606,3 +606,24 @@ fn a_run_that_waited_says_when_it_was_sent_and_comes_before_the_news_of_changed_
         seeded::stop();
     }
 }
+
+/// A suggestion waits for days and sends nothing; accepted, it counts from then.
+#[test]
+fn a_suggestion_sends_nothing_before_the_users_word() {
+    if alone::in_parent() { return }
+    let t = day("07:00");
+    let w = &t.k.w;
+    let p = projects::propose_schedule(w.n.b, &w.mc, &w.project, "look at the issues", every(60), "it helps", None, now(), &w.work()).unwrap();
+    manager_up(&t);
+    for time in ["08:00", "20:00"] {
+        goes(&t, time);
+        assert_eq!((runs(&t).len(), next(&t)), (0, None), "{time}");
+    }
+    goes(&t, "20:10");
+    projects::answer_schedule(w.n.b, &w.user, &p.id, true, now(), &w.work()).unwrap();
+    goes(&t, "21:09");
+    assert_eq!((runs(&t).len(), next(&t).as_deref()), (0, Some("21:10")));
+    goes(&t, "21:10");
+    assert_eq!((runs(&t).len(), next(&t).as_deref()), (1, Some("22:10")));
+    assert!(said(&t).starts_with("Scheduled instruction put in force by the user (every hour). Due 2027-01-04T21:10Z, ") && said(&t).ends_with("\nlook at the issues"), "{}", said(&t));
+}

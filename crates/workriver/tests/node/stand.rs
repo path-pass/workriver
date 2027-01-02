@@ -70,6 +70,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'sta
         (Some("agent"), _) => "agent",
         (Some("rules"), _) => "rules",
         (Some("schedule"), _) => "schedule",
+        (Some("schedule_suggestion"), _) => "schedule_suggestion",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
         (None, _) => "text",
     }

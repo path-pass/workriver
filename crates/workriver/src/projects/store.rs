@@ -338,7 +338,8 @@ pub trait Port: Backend {
     fn update_schedule(&self, own: Own, unit: &mut Self::Unit<'_>, schedule: &Schedule) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn schedule(&self, own: Own, view: &Self::View<'_>, id: &ScheduleId) -> Result<Option<Schedule>, Fault>;
-    /// A project's schedules, active and paused, by the time they were made, then id.
+    /// A project's schedules, active, paused and proposed, by the time they were made, then id.
+    /// Needs: read in a unit, no other unit adds one before it commits (how many may wait).
     fn schedules(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<Schedule>, Fault>;
     /// The active schedules of the open projects, the one due first before the others.
     fn active_schedules(&self, own: Own, view: &Self::View<'_>) -> Result<Vec<Schedule>, Fault>;
