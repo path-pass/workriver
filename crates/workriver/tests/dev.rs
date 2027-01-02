@@ -369,6 +369,8 @@ fn the_machine_and_page_have_independent_lifetimes() {
     let machine = pair.machine.as_mut().unwrap();
     machine.kill().unwrap();
     machine.wait().unwrap();
+    // A child the machine was starting keeps a copy of its lock until its exec; this returns when the last copy is closed.
+    std::fs::File::open(data.join("lock")).unwrap().lock().unwrap();
     assert_eq!(pair.child.try_wait().unwrap(), None);
     assert!(listens(pair.port));
     assert!(workriver::node::take_lock(&checked).is_ok());
