@@ -19,6 +19,12 @@ import { Schedules } from './Schedules'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const NOW = vi.hoisted(() => {
+  // The page's clock reads the time as it is loaded: this one's from there on, not the day's the test runs on.
+  const now = Date.parse('2027-01-02T07:30:00Z')
+  vi.setSystemTime(now)
+  return now
+})
 const svc = vi.hoisted(() => {
   const svc = {
     list: null as unknown as ProjectSchedules,
@@ -52,7 +58,6 @@ vi.mock('../api/calls', () => ({
   setSchedule: svc.post('set'),
 }))
 
-const NOW = Date.parse('2027-01-02T07:30:00Z')
 const said = (over: Partial<Said> = {}): Said => ({ kind: 'message', agent: 'mgr', word: 'took_effect', reason: null, beside: null, since: null, take_back: null, ...over }) as Said
 const ran = (message: string, over: Partial<Said> = {}) => ({ message, sent_at: '2027-01-02T07:00:00Z', said: said(over) })
 const schedule = (id: string, over: Partial<Schedule> = {}): Schedule => ({ id, text: `do ${id}\nand more`, rule: { kind: 'every', minutes: 60 }, state: 'active', next_at_ms: NOW + 1_800_000, last: null, suggested: null, ...over })
@@ -66,6 +71,8 @@ let root: Root, host: HTMLDivElement, live: Live
 const opened: string[] = []
 beforeEach(async () => {
   vi.useFakeTimers({ now: NOW })
+  // Shown again, the page reads the time anew: a test does not begin where the last one ended.
+  document.dispatchEvent(new Event('visibilitychange'))
   Object.assign(svc, { list: list(), posts: [], refuse: null, asked: [], first: NOW + 86_400_000, firstRefused: null, one: {} })
   opened.length = 0
   live = new Live({ hidden: () => false }, () => 0)
