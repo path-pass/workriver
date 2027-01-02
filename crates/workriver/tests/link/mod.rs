@@ -134,6 +134,8 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
 
 struct Service {
     role: &'static str,
+    /// Its directory.
+    data: PathBuf,
     machine_port: Option<u16>,
     child: Child,
     born: Option<u64>,
@@ -154,7 +156,8 @@ impl Service {
         let child = cmd.arg(role).arg(root).arg(port.to_string()).arg(point)
             .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let machine_port = (role == "--link-machine-service").then_some(port);
-        let service = Self { role, machine_port, born: start(child.id()), child, reaped: false };
+        let data = if machine_port.is_some() { root.join("machine") } else { data_of(root) };
+        let service = Self { role, data, machine_port, born: start(child.id()), child, reaped: false };
         assert!(service.born.is_some(), "the new child's start time");
         service
     }
@@ -169,7 +172,8 @@ impl Service {
 
     fn kill(&mut self) {
         self.reap();
-        if let Some(port) = self.machine_port { node::reserve_again(port).unwrap(); }
+        node::released(&self.data, if self.machine_port.is_some() { node::MACHINE_LOCK } else { node::DATA_LOCKS });
+        if let Some(port) = self.machine_port { node::reserve_released(port); }
     }
 
     fn reap(&mut self) {
@@ -315,9 +319,13 @@ pub fn hello_uses_the_token() {
     });
 }
 
+fn data_of(root: &Path) -> PathBuf {
+    root.join(if root.join("shared").exists() { "machine" } else { "data" })
+}
+
 pub fn data_service(args: &[String]) -> i32 {
     let root = Path::new(&args[0]);
-    let data = if root.join("shared").exists() { root.join("machine") } else { root.join("data") };
+    let data = data_of(root);
     let port = args[1].parse().unwrap();
     let point = args[2].as_str();
     let opened = data_up(&data);

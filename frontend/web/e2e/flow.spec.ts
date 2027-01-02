@@ -5,7 +5,7 @@ import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Locator, Page } from '@playwright/test'
 import { codeLine, commitMore, copied, makeRepository } from './code'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, idleTeamlead, rewrite, settled, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, pressOutside, rewrite, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -474,11 +474,13 @@ test('an answer and a drop in their seconds, their panels closed, are not sent o
   const posts: string[] = []
   page.on('request', r => { if (r.method() === 'POST' && /\/(drop|answer)$/.test(r.url())) posts.push(r.url()) })
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.clock.install()
   await openFlow(page, d, i.project, i.id, `&task=${g.id}`)
   // The page's time stands still but for what is run here: less than an answer's three seconds
-  // until the end is seen, however slow the machine is.
-  await page.clock.install()
-  await page.clock.pauseAt(Date.now() + 60_000)
+  // until the end is seen, however slow the machine is. All of it, this jump, the steps (2.5 s at
+  // most) and the 10 s at the end, stays under `SILENT_MS` (stream.ts): a byte that comes before
+  // the jump starts that count, and at its end the page would take its connection for lost.
+  await page.clock.pauseAt(Date.now() + 10_000)
   await panel(page, g.id).getByRole('textbox').fill('Saw it')
   await panel(page, g.id).getByRole('button', { name: 'Submit' }).click()
   await node(page, t.id).click()
@@ -1353,7 +1355,7 @@ test('a line is solid from the main prerequisite and dashed from any other, what
   await expect(page.locator(`[data-task-panel="${three}"]`)).toBeVisible()
   await legend.click()
   await expect(lines).toHaveCount(5)
-  await page.locator(`[data-task-panel="${three}"]`).click({ position: { x: 5, y: 5 } })
+  await pressOutside(page, () => page.locator(`[data-task-panel="${three}"]`).click({ position: { x: 5, y: 5 } }))
   await expect(lines).toHaveCount(0)
   await page.reload()
   await expect(legend).toBeVisible()

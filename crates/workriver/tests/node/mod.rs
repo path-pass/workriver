@@ -60,6 +60,37 @@ pub fn reserve_again(port: u16) -> std::io::Result<()> {
     std::net::TcpListener::bind(("127.0.0.1", port)).map(reserve)
 }
 
+/// What the data service holds locked in its directory: the directory itself, its own lock and
+/// its two databases' writers.
+pub const DATA_LOCKS: &[&str] = &["", "serve.lock", "workriver.sqlite.writer", "output.sqlite.writer"];
+pub const MACHINE_LOCK: &[&str] = &["lock"];
+
+/// Returns once the `locks` of a killed service on `data` are free: a child it was starting keeps
+/// copies of them until its exec. Each is unlocked before it is closed, as a child this process
+/// starts meanwhile has a copy of it too.
+pub fn released(data: &std::path::Path, locks: &[&str]) {
+    for lock in locks {
+        let file = match std::fs::File::open(data.join(lock)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            file => file.unwrap(),
+        };
+        file.lock().unwrap();
+        file.unlock().unwrap();
+    }
+}
+
+/// [`reserve_again`] after [`released`]: the exec that closes a child's copy of the last lock
+/// closes its copy of the listener too, a moment before it or after. That takes milliseconds; but
+/// unlike a lock, a port can be taken by anybody, so this fails where it is not free in the end.
+pub fn reserve_released(port: u16) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while let Err(e) = reserve_again(port) {
+        assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse, "{e}");
+        assert!(std::time::Instant::now() < end, "port {port} is still taken 30 s after its service was killed");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// Do what the daemon asks of a login shell (`-l -c command`) without reading a profile.
 pub fn login_shell(dir: &std::path::Path, before: &str) -> std::path::PathBuf {
     let (_, path) = tempfile::Builder::new().prefix("login-shell-").tempfile_in(dir).unwrap().keep().unwrap();

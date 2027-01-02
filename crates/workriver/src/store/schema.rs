@@ -65,6 +65,7 @@ pub fn schema_at(version: usize) -> Schema {
 
 #[test]
 fn account_and_sessions_are_registered() {
+    if crate::alone::in_parent() { return }
     let dir = tempfile::tempdir().unwrap();
     let db = || super::Sqlite::open_main(dir.path());
     let account = Table { name: "account", columns: &["id", "created_at", "name", "password_hash"], key: &["id"] };
@@ -212,6 +213,7 @@ fn a_released_file_is_upgraded_with_its_rows_as_they_were() {
 
 #[test]
 fn a_step_that_fails_leaves_the_released_file() {
+    if crate::alone::in_parent() { return }
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("workriver.sqlite");
     released_file(&file, 1);

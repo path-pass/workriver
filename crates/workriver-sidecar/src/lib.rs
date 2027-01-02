@@ -30,3 +30,6 @@ pub mod protocol;
 pub mod process;
 #[cfg(feature = "testing")]
 pub mod testing;
+#[cfg(test)]
+#[path = "../../workriver/tests/alone/mod.rs"]
+mod alone;

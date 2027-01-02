@@ -10,6 +10,8 @@ pub struct Pair {
     pub child: Child,
     pub machine: Option<Child>,
     pub data: PathBuf,
+    /// The machine's own.
+    directory: PathBuf,
     pub port: u16,
     log: PathBuf,
     pub stdout: std::sync::mpsc::Receiver<String>,
@@ -77,7 +79,7 @@ impl Pair {
             e.to_string()
         })?;
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut s = Pair { child, machine: early, data: data.to_owned(), port: 0, log: log.to_owned(), stdout: rx, bound: false, stopped: false };
+        let mut s = Pair { child, machine: early, data: data.to_owned(), directory: directory.to_owned(), port: 0, log: log.to_owned(), stdout: rx, bound: false, stopped: false };
         let out = BufReader::new(s.child.stdout.take().unwrap());
         std::thread::spawn(move || {
             for line in out.lines().map_while(Result::ok) {
@@ -138,6 +140,10 @@ impl Pair {
             std::thread::sleep(Duration::from_millis(50));
         };
         let _ = std::fs::remove_file(&end);
+        if r.is_ok() {
+            node::released(&self.data, node::DATA_LOCKS);
+            node::released(&self.directory, node::MACHINE_LOCK);
+        }
         r
     }
 }
