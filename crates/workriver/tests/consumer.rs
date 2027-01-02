@@ -2175,7 +2175,7 @@ fn a_worker_that_waits_on_its_tasks_is_reminded_once_of_each_and_its_teamlead_to
 #[test]
 fn a_message_after_a_reminder_begins_a_new_wait() {
     use workriver::agents::question::{Row, cards};
-    use workriver_chat::{Addressee, Channel, Place, Places, Scope};
+    use workriver_chat::{Channel, Place};
     for joins in [false, true] {
         let (t, lead) = lead_up();
         let n = &t.k.w.n;
@@ -2187,9 +2187,11 @@ fn a_message_after_a_reminder_begins_a_new_wait() {
             let body = r#"{"text":"Which colour?","questions":[{"title":"Which colour?","options":["red"]}]}"#;
             cards(n.b, n.chat, &lead, "0123456789abcdef0123456789abcdef", 1, std::iter::once(Row { seq: 1, at: "2026-12-28T14:02:00.000Z", body })).unwrap();
             let card = n.messages().into_iter().rfind(|m| m.kind == "question").unwrap().id;
-            let scope = Scope { who: Who::Human, read: Places::All, post: Places::All };
-            let place = Place { channel: Channel::Intent(t.crew.team.intent.clone()), root: None };
-            let m = n.b.write(|u| Ok::<_, workriver::access::Error>(n.chat.post_to(u, &scope, place.clone(), "red", Addressee::Agent(lead.clone()), None, Some(card.as_str()))?)).unwrap();
+            let card = workriver::ids::MessageId::parse(card.as_str()).unwrap();
+            let draft = workriver::ids::DraftId::parse(card.as_str()).unwrap();
+            let place = Place::thread(Channel::Intent(t.crew.team.intent.clone()), card);
+            let answer = workriver::inputs::Post { place, to: Some(Recipient::Agent(lead.clone())), text: "red".into(), draft: Some(draft), files: vec![], ask: None };
+            let m = workriver::inputs::post(n.b, n.chat, &t.k.w.user, &answer).unwrap();
             t.run();
             assert_eq!((t.row(&thing(&m)).state, t.row(&thing(&m)).turn), (State::Begun, Some(2)), "in the turn the reminder began");
             let id = t.cars.borrow().get(&lead).unwrap().r.written.iter().rev().find(|(v, _)| v["t"] == "prompt").unwrap().0["id"].clone();
