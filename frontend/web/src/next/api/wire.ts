@@ -105,9 +105,9 @@ export type ApprovalId = string;
 
 /**
  * A request that waits for the user: the request, its agent and the agent's name, its task,
- * the intent and project it is of, since when.
+ * the intent and project it is of, since when. `answering`: an answer to it is on its way.
  */
-export type ApprovalNeed = { approval: Request, agent: string, agent_name: string, task: TaskName | null, intent: string | null, project: string, since: string, };
+export type ApprovalNeed = { approval: Request, answering: boolean, agent: string, agent_name: string, task: TaskName | null, intent: string | null, project: string, since: string, };
 
 /**
  * `GET /api/approvals/{id}` (R10).

@@ -70,11 +70,12 @@ pub struct Approval {
     pub card: MessageId,
 }
 
-/// A request pending (page.md 7.2), and since when.
+/// A request pending (page.md 7.2), since when, and the answers written to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Waiting {
     pub approval: Approval,
     pub since: String,
+    pub answers: Vec<ThingId>,
 }
 
 /// The user's answer to a request (inputs.md 2.3): its id is its delivery's thing.
