@@ -1,7 +1,7 @@
 //! A project's schedules (data.md 6.1; permissions.md W42 to W44, R28) over the real store: what
 //! the table itself refuses, an archived project, and the manager's suggestions.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use workriver::access::{Error, Role};
 use workriver::agents::order_schedule;
@@ -35,7 +35,7 @@ fn the_table_holds_a_schedule_to_one_rule_and_to_what_its_state_has() {
     for rule in [daily, every("30"), every("60"), every("1440")] {
         assert!(put("active", rule, "'t'", "'t'", NONE), "{rule:?}");
     }
-    for rule in [every("NULL"), ["'08:00'", "NULL", "NULL"], ["NULL", "'UTC'", "NULL"], ["'08:00'", "'UTC'", "30"], ["'08:00'", "NULL", "30"], every("0"), every("-30"), every("29"), every("45"), every("1441"), every("1470")] {
+    for rule in [every("NULL"), ["'08:00'", "NULL", "NULL"], ["NULL", "'UTC'", "NULL"], ["'08:00'", "'UTC'", "30"], ["'08:00'", "NULL", "30"], every("0"), every("-30"), every("29"), every("45"), every("1441"), every("1470"), every("30.5")] {
         assert!(!put("active", rule, "'t'", "'t'", NONE), "{rule:?}");
     }
     // Its state, with the time it counts from and the next one.
@@ -58,9 +58,9 @@ fn the_table_holds_a_schedule_to_one_rule_and_to_what_its_state_has() {
 #[test]
 fn an_archived_projects_schedules_are_read_and_not_changed() {
     let w = World::new();
-    let (b, now) = (w.n.b, SystemTime::now());
+    let b = w.n.b;
     let every = ScheduleRule::Every { minutes: 30 };
-    let make = || projects::make_schedule(b, &w.user, &w.project, "look", every.clone(), now);
+    let make = || projects::make_schedule(b, &w.user, &w.project, "look", every.clone());
     let id = make().unwrap();
     projects::archive_project(b, &w.user, &w.project).unwrap();
     let refused = |r: Result<(), Error>| match r {
@@ -69,7 +69,7 @@ fn an_archived_projects_schedules_are_read_and_not_changed() {
     };
     refused(make().map(|_| ()));
     for order in [ScheduleOrder::Change { text: "x".into(), rule: every.clone() }, ScheduleOrder::Pause, ScheduleOrder::Resume, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
-        refused(order_schedule(b, w.n.chat, &w.user, &id, &order, now).map(|_| ()));
+        refused(order_schedule(b, w.n.chat, &w.user, &id, &order).map(|_| ()));
     }
     let all = b.read(|v| views::schedules(b, v, w.n.chat, &w.user, &w.project)).unwrap();
     assert_eq!(all.iter().map(|s| (&s.schedule.id, s.last.is_none())).collect::<Vec<_>>(), [(&id, true)]);
@@ -82,15 +82,15 @@ fn hourly() -> ScheduleRule {
 }
 
 fn in_project(w: &World, project: &ProjectId, c: &Calling, text: &str, rule: ScheduleRule, why: &str, replaces: Option<&ScheduleId>) -> Result<ScheduleProposed, Error> {
-    projects::propose_schedule(w.n.b, c, project, text, rule, why, replaces, SystemTime::now(), &w.work())
+    projects::propose_schedule(w.n.b, c, project, text, rule, why, replaces, &w.work())
 }
 
 fn suggest(w: &World, text: &str, replaces: Option<&ScheduleId>) -> Result<ScheduleProposed, Error> {
     in_project(w, &w.project, &w.mc, text, hourly(), "it helps", replaces)
 }
 
-fn answer(w: &World, id: &ScheduleId, accept: bool, now: SystemTime) -> Result<ProjectId, Error> {
-    projects::answer_schedule(w.n.b, &w.user, id, accept, now, &w.work())
+fn answer(w: &World, id: &ScheduleId, accept: bool) -> Result<ProjectId, Error> {
+    projects::answer_schedule(w.n.b, &w.user, id, accept, &w.work())
 }
 
 /// Every schedule, in the order made, each `TEXT STATE`.
@@ -98,6 +98,11 @@ fn states(w: &World) -> Vec<String> {
     let raw = w.n.raw();
     let mut st = raw.prepare("SELECT text || ' ' || state FROM schedule ORDER BY created_at, id").unwrap();
     st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+/// The active, the paused and the waiting ones as they are.
+fn schedules(w: &World) -> Vec<Schedule> {
+    w.n.b.read(|v| views::schedules(w.n.b, v, w.n.chat, &w.user, &w.project)).unwrap().into_iter().map(|s| s.schedule).collect()
 }
 
 /// A suggestion as the page reads it by its id.
@@ -121,22 +126,22 @@ fn another(w: &World) -> ProjectId {
     projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &NewProject { title: "two".into(), manager: model("claude"), lead: model("codex") }).unwrap()
 }
 
-/// Nothing of it is in force before the user accepted it, days later: its time counts from then.
+/// Nothing of it is in force before the user accepted it, and its time counts from then.
 #[test]
 fn a_suggestion_is_in_force_from_the_users_word_alone() {
     let w = World::new();
     let p = suggest(&w, "look\r\nat it \u{200B}\n", None).unwrap();
     let waits = by_id(&w, &w.project, &p.id).unwrap();
     assert_eq!((waits.state, waits.text.as_str(), waits.counts_from, waits.next_at, &waits.suggested.as_ref().unwrap().message), (ScheduleState::Proposed, "look\nat it", None, None, &p.message));
-    assert!(w.n.b.read(|v| views::schedules(w.n.b, v, w.n.chat, &w.user, &w.project)).unwrap().iter().all(|s| s.schedule.state == ScheduleState::Proposed));
+    assert!(schedules(&w).iter().all(|s| s.state == ScheduleState::Proposed));
     let m = posted(&w).pop().unwrap();
     assert_eq!((&m.id, m.author.as_str(), m.recipient.as_deref(), m.intent, m.root, m.text.as_str(), m.record.as_deref()),
         (&p.message, w.manager.id.as_str(), Some("user"), None, None, "it helps", Some(p.id.as_str())), "the manager's own message");
 
-    let later = humantime::parse_rfc3339("2027-06-01T10:20:00Z").unwrap();
-    assert_eq!(answer(&w, &p.id, true, later).unwrap(), w.project);
+    assert_eq!(answer(&w, &p.id, true).unwrap(), w.project);
     let now = by_id(&w, &w.project, &p.id).unwrap();
-    assert_eq!((now.state, now.counts_from, now.next_at), (ScheduleState::Active, Some(later), Some(later + Duration::from_secs(3600))));
+    assert_eq!((now.state, now.next_at), (ScheduleState::Active, now.counts_from.map(|from| from + Duration::from_secs(3600))));
+    assert!(now.counts_from.is_some());
     // The manager alone is told, in the thread of its message.
     let told = posted(&w).pop().unwrap();
     assert_eq!((told.author.as_str(), told.recipient.as_deref(), told.intent, told.root.as_ref(), told.text.as_str(), told.record.as_deref()),
@@ -145,12 +150,12 @@ fn a_suggestion_is_in_force_from_the_users_word_alone() {
 
     // From an old card, or a second tab: the answer stands, and nobody is told again.
     for accept in [true, false] {
-        refused(answer(&w, &p.id, accept, later), "projects.schedule_answered");
+        refused(answer(&w, &p.id, accept), "projects.schedule_answered");
     }
     assert_eq!((by_id(&w, &w.project, &p.id).unwrap(), w.n.messages().len()), (now, 2));
     // It is the user's now.
-    order_schedule(w.n.b, w.n.chat, &w.user, &p.id, &ScheduleOrder::Delete, later).unwrap();
-    refused(answer(&w, &p.id, true, later), "projects.schedule_answered");
+    order_schedule(w.n.b, w.n.chat, &w.user, &p.id, &ScheduleOrder::Delete).unwrap();
+    refused(answer(&w, &p.id, true), "projects.schedule_answered");
     refused(suggest(&w, "x", Some(&p.id)), "projects.schedule_not_waiting");
     assert_eq!(by_id(&w, &w.project, &p.id).unwrap().state, ScheduleState::Deleted);
 }
@@ -161,19 +166,19 @@ fn a_declined_suggestion_is_never_in_force_and_a_closed_manager_is_told() {
     w.team("at work");
     let (one, two) = (suggest(&w, "one", None).unwrap(), suggest(&w, "two", None).unwrap());
     w.n.set_life(&w.manager.id, "closed", false);
-    answer(&w, &one.id, false, SystemTime::now()).unwrap();
+    answer(&w, &one.id, false).unwrap();
     assert_eq!(states(&w), ["one declined", "two proposed"], "an answer is to the one it names");
     let told = posted(&w).pop().unwrap();
     assert_eq!((told.recipient.as_deref(), told.root.as_ref(), told.text.as_str()), (Some("manager"), Some(&one.message), "The user declined your suggested schedule."));
     for accept in [true, false] {
-        refused(answer(&w, &one.id, accept, SystemTime::now()), "projects.schedule_answered");
+        refused(answer(&w, &one.id, accept), "projects.schedule_answered");
     }
     for order in [ScheduleOrder::Change { text: "x".into(), rule: hourly() }, ScheduleOrder::Resume, ScheduleOrder::Pause, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
         for id in [&one.id, &two.id] {
-            refused(order_schedule(w.n.b, w.n.chat, &w.user, id, &order, SystemTime::now()), "projects.schedule_ended");
+            refused(order_schedule(w.n.b, w.n.chat, &w.user, id, &order), "projects.schedule_ended");
         }
     }
-    answer(&w, &two.id, true, SystemTime::now()).unwrap();
+    answer(&w, &two.id, true).unwrap();
     assert_eq!(states(&w), ["one declined", "two active"]);
 }
 
@@ -184,7 +189,7 @@ fn five_suggestions_wait_at_the_most_and_a_correction_takes_the_place_of_the_one
     let why = refused(suggest(&w, "f", None), "projects.schedules_waiting");
     assert!(why.contains("5 suggested schedules of this project wait"), "{why}");
     // Another of the user's, or of another project, counts for nothing here.
-    projects::make_schedule(w.n.b, &w.user, &w.project, "the user's", hourly(), SystemTime::now()).unwrap();
+    projects::make_schedule(w.n.b, &w.user, &w.project, "the user's", hourly()).unwrap();
     let other = another(&w);
     let theirs = w.n.agent_caller(&w.n.put_agent(Role::Manager, &other, None, &w.n.me, &model("claude")), None);
     let foreign = in_project(&w, &other, &theirs, "elsewhere", hourly(), "why", None).unwrap().id;
@@ -197,11 +202,11 @@ fn five_suggestions_wait_at_the_most_and_a_correction_takes_the_place_of_the_one
     for id in [&ids[0], &foreign, &ScheduleId::parse(&users).unwrap(), &ScheduleId::new()] {
         refused(suggest(&w, "x", Some(id)), "projects.schedule_not_waiting");
     }
-    refused(answer(&w, &ids[0], true, SystemTime::now()), "projects.schedule_outdated");
+    refused(answer(&w, &ids[0], true), "projects.schedule_outdated");
     assert_eq!((states(&w), w.n.messages().len()), before, "nothing is written, and nothing retired");
 
     // One answered meanwhile is not replaced, though there is room; the next is made without.
-    answer(&w, &ids.remove(1), true, SystemTime::now()).unwrap();
+    answer(&w, &ids.remove(1), true).unwrap();
     let b = by_id(&w, &w.project, &g).unwrap();
     assert_eq!(b.state, ScheduleState::Proposed);
     let accepted = w.n.raw().query_row("SELECT id FROM schedule WHERE text = 'b'", [], |r| r.get::<_, String>(0)).unwrap();
@@ -245,7 +250,7 @@ fn a_post_that_fails_writes_nothing_and_retires_none() {
     w.n.raw().execute_batch("CREATE TRIGGER no_post BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'no post'); END").unwrap();
     assert!(suggest(&w, "two", Some(&p.id)).is_err());
     for accept in [true, false] {
-        assert!(answer(&w, &p.id, accept, SystemTime::now()).is_err());
+        assert!(answer(&w, &p.id, accept).is_err());
     }
     assert_eq!((states(&w), w.n.messages().len()), (vec!["one proposed".to_string()], 1));
 }
@@ -255,20 +260,21 @@ fn an_archived_projects_suggestion_is_read_and_not_answered() {
     let w = World::new();
     let p = suggest(&w, "one", None).unwrap();
     projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
-    for r in [answer(&w, &p.id, true, SystemTime::now()).map(|_| ()), answer(&w, &p.id, false, SystemTime::now()).map(|_| ()), suggest(&w, "two", None).map(|_| ())] {
+    for r in [answer(&w, &p.id, true).map(|_| ()), answer(&w, &p.id, false).map(|_| ()), suggest(&w, "two", None).map(|_| ())] {
         assert!(matches!(&r, Err(Error::Invalid(why)) if why.to_string().contains("not open")), "{r:?}");
     }
     assert_eq!(by_id(&w, &w.project, &p.id).unwrap().state, ScheduleState::Proposed);
 }
 
-/// Who is refused learns nothing by it: not whether a suggestion is there, nor how many wait.
+/// Who is refused learns nothing by it: not whether a schedule or a suggestion is there, nor how
+/// many wait.
 #[test]
-fn a_suggestion_is_the_managers_and_its_answer_the_users() {
+fn a_suggestion_is_the_managers_and_its_answer_and_every_schedule_the_users() {
     let w = World::new();
     let t = w.team("one");
     let who = super::rules::principals(&w, &t);
     let none = ScheduleId::new();
-    let refusals = |suggestion: &ScheduleId| -> Vec<String> {
+    let refusals = |suggestion: &ScheduleId, schedule: &ScheduleId| -> Vec<String> {
         let mut said = Vec::new();
         let mut note = |r: Result<(), Error>| {
             said.push(format!("{r:?}"));
@@ -277,9 +283,14 @@ fn a_suggestion_is_the_managers_and_its_answer_the_users() {
         for c in &who.not_user {
             for id in [suggestion, &none] {
                 for accept in [true, false] {
-                    note(projects::answer_schedule(w.n.b, c, id, accept, SystemTime::now(), &w.work()).map(|_| ()));
+                    note(projects::answer_schedule(w.n.b, c, id, accept, &w.work()).map(|_| ()));
                 }
                 note(w.n.b.read(|v| views::suggestion(w.n.b, v, w.n.chat, c, &w.project, id)).map(|_| ()));
+            }
+            for id in [schedule, &none] {
+                for order in [ScheduleOrder::Change { text: "x".into(), rule: hourly() }, ScheduleOrder::Pause, ScheduleOrder::Resume, ScheduleOrder::RunNow { last: None }, ScheduleOrder::Delete] {
+                    note(order_schedule(w.n.b, w.n.chat, c, id, &order).map(|_| ()));
+                }
             }
             note(w.n.b.read(|v| views::schedules(w.n.b, v, w.n.chat, c, &w.project)).map(|_| ()));
         }
@@ -290,20 +301,22 @@ fn a_suggestion_is_the_managers_and_its_answer_the_users() {
         }
         said
     };
-    let without = refusals(&none);
+    let without = refusals(&none, &none);
+    let users = projects::make_schedule(w.n.b, &w.user, &w.project, "mine", hourly()).unwrap();
     let open = suggest(&w, "one", None).unwrap();
     for text in ["two", "three", "four", "five"] {
         suggest(&w, text, None).unwrap();
     }
-    assert_eq!(refusals(&open.id), without);
+    let were = schedules(&w);
+    assert_eq!(refusals(&open.id, &users), without);
+    assert_eq!(schedules(&w), were);
     // What is not there is missing to who may ask for it: of another project, or the user's own.
     let other = another(&w);
-    let users = projects::make_schedule(w.n.b, &w.user, &w.project, "mine", hourly(), SystemTime::now()).unwrap();
     for (project, id) in [(&other, &open.id), (&w.project, &users), (&w.project, &none), (&ProjectId::new(), &open.id)] {
         assert!(matches!(by_id(&w, project, id), Err(Error::Missing(_))), "{project} {id}");
     }
     for id in [&users, &none] {
-        assert!(matches!(answer(&w, id, true, SystemTime::now()), Err(Error::Missing(_))));
+        assert!(matches!(answer(&w, id, true), Err(Error::Missing(_))));
     }
     assert!(matches!(in_project(&w, &ProjectId::new(), &w.mc, "x", hourly(), "why", None), Err(Error::Missing(_))));
 }

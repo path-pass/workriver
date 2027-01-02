@@ -119,7 +119,7 @@ CREATE TABLE schedule(
             state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'deleted', 'proposed', 'declined', 'outdated')),
             agent_id TEXT, message_id TEXT, next_at TEXT, last_message_id TEXT,
             CHECK ((daily_at IS NOT NULL AND zone IS NOT NULL AND every_minutes IS NULL)
-                OR (daily_at IS NULL AND zone IS NULL AND every_minutes IS NOT NULL
+                OR (daily_at IS NULL AND zone IS NULL AND typeof(every_minutes) = 'integer'
                     AND every_minutes BETWEEN 30 AND 1440 AND every_minutes % 30 = 0)),
             CHECK ((agent_id IS NULL) = (message_id IS NULL)),
             CHECK ((counts_from IS NULL) = (state IN ('proposed', 'declined', 'outdated'))),

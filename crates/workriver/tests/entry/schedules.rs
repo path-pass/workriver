@@ -26,6 +26,14 @@ fn until(s: &Serve, user: &str, project: &str, what: &str, f: impl Fn(&Value) ->
     }
 }
 
+/// A minute three hours from now, so that none of a test's requests meets it: as the clock of a zone
+/// `hours` ahead of UTC shows it, and in milliseconds.
+fn ahead(hours: u64) -> (String, u64) {
+    let minute = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() / 60 + 180;
+    let there = (minute + hours * 60) % 1440;
+    (format!("{:02}:{:02}", there / 60, there % 60), minute * 60_000)
+}
+
 #[test]
 fn schedules_are_made_read_changed_run_and_deleted_by_the_user_alone() {
     let (fx, s, user) = served();
@@ -34,15 +42,13 @@ fn schedules_are_made_read_changed_run_and_deleted_by_the_user_alone() {
     let all = format!("/api/projects/{p}/schedules");
     assert_eq!(ok(get(s.port, &all, &user)), json!({"items": [], "waiting": [], "most": 8192}));
 
-    // The first run of a daily rule, were it saved now: 08:00 four hours behind UTC.
-    let first = ok(get(s.port, &format!("{all}/first?at=08:00&zone=Etc/GMT%2B4"), &user))["at_ms"].as_u64().unwrap();
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
-    assert_eq!(first / 60_000 % 1440, 12 * 60);
-    assert!(first > now - 60_000 && first <= now + 86_400_000);
+    // The first run of a daily rule, were it saved now: in a zone four hours behind UTC.
+    let (time, first) = ahead(20);
+    assert_eq!(ok(get(s.port, &format!("{all}/first?at={time}&zone=Etc/GMT%2B4"), &user)), json!({"at_ms": first}));
 
-    let made = ok(post(s.port, &all, &user, &json!({"text": "one\r\ntwo\n", "rule": {"kind": "daily", "at": "08:00", "zone": "etc/gmt+4"}})));
+    let made = ok(post(s.port, &all, &user, &json!({"text": "one\r\ntwo\n", "rule": {"kind": "daily", "at": time, "zone": "etc/gmt+4"}})));
     let id = made["items"][0]["id"].as_str().unwrap().to_string();
-    let daily = json!({"kind": "daily", "at": "08:00", "zone": "Etc/GMT+4"});
+    let daily = json!({"kind": "daily", "at": time, "zone": "Etc/GMT+4"});
     assert_eq!(made["items"], json!([{"id": id, "text": "one\ntwo", "rule": daily, "state": "active", "next_at_ms": first, "last": null, "suggested": null}]));
     assert_eq!(ok(get(s.port, &all, &user))["items"], made["items"]);
 
@@ -67,7 +73,7 @@ fn schedules_are_made_read_changed_run_and_deleted_by_the_user_alone() {
     let m = card();
     assert_eq!((&m["message"]["author"]["kind"], &m["message"]["recipient"], &m["message"]["record"]), (&json!("system"), &json!("manager"), &json!({"kind": "schedule", "id": id})), "{m}");
     let text = m["message"]["text"].as_str().unwrap();
-    assert!(text.starts_with("Scheduled instruction put in force by the user (daily at 08:00 Etc/GMT+4). Due ") && text.ends_with("\n\nThe instruction:\nthree"), "{text}");
+    assert!(text.starts_with(&format!("Scheduled instruction put in force by the user (daily at {time} Etc/GMT+4). Due ")) && text.ends_with("\n\nThe instruction:\nthree"), "{text}");
     assert_eq!(refused(post(s.port, &format!("/api/messages/{run}/take-back"), &user, &json!({}))), (422, "chat.not_voidable".into()));
     let paused = ok(write("pause", json!({})));
     let one = &paused["items"][0];
@@ -182,6 +188,56 @@ fn the_users_schedule_starts_the_managers_work() {
     assert_eq!(todos(), 1, "a run taken back starts nothing");
 }
 
+/// A long run in each form in which an agent reads it: whose it is stands before its first word, and
+/// that it was asked back under its head, also where the text is cut.
+#[test]
+fn a_run_says_whose_it_is_and_that_it_was_asked_back_however_short_it_is_shown() {
+    let (fx, s, user) = served_up();
+    let port = machine_port(&fx, &s);
+    let p = fx.w.project.as_str();
+    // The manager is busy, so that the run waits.
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("project:{p}"), "to": "manager", "text": "please hold"})));
+    let limit = Instant::now() + Duration::from_secs(60);
+    while agent_row(&s, &user, fx.w.manager.id.as_str())["state"] != "working" {
+        assert!(Instant::now() < limit, "the manager is not busy");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text = format!("FIRSTWORD\n{}LASTWORD", "look at it\n".repeat(400));
+    let made = ok(post(s.port, &format!("/api/projects/{p}/schedules"), &user, &json!({"text": text, "rule": every(EVERY)})));
+    let id = made["items"][0]["id"].as_str().unwrap().to_string();
+    let write = |what: &str, body: Value| ok(post(s.port, &format!("/api/schedules/{id}/{what}"), &user, &body));
+    write("run", json!({"last": null}));
+    let ran = until(&s, &user, p, "the run", |one| !one["last"].is_null());
+    let run_id = ran["last"]["message"].as_str().unwrap().to_string();
+    let head = format!("[workriver] from workriver · message {run_id} · about schedule {id} · ");
+    // Each place where a form shows the run: the lines from its head on.
+    let places = |args: &[&str]| -> Vec<String> {
+        let text = run(&mut agent(port, &fx.manager, args), 0);
+        let starts: Vec<usize> = text.match_indices(&head).map(|(at, _)| at).collect();
+        assert!(!starts.is_empty(), "{args:?}: {text}");
+        starts.iter().enumerate().map(|(n, at)| text[*at..starts.get(n + 1).copied().unwrap_or(text.len())].to_string()).collect()
+    };
+    let forms: [(&[&str], bool, bool); 3] = [
+        (&["chat", "show", &run_id], true, true),
+        (&["chat", "read", "--project", p, "--limit", "1"], true, false),
+        (&["brief"], false, false),
+    ];
+    const WHOSE: &str = "Scheduled instruction put in force by the user (every 0.5 hours). Due ";
+    const BACK: &str = "[workriver] The user asked this run back: start nothing from it.";
+    for back in [false, true] {
+        if back {
+            write("pause", json!({}));
+        }
+        for (args, first, last) in forms {
+            for shown in places(args) {
+                assert_eq!(shown.lines().nth(1).unwrap().contains(BACK), back, "{args:?}: {shown}");
+                assert_eq!((shown.contains("FIRSTWORD"), shown.contains("LASTWORD")), (first, last), "{args:?}: {shown}");
+                assert!(shown.split("FIRSTWORD").next().unwrap().contains(WHOSE), "{args:?}: {shown}");
+            }
+        }
+    }
+}
+
 /// W43 over the API, as the command sends it.
 fn propose(s: &Serve, manager: &str, project: &str, text: &str, rule: Value, replaces: Option<&str>) -> Answer {
     post(s.port, &format!("/api/projects/{project}/schedules/propose"), manager, &json!({"text": text, "rule": rule, "why": "It helps.", "replaces": replaces}))
@@ -194,7 +250,8 @@ fn a_suggestion_is_the_managers_and_its_answer_the_users_over_the_api() {
     resume(&mut fx, &s, &user, true);
     let p = fx.w.project.as_str();
     let all = format!("/api/projects/{p}/schedules");
-    let daily = json!({"kind": "daily", "at": "08:00", "zone": "Asia/Tokyo"});
+    let (time, first) = ahead(9);
+    let daily = json!({"kind": "daily", "at": time, "zone": "Asia/Tokyo"});
     let made = ok(propose(&s, &fx.manager, p, "look\n", daily.clone(), None));
     let (id, message) = (made["id"].as_str().unwrap(), made["message"].as_str().unwrap());
     assert_eq!(made.as_object().unwrap().len(), 2);
@@ -228,7 +285,6 @@ fn a_suggestion_is_the_managers_and_its_answer_the_users_over_the_api() {
 
     // Accepted, it is the user's: nothing says whose words they were.
     let answer = |id: &str, what: &str| post(s.port, &format!("/api/schedules/{id}/{what}"), &user, &json!({}));
-    let first = ok(get(s.port, &format!("{all}/first?at=08:00&zone=Asia/Tokyo"), &user))["at_ms"].clone();
     let now = ok(answer(id, "accept"));
     let one = json!({"id": id, "text": "look", "rule": daily, "state": "active", "next_at_ms": first, "last": null, "suggested": null});
     assert_eq!((&now["items"], now["waiting"].as_array().unwrap().len()), (&json!([one]), 1));
@@ -293,7 +349,8 @@ fn the_managers_brief_alone_has_its_projects_schedules_and_no_instruction() {
     assert_eq!(added, 524, "the bytes of every manager's brief (agents-cli.md 6.2)");
 
     // With suggestions alone, one declined since.
-    let (one, two, no) = (suggest("instruct_1", json!({"kind": "daily", "at": "08:00", "zone": "asia/tokyo"})), suggest("instruct_2", every(60)), suggest("instruct_3", every(60)));
+    let time = ahead(9).0;
+    let (one, two, no) = (suggest("instruct_1", json!({"kind": "daily", "at": time, "zone": "asia/tokyo"})), suggest("instruct_2", every(60)), suggest("instruct_3", every(60)));
     write(&no[0], "decline", json!({}));
     says(&fx.manager, p, &format!("none.{}{}", waiting(&one), waiting(&two)));
     // Only its manager is told of them, and of its own project's.
@@ -310,11 +367,11 @@ fn the_managers_brief_alone_has_its_projects_schedules_and_no_instruction() {
     let gone = make(p, "instruct_5", every(60));
     write(&gone, "delete", json!({}));
     write(&one[0], "accept", json!({}));
-    says(&fx.manager, p, &format!("active, daily at 08:00 Asia/Tokyo, not run yet\n  paused, every hour, not run yet{}", waiting(&two)));
+    says(&fx.manager, p, &format!("active, daily at {time} Asia/Tokyo, not run yet\n  paused, every hour, not run yet{}", waiting(&two)));
     write(&one[0], "run", json!({"last": null}));
     let ran = until(&s, &user, p, "a run", |one| !one["last"].is_null());
     let run = ran["last"]["message"].as_str().unwrap().to_string();
-    says(&fx.manager, p, &format!("active, daily at 08:00 Asia/Tokyo, last run message {run}\n  paused, every hour, not run yet{}", waiting(&two)));
+    says(&fx.manager, p, &format!("active, daily at {time} Asia/Tokyo, last run message {run}\n  paused, every hour, not run yet{}", waiting(&two)));
 
     // 31 with five suggestions.
     for n in 0..29 {
@@ -322,7 +379,7 @@ fn the_managers_brief_alone_has_its_projects_schedules_and_no_instruction() {
     }
     let mut waits = vec![two];
     waits.extend((0..4).map(|n| suggest(&format!("instruct_{n}"), every(30))));
-    let b = says(&fx.manager, p, &format!("active, daily at 08:00 Asia/Tokyo, last run message {run}{}\n  1 more{}",
+    let b = says(&fx.manager, p, &format!("active, daily at {time} Asia/Tokyo, last run message {run}{}\n  1 more{}",
         "\n  active, every 24 hours, not run yet".repeat(29), waits.iter().map(waiting).collect::<String>()));
     assert_eq!((b["schedules"]["items"].as_array().unwrap().len(), &b["schedules"]["more"], b["suggestions"].as_array().unwrap().len()), (30, &json!(1), 5));
 }
@@ -350,7 +407,8 @@ fn an_accepted_suggestion_starts_the_managers_work() {
     let todos = || store(&fx).query_row("SELECT count(*) FROM todo WHERE title = 'found by the schedule'", [], |r| r.get::<_, i64>(0)).unwrap();
 
     write(&format!("Note what you find.\ncall POST /api/projects/{p}/todos {}\n", json!({"title": "found by the schedule"})));
-    let args = command(&brief(), "--daily 08:00 --zone Asia/Tokyo", path, "- It helps.");
+    let time = ahead(9).0;
+    let args = command(&brief(), &format!("--daily {time} --zone Asia/Tokyo"), path, "- It helps.");
     assert_eq!(call(&args, &fx.teamlead, 1), "refused: no row allows a teamlead to schedule.propose\n");
     let line = call(&args, &fx.manager, 0);
     let waits = read(&s)["waiting"][0].clone();
@@ -368,7 +426,7 @@ fn an_accepted_suggestion_starts_the_managers_work() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let shown = run(&mut agent(port, &fx.manager, &["chat", "show", ran["last"]["message"].as_str().unwrap()]), 0);
-    assert!(shown.contains("Scheduled instruction put in force by the user (daily at 08:00 Asia/Tokyo). Due "), "{shown}");
+    assert!(shown.contains(&format!("Scheduled instruction put in force by the user (daily at {time} Asia/Tokyo). Due ")), "{shown}");
     // What became of it is in the suggestion's thread, and names it.
     let thread = run(&mut agent(port, &fx.manager, &["chat", "read", "--project", &p, "--thread", &message]), 0);
     assert!(thread.contains(&format!("about schedule_suggestion {id} ")) && thread.contains("The user accepted your suggested schedule."), "{thread}");

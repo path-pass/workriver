@@ -391,6 +391,10 @@ schedule that a run holds sets no timer, for the end of the run's delivery is a 
 the consumer. A failed read or unit asks for another pass. `next_at` never moves back by itself:
 after a wrong clock, a pause and a resume set it anew.
 
+**"Now" is the clock inside the unit that writes**, here and in W42, W43 and W44. The pass's one
+scan only picks what may be due: each unit reads its schedule again by its id, and one that is not
+due there, for the clock was set back, is not sent and sets the timer.
+
 **What a run says**, times in UTC to the minute, "due" the `next_at` it was sent for and "sent" the
 clock in the unit that writes it:
 

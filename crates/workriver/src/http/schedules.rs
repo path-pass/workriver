@@ -109,7 +109,7 @@ async fn make(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<S
     let project = id(&project, ProjectId::parse, "project id")?;
     let s: ScheduleIn = body(&b)?;
     blocking(move || {
-        let made = projects::make_schedule(e.parts.b, &called.caller, &project, &s.text, s.rule, now())?;
+        let made = projects::make_schedule(e.parts.b, &called.caller, &project, &s.text, s.rule)?;
         receipt(Written::of("schedule", &made), schedules_of(&e, &called, &project))
     })
     .await
@@ -153,7 +153,7 @@ async fn propose(State(e): State<Arc<Entry>>, called: Called, Path(project): Pat
     let project = id(&project, ProjectId::parse, "project id")?;
     let s: ScheduleProposeIn = body(&b)?;
     let replaces = s.replaces.map(|r| id(&r, ScheduleId::parse, "schedule id")).transpose()?;
-    blocking(move || Ok(axum::Json(projects::propose_schedule(e.parts.b, &called.caller, &project, &s.text, s.rule, &s.why, replaces.as_ref(), now(), e.parts.work)?))).await
+    blocking(move || Ok(axum::Json(projects::propose_schedule(e.parts.b, &called.caller, &project, &s.text, s.rule, &s.why, replaces.as_ref(), e.parts.work)?))).await
 }
 
 /// W44: the user accepts a suggestion, which is in force from now.
@@ -169,7 +169,7 @@ async fn decline(state: State<Arc<Entry>>, called: Called, schedule: Path<String
 async fn answer(State(e): State<Arc<Entry>>, called: Called, Path(schedule): Path<String>, accept: bool) -> Answer<Receipt<ProjectSchedules>> {
     let schedule = id(&schedule, ScheduleId::parse, "schedule id")?;
     blocking(move || {
-        let project = projects::answer_schedule(e.parts.b, &called.caller, &schedule, accept, now(), e.parts.work)?;
+        let project = projects::answer_schedule(e.parts.b, &called.caller, &schedule, accept, e.parts.work)?;
         receipt(Written::of("schedule", &schedule), schedules_of(&e, &called, &project))
     })
     .await
@@ -190,7 +190,7 @@ async fn delete(state: State<Arc<Entry>>, called: Called, schedule: Path<String>
 async fn order(State(e): State<Arc<Entry>>, called: Called, Path(schedule): Path<String>, order: ScheduleOrder) -> Answer<Receipt<ProjectSchedules>> {
     let schedule = id(&schedule, ScheduleId::parse, "schedule id")?;
     blocking(move || {
-        let project = agents::order_schedule(e.parts.b, e.parts.chat, &called.caller, &schedule, &order, now())?;
+        let project = agents::order_schedule(e.parts.b, e.parts.chat, &called.caller, &schedule, &order)?;
         receipt(Written::of("schedule", &schedule), schedules_of(&e, &called, &project))
     })
     .await

@@ -15,10 +15,10 @@ use workriver_unit::{Backend, Fault};
 
 use super::rules::normal;
 use super::store::{Schedule, ScheduleRule, ScheduleState, Suggested};
-use super::{O, ProjectsStore, found, nonempty, project_open};
+use super::{O, ProjectState, ProjectsStore, found, nonempty, project_open};
 use crate::access::chat::{self, Poster};
 use crate::access::{Action, Caller, Error, Principal, Row, Target, Who, Why, authorize};
-use crate::ids::{MessageId, ProjectId, ScheduleId};
+use crate::ids::{self, MessageId, ProjectId, ScheduleId};
 
 /// The most bytes of an instruction, as UTF-8.
 pub const INSTRUCTION_MOST: usize = 8 * 1024;
@@ -114,8 +114,8 @@ fn first(rule: &ScheduleRule, now: SystemTime) -> Result<SystemTime, Error> {
 
 // --- W42 ---
 
-/// W42: the user makes a schedule, in force from `now`.
-pub fn make_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, text: &str, rule: ScheduleRule, now: SystemTime) -> Result<ScheduleId, Error> {
+/// W42: the user makes a schedule, in force from now.
+pub fn make_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, text: &str, rule: ScheduleRule) -> Result<ScheduleId, Error> {
     b.write(|unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
@@ -123,6 +123,7 @@ pub fn make_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &
         let row = authorize(p, Action::ScheduleWrite, &Target::project(project))?;
         project_open(b, view, row, project)?;
         let (text, rule) = (instruction(text, INSTRUCTION_MOST)?, rule.clone().checked()?);
+        let now = ids::now();
         let next_at = Some(first(&rule, now)?);
         let id = ScheduleId::new();
         b.insert_schedule(O, unit, &Schedule { id: id.clone(), project: project.clone(), text, rule, counts_from: Some(now), state: ScheduleState::Active, suggested: None, next_at, last: None })?;
@@ -198,7 +199,7 @@ pub trait SchedulePosts<B: Backend>: Send + Sync {
 /// W43 `schedule propose`: the project's manager suggests a schedule, in the place of the waiting
 /// suggestion `replaces` if it names one.
 #[allow(clippy::too_many_arguments)]
-pub fn propose_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, text: &str, rule: ScheduleRule, why: &str, replaces: Option<&ScheduleId>, now: SystemTime, posts: &dyn SchedulePosts<B>) -> Result<ScheduleProposed, Error> {
+pub fn propose_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, text: &str, rule: ScheduleRule, why: &str, replaces: Option<&ScheduleId>, posts: &dyn SchedulePosts<B>) -> Result<ScheduleProposed, Error> {
     caller.write(b, |unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
@@ -206,7 +207,7 @@ pub fn propose_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project
         let row = authorize(p, Action::SchedulePropose, &Target::project(project))?;
         project_open(b, view, row, project)?;
         let (text, rule) = (instruction(text, SUGGESTION_MOST)?, rule.clone().checked()?);
-        first(&rule, now)?;
+        first(&rule, ids::now())?;
         let agent = p.agent_id().cloned().ok_or_else(|| Error::Invalid("only an agent suggests".into()))?;
         let by = Poster { scope: chat::scope(p)? };
         let mut waiting = b.schedules(O, view, project)?;
@@ -227,9 +228,9 @@ pub fn propose_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project
     })
 }
 
-/// W44: the user accepts suggestion `id`, which is in force from `now`; or declines it. Returns
-/// the project.
-pub fn answer_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ScheduleId, accept: bool, now: SystemTime, posts: &dyn SchedulePosts<B>) -> Result<ProjectId, Error> {
+/// W44: the user accepts suggestion `id`, which is in force from now; or declines it. Returns the
+/// project.
+pub fn answer_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &ScheduleId, accept: bool, posts: &dyn SchedulePosts<B>) -> Result<ProjectId, Error> {
     b.write(|unit| {
         let view = B::view(unit);
         // Before the row is looked for: nobody else learns whether there is one.
@@ -242,6 +243,7 @@ pub fn answer_schedule<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Sch
             _ => return Err(Error::Invalid(Why::new("projects.schedule_answered", format!("{row}: suggestion {id} was answered")).with("row", row.id))),
         }
         let text = if accept {
+            let now = ids::now();
             (s.state, s.counts_from, s.next_at) = (ScheduleState::Active, Some(now), Some(first(&s.rule, now)?));
             "The user accepted your suggested schedule."
         } else {
@@ -308,6 +310,12 @@ fn readable<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>,
 /// The active schedules of the open projects, by their next time.
 pub(crate) fn active_schedules<B: ProjectsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Schedule>, Fault> {
     b.active_schedules(O, view)
+}
+
+/// Schedule `id`, if it is active and its project open.
+pub(crate) fn active_schedule<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &ScheduleId) -> Result<Option<Schedule>, Fault> {
+    let Some(s) = b.schedule(O, view, id)?.filter(|s| s.state == ScheduleState::Active) else { return Ok(None) };
+    Ok(b.project(O, view, &s.project)?.is_some_and(|p| p.state == ProjectState::Open).then_some(s))
 }
 
 /// A run of `s` is to be written `now`: the schedule's next time after it. None: that cannot be

@@ -57,7 +57,7 @@ fn now() -> SystemTime {
 
 fn make_in(t: &T, project: &ProjectId, text: &str, rule: ScheduleRule) -> ScheduleId {
     let w = &t.k.w;
-    let id = projects::make_schedule(w.n.b, &w.user, project, text, rule, now()).unwrap();
+    let id = projects::make_schedule(w.n.b, &w.user, project, text, rule).unwrap();
     t.run();
     id
 }
@@ -68,7 +68,7 @@ fn make(t: &T, rule: ScheduleRule) -> ScheduleId {
 
 fn order(t: &T, id: &ScheduleId, order: ScheduleOrder) -> Result<(), String> {
     let w = &t.k.w;
-    match order_schedule(w.n.b, w.n.chat, &w.user, id, &order, now()) {
+    match order_schedule(w.n.b, w.n.chat, &w.user, id, &order) {
         Ok(project) => assert_eq!(project, w.project),
         Err(Error::Invalid(why)) => return Err(why.code().to_string()),
         Err(e) => panic!("{order:?}: {e:?}"),
@@ -298,6 +298,107 @@ fn answers_late(t: &T, m: &AgentId) {
     begins(t, m);
 }
 
+// ---- the clock at the write -----------------------------------------------------------------------
+
+/// The clock is set to `then` by the next commit to a schedule: after the first write of a pass,
+/// before its second.
+fn set_by_the_next_commit(t: &T, then: SystemTime) {
+    let then = std::sync::Mutex::new(Some(then));
+    projects::watch(t.k.w.n.b, Box::new(move || {
+        if let Some(then) = then.lock().unwrap().take() {
+            seeded::set(then);
+        }
+    }));
+}
+
+#[test]
+fn a_run_is_sent_by_the_clock_of_its_write_and_not_of_the_scan() {
+    if alone::in_parent() { return }
+    // It went on: the later run says so, and its next time is after it.
+    let t = day("07:00");
+    make(&t, every(60));
+    make(&t, every(60));
+    seeded::set(at("08:59") + Duration::from_secs(59));
+    set_by_the_next_commit(&t, at("09:01"));
+    pass_reminding(&t);
+    let sent = |t: &T| -> Vec<(String, String)> {
+        let all = all(t);
+        t.k.w.n.posted("schedule").iter().map(|m| {
+            let of = all.iter().find(|s| m.record.as_deref() == Some(s.schedule.id.as_str())).unwrap();
+            (m.text.split_once("sent 2027-01-04T").unwrap().1[..5].to_string(), hm(of.schedule.next_at.unwrap()))
+        }).collect()
+    };
+    assert_eq!(sent(&t), [("08:59".into(), "09:00".into()), ("09:01".into(), "10:00".into())]);
+    seeded::stop();
+
+    // It was set back: the second is not due, nothing is written, and the consumer wakes for it.
+    let t = day("07:00");
+    make(&t, every(60));
+    make(&t, every(60));
+    assert_eq!(pass_reminding(&t), Some(at("07:01")), "for the schedules alone");
+    seeded::set(at("08:00"));
+    set_by_the_next_commit(&t, at("07:55"));
+    assert_eq!(pass_reminding(&t), Some(at("07:55") + MOST_SLEEP));
+    assert_eq!(sent(&t), [("08:00".into(), "09:00".into())]);
+    goes(&t, "08:00");
+    assert_eq!(sent(&t), [("08:00".into(), "09:00".into()), ("08:00".into(), "09:00".into())]);
+}
+
+#[test]
+fn a_schedule_is_in_force_from_its_write_and_not_from_the_request() {
+    if alone::in_parent() { return }
+    let t = day("07:59");
+    let w = &t.k.w;
+    let (b, chat, user, project, work) = (w.n.b, w.n.chat, &w.user, &w.project, w.work());
+    let proposed = projects::propose_schedule(b, &w.mc, project, "look", daily("08:00"), "it helps", None, &work).unwrap().id;
+    let paused = make(&t, daily("08:00"));
+    order(&t, &paused, ScheduleOrder::Pause).unwrap();
+    let hourly = make(&t, every(60));
+    // Each is asked for at 07:59 and waits for the writer until 08:01.
+    let writes: [&(dyn Fn() + Sync); 4] = [
+        &|| drop(projects::make_schedule(b, user, project, "look", daily("08:00")).unwrap()),
+        &|| drop(order_schedule(b, chat, user, &paused, &ScheduleOrder::Resume).unwrap()),
+        &|| drop(order_schedule(b, chat, user, &hourly, &change("look", daily("08:00"))).unwrap()),
+        &|| drop(projects::answer_schedule(b, user, &proposed, true, &work).unwrap()),
+    ];
+    for write in writes {
+        seeded::set(at("07:59"));
+        std::thread::scope(|s| {
+            b.write(|_| {
+                s.spawn(write);
+                std::thread::sleep(Duration::from_millis(100));
+                seeded::set(at("08:01"));
+                Ok::<_, Error>(())
+            })
+            .unwrap();
+        });
+    }
+    let tomorrow = at("08:00") + Duration::from_secs(86400);
+    assert_eq!(all(&t).iter().map(|s| s.schedule.next_at).collect::<Vec<_>>(), [Some(tomorrow); 4]);
+}
+
+/// What is due together is read once; each write reads its own schedule, by its id.
+#[test]
+fn a_pass_scans_the_schedules_once_however_many_are_due() {
+    if alone::in_parent() { return }
+    let t = day("07:00");
+    for _ in 0..3 {
+        make(&t, every(60));
+    }
+    let b = t.k.w.n.b;
+    let reader = b.read(|v| Ok::<_, Error>(unsafe { v.conn().handle() })).unwrap();
+    let writer = b.write(|u| Ok::<_, Error>(unsafe { workriver::store::Sqlite::view(u).conn().handle() })).unwrap();
+    const SCAN: &str = "FROM schedule s JOIN project";
+    const RUNS: &str = "FROM delivery WHERE thing_id IN";
+    for (now, sent) in [("08:00", 3), ("09:00", 6)] {
+        t.k.w.n.raw().execute("UPDATE delivery SET state = 'effect'", []).unwrap();
+        seeded::set(at(now));
+        let (mut read, needle) = (0, if now == "08:00" { SCAN } else { RUNS });
+        let written = node::traced(writer, SCAN, || read = node::traced(reader, needle, || { pass_reminding(&t); }));
+        assert_eq!((read, written, runs(&t).len()), (1, 0, sent), "{now}");
+    }
+}
+
 // ---- the timer --------------------------------------------------------------------------------
 
 #[test]
@@ -308,7 +409,7 @@ fn the_consumer_sleeps_until_the_first_due_time_and_a_minute_at_most() {
     let least = |wanted: SystemTime| Some(base.map_or(wanted, |b| b.min(wanted)));
     t.changed.store(false, Relaxed);
     let w = &t.k.w;
-    projects::make_schedule(w.n.b, &w.user, &w.project, "look", every(60), now()).unwrap();
+    projects::make_schedule(w.n.b, &w.user, &w.project, "look", every(60)).unwrap();
     assert!(t.changed.load(Relaxed), "the first schedule wakes the consumer");
     assert_eq!(pass_reminding(&t), least(at("07:00") + MOST_SLEEP));
     seeded::set(at("08:00") - Duration::from_secs(20));
@@ -422,7 +523,7 @@ fn run_now_starts_one_run_however_often_it_is_pressed() {
     // A time that has passed stays: the run says when it was due.
     seeded::set(at("08:20"));
     let w = &t.k.w;
-    order_schedule(w.n.b, w.n.chat, &w.user, &id, &ScheduleOrder::RunNow { last: Some(second) }, at("08:20")).unwrap();
+    order_schedule(w.n.b, w.n.chat, &w.user, &id, &ScheduleOrder::RunNow { last: Some(second) }).unwrap();
     assert_eq!(next(&t).as_deref(), Some("08:00"));
     goes(&t, "08:20");
     assert_eq!(runs(&t).len(), 3);
@@ -560,14 +661,16 @@ fn a_run_says_when_it_was_due_what_became_of_the_last_and_the_whole_instruction(
     if alone::in_parent() { return }
     let (t, m) = with_manager("07:30");
     // As long as an instruction may be, with what chat and the rules take out of a text.
-    let long = format!("first\r\nsecond\u{7}\u{2028}{}\u{202e}", "長".repeat((projects::INSTRUCTION_MOST - 13) / 3));
+    let long = format!("first\r\nseconds\u{7}\u{2028}{}\u{202e}", "長".repeat((projects::INSTRUCTION_MOST - 14) / 3));
     let clean = long.replace("\r\n", "\n").replace('\u{2028}', "\n").replace(['\u{7}', '\u{202e}'], "");
+    assert_eq!(clean.len(), projects::INSTRUCTION_MOST);
     let w = &t.k.w;
     let id = make_in(&t, &w.project, &long, every(30));
     goes(&t, "08:00");
     assert_eq!(said(&t), paragraph("every 0.5 hours", "08:00", "08:00", "This is the first run.", &clean));
     let prompt = t.rig(&m, |r| r.written.iter().rev().find(|(v, _)| v["t"] == "prompt").unwrap().0.to_string());
     assert!(prompt.contains(&clean[clean.len() - 300..]), "given whole");
+    assert!(prompt.split_once("The instruction:\\nfirst\\n").unwrap().0.contains("Scheduled instruction put in force by the user (every 0.5 hours). "), "whose it is, before its first word");
     assert!(prompt.contains(&format!("[workriver] from workriver · message {} · about schedule {id} · reply: --project {}", runs(&t)[0], w.project)), "{}", &prompt[..600]);
     answers(&t, &m);
     // How the run before ended, as its delivery has it.
@@ -613,14 +716,14 @@ fn a_suggestion_sends_nothing_before_the_users_word() {
     if alone::in_parent() { return }
     let t = day("07:00");
     let w = &t.k.w;
-    let p = projects::propose_schedule(w.n.b, &w.mc, &w.project, "look at the issues", every(60), "it helps", None, now(), &w.work()).unwrap();
+    let p = projects::propose_schedule(w.n.b, &w.mc, &w.project, "look at the issues", every(60), "it helps", None, &w.work()).unwrap();
     manager_up(&t);
     for time in ["08:00", "20:00"] {
         goes(&t, time);
         assert_eq!((runs(&t).len(), next(&t)), (0, None), "{time}");
     }
     goes(&t, "20:10");
-    projects::answer_schedule(w.n.b, &w.user, &p.id, true, now(), &w.work()).unwrap();
+    projects::answer_schedule(w.n.b, &w.user, &p.id, true, &w.work()).unwrap();
     goes(&t, "21:09");
     assert_eq!((runs(&t).len(), next(&t).as_deref()), (0, Some("21:10")));
     goes(&t, "21:10");

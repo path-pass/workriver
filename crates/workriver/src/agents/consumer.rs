@@ -792,7 +792,7 @@ impl Consumer {
         }
         // X27 is no machine's: once a pass, also with none connected.
         let failed_before = out.failures.len();
-        let sent = ag.send_runs(crate::ids::now()).map(|(each, next)| {
+        let sent = ag.send_runs().map(|(each, next)| {
             out.remind_at = out.remind_at.into_iter().chain(next).min();
             each
         });

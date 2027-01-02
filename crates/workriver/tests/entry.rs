@@ -5101,8 +5101,8 @@ fn a_page_carries_reads_and_holds_each_record_once() {
 
     // A suggested schedule and the notice of its answer: what became of it, and nothing of what it says.
     let rule = projects::ScheduleRule::Every { minutes: 30 };
-    let s = projects::propose_schedule(w.n.b, &w.mc, &w.project, &"look ".repeat(400), rule, "why", None, SystemTime::now(), &w.work()).unwrap();
-    projects::answer_schedule(w.n.b, &w.user, &s.id, false, SystemTime::now(), &w.work()).unwrap();
+    let s = projects::propose_schedule(w.n.b, &w.mc, &w.project, &"look ".repeat(400), rule, "why", None, &w.work()).unwrap();
+    projects::answer_schedule(w.n.b, &w.user, &s.id, false, &w.work()).unwrap();
     let thread = workriver_chat::Place::thread(workriver_chat::Channel::Project(w.project.clone()), s.message);
     let got = page(&thread, 20, "FROM schedule s WHERE s.id = ?1");
     assert_eq!(got.kinds, ["schedule_suggestion", "schedule_suggestion"]);
