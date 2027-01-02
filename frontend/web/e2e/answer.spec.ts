@@ -276,7 +276,7 @@ test('a gate of an intent that ends while its page is open: why it takes no answ
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a change of the rules on its page belongs to its proposal: replaced, it has no button; the one that waits is accepted there, or edited in the rules window', async ({ page, d }) => {
+test('a change of the rules on its page belongs to its proposal: replaced, it has no button of its own; the one that waits is accepted there, or edited in the rules window', async ({ page, d }) => {
   const { id } = await project(d, 'harbor')
   await idleManager(d, id)
   await suggest(d, id, 'leads', 0, 'The first.')
@@ -290,7 +290,7 @@ test('a change of the rules on its page belongs to its proposal: replaced, it ha
   await expect(input.locator('[data-line]')).toHaveText(['+The first.'])
   await suggest(d, id, 'leads', 1, 'The second.')
   await expect(output).toContainText('no longer waits')
-  await expect(output.getByRole('button')).toHaveCount(0)
+  await expect(output.getByRole('button')).toHaveText([/^Next to answer: /])
   await expect(input).toContainText('because of 1')
 
   const second = await waiting()

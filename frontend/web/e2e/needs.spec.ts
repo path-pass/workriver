@@ -488,11 +488,12 @@ test('a question waits in the list until it is answered or settled, in every win
   await expect(waits(page, first)).toHaveCount(0)
 
   await row(page, second).getByRole('button').click()
-  await card(second).getByRole('textbox').fill('river')
+  const output = card(second).getByRole('region', { name: 'Output' })
+  await output.getByRole('textbox').fill('river')
   await says(d, b.intent, `/api/questions/${second}/settle`, {})
   await expect(card(second).locator('[data-ended="settled"]')).toHaveText('Settled by teamlead')
   await expect(card(second).getByRole('button', { name: 'Answer', exact: true })).toHaveCount(0)
-  await expect(card(second).getByRole('textbox')).toHaveCount(0)
+  await expect(output.getByRole('textbox')).toHaveCount(0)
   // What was being written is there to copy.
   await expect(card(second).locator('[data-left]')).toContainText('river')
   await expect(row(other, second)).toContainText('no longer waits')
