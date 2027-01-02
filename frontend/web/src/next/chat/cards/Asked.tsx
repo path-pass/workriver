@@ -4,7 +4,7 @@
 // card's id as its draft, so a card has one; another word on it is written in the box. Answered,
 // the card is the answer with its state line, the choices on asking. What was being written here
 // and is not that answer stays under it, to copy or discard.
-import { useContext } from 'react'
+import { useContext, useEffect } from 'react'
 import { visible } from '@/content/visible'
 import type { Message } from '../../api/messages'
 import type { Question } from '../../api/harness'
@@ -34,15 +34,20 @@ export function QuestionCard({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   )
 }
 
+/** The outbox the answer to the card `m` goes through, and that answer while it is there. */
+function useSent(m: Message) {
+  const { channel, root } = m.place
+  const at = { project: m.project, intent: channel.kind === 'intent' ? channel.id : undefined, root: root ?? m.id }
+  const outbox = useOutboxes().of(at)
+  return { at, outbox, sent: usePending(outbox).find(p => p.draft === m.id) }
+}
+
 function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   const { t } = useChatText()
   const { agents } = useContext(RefsContext)!
   const drafts = useContext(CardDraftsContext)
   const agent = m.record.id
-  const { channel } = m.place
-  const root = m.place.root ?? m.id
-  const outbox = useOutboxes().of({ project: m.project, intent: channel.kind === 'intent' ? channel.id : undefined, root })
-  const sent = usePending(outbox).find(p => p.draft === m.id)
+  const { at, outbox, sent } = useSent(m)
   // Of those read, one that is not there is closed: a closed manager is in no list (agents.ts).
   if (agents !== undefined && (agents.get(agent)?.state ?? 'closed') === 'closed') {
     return (
@@ -56,18 +61,19 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
   const send = (given: Record<string, string[]>) => {
     const text = messageOf(q, k => given[k]!)
     const recipient = `agent:${agent}` as const
+    const { channel } = m.place
     drafts.set(m.id, 'sent', drafts.get(m.id, 'answers'))
     outbox.add({
       draft: m.id,
       byReceipt: true,
-      message: drawn({ project: m.project, intent: channel.kind === 'intent' ? channel.id : undefined, root }, text, recipient, m.id),
-      post: async () => ({ to: { channel: channel.kind, id: channel.id, root }, recipient, text, draft: m.id, files: [] }),
+      message: drawn(at, text, recipient, m.id),
+      post: async () => ({ to: { channel: channel.kind, id: channel.id, root: at.root }, recipient, text, draft: m.id, files: [] }),
     })
   }
   return (
     <>
       {/* Not before its agent is read: a closed one would never get the card's one answer. */}
-      <QuestionForm id={m.id} form={{ questions: questionsOf(m, q) }} busy={sent !== undefined || agents === undefined} send={send} beside={t('ask.goesOn')} />
+      <QuestionForm id={m.id} form={{ questions: questionsOf(m, q) }} busy={sent !== undefined} send={agents && send} beside={t('ask.goesOn')} />
       {(sent?.state === 'held' || sent?.state === 'refused') && <NotSent p={sent} outbox={outbox} />}
     </>
   )
@@ -76,6 +82,9 @@ function Open({ m, q }: { m: Carded; q: wire.QuestionCard }) {
 function Answered({ m, q, answer }: { m: Carded; q: wire.QuestionCard; answer: Message }) {
   const { t, when } = useChatText()
   const [open, setOpen] = useOpened(m.id, 'choices', false)
+  const { outbox, sent } = useSent(m)
+  // Sent from a card, its thread may not be open to see it written.
+  useEffect(() => outbox.written([answer]), [outbox, sent, answer])
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-ink-2">
@@ -93,13 +102,14 @@ function Answered({ m, q, answer }: { m: Carded; q: wire.QuestionCard; answer: M
   )
 }
 
-/** What is written in the card's form, now that the form is gone: nothing where the answer that stands is just that. */
+/** What is written in the card's form, now that the form is gone: nothing while it is on its way, nor where the answer that stands is just that. */
 function Unsent({ m, q, answer }: { m: Message; q: wire.QuestionCard; answer?: Message }) {
   const [drafted, setDrafted] = useCardDraft(m.id)
+  const { sent: own } = useSent(m)
   const sent = useContext(CardDraftsContext).get(m.id, 'sent') === drafted
   const given = questionsOf(m, q).map(x => answerOf(drafted, x))
   const some = q.questions.flatMap((x, k) => (given[k]!.length > 0 ? [{ x, words: given[k]!.join(', ') }] : []))
-  if (some.length === 0) return null
+  if (some.length === 0 || (own && own.state !== 'refused')) return null
   const whole = clean(messageOf(q, k => given[k]!))
   // Of a long answer only the beginning is here: what was changed since it was sent may be past it.
   if (answer && (answer.long ? sent && whole.startsWith(answer.text) : whole === answer.text)) return null

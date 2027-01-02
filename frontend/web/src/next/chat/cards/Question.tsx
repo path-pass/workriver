@@ -32,18 +32,18 @@ export function answerOf(w: Written, q: Question): string[] {
   return typed !== '' ? [...g.picked, typed] : g.picked
 }
 
-/** `beside`: a word beside "send". */
-export function QuestionForm({ id, form, busy, send, beside }: { id: string; form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void; beside?: string }) {
+/** `busy`: its answer is on its way, and the form is off as a whole. Without `send` it can be written and not sent. `beside`: a word beside "send". */
+export function QuestionForm({ id, form, busy, send, beside }: { id: string; form: Form; busy: boolean; send?: (answer: Record<string, string[]>) => void; beside?: string }) {
   const { t } = useChatText()
   const [given, setGiven] = useCardDraft(id)
   const ready = form.questions.every(q => answerOf(given, q).length > 0)
   return (
     <div className="flex flex-col gap-3" data-form="">
       {form.questions.map(q => (
-        <One key={q.id} q={q} g={of(given, q)} set={g => setGiven(new Map(given).set(q.id, g))} />
+        <One key={q.id} q={q} off={busy} g={of(given, q)} set={g => setGiven(new Map(given).set(q.id, g))} />
       ))}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button size="sm" disabled={busy || !ready} onClick={() => send(Object.fromEntries(form.questions.map(q => [q.id, answerOf(given, q)])))}>
+        <Button size="sm" disabled={busy || !ready || !send} onClick={() => send?.(Object.fromEntries(form.questions.map(q => [q.id, answerOf(given, q)])))}>
           {t('ask.send')}
         </Button>
         {beside !== undefined && <span className="text-xs text-ink-2">{beside}</span>}
@@ -52,13 +52,13 @@ export function QuestionForm({ id, form, busy, send, beside }: { id: string; for
   )
 }
 
-function One({ q, g, set }: { q: Question; g: Given; set: (g: Given) => void }) {
+function One({ q, off, g, set }: { q: Question; off: boolean; g: Given; set: (g: Given) => void }) {
   const { t } = useChatText()
   const name = useId()
   const pick = (label: string, on: boolean) =>
     set({ ...g, picked: q.multi ? (on ? [...g.picked, label] : g.picked.filter(l => l !== label)) : on ? [label] : [] })
   return (
-    <fieldset className="flex flex-col gap-1 wrap-anywhere" data-question={q.id}>
+    <fieldset className="flex flex-col gap-1 wrap-anywhere" disabled={off} data-question={q.id}>
       {q.header !== undefined && <legend className="text-xs font-[600] text-ink">{visible(q.header)}</legend>}
       {q.text !== '' && <p className="text-sm whitespace-pre-wrap">{visible(q.text)}</p>}
       {(q.options ?? []).map(o => (

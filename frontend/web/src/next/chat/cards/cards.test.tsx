@@ -14,6 +14,7 @@ import type { Agent, AgentNotice, RecordKind } from '../../api/wire'
 import { ShowWork } from '../../app/showConversation'
 import { MessageRow, RowContext } from '../Message'
 import { Opened, OpenedContext } from '../opened'
+import { Outboxes, OutboxesContext } from '../outbox'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 import { CardPlace } from './Card'
@@ -87,11 +88,13 @@ async function draw(m: Message, openThread?: () => void) {
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
             <RowContext.Provider value={{ openThread }}>
+              <OutboxesContext.Provider value={new Outboxes()}>
               <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <ShowWork.Provider value={shown}><MessageRow m={m} at={false} /></ShowWork.Provider>
               </CardPlace.Provider>
               </OpenedContext.Provider>
+              </OutboxesContext.Provider>
             </RowContext.Provider>
           </RefsContext.Provider>
         </TooltipProvider>

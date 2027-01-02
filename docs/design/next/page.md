@@ -2024,13 +2024,16 @@ is the message's heading (7.1) and is not said again in the card; asked in a thr
   be), sends one message to that agent through the outbox (7.1): for
   each question its title as a quote, an empty line, the answer. It goes to the thread the
   card is in, a card in a channel to its own thread, with the card's id as its draft: a card
-  has one answer. A change of mind is written in the box. Sending leaves the form as it is, so a
-  refused answer is there to change, and an edit made meanwhile is not written over.
+  has one answer. A change of mind is written in the box. **What is written never leaves the
+  card** (7.1), not when it is sent either, so nothing has to come back into the form: refused,
+  it is there to send again or, the refused one removed, to change. While its answer is on its
+  way the form is off.
 - **Answered**: "answered · You · <when>", the message sent, but for the question its heading says, with its state line (section 9),
   and "see the choices", which opens what was asked. The answer goes into the turn the agent
-  is in (delivery.md section 5), so it takes effect while the agent works on. What was being
-  written here and is not that answer (another window answered first) stays under it, to copy or
-  discard; under a closed agent's card too.
+  is in (delivery.md section 5), so it takes effect while the agent works on. What is written
+  here and is not that answer (another window answered first) stays under it, to copy or
+  discard, unless it is on its way; under a closed agent's card too. Whether it is that answer
+  is told by the message it would make, against the one that is stored.
 - **The agent is closed**: what was asked, to read, and "the agent is closed". Stopped,
   started again or on a machine cut off, it is answered as ever; the delivery waits.
 - **Its output came late**: the card stands where it came. When that is a minute or more after

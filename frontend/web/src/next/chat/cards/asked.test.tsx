@@ -226,8 +226,8 @@ describe('not answered', () => {
 
 describe('what is being written', () => {
   const two = asking([{ title: 'Which colour?', options: ['red', 'blue'] }, { title: 'Why?' }])
-  /** The card once `text` answered it, as the list gives it: of a long one the beginning. */
-  const by = (card: Message, text: string, long = false): Message => ({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, text, long } } } })
+  /** The card once `text` answered it, as the list gives it (the message every receipt here names): of a long one the beginning. */
+  const by = (card: Message, text: string, long = false): Message => ({ ...card, record: { ...card.record!, question: { ...card.record!.question!, answer: { ...answered.record!.question!.answer!, id: 'm1', draft: card.id, text, long } } } })
   const left = () => host.querySelector('[data-left]')
   const form = () => [host.querySelector<HTMLInputElement>('input:checked')?.closest('label')!.textContent, ...[...host.querySelectorAll<HTMLInputElement>('input[type="text"]')].map(i => i.value)]
 
@@ -262,7 +262,25 @@ describe('what is being written', () => {
     expect(left()!.querySelector('p')!.textContent).toBe('blue')
   })
 
-  it('the answer itself is not said twice; opened again the form has it still, and what was made of it meanwhile', async () => {
+  it('on its way the form is off and nothing is there to discard, also once another window answered; refused, it is', async () => {
+    let no!: (e: unknown) => void
+    answer = () => new Promise((_, r) => (no = r))
+    const off = () => [...host.querySelectorAll('fieldset')].map(f => f.disabled)
+    await draw(two)
+    await pick('blue')
+    await type(1, 'it is')
+    expect(off()).toEqual([false, false])
+    await click('send')
+    expect(off()).toEqual([true, true])
+    const theirs = by(two, '> Which colour?\n\nred\n\n> Why?\n\nno reason')
+    await draw(theirs)
+    expect(left()).toBeNull()
+    await act(async () => no(new Refused(422, { kind: 'invalid', code: 'x', message: 'answered', params: {} })))
+    expect(left()!.querySelector('p')!.textContent).toBe('> Which colour?\n\nblue\n\n> Why?\n\nit is')
+    expect(button('Discard')).toBeDefined()
+  })
+
+  it('the answer itself is not said twice; taken back, the form opens with it, to send again or change, and what was made of it meanwhile stays', async () => {
     await draw(open)
     await pick('blue')
     await click('send')
@@ -270,6 +288,11 @@ describe('what is being written', () => {
     expect(left()).toBeNull()
     await draw(open)
     expect(form()).toEqual(['blue', ''])
+    expect(host.querySelector('fieldset')!.disabled).toBe(false)
+    await click('send')
+    expect(posts.map(p => p.text)).toEqual(['> Which colour?\n\nblue', '> Which colour?\n\nblue'])
+    await draw(by(open, '> Which colour?\n\nblue'))
+    await draw(open)
     await type(0, 'green')
     await draw(by(open, '> Which colour?\n\nblue'))
     expect(left()!.querySelector('p')!.textContent).toBe('green')
