@@ -139,6 +139,8 @@ test('the first run is in the browser’s time, whatever the rule’s zone; the 
   await page.locator('[data-schedule-form]').getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('[data-schedule-form]')).toBeHidden()
   expect((await read(d, id)).items.map(s => [s.text, s.rule])).toEqual([['over the hills', { kind: 'daily', at: '07:30', zone: 'Etc/GMT+4' }]])
+  // A read that is still on its way through the route ends with the page.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('while a form is being saved, a press on one of its lists opens nothing', async ({ page, d }) => {
@@ -168,6 +170,7 @@ test('while a form is being saved, a press on one of its lists opens nothing', a
     answer()
     await expect(form).toBeHidden()
   }
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('an old page’s run is refused in its row, and what another page made or deleted moves nothing', async ({ page, d }) => {
@@ -192,6 +195,7 @@ test('an old page’s run is refused in its row, and what another page made or d
   expect(await moved(view(page), before)).toEqual([])
   await page.getByRole('button', { name: '1 new' }).click()
   await expect(page.locator('[data-schedule]')).toHaveCount(2)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a suggestion is opened by its card, read whole and accepted; one that comes meanwhile moves nothing', async ({ page, d }) => {
