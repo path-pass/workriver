@@ -117,13 +117,16 @@ it('every card is the record, with "copy id" of its record', async () => {
   }
 })
 
-it('in a channel a card the user answers is a block: a request, a question, a gate; every other lies on the ground', async () => {
+it('in a channel a card the user answers is a block: a request, a question, a gate, a suggested change of the rules; every other lies on the ground', async () => {
   const gate = (m: Message) => m.record?.kind === 'task' && m.record.task?.kind === 'gate'
-  const top = every.filter(m => m.record !== null && m.place.root === null)
+  // workriver's own word on a version of the rules asks nothing.
+  const rules = (author: Message['author']): Message => ({ ...f.todo, author, record: { kind: 'rules', id: 'v1', rules: { audience: 'everyone' } } as Message['record'] })
+  const suggested = rules({ kind: 'agent', agent: lead.agent })
+  const top = [...every.filter(m => m.record !== null && m.place.root === null), suggested, rules({ kind: 'system' })]
   expect(top.some(gate)).toBe(true)
   for (const m of top) {
     await draw(m, () => {})
-    expect(host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), `${m.record!.kind}: ${m.text}`).toBe(['approval', 'question'].includes(m.record!.kind) || gate(m))
+    expect(host.querySelector('[data-message]')!.hasAttribute('data-talk-block'), `${m.record!.kind}: ${m.text}`).toBe(['approval', 'question'].includes(m.record!.kind) || gate(m) || m === suggested)
     await draw(m)
     expect(host.querySelector('[data-talk-block]')).toBeNull()
   }
