@@ -1,19 +1,21 @@
 # The whole suite runs only in CI, on pull requests to `main` or a `release/x.y` and on pushes to
 # either. It excludes the perf suite (an hour, a year of seed data).
 #
-#   rust         cargo check and test, the page's typecheck and unit tests, and the tests of the
-#                desktop client's bundled documents
-#   product      the release build, checked; the product's whole path on it; and its installer, on
-#                machines with systemd
-#   pages        the page in real browsers, in shards
-#   macos        on macOS, on one machine: cargo test, the desktop client's too, what `product`
-#                does, and then the page in WebKit, plus Chromium on pushes and manual runs
-#   macos-again  the same once more, only when GitHub gave `macos` no machine: `no-machine` finds
-#                out, and `no-machine-again` the same of `macos-again`
-#   result       the page tests' reports merged, and one answer for the jobs that were to run: on
-#                a draft, those of Linux
-#   whole-suite  the one check to read before a merge: green when every job above ran and
-#                passed, on both systems. It fails on a draft, on a fork and on a cancelled run
+#   rust            cargo check and test, the page's typecheck and unit tests, and the tests of the
+#                   desktop client's bundled documents
+#   product         the release build, checked; the product's whole path on it; and its installer,
+#                   on machines with systemd
+#   pages           the page in real browsers, in shards
+#   macos-rust      on macOS: cargo test, the desktop client's too, and what `product` does but for
+#                   the installer
+#   macos-webkit    on macOS: the page in WebKit
+#   macos-chromium  on macOS: the page in Chromium, on pushes and manual runs
+#   macos-*-again   the same part once more, only when GitHub gave `macos-*` no machine:
+#                   `no-machine-*` finds out, and `no-machine-*-again` the same of `macos-*-again`
+#   result          the page tests' reports merged, and one answer for the jobs that were to run:
+#                   on a draft, those of Linux
+#   whole-suite     the one check to read before a merge: green when every job above ran and
+#                   passed, on both systems. It fails on a draft, on a fork and on a cancelled run
 #
 # A failed page test is run once more, here only (Playwright's `retries`). One that passes then
 # is flaky: it does not fail the run, `result` names it, its trace is in the report, and it is
@@ -21,11 +23,14 @@
 # run again to green. What fails twice fails the run, and a run is not started again to turn a
 # failure green. The Rust tests are not run again.
 #
-# macOS: one job, since GitHub does not always have a machine to give: a job that gets none in 15
-# minutes is ended, and with two jobs a run needed two. A machine is then asked for once more. That
-# runs no test again: a `macos` that began, whatever became of it, is not repeated. An account has
-# 5 macOS jobs at once in all its repositories; a draft pull request takes none: mark it ready to
-# get it.
+# macOS: parts that run at the same time, so a run takes as long as its longest part. GitHub does
+# not always have a machine to give: a job that gets none in 15 minutes is ended. When this half was
+# two jobs, on 2026-12-26, one of them got none in 10 of 20 runs and nothing asked for a second, so
+# they were made one; now each part asks a second time for itself. That runs no test again: a part
+# that began, whatever became of it, is not repeated. One that gets no machine twice leaves the run
+# red and its own tests not run, and is started again alone (code.md section 6). A pull request
+# takes two machines, a push or a manual run three. An account has 5 macOS jobs at once in all its
+# repositories; a draft pull request takes none: mark it ready to get them.
 #
 # A pull request from a fork gets no run: every job is skipped, and `whole-suite` fails. Whoever
 # takes it reads it and pushes it to a branch here. No job needs a secret.
@@ -64,12 +69,17 @@ defaults:
 env:
   # Only pushes to main save caches. Two sets of builds would compete for the same 10 GB.
   SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-  # For jq, on the `needs` of a job: the macOS half passed, in the one of its two jobs that ran.
+  # For jq, on the `needs` of a job. A part of the macOS half passed in the one of its two jobs that
+  # ran; one that is missing from `needs` did not pass. Only a pull request goes without Chromium.
   MACOS_PASSED: >-
-    def macos_passed:
-    (.macos.result == "success" and .["macos-again"].result == "skipped")
-    or (.macos.outputs.began != "true" and .["macos-again"].result == "success"
-    and (.macos.result | IN("success", "failure", "skipped") | not));
+    def part_passed($part):
+    .["macos-\($part)"] as $first | .["macos-\($part)-again"].result as $again
+    | ($first.result == "success" and $again == "skipped")
+    or ($first != null and $first.outputs.began != "true" and $again == "success"
+    and ($first.result | IN("success", "failure", "skipped") | not))
+    or ($part == "chromium" and $ENV.GITHUB_EVENT_NAME == "pull_request"
+    and $first.result == "skipped" and $again == "skipped");
+    def macos_passed: part_passed("rust") and part_passed("webkit") and part_passed("chromium");
 
 jobs:
   rust:
@@ -207,26 +217,30 @@ jobs:
             .local/case-results/
           retention-days: 14
 
-  macos:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft
+  macos-rust:
+    if: &on-macos (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !github.event.pull_request.draft
     runs-on: &macos-machine macos-26 # arm64, 3 CPUs, 7 GB
-    # Measured: about 45 to 65 minutes for a pull request, about 90 for a push. The limit leaves
-    # room there for any two steps that hang to their own limits, or for the first run without a
-    # cache; all the steps' limits together are 170 minutes.
-    timeout-minutes: &macos-limit 135
+    # Expected, by the steps' times when they were one job's: about 33 minutes, the slowest 38. The
+    # limit leaves room for the longest step to hang to its own limit and the rest to end; all the
+    # steps' limits together are 110 minutes.
+    timeout-minutes: &macos-rust-limit 100
     outputs: &macos-outputs
       began: ${{ steps.began.outputs.began }}
-    steps: &macos-steps
+    steps: &macos-rust-steps
       # First: a machine was got. Absent from the outputs of a job that got none.
-      - id: began
+      - &began
+        id: began
         run: echo began=true >> "$GITHUB_OUTPUT"
       - *test-checkout
       - *rig
       - *peak
       - *mise
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Every part restores this cache and `macos-rust` alone saves it: what another saved first
+      # would lack the tests' dependencies, and a key that is there is never written again.
+      - &macos-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: macos # and for `macos-again`
+          shared-key: macos
           workspaces: |
             .
             frontend/desktop/src-tauri
@@ -294,12 +308,13 @@ jobs:
         name: Check the isolated release and restart its machine service
         if: ${{ !cancelled() && steps.daemon.outcome == 'success' }}
         # It takes 3 to 5 minutes. A service that hangs as it starts fails this step alone: a step
-        # that runs out of time has failed, and the page's tests still run.
+        # that runs out of time has failed, and the summary and the output still come.
         timeout-minutes: 15
         run: bash crates/workriver/tests/product.sh .local/product/workriver
       # The browsers, fonts and tools of the page's tests: one image, so that a text is as wide
       # on any machine that runs it.
-      - id: browsers
+      - &browsers
+        id: browsers
         name: playwright install
         if: ${{ !cancelled() && steps.page.outcome == 'success' }}
         working-directory: frontend/web
@@ -310,46 +325,77 @@ jobs:
         working-directory: frontend/web
         timeout-minutes: 25
         run: WORKRIVER_PRODUCT="$GITHUB_WORKSPACE/.local/product/workriver" pnpm exec playwright test -c case/case.config.ts 2>&1 | tee ../../logs/product-path.log
-      # Run also when a Rust test failed: one red does not hide the other.
-      # Two workers fill the three CPUs: three took as long (25 minutes each). Both browsers take
-      # 45 to 55 minutes, half of it Chromium, the engine Linux runs: a pull request has WebKit alone
-      # here (and both on the product's path, above). Pushes and manual runs use both here too.
+      - *summary
+      - *output
+
+  # The page's tests, one browser on a machine of its own. Both on one took 45 to 55 minutes, half of
+  # it Chromium, the engine Linux runs: a pull request has WebKit alone here (and both on the
+  # product's path, in `macos-rust`). Pushes and manual runs use both here too.
+  macos-webkit:
+    if: *on-macos
+    runs-on: *macos-machine
+    # Expected, in the same way: about 34 minutes in WebKit, the slowest 38, and 26 in Chromium.
+    timeout-minutes: &macos-pages-limit 75
+    env: &webkit
+      ENGINE: webkit
+      SAVE_CACHE: false
+    outputs: *macos-outputs
+    steps: &macos-pages-steps
+      - *began
+      - *test-checkout
+      - *peak
+      - *mise
+      - *macos-cache
+      - *page
+      - *daemon
+      - *browsers
+      # Two workers fill the three CPUs: three took as long (25 minutes each).
       - id: pages
-        name: playwright test (WebKit, plus Chromium on pushes and manual runs)
+        name: playwright test (${{ env.ENGINE }})
         if: ${{ !cancelled() && steps.daemon.outcome == 'success' && steps.browsers.outcome == 'success' }}
         working-directory: frontend/web
         timeout-minutes: 60
         env:
           WORKRIVER_E2E_SYSTEM: macos
-          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos.zip
-        run: pnpm exec playwright test --workers=2 ${{ github.event_name == 'pull_request' && '--project=webkit-macos' || '' }}
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: macos-${{ env.ENGINE }}.zip
+        run: pnpm exec playwright test --workers=2 --project="$ENGINE-macos"
       - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-report-macos
+          name: pages-report-macos-${{ env.ENGINE }}
           path: frontend/web/blob-report/
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
           retention-days: 3
       - *summary
-      - *output
 
-  # Whether `macos` ended without a machine. `began` alone does not prove it: a job hands its
+  macos-chromium:
+    if: github.event_name != 'pull_request'
+    runs-on: *macos-machine
+    timeout-minutes: *macos-pages-limit
+    env: &chromium
+      ENGINE: chromium
+      SAVE_CACHE: false
+    outputs: *macos-outputs
+    steps: *macos-pages-steps
+
+  # Whether a part ended without a machine. `began` alone does not prove it: a job hands its
   # outputs on as it finishes, and one stopped at its limit that does not finish in five minutes is
   # killed and hands on none. GitHub's own record does, once it is final and whole: this attempt's
   # one job of that name, completed and cancelled, with the runner 0 and an empty list of steps. A
   # job still in the queue can show the same runner and steps. Whatever else the record says, or
   # when it cannot be read, nothing is asked for again, and `result` says why.
-  # These two jobs alone may read the runs, and they check nothing out.
-  no-machine:
-    needs: macos
-    if: ${{ !cancelled() && needs.macos.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos.result) }}
+  # The `no-machine` jobs alone may read the runs, and they check nothing out. Each part has its own
+  # chain of four jobs: one that waits for its second machine holds up no other.
+  no-machine-rust:
+    needs: macos-rust
+    if: ${{ !cancelled() && needs.macos-rust.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-rust.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: &read-runs
       actions: read
     env:
-      ASKED: macos
+      ASKED: macos-rust
     outputs: &record-outputs
       none: ${{ steps.record.outputs.none }}
       why: ${{ steps.record.outputs.why }}
@@ -388,23 +434,85 @@ jobs:
             echo "::error title=$ASKED::not known to have had no machine: $why"
           fi
 
-  macos-again:
-    needs: no-machine
-    if: ${{ !cancelled() && needs.no-machine.outputs.none == 'true' }}
-    runs-on: *macos-machine
-    timeout-minutes: *macos-limit
-    outputs: *macos-outputs
-    steps: *macos-steps
-
-  # The same of `macos-again`, for what `result` says.
-  no-machine-again:
-    needs: macos-again
-    if: ${{ !cancelled() && needs.macos-again.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-again.result) }}
+  no-machine-webkit:
+    needs: macos-webkit
+    if: ${{ !cancelled() && needs.macos-webkit.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-webkit.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: *read-runs
     env:
-      ASKED: macos-again
+      ASKED: macos-webkit
+    outputs: *record-outputs
+    steps: *record-steps
+
+  no-machine-chromium:
+    needs: macos-chromium
+    if: ${{ !cancelled() && needs.macos-chromium.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-chromium.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *read-runs
+    env:
+      ASKED: macos-chromium
+    outputs: *record-outputs
+    steps: *record-steps
+
+  macos-rust-again:
+    needs: no-machine-rust
+    if: ${{ !cancelled() && needs.no-machine-rust.outputs.none == 'true' }}
+    runs-on: *macos-machine
+    timeout-minutes: *macos-rust-limit
+    outputs: *macos-outputs
+    steps: *macos-rust-steps
+
+  macos-webkit-again:
+    needs: no-machine-webkit
+    if: ${{ !cancelled() && needs.no-machine-webkit.outputs.none == 'true' }}
+    runs-on: *macos-machine
+    timeout-minutes: *macos-pages-limit
+    env: *webkit
+    outputs: *macos-outputs
+    steps: *macos-pages-steps
+
+  macos-chromium-again:
+    needs: no-machine-chromium
+    if: ${{ !cancelled() && needs.no-machine-chromium.outputs.none == 'true' }}
+    runs-on: *macos-machine
+    timeout-minutes: *macos-pages-limit
+    env: *chromium
+    outputs: *macos-outputs
+    steps: *macos-pages-steps
+
+  # The same of the second asks, for what `result` says.
+  no-machine-rust-again:
+    needs: macos-rust-again
+    if: ${{ !cancelled() && needs.macos-rust-again.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-rust-again.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *read-runs
+    env:
+      ASKED: macos-rust-again
+    outputs: *record-outputs
+    steps: *record-steps
+
+  no-machine-webkit-again:
+    needs: macos-webkit-again
+    if: ${{ !cancelled() && needs.macos-webkit-again.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-webkit-again.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *read-runs
+    env:
+      ASKED: macos-webkit-again
+    outputs: *record-outputs
+    steps: *record-steps
+
+  no-machine-chromium-again:
+    needs: macos-chromium-again
+    if: ${{ !cancelled() && needs.macos-chromium-again.outputs.began != 'true' && !contains(fromJSON('["success", "failure", "skipped"]'), needs.macos-chromium-again.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *read-runs
+    env:
+      ASKED: macos-chromium-again
     outputs: *record-outputs
     steps: *record-steps
 
@@ -499,7 +607,10 @@ jobs:
 
   result:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    needs: [rust, macos, no-machine, macos-again, no-machine-again, product, pages]
+    needs: [rust, product, pages,
+      macos-rust, no-machine-rust, macos-rust-again, no-machine-rust-again,
+      macos-webkit, no-machine-webkit, macos-webkit-again, no-machine-webkit-again,
+      macos-chromium, no-machine-chromium, macos-chromium-again, no-machine-chromium-again]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -511,14 +622,13 @@ jobs:
           path: frontend/web/blobs
           merge-multiple: true
       # A report that is missing may be the one that names a flaky test. What there is, is merged.
+      # A part that was not to run, or is known to have had no machine twice, owes none.
       - name: Every report is there
         if: ${{ !cancelled() }}
         env:
-          MACOS: ${{ !github.event.pull_request.draft && 'macos' || '' }}
-          NO_MACHINE: ${{ needs.no-machine-again.outputs.none }}
-        run: |
-          if [ -n "$NO_MACHINE" ]; then MACOS=; fi # no macOS test ran: its report is not missing
-          .github/e2e/reports.sh frontend/web/blobs linux-1 linux-2 linux-3 $MACOS
+          WEBKIT: ${{ !github.event.pull_request.draft && needs.no-machine-webkit-again.outputs.none != 'true' && 'macos-webkit' || '' }}
+          CHROMIUM: ${{ github.event_name != 'pull_request' && needs.no-machine-chromium-again.outputs.none != 'true' && 'macos-chromium' || '' }}
+        run: .github/e2e/reports.sh frontend/web/blobs linux-1 linux-2 linux-3 $WEBKIT $CHROMIUM
       - name: Merge the page tests' reports
         if: ${{ !cancelled() }}
         working-directory: frontend/web
@@ -531,29 +641,24 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
-          NO_MACHINE: ${{ needs.no-machine-again.outputs.none }}
-          WHY: ${{ needs.no-machine.outputs.why }}
-          WHY_AGAIN: ${{ needs.no-machine-again.outputs.why }}
         run: |
           mkdir -p logs
-          : > logs/summary.txt
-          # Said first: that macOS gave no answer, and why.
-          said=
-          if [ -n "$NO_MACHINE" ]; then
-            if jq -e '[.rust, .product, .pages] | all(.result == "success")' <<<"$NEEDS" >/dev/null; then
-              said="no macOS machine was given, no test failed"
-            else
-              said="no macOS machine was given, so no macOS test ran; the Linux jobs did not all pass, see below"
-            fi
-          elif [ -n "$WHY" ]; then
-            said="macos ended without a result and was not asked for again: $WHY"
-          elif [ -n "$WHY_AGAIN" ]; then
-            said="macos-again ended without a result: $WHY_AGAIN"
-          fi
-          if [ -n "$said" ]; then
-            echo "$said" >> logs/summary.txt
-            echo "::error title=no answer from macOS::$said"
-          fi
+          # Said first: each part that macOS gave no answer for, and why.
+          jq -r "$MACOS_PASSED"'
+            def no_machine($part): .["no-machine-\($part)-again"].outputs.none == "true";
+            (([.rust, .product, .pages] | all(.result == "success"))
+              and ([("rust", "webkit", "chromium") as $part | no_machine($part) or part_passed($part)] | all)) as $rest_passed
+            | ("rust", "webkit", "chromium") as $part
+            | .["no-machine-\($part)"].outputs.why as $why
+            | .["no-machine-\($part)-again"].outputs.why as $why_again
+            | if no_machine($part) and $rest_passed then
+                "no macOS machine was given for macos-\($part), no test failed: start the job macos-\($part) again, alone (docs/design/next/code.md section 6)"
+              elif no_machine($part) then
+                "no macOS machine was given for macos-\($part), so none of its tests ran; the other jobs did not all pass, see below"
+              elif $why then "macos-\($part) ended without a result and was not asked for again: \($why)"
+              elif $why_again then "macos-\($part)-again ended without a result: \($why_again)"
+              else empty end' <<<"$NEEDS" > logs/summary.txt
+          sed 's/^/::error title=no answer from macOS::/' logs/summary.txt
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS" >> logs/summary.txt
           if [ -s frontend/web/report.json ]; then
             node .github/e2e/report.mjs frontend/web/report.json >> logs/summary.txt
@@ -577,14 +682,16 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft || false }}
         run: |
           jq -e --argjson draft "$DRAFT" "$MACOS_PASSED"'
-            (macos_passed or ($draft and .macos.result == "skipped" and .["macos-again"].result == "skipped"))
+            (if $draft then [("rust", "webkit", "chromium") as $part | .["macos-\($part)", "macos-\($part)-again"].result] | all(. == "skipped")
+             else macos_passed end)
             and ([.rust, .product, .pages] | all(.result == "success"))' <<<"$NEEDS"
 
   # Read this one before a merge, and require it by this name. GitHub takes a skipped check for a
   # passed one, so this job is never skipped.
   whole-suite:
     if: ${{ always() }}
-    needs: [rust, macos, macos-again, product, pages, result]
+    needs: [rust, product, pages, result, macos-rust, macos-rust-again,
+      macos-webkit, macos-webkit-again, macos-chromium, macos-chromium-again]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -527,18 +527,20 @@ A push to a pull request ends its older run. On `main` and a `release/x.y` a run
 to its end and one more waits; a later push takes the waiting one's place. **A commit without a run
 of its own is unknown, not green.**
 
-Only pushes to `main` save the mise and Rust caches. Two sets of builds would compete for
-the repository's 10 GB. Other runs can still restore existing caches.
+Only pushes to `main` save the mise and Rust caches, on macOS `macos-rust` alone. Two sets of builds
+would compete for the repository's 10 GB. Other runs can still restore existing caches.
 
 | Job | What it runs |
 |---|---|
 | `rust` | `cargo check --workspace --all-targets --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest, the tests of the client's bundled documents |
 | `product` | The isolated release, the product-path case on it, and its installer (`packaging/test/run.sh`) |
 | `pages` | The Playwright specs on Chromium and WebKit, in shards, each a share of the tests (`fullyParallel`) |
-| `macos` | On macOS, on one machine: `cargo test`, the client's own `cargo test`, the isolated release and the product-path case, then the Playwright specs on WebKit, plus Chromium on pushes and manual runs. The specs run also when a Rust test failed |
-| `macos-again` | The steps of `macos`, on a machine asked for once more; only when GitHub gave `macos` none (below). `no-machine`, a short job on Linux, finds that out, and `no-machine-again` the same of `macos-again` |
+| `macos-rust` | On macOS: `cargo test`, the client's own `cargo test`, the isolated release and the product-path case |
+| `macos-webkit` | On macOS: the Playwright specs on WebKit |
+| `macos-chromium` | On macOS: the Playwright specs on Chromium, on pushes and manual runs only |
+| `macos-*-again` | The steps of `macos-*`, on a machine asked for once more; only when GitHub gave that part none (below). `no-machine-*`, a short job on Linux, finds that out, and `no-machine-*-again` the same of `macos-*-again` |
 | `result` | The page tests' reports of all shards and systems merged (it fails when one is missing), and one answer for the jobs that were to run: on a draft, those of Linux |
-| `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of `macos` and `macos-again`, the one that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped |
+| `whole-suite` | **The one check to read before a merge.** Green only when every job above ran and passed, on both systems; of each part on macOS, the one of its two jobs that got a machine. It fails on a draft, a fork and a cancelled run, and when any other job was skipped, but for `macos-chromium` on a pull request |
 
 On both systems, the [acceptance machine](accept-ec2.md)'s own offline tests
 (`accept_machine`, feature `rig-tests`) run only when its `tests/accept/machine/` directory,
@@ -548,24 +550,30 @@ the same branch. It includes these tests on manual runs and whenever the compari
 the first push of a branch.
 
 The macOS half is there because the product is used on a Mac: a caller's process, the process
-tests and WebKit are the system's own. It is one job because GitHub does not always have a
-machine to give: a job that gets none in 15 minutes is ended. An account has 5 macOS jobs at once
-in all its repositories; a draft pull request takes none. **Open a pull request as a draft, and
-mark it ready when the work is done**: a push to a ready one takes a macOS job each time.
+tests and WebKit are the system's own. Its parts run at the same time, so a run takes as long as its
+longest part: as one job it took about an hour for a pull request and an hour and a half for a push.
+GitHub does not always have a machine to give: a job that gets none in 15 minutes is ended. On
+2026-12-26 this half was two jobs, in 10 of 20 runs one of them got no machine and nothing asked for
+a second, so they were made one; now each part asks a second time for itself. An account has 5 macOS
+jobs at once in all its repositories: a pull request takes two, a push or a manual run three, a
+draft none. **Open a pull request as a draft, and mark it ready when the work is done**: a push to a
+ready one takes two macOS jobs each time.
 A pull request from a fork runs nothing: whoever takes it reads it first and pushes it to a branch
 here. A new target or an edit of the text gives a pull request no run. The perf suite
 (`perf/perf.config.ts`) is not in CI.
 
-**A machine is asked for once more; no test is run again.** The first step of `macos` writes the
-output `began`. What follows is decided by it, not by the word GitHub has for the result:
+**A machine is asked for once more; no test is run again.** Each part P (`rust`, `webkit`,
+`chromium`) has its own chain, `macos-P`, `no-machine-P`, `macos-P-again`, `no-machine-P-again`: one
+that waits for its second machine holds up no other. The first step of `macos-P` writes the output
+`began`. What follows is decided by it, not by the word GitHub has for the result:
 
-| `needs.macos.result` | `began` | What it was | What follows |
+| `needs.macos-P.result` | `began` | What it was | What follows |
 |---|---|---|---|
-| `success` | there | It passed | `macos-again` is skipped |
-| `failure` | there or not | A step failed, or the machine was lost | Red; `macos-again` is skipped |
-| `skipped` | not there | A draft, a fork | `macos-again` is skipped |
-| any other (`cancelled`, `abandoned`) | there | It began and was stopped, by its limit for one | Red; `macos-again` is skipped |
-| any other | not there | No machine, or a job that was killed before it handed `began` on | `no-machine` reads GitHub's record of the job. It proves that there was no machine: `macos-again` runs. Else: red, and `macos-again` is skipped |
+| `success` | there | It passed | `macos-P-again` is skipped |
+| `failure` | there or not | A step failed, or the machine was lost | Red; `macos-P-again` is skipped |
+| `skipped` | not there | A draft, a fork; for Chromium, any pull request | `macos-P-again` is skipped |
+| any other (`cancelled`, `abandoned`) | there | It began and was stopped, by its limit for one | Red; `macos-P-again` is skipped |
+| any other | not there | No machine, or a job that was killed before it handed `began` on | `no-machine-P` reads GitHub's record of the job. It proves that there was no machine: `macos-P-again` runs. Else: red, and `macos-P-again` is skipped |
 
 A job that got no machine has had the result `abandoned`, which GitHub does not document, and no
 outputs. The record is read because a missing `began` is no proof: a job's outputs are evaluated
@@ -579,14 +587,29 @@ of that name, `status` `completed`, `conclusion` `cancelled`, `runner_id` the nu
 empty list. That is how GitHub recorded such jobs on 2026-12-26. A job still in the queue showed a
 `runner_id` of 0 as well, or null, so those two fields alone prove nothing. The record is read up to
 six times, 15 seconds apart. A field that is missing, a contradiction, two jobs of the name or a
-record that stays unfinished is no proof. Only `no-machine` and `no-machine-again` may read the runs
+record that stays unfinished is no proof. Only the `no-machine` jobs may read the runs
 (`actions: read`), and they check nothing out; `result` has their verdicts and asks GitHub nothing.
 
-When neither got a machine the run is red, and the first line of `result`'s summary, and an error on
-the run's page, say so: `no macOS machine was given, no test failed` (or, when a Linux job did not
-pass, that no macOS test ran). When it is not proven, that line gives the reason. When `macos-again`
-passed, `macos` stays cancelled in the list of jobs and GitHub shows the run as failed: `whole-suite`
-is what counts.
+When a part got no machine twice the run is red, and the first lines of `result`'s summary, and an
+error on the run's page, say so for each such part: `no macOS machine was given for macos-webkit, no
+test failed`, and which job to start again (or, when another job did not pass, that none of that
+part's tests ran). When it is not proven, the line gives the reason. When `macos-P-again` passed,
+`macos-P` stays cancelled in the list of jobs and GitHub shows the run as failed: `whole-suite` is
+what counts.
+
+**A part that got no machine twice is started again, alone.** None of its tests ran, so this is no
+second try of a test. Whoever waits for the run looks that `result` says that no test failed, and
+starts the part's first job, `macos-P`: `gh run rerun --job DATABASE_ID`, with the id from
+`gh run view ID --json jobs --jq '.jobs[] | {name, databaseId}'`. The jobs that hang on it come
+along: its second ask, `result` and `whole-suite`. Never `gh run rerun ID --failed`: GitHub counts a
+first job without a machine as failed also when the part's second passed, and would run that part's
+tests again. A run started again keeps its commit and its concurrency group: an old one would cancel
+the newer run of its pull request, and on `main` or a `release/x.y` take the place of a run that
+waits. So a part is started again only in the newest run of its pull request or branch, for its
+present head, and while no other run of it is under way or waiting; an older run is left as it is.
+Several such parts are started one after the other, each when the run has ended and after another
+look at all this, and none once a test has failed. It needs the page tests' reports of the first
+attempt, which are kept 3 days: after that a new run is needed.
 
 **Merge only when green, and only what the user said yes to** (README section 5.6). This
 repository's own steps:
@@ -636,9 +659,9 @@ Agents have the owner's sign-in, which can change these settings, push a tag and
 
 **The seven tests macOS in CI skips.** GitHub's macOS runs with SIP off, so a system program's
 environment is not withheld there. The seven tests about a withheld one are skipped on it, by
-exact name, in `macos`'s step; on Linux they run. Before each merge into `main` or a `release/x.y`
-the team that wants it runs them on a Mac with SIP on, on the very commit to merge, and puts the
-result in the merge request's thread:
+exact name, in `macos-rust`'s step; on Linux they run. Before each merge into `main` or a
+`release/x.y` the team that wants it runs them on a Mac with SIP on, on the very commit to merge, and
+puts the result in the merge request's thread:
 
 ```sh
 cargo test -p workriver-sidecar -p workriver --lib --test process --no-fail-fast -- --exact \
@@ -665,12 +688,12 @@ for the limits in the close tests.
 
 **The client's window tests are not in CI** (`frontend/desktop/src-tauri/tests/window.rs` and
 `terminal.rs`): they drive the packaged application's window. Who changes the client runs them on
-a Mac ([client.md](client.md) section 4). Its other tests are steps of `rust` and `macos`.
+a Mac ([client.md](client.md) section 4). Its other tests are steps of `rust` and `macos-rust`.
 
 **The deadlines of a close, in real time.** One test holds a close to its 3 s and 5 s on the
 machine's own clock, with a real harness (`host::tests::in_real_time_a_close_on_a_slow_table_keeps_its_deadlines`,
 macOS). A machine that stalls across a deadline makes it red though the close is right, so it is
-not in the suite: `macos` runs it in a step of its own. What a close does and says is tested
+not in the suite: `macos-rust` runs it in a step of its own. What a close does and says is tested
 without the machine's clock (`process/tests.rs`).
 
 **A test that fails now and then.** In CI, and only there, a failed page test is run once more
@@ -679,7 +702,7 @@ in its summary and in a warning, and its trace is in the report. The manager rec
 something to cure. What fails twice fails the run, and a run is not started again to turn it
 green. The Rust tests are not run again. The product path is run once more in the same way, but
 `result` does not have its report: **look for the word "flaky" in the summaries of `product` and
-`macos` (or `macos-again`)**, on a green run too.
+`macos-rust` (or `macos-rust-again`)**, on a green run too.
 For each fix, identify and remove the cause (the user, 2026-12-13). A retry,
 a longer timeout, an added wait or a weaker assertion does not count as a fix.
 
@@ -726,7 +749,7 @@ Reading a run with `gh`:
 - The page tests' report, with the traces of what was run again and the failed tests'
   attachments: `gh run download <id> -n pages-report -D <dir>`, then
   `pnpm exec playwright show-report <dir>`. The other jobs' whole output:
-  `-n rust-output`, `macos-output` (or `macos-again-output`), `product-output`.
+  `-n rust-output`, `macos-rust-output` (or `macos-rust-again-output`), `product-output`.
 
 ## 7. Branches and releases
 
