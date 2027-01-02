@@ -759,6 +759,7 @@ fn an_answer_to_another_list_than_the_present_one_changes_nothing() {
 /// line to look at. The commit is the one the copy here holds, or nothing is told.
 #[test]
 fn a_merge_is_told_of_by_the_line_s_machine_and_by_the_commit_the_copy_holds() {
+    if crate::alone::in_parent() { return }
     let r = Rig::new();
     let (t, w) = (r.w.team("t"), &r.w);
     let [line, empty, unread, before, none, last] = [0; 6].map(|_| w.line(&t, &w.remote));

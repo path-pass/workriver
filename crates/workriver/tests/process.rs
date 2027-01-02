@@ -1870,6 +1870,7 @@ impl Drop for Owner {
 
 /// A daemon in a process of its own, ended by its guard.
 struct DaemonProcess {
+    data: PathBuf,
     port: u16,
     child: Option<Child>,
 }
@@ -1884,7 +1885,7 @@ impl DaemonProcess {
         c.arg("--daemon").arg(data).arg(port.to_string());
         c.args(args);
         // Its owner as soon as it exists: whatever fails after this ends it.
-        DaemonProcess { port, child: Some(c.stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap()) }
+        DaemonProcess { data: data.to_owned(), port, child: Some(c.stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap()) }
     }
 
     /// Stops it (SIGSTOP, through its handle): it handles nothing until it is killed.
@@ -1895,7 +1896,9 @@ impl DaemonProcess {
     fn kill(&mut self) {
         if self.child.is_none() { return }
         self.reap();
-        node::reserve_again(self.port).unwrap();
+        node::released(&self.data, node::DATA_LOCKS);
+        node::released(&self.data, node::MACHINE_LOCK);
+        node::reserve_released(self.port);
     }
 
     fn reap(&mut self) {

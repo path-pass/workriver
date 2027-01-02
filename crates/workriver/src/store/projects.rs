@@ -726,6 +726,7 @@ mod tests {
     /// merge once the file is upgraded, and is otherwise as it was.
     #[test]
     fn every_project_of_an_earlier_file_asks_the_user_before_a_merge() {
+        if crate::alone::in_parent() { return }
         use crate::store::{Error, schema::schema_at};
         use workriver_unit::Backend;
 
