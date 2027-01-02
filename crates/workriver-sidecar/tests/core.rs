@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use workriver_sidecar::core::{EXIT_UNAUTHORIZED, Effect, Input, MINUTE, Retry, Timer, WINDOW};
 use workriver_sidecar::file::{EntryKind, EntryWrite, Reader, Tx};
 use workriver_sidecar::protocol::{CloseOutcome, EntryState, FromDaemon, Given, Live, Settled, ToDaemon, TurnHow};
@@ -2363,7 +2363,7 @@ fn joined_delta_pieces_keep_no_frame_and_the_line_that_gives_them_out_keeps_its_
     let up = json!({"t": "up", "session": "s1", "model": "m", "version": "v"});
     assert_eq!(raws, vec![up.to_string().into_bytes(), say.to_string().into_bytes()]);
     let deltas: Vec<&str> = rows.iter().filter(|x| x.kind == "delta").map(|x| x.body["text"].as_str().unwrap()).collect();
-    assert_eq!(deltas, vec!["ab", "c"]);
+    assert_eq!(deltas, vec!["abc"]);
 }
 
 #[test]
@@ -2382,6 +2382,129 @@ fn a_piece_the_adapter_holds_is_given_out_at_the_flush_and_at_the_end() {
         assert_eq!(text, "last piece", "{end}");
         assert!(rows_of(&r, true).iter().all(|x| x.kind != "delta" || x.raw.is_none()));
     }
+}
+
+// ---- pieces joined in one row (sidecar.md 4.1) --------------------------------------------
+
+/// A streamed piece as an adapter gives one, of any item and `of`.
+fn piece(item: Value, of: &str, text: &str) -> Value {
+    json!({"t": "delta", "item": item, "of": of, "text": text})
+}
+
+/// The `delta` rows committed: each its `seq`, turn, item, `of` and text.
+fn pieces(r: &Rig) -> Vec<(u64, u32, Value, String, String)> {
+    let s = |v: &Value| v.as_str().unwrap().to_owned();
+    r.rows().into_iter().filter(|x| x.kind == "delta").map(|x| (x.seq, x.turn, x.body["item"].clone(), s(&x.body["of"]), s(&x.body["text"]))).collect()
+}
+
+/// The texts alone.
+fn texts(r: &Rig) -> Vec<String> {
+    pieces(r).into_iter().map(|p| p.4).collect()
+}
+
+/// The pieces of one item within one batch are one row, which has the `seq` and the time of the
+/// first; no `seq` is left out, and the batch is committed when it was before: 100 ms after its
+/// first row. A piece after the flush begins a new row. Red: a row for each piece; a `seq` taken
+/// for a piece that was joined; a timer set again by each piece.
+#[test]
+fn the_pieces_of_one_item_in_a_batch_are_one_row() {
+    let mut r = Rig::new(1);
+    r.up();
+    let head = r.rows().last().unwrap().seq;
+    r.clear();
+    for text in ["one ", "", "\"two\"\n", "三"] {
+        r.harness(piece(json!("a"), "message", text));
+    }
+    let timers = |r: &Rig| r.effects.iter().filter(|e| matches!(e, Effect::SetTimer(Timer::Flush, d) if *d == Duration::from_millis(100))).count();
+    assert_eq!((timers(&r), r.rows().len()), (1, 0));
+    r.harness(json!({"t": "say", "text": "whole"}));
+    r.step(Input::Timer(Timer::Flush));
+    r.harness(piece(json!("a"), "message", "late"));
+    assert_eq!(timers(&r), 2);
+    r.step(Input::Timer(Timer::Flush));
+    assert_eq!(texts(&r), ["one \"two\"\n三", "late"]);
+    assert_eq!(r.rows().iter().map(|x| x.seq).collect::<Vec<_>>(), [head + 1, head + 2, head + 3]);
+    assert!(r.rows()[0].at < r.rows()[1].at, "the time of its first piece");
+}
+
+/// A piece joins the newest row alone, `frame` rows passed over, and only one of its own item,
+/// `of` and turn: none moves before a row it followed. Red: a piece joined with an older row of
+/// its item; two parts of one item, two turns or two items with no name in one row; a `frame`
+/// row that parts two pieces.
+#[test]
+fn a_piece_joins_only_the_newest_row_and_only_its_own() {
+    let frame = json!({"t": "resolved", "req": 99});
+    let a = |text: &str| piece(json!("a"), "message", text);
+    for (name, lines, want) in [
+        ("two items at once", vec![a("1"), piece(json!("b"), "message", "x"), a("2"), a("3")], vec!["1", "x", "23"]),
+        ("two parts of one item", vec![a("1"), piece(json!("a"), "reasoning", "x"), a("2")], vec!["1", "x", "2"]),
+        ("a frame row between", vec![a("1"), frame.clone(), frame, a("2")], vec!["12"]),
+        ("another row between", vec![a("1"), json!({"t": "unheard-of"}), a("2")], vec!["1", "2"]),
+        ("after its whole", vec![a("1"), json!({"t": "say", "text": "12"}), a("2")], vec!["1", "2"]),
+        ("a row with a notice between, of one line", vec![a("1"), json!({"t": "mixed", "item": "a"})], vec!["1", "x"]),
+        ("no item", vec![piece(Value::Null, "message", "1"), piece(Value::Null, "message", "2"), piece(json!(""), "message", "3"), piece(json!(""), "message", "4")], vec!["1", "2", "3", "4"]),
+    ] {
+        let mut r = Rig::new(1);
+        r.up();
+        r.clear();
+        let odd = lines.iter().filter(|l| l["t"] == "resolved").count();
+        for l in lines {
+            r.harness(l);
+        }
+        r.step(Input::Timer(Timer::Flush));
+        assert_eq!(texts(&r), want, "{name}");
+        let seqs: Vec<u64> = r.rows().iter().map(|x| x.seq).collect();
+        assert!(seqs.windows(2).all(|p| p[0] + 1 == p[1]), "{name}: {seqs:?}");
+        assert_eq!(r.rows().iter().filter(|x| x.kind == "frame").count(), odd, "{name}");
+    }
+}
+
+/// A turn's start and end are rows of their own, so the pieces of two turns are never one row,
+/// though an item's name can come again. Red: a piece of turn 2 in a row of turn 1.
+#[test]
+fn a_piece_of_another_turn_begins_a_row() {
+    let mut r = Rig::new(1);
+    r.up();
+    for h in ["h1", "h2"] {
+        r.harness(json!({"t": "started", "turn": h}));
+        r.harness(piece(json!("a"), "message", h));
+        r.harness(json!({"t": "ended", "turn": h, "how": "completed"}));
+    }
+    r.step(Input::Timer(Timer::Flush));
+    assert_eq!(pieces(&r).into_iter().map(|p| (p.1, p.4)).collect::<Vec<_>>(), [(1, "h1".into()), (2, "h2".into())]);
+}
+
+/// A joined row's body stays below 64 KiB as it is stored, with JSON's escapes, whatever the
+/// pieces are; the text is whole across the rows. One piece alone is never cut. Red: the bound
+/// counted on the text, which the escapes of a control character make six times as long.
+#[test]
+fn a_joined_body_stays_below_its_bound_as_it_is_stored() {
+    const BOUND: usize = 64 * 1024;
+    for text in ["plain text ", "\u{1}\u{2}", "\"\\\n", "字🙂"] {
+        let mut r = Rig::new(1);
+        r.up();
+        r.clear();
+        let n = 3 * BOUND / text.len();
+        for _ in 0..n {
+            r.harness(piece(json!("a"), "message", text));
+        }
+        r.step(Input::Timer(Timer::Flush));
+        let sizes: Vec<usize> = r.rows().iter().map(|x| x.body.to_string().len()).collect();
+        let one = serde_json::to_string(text).unwrap().len() - 2;
+        let (last, full) = sizes.split_last().unwrap();
+        assert!(full.len() > 1 && full.iter().all(|s| *s < BOUND && *s + one >= BOUND), "{text:?}: {sizes:?}");
+        assert!(*last < BOUND);
+        assert!(texts(&r).concat() == text.repeat(n), "{text:?}");
+    }
+    let mut r = Rig::new(1);
+    r.up();
+    r.clear();
+    let big = "x".repeat(BOUND);
+    for text in ["a", &big, "b"] {
+        r.harness(piece(json!("a"), "message", text));
+    }
+    r.step(Input::Timer(Timer::Flush));
+    assert!(texts(&r) == ["a", &big, "b"]);
 }
 
 // ---- a request that holds nothing, and its limit (sidecar.md 4.5, 14.1.3 commit 2) ------

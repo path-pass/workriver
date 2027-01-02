@@ -70,7 +70,8 @@ pub mod fake {
     //! `answer_refused {instance}` (a word about the answer written to the request of that
     //! number; never read by `req`); `say {text}`; `unusable {reason, text?, id | turn}` (`id`:
     //! the entry whose write was answered so; `turn`: the harness turn that failed so); `usable`;
-    //! `delta {text}`; `compacted`; `mixed` (two facts of one line: `compacted`, then output);
+    //! `delta {text, item?, of?}`; `compacted`; `mixed {item?}` (two facts of one line:
+    //! `compacted`, then output);
     //! `tool {item, phase, title, pid?}` (a command's item); `background {text, count?}` (what
     //! runs in the background now: `count` 1 unless said; a blank `text` is nothing).
 
@@ -275,7 +276,7 @@ pub mod fake {
                 "answer_refused" => Fact::AnswerRefused { instance: instance() },
                 "say" => row("message", json!({"item": "m", "of": "message", "text": s("text")})),
                 // A streamed piece of a message's text.
-                "delta" => return vec![Fact::Streamed, row("delta", json!({"item": "m", "of": "message", "text": s("text")}))],
+                "delta" => return vec![Fact::Streamed, row("delta", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": v.get("of").unwrap_or(&json!("message")), "text": s("text")}))],
                 // A command's item, with the process the harness gives for it (4.3, 97).
                 "tool" => row("tool", json!({"item": s("item"), "tool": "command", "phase": s("phase"), "title": s("title"), "pid": v.get("pid")})),
                 "unusable" => Fact::Unusable {
@@ -298,7 +299,7 @@ pub mod fake {
                 "background" => return vec![row("other", json!({"native": v})), Fact::Background(Background::new(&s("text"), v["count"].as_u64().unwrap_or(1) as u32))],
                 "compacted" => Fact::Compacted,
                 // Two facts of one line: a row with a notice, then output.
-                "mixed" => return vec![Fact::Compacted, row("delta", json!({"item": "m", "of": "message", "text": "x"}))],
+                "mixed" => return vec![Fact::Compacted, row("delta", json!({"item": v.get("item").unwrap_or(&json!("m")), "of": "message", "text": "x"}))],
                 _ => row("other", json!({"native": v})),
             }]
         }

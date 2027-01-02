@@ -924,10 +924,17 @@ reason is in `sidecar.log`. No row is ever deleted from the file.
   delta of a kind the adapter does not know, or with no text or no item to name, is an
   `other` row with its frame, whole. What the user wants kept is the complete
   output, and that is the frame of the **completed item**, which is kept whole and holds
-  the whole text and output. So a `delta` row's `raw` is always NULL, and **an adapter
-  may join the pieces of several delta frames into one `delta` row** (4.3). What is not
-  kept: how the text was cut into pieces and when each came (the envelope of a delta
-  names the thread, the turn and the item, which the completed frame names too). The
+  the whole text and output. So a `delta` row's `raw` is always NULL, and **one `delta` row
+  holds the pieces of several delta frames**: the core adds a piece's text to the newest row
+  not yet committed, `frame` rows passed over, when that is a `delta` of the same item (one
+  with a name), `of` and turn, and its body stays below 64 KiB as it is stored, far from the
+  4 MiB above which a row is sent up in parts. A piece after any other row begins a row of its
+  own, so none stands before a row it followed. The row has the `seq` and the time of its
+  first piece; a piece that joins takes no `seq`. Both harnesses get it, and an adapter may
+  join pieces before that. (Counted after 35 hours of one installation: 1,763,004 such rows
+  would have been 692,796.) What is not
+  kept: how the text was cut into pieces and when each came within 100 ms (the envelope of a
+  delta names the thread, the turn and the item, which the completed frame names too). The
   pieces of an item that never completed (a turn cut by a crash) are in their `delta`
   rows as mapped text, with no frame. **What the use cases showed** (M3, 0.174.0): for an
   agent message, a reasoning summary, a reasoning text and a plan the completed item's
@@ -1098,7 +1105,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `state` | `state`; on the first after "up" also `session`, `runs_model?`, `runs_version?`, so that a replay gives the notice X11 needs. A model reported later goes in `runs_model` with the current state and turn | `state` |
 | `prompt` | `id` (the delivery's), `text`, `guide?` (the hash of the guide put before the text, 5.1) | — |
 | `message` | `item`, `text`, `phase?`, `questions?` (what the message asks without waiting, 5.5: each a `title` and its `options?`, which Codex gives as `null` for a question with no choices) | — |
-| `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
+| `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row, one piece or several joined (4.1) | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not, but for a picture's bytes in `output` (4.1). For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
 | `request` | `request`, `kind`, `item?`, `summary`, `cwd?` (where what it asks for runs, when the harness's frame says it, read by the adapter alone and never guessed: Codex's command approval's `cwd`, M1 and M13; its permissions request's, M15; a denied command's `action.cwd`, M20; none for Codex's file approval, M14, whose frame names none, or a question; none for Claude, whose `can_use_tool` names no directory, s4 and the SDK's `SDKControlPermissionRequest`; null when none), `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as parsed: an integer beyond 64 bits comes back as a float, `serde_json` without `arbitrary_precision`, for both harnesses; no request measured has one) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
@@ -1119,8 +1126,9 @@ for the adapter to give them: `guide` in `launch` and in `prompt`, `usage` and `
 `turn`, `expires` in `request`.
 
 Any body may carry `source`: the harness's own sub-agent the frame came from. Rows of
-`delta` are batched: the sidecar commits pending output rows at most every 100 ms; a row
-that has a notice, and every step of an entry, is committed at once.
+`delta` are batched: the sidecar commits pending output rows at most every 100 ms, and the
+pieces of one item that come within that time are joined (4.1); a row that has a notice, and
+every step of an entry, is committed at once.
 
 ### 4.4 What the sidecar holds, and when it acts
 

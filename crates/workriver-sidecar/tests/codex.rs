@@ -1430,7 +1430,7 @@ fn t9_a_delta_names_the_kind_of_its_item() {
         ("item/agentMessage/delta", "msg_1", "message"),
         ("item/plan/delta", "plan_1", "message"),
         ("item/reasoning/summaryTextDelta", "rs_1", "reasoning"),
-        ("item/reasoning/textDelta", "rs_1", "reasoning"),
+        ("item/reasoning/textDelta", "rs_2", "reasoning"),
         ("item/commandExecution/outputDelta", "call_1", "output"),
         ("item/fileChange/outputDelta", "call_2", "output"),
     ];

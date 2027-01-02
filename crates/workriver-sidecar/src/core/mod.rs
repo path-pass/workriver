@@ -30,6 +30,9 @@ pub use entries::a_close_of;
 
 /// Output rows are committed at most this often (4.3).
 pub const FLUSH: Duration = Duration::from_millis(100);
+/// The body of a `delta` row joined of several pieces stays below this, as it is stored (4.1):
+/// far from a page, above which a row is sent up in parts.
+const JOINED_BYTES: usize = 64 * 1024;
 /// `head` is sent at most this often (3.3).
 pub const HEAD: Duration = Duration::from_millis(200);
 /// An exit on a connection that has not yet had its `events` waits for it this long at most,
@@ -48,7 +51,8 @@ pub const WINDOW: usize = 256;
 
 /// Whether a row of `kind` keeps the frame it came from in `raw` (4.1, decisions 98 and
 /// 99): every frame but a streamed delta's, which keeps its mapped text only (the completed
-/// item's frame holds the whole). The one place this is decided.
+/// item's frame holds the whole), joined with the pieces beside it ([`Core::batch`]). The one
+/// place this is decided.
 pub fn keeps_raw(kind: &str) -> bool {
     kind != "delta"
 }
@@ -322,6 +326,8 @@ pub struct Core {
     file: String,
     /// Output rows not yet committed (4.3).
     batched: Vec<Row>,
+    /// The bytes of the newest `delta` row's body, as it is stored.
+    delta_bytes: usize,
     tx: Tx,
     flush_set: bool,
     head_set: bool,
@@ -418,6 +424,7 @@ impl Core {
             first: loaded.first,
             file: loaded.file.clone(),
             batched: Vec::new(),
+            delta_bytes: 0,
             tx: Tx::default(),
             flush_set: false,
             head_set: false,
@@ -588,12 +595,42 @@ impl Core {
         seq
     }
 
-    /// An output row with no notice, committed within [`FLUSH`].
+    /// An output row with no notice, committed within [`FLUSH`]. A piece that goes into the row
+    /// before it makes none, and takes no `seq`.
     fn batch(&mut self, kind: &str, body: Value) {
+        if kind == "delta" {
+            if self.join(&body) {
+                return;
+            }
+            self.delta_bytes = body.to_string().len();
+        }
         let row = self.make_row(kind, body);
         debug_assert!(notice_of(&row).is_none(), "a batched row has no notice");
         self.batched.push(row);
         self.flush_soon();
+    }
+
+    /// Adds a piece's text to the newest row not yet committed, `frame` rows passed over, where
+    /// that is a `delta` of the same item, `of` and turn with room for it (4.1). No piece goes
+    /// to an older row: it would stand before a row it followed.
+    fn join(&mut self, piece: &Value) -> bool {
+        // What the line under way gave with a notice is newer than every batched row.
+        if !self.tx.rows.is_empty() || piece["item"].as_str().is_none_or(str::is_empty) {
+            return false;
+        }
+        let Some(row) = self.batched.iter_mut().rev().find(|r| r.kind != FRAME) else { return false };
+        if row.kind != "delta" || row.turn != self.turn || row.body["item"] != piece["item"] || row.body["of"] != piece["of"] {
+            return false;
+        }
+        let (Value::String(text), Value::String(more)) = (&mut row.body["text"], &piece["text"]) else { return false };
+        // As stored, without its quotes: the row's own text is not encoded again for each piece.
+        let bytes = self.delta_bytes + piece["text"].to_string().len() - 2;
+        if bytes >= JOINED_BYTES {
+            return false;
+        }
+        text.push_str(more);
+        self.delta_bytes = bytes;
+        true
     }
 
     fn flush_soon(&mut self) {
