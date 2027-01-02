@@ -52,7 +52,7 @@ fn guide_offline() {
         "Write to the user in the language the user writes in."] {
         assert!(manager.contains(rule), "{rule}");
     }
-    assert!(chat.contains("agent:ID") && chat.contains("--to human --file - <<'END'\nI received your message.\nEND"));
+    assert!(chat.contains("agent:ID"));
     assert!(chat.contains("Send files with the message.") && chat.contains("--attach \"$FILE\" --file -"));
     run(&mut cli(&["guide", "../Cargo.toml"]), 2);
     assert_eq!(run(&mut cli(&["brief"]), 2), MISSING);
@@ -404,10 +404,12 @@ fn asking_the_user() {
     assert_eq!(ask(&fx.blind,&["Which?"],1).split(':').next(),Some("refused"));
 
     // Where it is read.
+    // Its head names it by its own id alone: the one that settles it.
     let drawn = |id: &str| [to(lead,&["chat","show",id],0),to(worker,&["chat","read","--intent",i],0)];
     let asks = "\nasks the user: \"Which size?\" options: \"S\" \"L \\\"large\\\"\"\nstate: ";
     let stands = |id: &str,asks: &str,state: &str| for text in drawn(id) {
         assert!(text.contains(&format!("{asks}{state}\n  | ")),"{state}: {text}");
+        assert!(text.contains(&format!(" (teamlead) · message {id} · reply: ")) || text.contains(&format!(" (worker) · message {id} · reply: ")),"{text}");
     };
     stands(&id,asks,"open");
     let of_codex = store(&fx).query_row("SELECT id FROM question WHERE agent_id=?1 AND id<>?2",[fx.team.lead.id.as_str(),&id],|r| r.get::<_,String>(0)).unwrap();

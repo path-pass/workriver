@@ -2079,7 +2079,7 @@ fn the_card_has_no_recipient_and_no_delivery() {
     let theirs = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager));
     let mut manager = theirs["message"].clone();
     let head = manager.as_object_mut().unwrap().remove("head").unwrap();
-    assert_eq!(head, format!("[workriver] from workriver · message {card} · about todo {t} · reply: --project {p}"));
+    assert_eq!(head, format!("[workriver] from workriver · message {card} · about todo {t} · reply: --project {p} --thread {card}"));
     assert_eq!((manager, &theirs["records"]), (m, &mine["records"]), "the manager reads the same, its to-do part included");
     for (who, token) in [("the teamlead", fx.teamlead.as_str()), ("a worker", fx.worker.as_str()), ("a blind reviewer", fx.blind.as_str()), ("a worker of another intent", fx.other_worker.as_str())] {
         let a = get(s.port, &format!("/api/messages/{card}"), token);

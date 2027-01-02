@@ -83,13 +83,10 @@ impl Message {
             Channel::Project(p) => format!("--project {p}"),
             Channel::Intent(i) => format!("--intent {i}"),
         };
-        let thread = match (&self.place.root, &self.author) {
-            (Some(root), _) => format!(" --thread {root}"),
-            (None, Author::System) if !blind => String::new(),
-            (None, _) => format!(" --thread {}", self.id),
-        };
+        let thread = self.place.root.as_ref().unwrap_or(&self.id);
         let mut about = String::new();
-        if let Some(record) = &self.record {
+        // A question's card is no notice: its record is who asked, named already.
+        if let Some(record) = self.record.as_ref().filter(|r| r.kind != "question") {
             // Task cards distinguish events on the page. Each names the same kind of record.
             let kind = match record.kind.as_str() {
                 "assigned" | "delivered" | "gate" | "gate_answered" => "task",
@@ -99,7 +96,7 @@ impl Message {
             };
             about = format!(" · about {kind} {}", record.id);
         }
-        format!("[workriver] from {who} · message {}{about} · reply: {channel}{thread}{to}", self.id)
+        format!("[workriver] from {who} · message {}{about} · reply: {channel} --thread {thread}{to}", self.id)
     }
 }
 
