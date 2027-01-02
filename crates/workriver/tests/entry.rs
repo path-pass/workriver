@@ -15,6 +15,8 @@ mod product;
 mod harnesses;
 #[path = "entry/brief.rs"]
 mod brief;
+#[path = "entry/rules.rs"]
+mod rules;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
@@ -509,6 +511,11 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/projects/{p}/todos?state=archived")),
         ("POST", format!("/api/projects/{p}/todos")),
         ("GET", format!("/api/projects/{p}/put-off")),
+        ("GET", format!("/api/projects/{p}/rules")),
+        ("POST", format!("/api/projects/{p}/rules")),
+        ("POST", format!("/api/projects/{p}/rules/propose")),
+        ("POST", format!("/api/rules/{}/accept", workriver::ids::RulesId::new())),
+        ("POST", format!("/api/rules/{}/decline", workriver::ids::RulesId::new())),
         ("POST", "/api/findings/together".into()),
         ("POST", "/api/findings/drop".into()),
         ("GET", format!("/api/todos/{todo}")),
@@ -4322,6 +4329,11 @@ fn a_typed_name_resolves_through_the_readers_rows() {
 /// none, and one closed; and on this one a `codex` with a message waiting, whose process the
 /// service finds ended.
 fn waiting_for_the_user() -> Fx {
+    waiting_for_the_user_and(|_, _| ())
+}
+
+/// [`waiting_for_the_user`], with `extra` written to the records after it.
+fn waiting_for_the_user_and(extra: impl FnOnce(&World, &Team)) -> Fx {
     Fx::with(|w, team, _| {
         let scope_post = |text: &str| {
             w.n.b
@@ -4353,6 +4365,7 @@ fn waiting_for_the_user() -> Fx {
             sent_to(w, &place, &a.id, messages);
             w.n.raw().execute("UPDATE agent SET unusable_reason = ?1, unusable_since = ?2, state = ?3 WHERE id = ?4", workriver::store::rusqlite::params![reason, since, state, a.id.as_str()]).unwrap();
         }
+        extra(w, team);
     })
 }
 
@@ -4728,19 +4741,27 @@ fn a_project_s_reads_carry_its_manager_and_its_ended_count() {
 /// leaves when its source settles).
 #[test]
 fn a_gate_of_an_abandoned_intent_needs_nobody() {
-    let (fx, s, user) = serve_fx(waiting_for_the_user());
-    let p = fx.w.project.as_str();
-    let gates = || ok(get(s.port, "/api/needs", &user))["gates"].as_array().unwrap().len();
+    // The intent's teamlead is closed from the start. To one that lives the abandoning is a message,
+    // and the user may be told that it did not take effect, at any moment after it or never: one
+    // unread more, between two of the reads here.
+    let (fx, s, user) = serve_fx(waiting_for_the_user_and(|w, team| w.n.set_life(&team.lead.id, "closed", true)));
+    let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
+    // The gates, and whether this intent is there as one without a teamlead.
+    let needs = || {
+        let needs = ok(get(s.port, "/api/needs", &user));
+        let leads = needs["leads"].as_array().unwrap().iter().map(|l| l["intent"].clone()).collect::<Vec<_>>();
+        (needs["gates"].as_array().unwrap().len(), leads)
+    };
     let number = || ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["needs"].clone();
     let unread = || walk(&s, "/api/unread", &user, 200).iter().filter(|m| m["project"] == json!(p)).count() as u64;
     let counted = || {
         let row = ok(get(s.port, "/api/projects", &user))["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p)).unwrap()["under_way"].as_u64().unwrap();
         (row, ok(get(s.port, &format!("/api/projects/{p}/sidebar"), &user))["ended"].as_u64().unwrap())
     };
-    assert_eq!((gates(), number()), (1, json!(unread() + 1)));
+    assert_eq!((needs(), number()), ((1, vec![json!(i)]), json!(unread() + 2)));
     let (under_way, ended) = counted();
-    ok(post(s.port, &format!("/api/intents/{}/abandon", fx.team.intent.as_str()), &user, &json!({})));
-    assert_eq!((gates(), number()), (0, json!(unread())), "the gate needs nobody now");
+    ok(post(s.port, &format!("/api/intents/{i}/abandon"), &user, &json!({})));
+    assert_eq!((needs(), number()), ((0, vec![]), json!(unread())), "the gate needs nobody now");
     // The intent is counted as ended now, not as under way.
     assert_eq!(counted(), (under_way - 1, ended + 1));
     assert_eq!(ended + 1, whole(&s, &format!("/api/projects/{p}/intents?state=ended"), &user).len() as u64);
@@ -4912,7 +4933,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
 }
 
 /// A page of messages carries each record its cards show once, by id, however many messages name
-/// it, and it is read and held once while the page is made (R7, R8, R10, R21); of a record, what a
+/// it, and it is read and held once while the page is made (R2b, R7, R8, R10, R21); of a record, what a
 /// card draws and no more. Each record here has a text or a title of its own that is long.
 #[test]
 fn a_page_carries_reads_and_holds_each_record_once() {
@@ -4939,7 +4960,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
             let got = got.unwrap()?;
             let r = &got.records;
             assert!(r.approvals.is_empty());
-            let held = format!("{:?}{:?}{:?}", r.tasks, r.findings, r.todos).len();
+            let held = format!("{:?}{:?}{:?}{:?}", r.tasks, r.findings, r.todos, r.rules).len();
             let wire = serde_json::to_value(workriver::http::wire::chat::MessageItems::from(&got)).unwrap();
             Ok::<_, workriver::access::Error>(Page { kinds: page.into_iter().filter_map(|m| m.record.map(|r| r.kind)).collect(), beside: wire.to_string().len() - texts, wire, held, reads })
         }).unwrap()
@@ -4960,7 +4981,7 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     assert!(got.held < title.len() + 8 * 1024, "{} bytes held", got.held);
     assert_eq!(got.reads, 1);
     assert_eq!(keys(&got.wire["items"][0]["record"]), set(&["kind", "id"]));
-    assert_eq!(keys(&got.wire["records"]), set(&["tasks", "findings", "todos", "approvals"]));
+    assert_eq!(keys(&got.wire["records"]), set(&["tasks", "findings", "todos", "rules", "approvals"]));
     let card = &got.wire["records"]["tasks"][task.as_str()];
     let always = ["id", "intent", "no", "kind", "title", "state", "agent", "thread_root", "reviewed_sha", "result", "subkind"];
     assert_eq!(keys(card), set(&always));
@@ -5016,6 +5037,18 @@ fn a_page_carries_reads_and_holds_each_record_once() {
     assert!(got.beside < 20 * got.kinds.len() * EACH, "{} bytes", got.beside);
     assert_eq!(got.reads, 1);
     assert_eq!(keys(&got.wire["records"]["todos"][todo.as_str()]), set(&["id", "intent"]));
+
+    // A suggested text of the rules and the notice of its answer, both of one version, over and
+    // over: which of the three texts it is, and nothing of what it says.
+    let p = projects::propose_rules(w.n.b, &w.mc, &w.project, projects::Audience::Leads, 0, &"rule ".repeat(3000), "why", &w.work()).unwrap();
+    projects::answer_rules(w.n.b, &w.user, &p.id, true, &w.work()).unwrap();
+    let thread = workriver_chat::Place::thread(workriver_chat::Channel::Project(w.project.clone()), p.message);
+    let got = page(&thread, 20, "FROM project_rules WHERE id = ?1");
+    assert_eq!(got.kinds, ["rules", "rules"]);
+    assert_eq!(got.reads, 1);
+    assert!(got.held < 1024, "{} bytes held", got.held);
+    assert!(got.beside < 20 * got.kinds.len() * EACH, "{} bytes", got.beside);
+    assert_eq!(got.wire["records"]["rules"], json!({p.id.as_str(): {"audience": "leads"}}));
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the

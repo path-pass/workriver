@@ -48,12 +48,12 @@ use store::{Own, Port};
 use workriver_chat::{clean, shows_nothing};
 use workriver_unit::{Backend, Fault, FaultKind};
 
-use crate::access::chat::{self, Channel, Place, Poster, Scope};
+use crate::access::chat::{self, Channel, Place, Poster, Recipient, Scope};
 use crate::access::{Action, AgentRef, BlindTask, Caller, Each, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
 use crate::files::{self, FilesStore, Owner, Posted};
-use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId, TodoId};
+use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, RulesId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
-use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts};
+use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, RulesPosts, Size, Source, TodoStarts};
 
 /// `work`'s storage port, as a bound: every backend that implements the port has it. Its
 /// methods are not reachable through it (code.md 4.5 item 2): each takes a witness whose
@@ -233,6 +233,9 @@ pub trait Posts<B: Backend>: Send + Sync {
     /// The record card of a started to-do, in the project's channel (decision 134). No
     /// recipient (W18a).
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error>;
+    /// A suggested text of the project's rules, by the manager to the user; or what became of
+    /// one, to the manager or a teamlead (W2b to W2d).
+    fn rules(&self, unit: &mut B::Unit<'_>, by: &Poster, place: &Place, to: Recipient, rules: &RulesId, text: &str) -> Result<MessageId, Error>;
 }
 
 /// What a note is added to.
@@ -784,7 +787,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let mut team = finished(row, id, team.as_ref())?.clone();
             self.in_open_project(view, row, &intent)?;
             let handoff = team.handoff.as_ref().ok_or_else(|| broken(format!("a finished team of intent {id} without a handoff")))?;
-            let mut text = format!("This intent is open again: there is more work to do in it. This is not a failure, and what the team finished stays done. The new work is in this channel, or comes next. Add its tasks as before, in a new line or in one you reopen. Your workers are closed: start new ones, under new names. When the new work is done, run `workriver team finish` again. If you do not remember this intent, run `workriver brief`, then read the last handoff with `workriver chat show {handoff}`: the brief does not show it.");
+            let mut text = format!("This intent is open again: there is more work to do in it. Run `workriver brief` first: the goal and the project's rules may have changed. This is not a failure, and what the team finished stays done. The new work is in this channel, or comes next. Add its tasks as before, in a new line or in one you reopen. Your workers are closed: start new ones, under new names. When the new work is done, run `workriver team finish` again. If you do not remember this intent, read the last handoff with `workriver chat show {handoff}`: the brief does not show it.");
             let stays = found("machine", &old, projects::machine(self.b, view, &old)?)?;
             match machine.filter(|m| **m != old) {
                 None if stays.state == MachineState::Removed => return Err(projects::removed(&old)),
@@ -2444,6 +2447,35 @@ impl<B: WorkStore + ProjectsStore + MergesStore> TodoStarts<B> for Work<'_, B> {
     fn card(&self, unit: &mut B::Unit<'_>, project: &ProjectId, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
         let sys = system()?;
         self.posts.todo_started(unit, &sys, &Place::main(Channel::Project(project.clone())), todo, text)
+    }
+}
+
+/// W2b's to W2d's messages, posted in `projects`' unit.
+impl<B: WorkStore + ProjectsStore + MergesStore> RulesPosts<B> for Work<'_, B> {
+    fn suggested(&self, unit: &mut B::Unit<'_>, by: &Poster, project: &ProjectId, rules: &RulesId, why: &str) -> Result<MessageId, Error> {
+        self.posts.rules(unit, by, &Place::main(Channel::Project(project.clone())), Recipient::Human, rules, why)
+    }
+
+    fn manager_told(&self, unit: &mut B::Unit<'_>, project: &ProjectId, under: Option<&MessageId>, rules: &RulesId, text: &str) -> Result<(), Error> {
+        let place = Place { channel: Channel::Project(project.clone()), root: under.cloned() };
+        self.posts.rules(unit, &system()?, &place, Recipient::Manager, rules, text).map(drop)
+    }
+
+    fn teamleads_told(&self, unit: &mut B::Unit<'_>, project: &ProjectId, rules: &RulesId, text: &str) -> Result<(), Error> {
+        let view = B::view(unit);
+        let intents = self.b.intents(O, view, project, Some(Phase::UnderWay))?;
+        let teams = self.b.teams_of(O, view, &intents.iter().map(|i| i.id.clone()).collect::<Vec<_>>())?;
+        let mut told = Vec::new();
+        for intent in &intents {
+            let there = intent.machine.as_ref().map(|m| projects::active(self.b, view, m)).transpose()?;
+            if takes_work(intent, teams.iter().find(|t| t.intent == intent.id)) && there == Some(true) {
+                told.push(channel(intent));
+            }
+        }
+        for place in told {
+            self.posts.rules(unit, &system()?, &place, Recipient::Teamlead, rules, text)?;
+        }
+        Ok(())
     }
 }
 

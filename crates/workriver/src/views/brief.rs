@@ -11,7 +11,7 @@ use crate::files;
 use crate::ids::{AgentId, MessageId, IntentId, ProjectId};
 use crate::inputs::Approval;
 use crate::merges::{self, MergeView};
-use crate::projects::{self, ProjectView, Repository, RepositoryState, Todo};
+use crate::projects::{self, BriefRules, ProjectView, Repository, RepositoryState, Todo};
 use crate::store::Sqlite;
 use crate::work::{self, Intent, Task};
 
@@ -19,6 +19,7 @@ pub const ROWS: usize = 30;
 
 pub struct Manager {
     pub agent: Agent,
+    pub rules: Vec<BriefRules>,
     pub project: ProjectView,
     pub repositories: Vec<Repository>,
     pub intents: Vec<Intent>,
@@ -47,6 +48,7 @@ pub enum Brief {
 
 pub struct Lead {
     pub agent: Agent,
+    pub rules: Vec<BriefRules>,
     pub project: String,
     pub intent: Intent,
     pub source: Option<String>,
@@ -67,6 +69,7 @@ pub struct Lead {
 
 pub struct Worker {
     pub agent: Agent,
+    pub rules: Vec<BriefRules>,
     pub intent: IntentId,
     pub tasks: Vec<Task>,
     pub project: Option<ProjectId>,
@@ -87,6 +90,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
     let scope = access::chat::scope(&p)?;
     let id = &me.project;
     let blind = p.blind().is_some();
+    let rules = projects::brief_rules(b,v,&p)?;
     if let Some(i) = p.intent() {
         let channel = Channel::Intent(i.clone());
         if p.who() == Who::Teamlead {
@@ -131,7 +135,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
             }
             let recent = chat.read(v,&scope,Place::main(channel),None,10)?.messages;
             let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
-            return Ok(Brief::Lead(Lead { agent,project,intent,source,team,repositories,harnesses,lines,tasks,previews,
+            return Ok(Brief::Lead(Lead { agent,rules,project,intent,source,team,repositories,harnesses,lines,tasks,previews,
                 findings,gates,approvals,merges,agents,messages,notes }));
         }
 
@@ -143,7 +147,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
         let Messages { waiting, more_waiting, recent } = messages(b, v, chat, &me.id, blind, &scope, recent)?;
         let (project, waiting) = if blind { (None, None) } else { (Some(id.clone()), Some(waiting)) };
         return Ok(Brief::Worker(Worker {
-            agent, intent: i.clone(), tasks, project, waiting, more_waiting, recent,
+            agent, rules, intent: i.clone(), tasks, project, waiting, more_waiting, recent,
         }));
     }
     let project = projects::show_project(b, v, c, id)?;
@@ -171,7 +175,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
 
     let recent = chat.read(v, &scope, Place::main(Channel::Project(id.clone())), None, 10)?.messages;
     let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
-    Ok(Brief::Manager(Manager { agent, project, repositories, intents, merges, todos, gates, approvals, machines, messages }))
+    Ok(Brief::Manager(Manager { agent, rules, project, repositories, intents, merges, todos, gates, approvals, machines, messages }))
 }
 
 fn mine(t: &Task, id: &AgentId) -> bool {

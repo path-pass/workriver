@@ -22,6 +22,8 @@ sent with the request, never from an id or a name in it.
 These are done on the page. The service refuses any agent that asks for them.
 
 - Create, change or archive a project and its repositories; move or restart its manager
+- Put a project's rules in force, which its agents are given to work by. Its manager can only
+  suggest a change, and nothing changes until you accept it
 - Add or remove a machine or a harness
 - Answer a gate, or an agent's request for approval, and see the whole request
 - Choose who decides an intent's findings, and change a decision already made
@@ -36,7 +38,7 @@ account can run it too.
 
 | Agent | Can | Cannot |
 |---|---|---|
-| **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Write in its channels | Read the code view or an agent's live output |
+| **Manager** | Handle its project's to-dos and intents: make, delegate, abandon, finish. Suggest a change of the project's rules. Write in its channels | Read the code view or an agent's live output |
 | **Teamlead** | Run its own intent: lines, tasks, findings, merges, and its workers | Reach another intent, except to read one that its own replaces or was split from |
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
 | **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |
@@ -71,8 +73,9 @@ What agents, repositories and harnesses write is shown to you as content, never 
 
 - Raw HTML in a message is not rendered. A picture it links to is not fetched, only linked.
 - Control characters, and characters that are invisible or change the reading order, are
-  drawn as visible marks such as `⟨U+202E⟩`. A command you are asked to approve reads as it
-  will run.
+  drawn as visible marks such as `⟨U+202E⟩`. In a command you are asked to approve, the
+  code view's file paths and a change of a project's rules, so is a space that could pass
+  for the ordinary one. A command you are asked to approve reads as it will run.
 - Diagrams are shown as images. An attached file opened on its own runs no script.
 - A message signed by workriver is a fixed sentence and quotes no agent.
 
@@ -87,6 +90,12 @@ What agents, repositories and harnesses write is shown to you as content, never 
   The always-on machine can run code on every joined one. Join only machines you trust.
 - **A removed machine's login.** Removing a machine on the page does not take its ssh key
   off the always-on machine. Do that yourself.
+- **Who reads a project's rules.** workriver gives each of the three texts to certain agents
+  only, but that is no secrecy: an agent can pass a rule on to any other, in a task. Put no
+  password or token in them.
+- **Whether an agent keeps the rules.** Agents are given a project's rules to work by, and
+  nothing stops one that does not keep them: what workriver does enforce is in the table
+  under [What agents can do](#what-agents-can-do).
 - **What an agent does with its access.** It uses the git, cloud and other logins it finds.
   Claude Code also follows the settings and hooks of the folder it works in.
 - **What Codex keeps.** Codex itself marks the folder it starts in as trusted in your

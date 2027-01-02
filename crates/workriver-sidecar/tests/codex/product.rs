@@ -8,6 +8,7 @@
 //! what a product that breaks its rule would have made.
 
 use serde_json::{Value, json};
+use workriver_sidecar::adapter::COMPACTED;
 use workriver_sidecar::file::Row;
 use workriver_sidecar::launch::Guide;
 use workriver_sidecar::core::{Input, Timer};
@@ -333,6 +334,124 @@ pub fn judge_t13(g: &Got, entry: &str) -> Point {
         .part("stated at the first item after the echo", Seen::is(next.zip(ended.first()).map(|(n, (_, at))| *at == n + 1), format!("the item at {next:?}, {ended:?}")))
 }
 
+// ---- T14 --------------------------------------------------------------------------------
+
+/// What the scripted model gives for the summary: in a request, the thread was compacted before it.
+const T14_SUMMARY: &str = "MEASURED-T14-SUMMARY";
+const T14_GUIDE: &str = "MEASURED-T14-GUIDE: run workriver brief.";
+const T14_LATE: &str = "T14 a turn that ended before the sentence: Codex refuses it, and the next message goes on as if nothing was written";
+
+/// T14, Real (0.179.0), of a thread started and of one resumed. Codex compacts by itself once a
+/// reply reports the limit's tokens: that of the message before, so before the turn's first
+/// request; or that of a command, so between two commands of one turn. Expected (5.4): one
+/// `turn/steer` at the item's end, naming its turn; a later request of that turn holds the
+/// sentence. **Which one is no part of the point**: the first after the compaction may be under
+/// way when the sentence is written, and the finding's words say whether it had it. The echo has
+/// no id of ours and its frames are kept; the message takes effect once and no turn is added.
+/// Then a turn whose end Codex has written before the product reads of the compaction. Red: the
+/// sentence as a message of its own (`turn/start`); written for the item's start; written again
+/// after the refusal.
+pub fn t14_the_sentence_after_a_compaction(case: &Case) {
+    let full = |item: Value| stream::items_with_input("resp_full", vec![item], 32767);
+    let summary = || stream::items("resp_summary", vec![stream::message("msg_summary", T14_SUMMARY)]);
+    let guide = || Some(Guide { hash: "g14".into(), text: T14_GUIDE.into() });
+    for (resumed, between) in [(false, false), (false, true), (true, false), (true, true)] {
+        let q = stream::Queue::new();
+        let (s, home) = run_stream(case, q.script(), "", crate::COMPACT_TOP, "");
+        let file = home.root.join("output.sqlite");
+        let mut p = Product::start(case, &home, launch(case, &home, 1, None, guide()), &file);
+        p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+        if resumed {
+            prompted(&mut p, "act-t14-start", "hello");
+            let thread = of_kind(&p.close(), "launch")[0].body["session"].as_str().unwrap_or_else(|| broken("no thread in the first generation")).to_owned();
+            p = Product::start(case, &home, launch(case, &home, 2, Some(&thread), guide()), &file);
+            p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+            // A resume Codex refuses falls back to a new thread (5.1), and proves nothing here.
+            let up = &of_kind(&p.got, "launch")[0].body;
+            if up["resumed"] != true || up["session"] != thread.as_str() {
+                broken(format!("the second generation is not the thread {thread} resumed: {up}"));
+            }
+        }
+        if between {
+            q.push(full(stream::command("call_1", "true")));
+        } else {
+            q.push(full(stream::message("msg_full", "full")));
+            prompted(&mut p, "act-t14-full", "go on");
+        }
+        q.push(summary());
+        // Long enough for the sentence to be there when the command's output goes to the model.
+        q.call(stream::command("call_2", "sleep 1"));
+        let n = s.calls().len();
+        prompted(&mut p, "act-t14", "work");
+        case.point(judge_t14(resumed, between, &p.close(), &s.calls()[n..]));
+    }
+    let q = stream::Queue::new();
+    let (s, home) = run_stream(case, q.script(), "", crate::COMPACT_TOP, "");
+    let mut p = Product::start(case, &home, launch(case, &home, 1, None, guide()), &home.root.join("output.sqlite"));
+    p.needs("up", |g| g.rows.iter().any(|r| r.kind == "launch"));
+    q.push(full(stream::message("msg_full", "full")));
+    prompted(&mut p, "act-t14-full", "go on");
+    q.push(summary());
+    p.give(prompt("act-t14", 2, "work"));
+    // The turn's last request answered, and its end written: only then is a line of it read.
+    if !s.wait_calls(3, super::STEP) {
+        broken("the turn's own request after the summary's did not come");
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    p.needs("the turn ended", |g| of_kind(g, "turn").iter().filter(|r| r.body["phase"] == "ended").count() == 2);
+    prompted(&mut p, "act-t14-next", "and then");
+    case.point(judge_t14_late(&p.close(), &s.calls()));
+}
+
+fn t14(resumed: bool, between: bool) -> String {
+    format!(
+        "T14 a thread {}, compacted {}: one turn/steer of its turn, and a later request of the turn holds the sentence",
+        if resumed { "resumed" } else { "started" },
+        if between { "between two commands" } else { "before a turn's first request" }
+    )
+}
+
+/// Whether the message `id` was begun and took effect, once each.
+fn effect_once(g: &Got, id: &str) -> Seen {
+    let st: Vec<_> = statements(g, id).into_iter().map(|(e, _)| e.state.clone()).collect();
+    Seen::is(Some(matches!(st[..], [EntryState::Begun, EntryState::Ended { result: EntryResult::Effect, .. }])), format!("{st:?}"))
+}
+
+/// `calls`: the model's requests of the turn of `act-t14`.
+pub fn judge_t14(resumed: bool, between: bool, g: &Got, calls: &[Value]) -> Point {
+    let compactions: Vec<usize> = (0..g.frames.len()).filter(|&i| method(&g.frames[i]) == "item/completed" && g.frames[i].pointer("/params/item/type") == Some(&json!("contextCompaction"))).collect();
+    let steers: Vec<(&Value, usize)> = g.written.iter().zip(&g.at).filter(|(w, _)| method(w) == "turn/steer").map(|(w, at)| (&w["params"], *at)).collect();
+    let calls: Vec<String> = calls.iter().map(Value::to_string).collect();
+    let after = calls.iter().position(|c| c.contains(T14_SUMMARY));
+    let holds: Vec<bool> = calls.iter().map(|c| c.contains(COMPACTED)).collect();
+    let echoes: Vec<usize> = (0..g.frames.len()).filter(|&i| method(&g.frames[i]).starts_with("item/") && g.frames[i].pointer("/params/item/type") == Some(&json!("userMessage")) && g.frames[i].to_string().contains(COMPACTED)).collect();
+    let turns = |of: &str| g.frames.iter().filter(|f| method(f) == of).count();
+    Point::new(t14(resumed, between))
+        .trigger("one compaction", Seen::is(Some(compactions.len() == 1), format!("at {compactions:?}")))
+        .part("one turn/steer, at the item's end, of its thread and turn", Seen::is(Some(matches!((&steers[..], &compactions[..]), ([(p, at)], [c]) if *at == c + 1 && p["threadId"] == g.frames[*c]["params"]["threadId"] && p["expectedTurnId"] == g.frames[*c]["params"]["turnId"])), format!("{steers:?}")))
+        .part("the turn's own request after the summary's", Seen::eq(after, if between { 2 } else { 1 }))
+        .part("the sentence in a later request", Seen::is(after.map(|i| holds[i..].contains(&true)), format!("{holds:?}")))
+        .part("in none before it", Seen::is(after.map(|i| !holds[..i].contains(&true)), ""))
+        .part("the guide in each request after it", Seen::is(after.map(|i| calls[i..].iter().all(|c| c.contains(T14_GUIDE))), ""))
+        .part("its echo has no id, and its frames are kept", Seen::is((!echoes.is_empty()).then(|| echoes.iter().all(|&i| g.frames[i].pointer("/params/item/clientId").is_none_or(Value::is_null) && matches!(rows_of(g, i)[..], [r] if r.kind == "frame"))), format!("at {echoes:?}")))
+        .part("effect once", effect_once(g, "act-t14"))
+        .part("a turn for each message and none more", Seen::eq(Some(turns("turn/started")), g.written.iter().filter(|w| method(w) == "turn/start").count()))
+        .note(format!("the first request after the compaction {} it", if after.is_some_and(|i| holds[i]) { "had" } else { "did not have" }))
+}
+
+/// `calls`: every request of the run.
+pub fn judge_t14_late(g: &Got, calls: &[Value]) -> Point {
+    let steers = g.written.iter().filter(|w| method(w) == "turn/steer").count();
+    let reply = reply_to(g, "turn/steer").map(|(_, r)| r.map_err(|e| e["message"].as_str().unwrap_or_default()));
+    Point::new(T14_LATE)
+        .trigger("the turn had ended", Seen::is(reply.map(|r| r == Err("no active turn to steer")), format!("{reply:?}")))
+        .part("written once", Seen::eq(Some(steers), 1))
+        .part("in no request", Seen::is(Some(!calls.iter().any(|c| c.to_string().contains(COMPACTED))), format!("{} requests", calls.len())))
+        .part("the message's effect", effect_once(g, "act-t14"))
+        .part("the next one's", effect_once(g, "act-t14-next"))
+        .part("nothing shown", Seen::is(Some(of_kind(g, "notice").is_empty()), ""))
+}
+
 // ---- T7 ---------------------------------------------------------------------------------
 
 /// T7, Real (M12's given: the model's stream answers 429 `usage_limit_reached`; no account).
@@ -642,6 +761,63 @@ pub fn counters() -> Vec<crate::Counter> {
     row("t13", T13, "a turn of its own", base_t13, v(true, 2, &[6]), NotFound);
     row("t13", T13, "a second result", base_t13, v(true, 1, &[5, 5]), NotFound);
     row("t13", T13, "no echo", base_t13, v(false, 1, &[4]), Unknown);
+
+    // T14.
+    let cc = json!({"method": "item/completed", "params": {"threadId": "th", "turnId": "t", "item": {"type": "contextCompaction", "id": "cc"}}});
+    let echoed = |id: Value| json!({"method": "item/completed", "params": {"threadId": "th", "turnId": "t", "item": {"type": "userMessage", "clientId": id, "content": [{"type": "text", "text": COMPACTED}]}}});
+    let begun_and = |id: &str, result: EntryResult| {
+        let of = |state: EntryState| ToDaemon::Entry(Entry { id: id.into(), state, generation: Some(1), turn: Some(1) });
+        vec![of(EntryState::Begun), of(EntryState::Ended { result, reason: None })]
+    };
+    let steer = |turn: &str| json!({"id": 4, "method": "turn/steer", "params": {"threadId": "th", "expectedTurnId": turn}});
+    let start = json!({"id": 3, "method": "turn/start"});
+    // The steers, each with the lines read before it; the echo's id and its row's kind; the turns.
+    let t14_got = |steers: &[(&str, usize)], id: Value, kind: &str, turns: usize, result: EntryResult| {
+        let mut frames = vec![json!({"method": "turn/started"}), cc.clone(), echoed(id)];
+        let rows = vec![made_row(3, kind, json!({}), Some(&frames[2]))];
+        frames.extend(vec![json!({"method": "turn/started"}); turns - 1]);
+        let written = [start.clone()].into_iter().chain(steers.iter().map(|(t, _)| steer(t))).collect();
+        let mut g = made(frames, written, rows, begun_and("act-t14", result), false);
+        g.at = [0].into_iter().chain(steers.iter().map(|(_, at)| *at)).collect();
+        g
+    };
+    let ok = || t14_got(&[("t", 2)], Value::Null, "frame", 1, EntryResult::Effect);
+    for (resumed, between) in [(false, false), (false, true), (true, false), (true, true)] {
+        let n = t14(resumed, between);
+        let first = vec![json!("before"); if between { 2 } else { 1 }];
+        let calls = |own: &str, last: &str| [first.clone(), vec![json!(format!("{T14_SUMMARY} {T14_GUIDE} {own}")), json!(format!("{T14_SUMMARY} {last}"))]].concat();
+        let told = format!("{T14_GUIDE} {COMPACTED}");
+        let v = |g: &Got, calls: &[Value]| judge_t14(resumed, between, g, calls).verdict();
+        let base = v(&ok(), &calls("", &told));
+        assert_eq!(base, v(&ok(), &calls(COMPACTED, &told)), "no order is claimed");
+        row("t14", &n, "in no request", base, v(&ok(), &calls("", T14_GUIDE)), NotFound);
+        row("t14", &n, "in the request for the summary", base, v(&ok(), &[vec![json!(COMPACTED)], calls("", &told)[1..].to_vec()].concat()), NotFound);
+        row("t14", &n, "the guide lost", base, v(&ok(), &calls("", COMPACTED)), NotFound);
+        row("t14", &n, "no request after the summary's", base, v(&ok(), &first), Unknown);
+        for (what, steers) in [("none written", vec![]), ("two written", vec![("t", 2), ("t", 2)]), ("of another turn", vec![("t8", 2)]), ("written before the item's end", vec![("t", 1)])] {
+            row("t14", &n, what, base, v(&t14_got(&steers, Value::Null, "frame", 1, EntryResult::Effect), &calls("", &told)), NotFound);
+        }
+        row("t14", &n, "an echo with an id", base, v(&t14_got(&[("t", 2)], json!("x"), "frame", 1, EntryResult::Effect), &calls("", &told)), NotFound);
+        row("t14", &n, "the echo an output row", base, v(&t14_got(&[("t", 2)], Value::Null, "message", 1, EntryResult::Effect), &calls("", &told)), NotFound);
+        row("t14", &n, "a turn of its own", base, v(&t14_got(&[("t", 2)], Value::Null, "frame", 2, EntryResult::Effect), &calls("", &told)), NotFound);
+        row("t14", &n, "the message unknown", base, v(&t14_got(&[("t", 2)], Value::Null, "frame", 1, EntryResult::Unknown), &calls("", &told)), NotFound);
+        let mut none = ok();
+        none.frames.remove(1);
+        row("t14", &n, "no compaction", base, v(&none, &calls("", &told)), NotTriggered);
+    }
+    let late = |reply: Value, steers: usize, next: EntryResult, notice: bool| {
+        let written = [start.clone()].into_iter().chain(vec![steer("t"); steers]).collect();
+        let rows = if notice { vec![made_row(1, "notice", json!({}), None)] } else { vec![] };
+        made(vec![reply], written, rows, [begun_and("act-t14", EntryResult::Effect), begun_and("act-t14-next", next)].concat(), false)
+    };
+    let refusal = || json!({"id": 4, "error": {"message": "no active turn to steer"}});
+    let v = |g: &Got, call: &str| judge_t14_late(g, &[json!(call)]).verdict();
+    let base = v(&late(refusal(), 1, EntryResult::Effect, false), "x");
+    row("t14", T14_LATE, "written again", base, v(&late(refusal(), 2, EntryResult::Effect, false), "x"), NotFound);
+    row("t14", T14_LATE, "in the next turn", base, v(&late(refusal(), 1, EntryResult::Effect, false), COMPACTED), NotFound);
+    row("t14", T14_LATE, "the next message unknown", base, v(&late(refusal(), 1, EntryResult::Unknown, false), "x"), NotFound);
+    row("t14", T14_LATE, "the refusal shown", base, v(&late(refusal(), 1, EntryResult::Effect, true), "x"), NotFound);
+    row("t14", T14_LATE, "taken", base, v(&late(json!({"id": 4, "result": {"turnId": "t"}}), 1, EntryResult::Effect, false), "x"), NotTriggered);
 
     row("t2", n, "no item of the model", base, judge_t2(&g(vec![], false), "a").verdict(), Unknown);
 

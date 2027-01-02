@@ -16,6 +16,8 @@ pub(super) enum Call {
     Resume,
     Prompt { entry: String },
     Interrupt,
+    /// The sentence after a compaction (5.4).
+    Remind,
     Limits,
     Revert { turn: String },
     /// The answer to a `denied` card, request `instance` (5.5).

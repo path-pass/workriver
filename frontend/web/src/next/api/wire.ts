@@ -132,6 +132,11 @@ export type Attachment = { id: AttachmentId, name: string, mime: string, size: n
 export type AttachmentId = string;
 
 /**
+ * Which of a project's three texts of rules: whom workriver gives it to.
+ */
+export type Audience = "everyone" | "leads" | "manager";
+
+/**
  * Who wrote a message.
  */
 export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "system" };
@@ -190,6 +195,28 @@ export type BriefProject = { id: string, title: Short, manager: BriefModel, lead
 export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSource, state: RepositoryState, };
 
 export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
+
+/**
+ * One of the texts in the brief of an agent that reads it. It is never cut.
+ */
+export type BriefRules = { audience: Audience, 
+/**
+ * The number of the version in force; 0 when none ever was.
+ */
+version: number, 
+/**
+ * Empty: the user took the text away, or there never was one.
+ */
+text: string, 
+/**
+ * The manager's alone: the newest number of this text, a suggestion's too, which the next
+ * suggestion has to name.
+ */
+after?: number, 
+/**
+ * The manager's alone: the message of the suggestion that waits for the user.
+ */
+suggestion?: string, };
 
 export type BriefSource = { "kind": "remote", url: Short, } | { "kind": "local", path: Short, machine: string, };
 
@@ -706,7 +733,7 @@ export type Items<T> = { items: Array<T>, };
  */
 export type LargeSizes = { body: number, raw: number, };
 
-export type LeadBrief = { agent: BriefAgent, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
+export type LeadBrief = { agent: BriefAgent, rules?: Array<BriefRules>, state: AgentState, project: string, project_title: Short, intent: string, title: Short, goal: BriefBody, brief: BriefBody | null, model: BriefModel, source: BriefBody | null, supersedes: string | null, split_from: string | null, repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>, team: TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>, decider: Decider, findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>, agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, notes: Array<BriefNote>, };
 
 /**
  * An intent whose teamlead does not run, and the left column's word for why.
@@ -881,9 +908,10 @@ package?: Package, };
 /**
  * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
  * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
- * for identity, project and framing, at most 592 KiB. No embedded bodies.
+ * for identity, project and framing, at most 592 KiB. The three texts of rules are
+ * its only bodies, 16 KiB each: 640 KiB.
  */
-export type ManagerBrief = { agent: BriefAgent, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+export type ManagerBrief = { agent: BriefAgent, rules: Array<BriefRules>, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 /**
  * A project whose manager stopped soon after its start so many times in a row that it is not
@@ -1190,6 +1218,15 @@ export type ProjectNow = { project: Project, start_try?: number, };
  */
 export type ProjectOne = { project: Project, manager: Agent, repositories?: Array<Repository>, };
 
+/**
+ * R2b: a project's three texts of rules, for everyone, for running the work, for the manager.
+ */
+export type ProjectRules = { items: Array<Rules>, 
+/**
+ * The most bytes a text takes as JSON, its quotes and escapes counted.
+ */
+most: number, };
+
 export type ProjectState = "open" | "archived";
 
 /**
@@ -1258,12 +1295,16 @@ notice?: AgentNotice, question?: QuestionCard, };
  * task, so the page draws the card without reading who sent it to whom; each carries the
  * task (R7).
  */
-export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
+export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "task_noted" | "task_dropped" | "task_held" | "finding_noted" | "finding_decided" | "line" | "team" | "intent" | "todo" | "rules" | "merge_request" | "merge_result" | "agent" | "approval" | "question" | "delivery_failed";
 
 /**
  * The records that the cards of a list show, by id: each once, however many messages name it.
  */
-export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key in string]: FindingCard }, todos: { [key in string]: TodoCard }, approvals: { [key in string]: Approval }, };
+export type Records = { tasks: { [key in string]: TaskCard }, findings: { [key in string]: FindingCard }, todos: { [key in string]: TodoCard }, 
+/**
+ * The user's alone.
+ */
+rules: { [key in string]: RulesCard }, approvals: { [key in string]: Approval }, };
 
 /**
  * Every refusal's body: `{ refused }`.
@@ -1341,6 +1382,79 @@ export type Resolution = { "kind": "intent", name: string, id: string, title: st
  * its spelling on the wire, one arm per role.
  */
 export type Role = "manager" | "teamlead" | "worker";
+
+/**
+ * One of a project's three texts of rules (R2b): the version in force, and the suggestion that
+ * waits for the user.
+ */
+export type Rules = { audience: Audience, 
+/**
+ * 0: this text was never in force. A text the user emptied keeps its number.
+ */
+version: number, text: string, 
+/**
+ * When that version came in force; none at version 0.
+ */
+since: string | null, suggestion: RulesSuggestion | null, };
+
+/**
+ * What a card draws of a suggested change of the project's rules, past ones too: which of the
+ * three texts it is for. Whether it still waits is R2b's (`projects/{id}/rules`).
+ */
+export type RulesCard = { audience: Audience, };
+
+/**
+ * A version of one of a project's texts of rules, a suggestion too (data.md 6.1).
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type RulesId = string;
+
+export type RulesIn = { audience: Audience, 
+/**
+ * The version the user started from, 0 for none.
+ */
+on: number, 
+/**
+ * The whole text. An empty one takes the rules away.
+ */
+text: string, };
+
+export type RulesProposeIn = { audience: Audience, 
+/**
+ * The newest number of that text the manager knows of, a suggestion's too; 0 for none.
+ */
+after: number, text: string, 
+/**
+ * The text of the message to the user.
+ */
+why: string, };
+
+/**
+ * What W2c made.
+ */
+export type RulesProposed = { id: RulesId, 
+/**
+ * The suggestion's number, its text's newest.
+ */
+no: number, 
+/**
+ * The manager's message to the user that carries it.
+ */
+message: string, };
+
+export type RulesSuggestion = { id: RulesId, 
+/**
+ * The version it becomes when it is accepted.
+ */
+no: number, text: string, 
+/**
+ * Who suggested it.
+ */
+agent: string, 
+/**
+ * Its message, with the reason, in the project's channel.
+ */
+message: string, };
 
 /**
  * What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
@@ -1804,7 +1918,7 @@ export type WholeFile = { line: LineId, from: string, to: string, file: FilePatc
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
 
-export type WorkerBrief = { agent: BriefAgent, intent: string, project?: string, tasks: BriefList<AssignedTask>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
+export type WorkerBrief = { agent: BriefAgent, rules?: Array<BriefRules>, intent: string, project?: string, tasks: BriefList<AssignedTask>, waiting?: BriefList<BriefMessage>, recent: Array<ThreadMessage>, };
 
 export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };
 

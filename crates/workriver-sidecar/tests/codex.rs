@@ -663,6 +663,86 @@ fn compaction_items_in_one_turn_count_separately_despite_a_legacy_report() {
     check_compactions(&mut l, 2);
 }
 
+// The sentence after a compaction (5.4, Lines). The echo's shape is from codex_real's t14 on
+// 0.179.0, the refusal's words too.
+const REMINDER: &str = "Your context was compacted. Before you go on, run `workriver brief`: what it says holds now, not what the summary kept of it.";
+
+/// The reminders written: the parameters of each `turn/steer`.
+fn reminders(l: &Lines) -> Vec<Value> {
+    l.calls("turn/steer").into_iter().map(|mut v| v["params"].take()).collect()
+}
+
+fn reminder(turn: &str) -> Value {
+    json!({"threadId": "th1", "expectedTurnId": turn, "input": [{"type": "text", "text": REMINDER}]})
+}
+
+/// One reminder for each compaction, with the line that makes it count, naming its turn. Red:
+/// written at the item's start, so before there is a summary; for a turn of its own
+/// (`turn/start`); twice for the two forms of one compaction, or not at all when the
+/// notification came first and the item no longer counts; with an id, as a message of ours.
+#[test]
+fn a_compaction_is_followed_by_one_reminder() {
+    let item = |stage| compaction(stage, "t1", "c1");
+    for (order, lines) in [
+        ("the item", vec![(item("started"), 0), (item("completed"), 1), (compaction("completed", "t1", "c2"), 2)]),
+        ("the item first", vec![(item("completed"), 1), (compacted("t1"), 1)]),
+        ("the notification first", vec![(item("started"), 0), (compacted("t1"), 1), (item("completed"), 1)]),
+    ] {
+        let mut l = compacting();
+        for (line, count) in lines {
+            l.line(line);
+            assert_eq!(reminders(&l), vec![reminder("t1"); count], "{order}");
+        }
+        assert_eq!(l.calls("turn/start").len(), 1, "{order}");
+    }
+}
+
+/// A compaction of another thread, a sub-agent's, is not followed by one, in either form; ours
+/// beside it still is. Red: the entrance that takes no notice of the thread (5.2).
+#[test]
+fn a_compaction_of_another_thread_is_followed_by_no_reminder() {
+    let mut l = compacting();
+    for f in [started("s1"), compaction("started", "s1", "c1"), compaction("completed", "s1", "c1"), started("s2"), compacted("s2")] {
+        l.line(sub(f));
+        assert_eq!(reminders(&l), [json!(null); 0]);
+    }
+    l.line(compaction("completed", "t1", "c2"));
+    assert_eq!(reminders(&l), [reminder("t1")]);
+}
+
+/// A reminder is no delivery. Codex's reply to it, a success or the refusal once the turn has
+/// ended, gives nothing but its frame and is not answered by another write; its echo, which has
+/// no id, ends no message and is none's evidence; the message under way ends as it would
+/// have. Red: the refusal shown, or taken for the message's; the reminder written again; the
+/// echo taken for the message's effect; a frame lost.
+#[test]
+fn a_reminder_changes_nothing_else() {
+    for refused in [false, true] {
+        let mut l = compacting();
+        l.line(compaction("completed", "t1", "c1"));
+        assert_eq!(reminders(&l).len(), 1);
+        l.flush();
+        let (written, from) = (l.methods(), l.r.rows().len());
+        if refused {
+            l.error("turn/steer", "no active turn to steer");
+        } else {
+            l.reply("turn/steer", json!({"turnId": "t1"}));
+            for stage in ["started", "completed"] {
+                l.line(item(stage, "t1", json!({"type": "userMessage", "id": "u-steer", "clientId": null, "content": [{"type": "text", "text": REMINDER}]})));
+            }
+        }
+        l.flush();
+        let rows = l.r.rows().split_off(from);
+        assert_eq!(rows.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), vec![FRAME; if refused { 1 } else { 3 }], "refused {refused}: their frames and no other row");
+        assert_eq!((l.state("p1").as_str(), l.methods()), ("begun", written.clone()), "refused {refused}");
+        l.line(spoke("t1"));
+        assert_eq!(l.state("p1"), "effect", "refused {refused}");
+        l.line(completed("t1", "completed"));
+        assert_eq!(l.methods(), written, "refused {refused}");
+        assert!(l.notices().is_empty(), "refused {refused}");
+    }
+}
+
 // ---- T7 ---------------------------------------------------------------------------------
 
 /// T7 (Lines; M12's shapes for the error and the refused read; the read's success shape is the

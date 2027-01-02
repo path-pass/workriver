@@ -101,7 +101,8 @@ impl Pair {
                     return Err(format!("{status}: {}", std::fs::read_to_string(log).unwrap()));
                 }
             }
-            if s.bound { return Ok(s) }
+            // A machine that runs already may be bound before the service prints its address.
+            if s.bound && s.port != 0 { return Ok(s) }
             assert!(Instant::now() < until, "services did not start in time: {}", s.log());
         }
     }

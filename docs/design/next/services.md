@@ -37,7 +37,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U16 | On the read of a dead sidecar's file and on "generation" (the user repeated both points and went on) | **Changed by decisions 170 and 172 (2026-12-07)**: the next start of the agent reads the entries of the agent's file and states what a dead start left of them; a message waiting is the agent's and goes on; nothing is ended at the death. The data service and the machine service still read nothing of that file for a delivery, leftover processes are still found by the marker, and "generation" has no rules of its own. It was: Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Asked whether the sweep before a spawn still reads a dead start's tool rows: «b», it does not. A sidecar that died is replaced by a new one that resumes the session; messages still waiting are handed to it as usual; the one message that was being handed at the death ends `unknown` and its sender is told. "Generation" is no concept with rules of its own; only the number of each start remains |
 | U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7). workriver installs nothing by itself: the user pastes the command that runs the package's script (the page gives it for every other machine), without sudo and into their own directories (section 10; confirmed 2026-12-29) |
 | U18 | «workriver使用的文件目录的path需要能自定义»; «够了» | One data directory is the default for everything; two places can be set on their own, the database and the repositories with their worktrees; in a configuration file |
-| U19 | «备份先不做» | No backup and no restore in this version |
+| U19 | «备份先不做» | No backup and no restore in this version, and none before the step that brings a file to a newer schema ([data.md](data.md) section 5) |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
 | U21 | «先这样吧» | A change notice carries only the kind of what changed. Each view that cares reads again |
 | U22 | «问题9我的意思是这一版可以»; «可以»; «可以» | For this version a harness's frame as received (`raw`) stays on the agent's machine; streamed pieces (`delta`) are all kept at the data service; an attachment's bytes are kept at the data service |
@@ -524,7 +524,7 @@ names that machine as it was called when the notice was written.
 ## 7. An agent's commands
 
 **Built in L3.** In both builds the machine listens on loopback for
-its agents and sidecars. It keeps and sends the 41 writes in
+its agents and sidecars. It keeps and sends the 44 writes in
 permissions.md section 2 (machines.md 3.3, M6). It passes on the listed
 reads except for R25, which it answers itself. The agent client and
 `workriver kept [N]` are built. The other commands follow in

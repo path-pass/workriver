@@ -12,7 +12,7 @@ mechanism is here only where a need is named for it. The user's decisions it res
 |---|---|
 | **N1** | A thing sent to an agent arrives. It is not lost |
 | **N2** | It is never done twice. The admitted exceptions, each the user's: a loss of power between a write and its record (decision 123); a lost file (175); a manager's machine changed and changed back (184); and R5's own, a message the harness said it did not run |
-| **N3** | A message is not pushed into a running turn, but the one its agent asked for (section 5). Today's condition, not a principle of the user's (decision 116): lifting it later is one condition of "free" |
+| **N3** | A message is not pushed into a running turn, but the one its agent asked for (section 5). The sentence after a compaction is put into one too, and is no message ([sidecar.md](sidecar.md) 5.4). Today's condition, not a principle of the user's (decision 116): lifting it later is one condition of "free" |
 | **N4** | Its sender sees what became of it |
 | **N5** | A stop, a close and an answer act while the agent is busy |
 
