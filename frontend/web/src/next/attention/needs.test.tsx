@@ -597,6 +597,12 @@ describe('the one read (21.2 rule 4)', () => {
     expect(got!.data).toEqual({ ...waits(), questions: [question], rules: [change] })
     const afters = svc.calls.filter(c => c[0] === 'unreadAll').map(c => c[1])
     expect(afters).toEqual([f.waits.first.messages.next, ...f.waits.pages.slice(0, -1).map(p => p.next)])
+    // Its author's only message is read: the row that stays (lib/kept.ts) is drawn with the same names.
+    const { names } = got!.data!
+    svc.needs = { ...f.waits.first, messages: { items: [] } }
+    await act(async () => got!.retry())
+    await vi.waitFor(() => expect(got!.data!.messages).toEqual([]))
+    expect(got!.data!.names).toEqual(names)
   })
 })
 

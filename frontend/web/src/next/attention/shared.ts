@@ -7,7 +7,7 @@
 // quotas (`agents`, `deliveries`), machines cut off (`projects`). It is the one view that reads in a hidden tab, and only while the sound or the
 // notification is on (14.3's exception): otherwise neither could tell of a row while the user
 // looks elsewhere.
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useRef } from 'react'
 import { notifyWanted } from '@/attention/notice'
 import { soundWanted } from '@/attention/sound'
 import * as calls from '../api/calls'
@@ -27,13 +27,15 @@ export const SharedNeeds = createContext<LiveRead<AllNeeds> | null>(null)
 
 /** The page's one read of what waits (App.tsx). */
 export function useNeedsRead(): LiveRead<AllNeeds> {
+  // A row that left stays in its place (lib/kept.ts), and the next answer no longer names who wrote it.
+  const named = useRef<AllNeeds['names']>({})
   return useLive(
     'needs',
     NEEDS_KINDS,
     async life => {
       const first = await calls.needs()
       const messages = [...first.messages.items]
-      const names = { ...first.messages.names }
+      const names = (named.current = { ...named.current, ...first.messages.names })
       for (let after = first.messages.next; after !== undefined; ) {
         going(life)
         const page = await calls.unreadAll(after)
