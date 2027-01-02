@@ -499,8 +499,8 @@ not, in an open project, and refuses every other.
   closed);
 - **a request opened by a turn that was already running when the team ended**: it is shown
   and answered as any other, and blocks `intent done` until it settles; the teamlead is
-  closed only when it is idle with no request pending and no delivery waiting or in
-  progress for it;
+  closed only when it is idle with no request pending, no question of its own waiting for
+  the user and no delivery waiting or in progress for it;
 - a close and its delivery, a sweep and its receipt;
 - **what carries no team state in the inventory, because it adds no work, no agent and no
   turn of its own making**: a stop of a turn, by the user or the teamlead (W28, T15); a post

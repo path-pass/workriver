@@ -281,7 +281,7 @@ on a running task is waiting for something. Thresholds: **10 minutes**, then **3
 - **Not sent** while a message waits for the agent, its `unusable_reason` is set, a close of it
   is written, its team is `stopped`, or it waits on the user: an approval of it is pending (the
   card of a denial by Codex's automatic review counts for at most its 1 minute,
-  [sidecar.md](sidecar.md) section 5.5), or a gate waits. For a worker that is a gate that its
+  [sidecar.md](sidecar.md) section 5.5), a question it asked the user waits ([chat.md](chat.md) section 7), or a gate waits. For a worker that is a gate that its
   task, `todo` or `doing`, comes after. **For a teamlead it is any gate of its intent** (the
   user, 2026-12-31: «有关卡在等你时，不提醒 teamlead。», "while a gate waits for you, the teamlead
   is not reminded"), and "needs you" does not list its task as stopped then. Only the reminders
@@ -471,7 +471,8 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   will show on the next read. The manager also limited merge requests to
   intents under way. [agents-cli.md](agents-cli.md) section 6 gives the limits.
   Besides what the table names, a manager's, a teamlead's and an ordinary worker's brief has the
-  project's rules for its role (section 6.1 there); a blind worker's has none.
+  project's rules for its role (section 6.1 there) and what it asked the user that waits
+  ([chat.md](chat.md) section 7); a blind worker's has neither.
 
   | Role | Holds |
   |---|---|

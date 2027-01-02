@@ -176,11 +176,13 @@ permissions.md gain the two notices of 5.2 (W12, X3) and the boundary of section
 
 ## 3. What a command prints
 
-Text for a model: no JSON, no colour, no table borders, no banner, no hint.
+Text for a model: no JSON, no colour, no table borders, no banner, no hint but the two named below.
 
 1. **A write prints one line**: the record's kind, id and state after the write, and the
    ids it made: `task ID doing`; `task ID delivered; findings ID ID`. A post's line says
    who is prompted: `message ID to agent:ID`, or `message ID to nobody: nobody is prompted`.
+   To the user it says more, one of the two hints: `message ID to human, to read; only --ask waits for an answer`, and of
+   a question `question ID to human, open: it waits until answered`. `chat settle` prints `question ID settled`.
    The manager chose `merge request ID merged "SHA"` with the same short quoted value
    as a list. This is the actual commit. For both `merge request` and `merge done`,
    the manager chose the rule used for a diff. `--sha` takes a full commit id
@@ -221,7 +223,7 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    or `answered problem`, without the user's receipt; a merge gate's yes is `done`, its no `problem`, and the commit stands
    as `Asks about commit: SHA`. Of a gate put before a task `Put before task ID`, and of that
    task `Waits for the user: gate ID` for each that is not over; a blind worker is told neither.
-   **A delivered review that no gate comes after says so, last, to its teamlead alone** (the user, 2026-12-29; the one hint among these):
+   **A delivered review that no gate comes after says so, last, to its teamlead alone** (the user, 2026-12-29; the other hint):
    ``No gate comes after this review. If the user is to check the change, make one: `workriver task add …` ``, the command with every id filled in:
    `--gate test`, or of a document `--gate decide --input` with the version reviewed. It goes by what is recorded, never by a text: after a
    task comes what is put after it, reviews it, is given an output of it or answers a finding of it, and so on from there; a dropped gate is none.
@@ -435,7 +437,7 @@ the head and the body.
 ```
 [workriver] from the user · message ID · reply: --project P --thread ROOT --to human
 [workriver] from agent A (teamlead) · message ID · about task T · reply: --intent I --thread ROOT --to agent:A
-[workriver] from workriver · message ID · about intent I · reply: --intent I
+[workriver] from workriver · message ID · about intent I · reply: --intent I --thread ROOT
 ```
 
 - `from` is `the user`, `workriver` or `agent ID (role)`, the role from the records.
@@ -443,12 +445,10 @@ the head and the body.
   **Every reply by the user or an agent goes in the original message's thread**
   (the user, 2026-12-10). Use `--thread ROOT` even for the first reply. The head
   supplies the channel post's own id for that first reply and the same root for
-  later replies. A system notice in the channel gives only the channel in
-  `reply:`. To reply to it, use its message id as `ROOT` (for instance,
-  the manager answering a merge request in product-path.md, rule M1).
+  later replies, of a system notice too.
 - **`reply:` is the place and the recipient as `chat post` takes them**: `--to human` for
-  the user's message, `--to agent:ID` for an agent's, and for a system notice the place
-  alone (its `--to` is the agent's to choose).
+  the user's message, `--to agent:ID` for an agent's, and for a system notice the place and
+  the thread alone (its `--to` is the agent's to choose).
 - The manager confirmed one exception for a blind reviewer. Always give the
   task thread, even for a system root. Use `--to agent:ID` for its teamlead's
   own message and `--to teamlead` for every other author.
@@ -459,7 +459,8 @@ the head and the body.
   `workriver chat show ID` at the cut, and beside a message with files their
   number. Only that command gives each file: its size, type and quoted name, and
   the path of the agent's own copy. Neither command prints file contents.
-- Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
+- Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`. The card of a question is none:
+  its record is who asked, whom the head names.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The assignment opens with `Assigned to you.` and gives
   the commands to read and start that task, record the evidence of each check and
@@ -650,6 +651,7 @@ Lines:   line ID open repository ID "Title" "feat/sign-in"
 Tasks:   task ID doing implement agent ID "Title"
 Findings to decide: ID P2 on task ID
 Waiting on the user: gate ID "Title"; approval ID of agent ID
+                     question ID "Title" to settle it: workriver chat settle ID
 Merge requests: Each new merge request needs the user's yes in a merge gate for its commit. Requests already made go on.
   ID line ID sha … requested
 Agents:  agent ID worker stopped generation 2 turn 14 "w-1"
@@ -663,9 +665,9 @@ Your notes (last 5): task ID
 
 | Role | Sections |
 |---|---|
-| Manager | Who, the project's three texts of rules, its model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), whether a new merge request needs the user's yes, those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
+| Manager | Who, the project's three texts of rules, its model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), whether a new merge request needs the user's yes, those intents' merge requests with results, open to-dos, waiting gates, pending approvals and its own questions that wait, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
-| Worker | Who; the project's rules for everyone; its tasks `todo` and `doing`, each with its text; the last 10 messages across their threads; waiting for you |
+| Worker | Who; the project's rules for everyone; its tasks `todo` and `doing`, each with its text; its own questions that wait for the user; the last 10 messages across their threads; waiting for you |
 | Blind worker | Who, with `You are a blind worker: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18): no rules, and nothing that says whether there are any |
 
 ### 6.1 The project's rules in the brief
@@ -803,7 +805,7 @@ one put before a task with `--blocks` takes no `--after` (T5a).
 | Name | For | Holds | Words at most |
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | New topics in the channel, replies in the original thread; `--to` and who each word reaches; a here-document; `--attach`; one's own copies of a message's files by `chat show`; where a blind reviewer writes | 250 |
+| `chat` | All | New topics in the channel, one matter each, replies in the original thread; `--to` and who each word reaches; asking the user with `--ask`, settling it, and what is a gate instead; a here-document; `--attach`; one's own copies of a message's files by `chat show`; where a blind reviewer writes | 250 |
 | `task` | Worker, teamlead | Show, start, the optional `Task:` trailer and `commit link`, evidence, a note, deliver; a review's findings by `--findings` and the commit reviewed; adding to a finding | 385 |
 | `manager-work` | Manager | A to-do to an intent, and an intent added only for work on no to-do; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering in the merge request's thread (wait, or merge now); supersede and split; done, after the notice that the team is closed, which nobody has to press for; more work in a finished or done intent (`--reopen`) | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, their kinds and what each is for, `--after` at creation for work based on another task’s result even after delivery, a gate too; gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 540 |

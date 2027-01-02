@@ -116,6 +116,8 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
    - A waiting gate: `task(updated_at, id) WHERE kind = 'gate' AND state = 'waiting'`, read
      whole, oldest first, with no sort ([data.md](data.md) 6.1).
    - A pending approval: `approval(agent_id) WHERE state = 'pending'`.
+   - An open question: `question(agent_id, id) WHERE state = 'open'`. Those of closed agents and ended
+     intents stay in it, and are left out when it is read ([chat.md](chat.md) section 7).
    - The sidebar reads intents under way only:
      `intent(project_id, rank) WHERE state IN ('draft', 'delegated')`.
    - The two machine kinds of "needs you" (a machine cut off, a sign-in expired) come from

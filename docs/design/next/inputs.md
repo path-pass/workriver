@@ -159,6 +159,15 @@ an answer never stand behind a message.
 [chat.md](chat.md). The input is the `message` row; what became of it is its delivery. A
 message whose recipient is the user has no delivery.
 
+A message of the user that answers a question of an agent's is one of these, and the table of the question
+says so. [chat.md](chat.md) section 7 has what changes it, and what is refused:
+
+**`question`** — key: `id`, its card's message. `agent_id` (who asked), `project_id` and `intent_id?` (where
+the card stands: a manager may ask in an intent), `state`: `open` / `answered` / `settled`, `opening` INTEGER
+(1, and one more each time an answer came to nothing), `answer?`: the user's message that answers it. The table
+holds that an answered one has its `answer` and no other does. The open ones have a partial index,
+`question(agent_id, id) WHERE state = 'open'`, as the answers have: the unit that records the end of a delivery looks there.
+
 ### 2.2 Gate answer
 
 **`gate_answer`** — key: `id` (the task's `answer_id` when accepted). `task_id`, `no` (its

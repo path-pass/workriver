@@ -115,7 +115,8 @@ The words, their look and what stands beside each are [page.md](page.md) section
 - **A message the agent asked for goes into its running turn** (the user, 2026-12-29): the
   user's answer to a question the agent asked and did not wait for ([chat.md](chat.md)
   section 7). The data service says of such a message in which start the agent asked
-  (`asked_for`, [sidecar.md](sidecar.md) 3.4). One asked in an earlier start, whose work
+  (`asked_for`, [sidecar.md](sidecar.md) 3.4), by the card its draft names, at whichever opening.
+  Only Codex's tool asks so: a question of `chat post --ask` has no start, and its answer waits for "free". One asked in an earlier start, whose work
   this is not, waits for "free", as does a message without that word. While a turn runs,
   the first of these is begun, past the others, which keep their place. All else "free"
   asks for holds here too: no request the harness waits on is open, no message is begun,

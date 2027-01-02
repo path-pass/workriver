@@ -163,22 +163,24 @@ triggers and views) in a fixed order, byte for byte, with
 This catches changes to types, constraints and indexes that the data service's checks
 at open (section 4 item 4) would miss. It cannot detect a change to a reader alone.
 `second_schema_is_kept` does the same for the main file at version 2, with
-`main-schema-2.sql`, and `third_schema_is_kept` at version 3, with `main-schema-3.sql`.
+`main-schema-2.sql`, `third_schema_is_kept` at version 3, with `main-schema-3.sql`, and
+`fourth_schema_is_kept` at version 4, with `main-schema-4.sql`.
 
 **Until a version is in `main`**, a change may still edit its step. Recreate any affected
 development databases, and write its SQL file again:
 
 ```sh
-WORKRIVER_SAVE_SCHEMA_3=1 cargo test -p workriver --lib third_schema_is_kept
+WORKRIVER_SAVE_SCHEMA_4=1 cargo test -p workriver --lib fourth_schema_is_kept
 ```
 
 The test deliberately fails after saving the file. Review the SQL changes, unset
-`WORKRIVER_SAVE_SCHEMA_3` and run the test again. The switch is for before the merge alone: nobody
-uses it once version 3 is in `main`. Version 2 is, so its own switch is used no more; version 1's
+`WORKRIVER_SAVE_SCHEMA_4` and run the test again. The switch is for before the merge alone: nobody
+uses it once version 4 is in `main`. Versions 2 and 3 are, so their own switches are used no more; version 1's
 files have none.
 
-**The main file is at version 3.** Version 2 added `project_rules`, version 3 the column
-`project.merge_yes`, `user` in every project there was (section 6.1).
+**The main file is at version 4.** Version 2 added `project_rules`, version 3 the column
+`project.merge_yes`, `user` in every project there was, version 4 the table `question`, a row for every
+card there was, and no recipient any more on such a card and on a suggestion of the rules (section 6.1).
 
 ### Main, output and machine databases
 

@@ -91,7 +91,8 @@ show fails its step by rule 7's limit, and the stand-in is ended with the run.
 |---|---|---|---|
 | `teamlead` | The teamlead's process, before it answers `initialize` | Step 10, "Waiting to start" | The launch's, 120 s (`agents/sidecars/mod.rs`, `launch`); step 10's 60 s ends first |
 | `L1` | Before L1's first command | Step 10, "Under way" | None on a running turn; step 10's 60 s, then step 11's |
-| `L3` | Before L3 asks for the merge | Step 15, no number: nothing waits for the user | As L1: step 15's 10 s, then step 16's 60 s |
+| `L3` | Before L3 asks the user | Step 15, no number: nothing waits for the user | As L1: step 15's 10 s, then step 15a's 60 s |
+| `L3a` | Before L3a asks for the merge | Step 15a, no number: the answer stands | As L1: step 15a's 60 s, then step 16's |
 | `M1` | Before M1's command | Step 18, "requested" | As L1: step 18's 60 s, then step 19's |
 | `M2` | Before M2's first command | Step 20, "Finished, with the manager" | As L1: from step 20 to step 22, 60 s each |
 
@@ -141,8 +142,10 @@ seen first.
   close $W --generation $G`. `$G`: `workriver agent show $W`'s `generation G`
   (agents-cli.md 2.4).
 - **L3**, when the head is from workriver about a gate task and `workriver task show` says it
-  was answered done and names no commit (O6): `$L` that task's line; `$S` =
-  `git -C $WT/second-line rev-parse HEAD`; `workriver task add $I --kind gate --gate merge
+  was answered done and names no commit (O6): `workriver chat post --intent $I --ask 'Keep the
+  branch after the merge?' --option 'Keep it' --option 'Delete it'`.
+- **L3a**, when the head is from the user and the text is that question, quoted, and `Delete it`: `$L`
+  the brief's open line; `$S` = `git -C $WT/second-line rev-parse HEAD`; `workriver task add $I --kind gate --gate merge
   --title 'Add the second line' --line $L --commit $S --text 'notes.txt has its second line.'`
 - **L4**, the same of a gate that names a commit, `$S`: `workriver line close $L --text
   'notes.txt has its second line.'`, unless the line is closed already; `workriver merge request
@@ -233,7 +236,10 @@ the design only in Chinese, or not at all, is marked [O8].
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
 15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
-16. **Teamlead** · rule L3 · `i1`: "Needs you" and the number 1; "needs you": `i1#3`, "Merge",
+15a. **Teamlead** · rule L3 · `i1`: "Needs you" and the number 1; in its channel the question's card with
+    its two options. **User** · "Delete it", "Answer" (page.md 8.4) · the card is the answer; the
+    number gone. That the answer reached the teamlead is step 16: rule L3a starts from it · 60 s.
+16. **Teamlead** · rule L3a · `i1`: "Needs you" and the number 1; "needs you": `i1#3`, "Merge",
     its commit; its panel: `feat/second-line` into `main`, the whole commit, "the head of its
     branch, as last copied", "no review of this commit", and apart the teamlead's words
     (page.md 5.1a, 7.2) · 60 s · C2 slice 4.
@@ -351,6 +357,7 @@ supplies records directly and does not count as step 8 or step 10.
 | 13 the gate waits | RX (X17), W1 | Passes |
 | 14 the worker closed | C2 s4 | Passes |
 | 15 the gate answered, in its panel | page W26 | Passes |
+| 15a a question asked and answered | page.md 8.4 | Passes |
 | 16 the merge asked of the user | C2 s4 | Passes |
 | 17 the user's yes, in its panel | page W26 | Passes |
 | 18 line closed, merge asked | C2 s4 | Passes |

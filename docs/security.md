@@ -45,6 +45,13 @@ account can run it too.
 | **Worker** | Read its intent; start, deliver and annotate its own task; put a step for you before it | Assign work or start agents |
 | **Blind worker**, made for one task | Read, deliver and annotate that task; write in its thread; once started, read the output versions given as input, with files | See anything else of the intent |
 
+A manager, a teamlead and a worker, but no blind one, can ask you a question, at most 8 at a time
+that wait. Only you answer it, in the form on its card. Its asker can settle one you have not
+answered: that takes it off your list, claims no answer of yours and gives the agent no right. It
+cannot settle one you answered, and never a gate. So what needs your go-ahead, a merge, a
+release or money, is asked by a gate. Codex, a blind worker too, can also ask by a tool of its own,
+without that limit; nobody but you ends such a question while its agent and its intent go on.
+
 When Claude Code or Codex asks before running something, the request waits for you on the
 page. Which commands it asks about is its own decision. workriver starts Claude Code in its
 `auto` permission mode, and Codex with the `workspace-write` sandbox and its automatic
