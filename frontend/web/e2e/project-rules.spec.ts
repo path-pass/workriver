@@ -208,9 +208,10 @@ test('closed, the keyboard is back where the window was opened from, but after a
   await close(page)
   await expect(menu).toBeFocused()
 
+  // The card of one that was replaced opens the window; of the one that waits it leads to its page.
   await suggest(d, id, 'everyone', 0, 'The first.')
-  await page.locator('[data-card="rules"]').getByRole('button', { name: 'answer it' }).click()
-  const card = page.locator('[data-answer-page]').getByRole('button', { name: 'Edit' })
+  await suggest(d, id, 'everyone', 1, 'The second.')
+  const card = page.locator('[data-card="rules"]').getByRole('button', { name: 'see it' })
   await byKeys(card)
   await expect(dialog(page)).toBeVisible()
   await page.keyboard.press('Escape')

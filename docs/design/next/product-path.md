@@ -234,7 +234,7 @@ the design only in Chinese, or not at all, is marked [O8].
     presses; so also in steps 16 and 22) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4.
-15. **User** · `i1#2`'s page, from its row: "OK" (page.md 5.1a, 5.4) · "answered: OK" (page.md 9); the
+15. **User** · `i1#2`'s panel: "OK" (page.md 5.1a) · "answered: OK" (page.md 9); the
     numbers gone · 10 s · page W26.
 15a. **Teamlead** · rule L3 · `i1`: "Needs you" and the number 1; "needs you": "teamlead asks" and the
     question (page.md 7.2). **User** · the row, which opens its page with the two options; "Delete it",
