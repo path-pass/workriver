@@ -28,8 +28,8 @@ tempfile = { version = "3", optional = true }
 # and feature workriver-unit builds, so nothing is added to the lock.
 uuid = { version = "1.29.3", features = ["v7"] }
 
-# A picture a tool returned is in the output file once (sidecar.md 4.1): its base64 is read and
-# its bytes hashed. The versions the product builds already (base64 through axum's `ws`), so
+# A picture a tool returned stays in its frame alone (sidecar.md 4.1): its base64 is read and its
+# bytes hashed. The versions the product builds already (base64 through axum's `ws`), so
 # nothing is added to the lock. Turned down: base64 0.23.1, in the lock through a test's client
 # alone; `data-encoding` 2.11.1, which tungstenite brings and would do as well; a decoder of
 # our own.
